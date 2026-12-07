@@ -1,0 +1,6 @@
+{
+  "gui.sre.role_rotation.selected": "你选择了 %s",
+  "message.serverutils.motd.constant": "MOTD常量：\n%%player_count%% 玩家人数；\n%%max_player%% 最大玩家数；\n%%sre_packet_version%% 列车网络协议版本；\n%%sre_version%% 列车版本",
+  "screen.limited_inventory.menu.map_rotation": "地图轮换",
+  "screen.limited_inventory.menu.skin_manage": "衣柜"
+}

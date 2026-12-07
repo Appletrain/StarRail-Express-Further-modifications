@@ -1,0 +1,298 @@
+package com.habitrain.core.scene.replay;
+
+import com.habitrain.core.api.scene.model.SceneBounds;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Random;
+
+import static com.habitrain.core.api.match.replay.LastMatchReplay.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ReplayFanCutawayTest {
+    private static final SceneBounds BOUNDS = new SceneBounds(0, 0, 0, 64, 32, 64);
+
+    @Test void opensAnEightyDegreeFanTowardsTheViewerAndKeepsTheFloorAndRear() {
+        var cut = new ReplayFanCutaway();
+        cut.direction(0, 1);
+        cut.add(pose(16, 4, 16), BOUNDS, BOUNDS, 1.25);
+        assertTrue(cut.removes(16, 5.5, 24), "front wall opens");
+        assertTrue(cut.removes(16, 9.5, 16), "rounded apex opens the roof above the head");
+        assertFalse(cut.removes(16, 3.5, 24), "supporting floor remains");
+        assertFalse(cut.removes(16, 5.5, 8), "rear wall remains");
+        assertTrue(cut.removes(16 + 10 * Math.sin(Math.toRadians(35)), 6, 16 + 10 * Math.cos(Math.toRadians(35))));
+        assertFalse(cut.removes(16 + 10 * Math.sin(Math.toRadians(55)), 6, 16 + 10 * Math.cos(Math.toRadians(55))));
+    }
+
+    @Test void turningTheViewReversesTheFanWithoutChangingItsAvatarAnchor() {
+        var cut = new ReplayFanCutaway();
+        cut.add(pose(16, 4, 16), BOUNDS, BOUNDS, 1.25);
+        cut.direction(0, 1);
+        assertTrue(cut.removes(16, 5.5, 24));
+        cut.direction(0, -1);
+        assertFalse(cut.removes(16, 5.5, 24));
+        assertTrue(cut.removes(16, 5.5, 8));
+        assertEquals(1, cut.count());
+    }
+
+    @Test void movingAndChangingFloorsUpdatesTheOpeningFromTheInterpolatedReplayPose() {
+        var track = new ReplayTrackSampler(List.of(
+                new Sample(0, Position.quantize(4, 2, 4), (byte) 0, ALIVE),
+                new Sample(20, Position.quantize(24, 8, 4), (byte) 0, ALIVE)));
+        var cut = new ReplayFanCutaway();
+        cut.add(track.sample(0), BOUNDS, BOUNDS, 1.25);
+        assertTrue(cut.removes(4, 3.5, 4));
+        cut.clear();
+        cut.add(track.sample(10), BOUNDS, BOUNDS, 1.25);
+        assertEquals(14, cut.anchors()[0], 1e-6);
+        assertEquals(5, cut.anchors()[1], 1e-6);
+        assertFalse(cut.removes(4, 3.5, 4), "old location is restored");
+        assertFalse(cut.removes(14, 4.5, 4), "floor below new height remains");
+        assertTrue(cut.removes(14, 6.5, 4));
+    }
+
+    @Test void independentParticipantsOnDifferentFloorsProduceIndependentOpenings() {
+        var cut = new ReplayFanCutaway();
+        cut.add(pose(4, 2, 4), BOUNDS, BOUNDS, 1.25);
+        cut.add(pose(40, 12, 4), BOUNDS, BOUNDS, 1.25);
+        assertTrue(cut.removes(4, 3.5, 6));
+        assertTrue(cut.removes(40, 13.5, 6));
+        assertFalse(cut.removes(40, 11.5, 6));
+        assertFalse(cut.removes(24, 13.5, 6), "no global horizontal plane");
+    }
+
+    @Test void sourceAndReplayOriginsNeedNotMatchAndMayBeNegative() {
+        var source = new SceneBounds(-100, -64, 200, -36, 36, 264);
+        var origin = new SceneBounds(-90, -60, 207, -58, -20, 239);
+        var cut = new ReplayFanCutaway();
+        cut.add(pose(2, 3, 4), origin, source, 1.25);
+        assertEquals(12, cut.anchors()[0]);
+        assertEquals(7, cut.anchors()[1]);
+        assertEquals(11, cut.anchors()[2]);
+        assertTrue(cut.removes(12, 8.5, 11));
+        assertFalse(cut.removes(12, 6.5, 11));
+    }
+
+    @Test void transformedBoardsAndQuarterTurnMapsStillOpenTowardsTheViewer() {
+        for (int facing = 0; facing < 360; facing += 90) {
+            for (int mapRotation : new int[]{0, 90}) {
+                Matrix4f model = new Matrix4f().translate(-8, -3, -12)
+                        .rotateY((float) Math.toRadians(facing + 37 + mapRotation))
+                        .scale(0.3f).translate(-32, 0, -32);
+                Vector3f expected = new Vector3f(0.6f, 0.4f, 0.8f).normalize();
+                Vector3f look = model.transformDirection(new Vector3f(expected)).normalize().negate();
+                var cut = new ReplayFanCutaway();
+                cut.faceViewer(model, look, BOUNDS);
+                assertEquals(0.6, cut.directionX(), 1e-5);
+                assertEquals(0.8, cut.directionZ(), 1e-5);
+            }
+        }
+    }
+
+    @Test void overheadAndInvalidDirectionsStayFiniteAndDeterministic() {
+        var cut = new ReplayFanCutaway();
+        Matrix4f model = new Matrix4f().translate(0, -5, -8).scale(0.25f).translate(-32, 0, -32);
+        cut.faceViewer(model, new Vector3f(0, -1, 0), BOUNDS);
+        assertEquals(0, cut.directionX(), 1e-6);
+        assertEquals(1, cut.directionZ(), 1e-6);
+        cut.direction(Double.NaN, 0);
+        assertEquals(0, cut.directionX());
+        assertEquals(1, cut.directionZ());
+    }
+
+    @Test void hiddenAndDepartedPlayersDoNotCutButVisibleDeathMarkersDo() {
+        var cut = new ReplayFanCutaway();
+        for (var state : ReplayTrackSampler.State.values()) {
+            cut.add(new ReplayTrackSampler.Pose(state, 4, 2, 4, 0, 0, 0, 0, false), BOUNDS, BOUNDS, 1.25);
+        }
+        assertEquals(2, cut.count());
+        cut.clear();
+        assertEquals(0, cut.count());
+        assertFalse(cut.removes(4, 3.5, 4), "full body/no active heads restores geometry");
+    }
+
+    @Test void everySupportedPlayerFitsTheShaderBufferAndExcessEntriesAreIgnored() {
+        var cut = new ReplayFanCutaway();
+        for (int i = 0; i < MAX_PLAYERS + 3; i++) cut.add(pose(i, 2, 4), BOUNDS, BOUNDS, 1.25);
+        assertEquals(MAX_PLAYERS, cut.count());
+        assertEquals(32 * 16, cut.anchors().length);
+        assertEquals(MAX_PLAYERS - 1, cut.anchors()[(MAX_PLAYERS - 1) * 4]);
+    }
+
+    @Test void fortyPlayerBatchesKeepFeatheredEdgesAndRejectDistantFans() {
+        var cut = new ReplayFanCutaway();
+        var random = new Random(40);
+        for (int i = 0; i < 40; i++) {
+            cut.add(pose(i * 5 + 0.5, (i % 4) * 3, 8 + random.nextInt(14)), BOUNDS, BOUNDS, 1.25);
+        }
+        int fullCheckCount = 0, selectedCheckCount = 0;
+        for (double angle : new double[]{0, 0.54, 1.58, 2.32, 3.14, 5.7}) {
+            cut.direction(Math.sin(angle), Math.cos(angle));
+            var full = cut.shaderFans();
+            for (int index = 1; index < full.count(); index++) {
+                assertTrue(full.anchors()[index * 4 - 3] <= full.anchors()[index * 4 + 1]);
+            }
+            for (int x = 0; x < 200; x += 16) {
+                var selected = cut.shaderFans(x, 4, x + 16, 9.5, 22);
+                fullCheckCount += full.count();
+                selectedCheckCount += selected.count();
+                for (int i = 0; i < 200; i++) {
+                    float px = x + random.nextFloat() * 16, py = random.nextFloat() * 9.5f;
+                    float pz = 4 + random.nextFloat() * 18;
+                    float sx = 0.5f * (px + (float) Math.floor(px) + 0.5f);
+                    float sz = 0.5f * (pz + (float) Math.floor(pz) + 0.5f);
+                    float cy = (float) Math.floor(py) + 0.5f;
+                    assertEquals(edgeDistance(full, sx, cy, sz, false), edgeDistance(selected, sx, cy, sz, true), 1e-6f);
+                }
+            }
+        }
+        assertTrue(selectedCheckCount < fullCheckCount * 0.6, "the long-map fixture should eliminate many fan checks");
+    }
+
+    @Test void sightlineModeSparesEmptyForegroundBuildingsLeafHedgesAndAdjacentWings() {
+        var bounds = new SceneBounds(0, 0, 0, 96, 32, 96);
+        var cut = new ReplayFanCutaway();
+        // Viewer at source-local (20, 22, 50) looking down towards courtyard player at (20, 1, 20)
+        Vector3f eye = new Vector3f(20f, 22f, 50f);
+        Vector3f look = new Vector3f(0f, -20f, -30f).normalize();
+        Matrix4f view = new Matrix4f().lookAlong(look, new Vector3f(0f, 1f, 0f)).translate(-eye.x, -eye.y, -eye.z);
+        Matrix4f model = new Matrix4f();
+        cut.faceCamera(new Matrix4f(view).mul(model), model, look, bounds);
+        assertTrue(cut.cameraTargeted());
+        assertEquals(20f, cut.cameraX(), 1e-3f);
+        assertEquals(22f, cut.cameraY(), 1e-3f);
+        assertEquals(50f, cut.cameraZ(), 1e-3f);
+
+        cut.addSightline(pose(20, 1.0, 20), 1.0, bounds, bounds, 1.35);
+
+        // Roof/upper wall right over the player opens cleanly
+        assertTrue(cut.removes(20, 4.5, 22), "roof directly obstructing the player opens");
+        // 1-block ground leaf hedge (y=1 -> cell.y=1.5) stays intact without flickering
+        assertFalse(cut.removes(20, 1.5, 22), "1-block ground hedge is spared");
+        // Empty 5-block-tall foreground building at z=35 sits well below the downward sightline ray
+        assertFalse(cut.removes(20, 4.5, 35), "empty foreground building below sightline ray is spared");
+        float[] batchBuf = new float[ReplayFanCutaway.PACKED_FLOATS];
+        assertEquals(0, cut.selectAnchorsInto(14, 33, 26, 5.0, 42, batchBuf),
+                "empty foreground building batch skips GPU cutaway anchor completely");
+        // Empty adjacent mansion wing 14 blocks sideways is spared by capped sightline corridor width
+        assertFalse(cut.removes(34, 4.5, 26), "adjacent empty wing outside capped corridor is spared");
+    }
+
+    @Test void sprintJumpingStabilizesGroundedFloorHeightWhileRealStairClimbTracks() {
+        var track = new ReplayTrackSampler(List.of(
+                new Sample(0, Position.quantize(10, 1.0, 10), (byte) 0, ALIVE),
+                new Sample(6, Position.quantize(12, 2.25, 10), (byte) 0, ALIVE),
+                new Sample(12, Position.quantize(14, 1.0, 10), (byte) 0, ALIVE),
+                new Sample(18, Position.quantize(16, 2.25, 10), (byte) 0, ALIVE),
+                new Sample(24, Position.quantize(18, 1.0, 10), (byte) 0, ALIVE),
+                new Sample(44, Position.quantize(26, 6.0, 10), (byte) 0, ALIVE)
+        ));
+        for (double t = 0; t <= 24.0; t += 1.5) {
+            assertEquals(1.0, track.groundedY(t), 1e-4, "bunny-hop at tick " + t + " must not strobe floor height");
+        }
+        assertTrue(track.groundedY(34) > 3.0 && track.groundedY(34) < 4.0, "real stair climb still interpolates");
+        assertEquals(6.0, track.groundedY(44), 1e-3);
+    }
+
+    @Test void sightlineBatchSelectionMatchesThreeDimensionalShaderDistanceField() {
+        var bounds = new SceneBounds(0, 0, 0, 128, 32, 128);
+        var random = new Random(20261205L);
+        var cut = new ReplayFanCutaway();
+        for (int i = 0; i < 36; i++) {
+            double px = 8 + random.nextDouble() * 112;
+            double py = (i % 3) * 4 + 1.0;
+            double pz = 8 + random.nextDouble() * 112;
+            cut.addSightline(pose(px, py, pz), py, bounds, bounds, 1.25 + (i % 3) * 0.25);
+        }
+        for (Vector3f eye : List.of(
+                new Vector3f(64f, 38f, 148f),
+                new Vector3f(-20f, 28f, 64f),
+                new Vector3f(64f, 52f, -18f))) {
+            Vector3f look = new Vector3f(64f - eye.x, 4f - eye.y, 64f - eye.z).normalize();
+            Matrix4f view = new Matrix4f().lookAlong(look, new Vector3f(0f, 1f, 0f)).translate(-eye.x, -eye.y, -eye.z);
+            cut.faceCamera(view, new Matrix4f(), look, bounds);
+            var full = cut.shaderFans();
+            for (int bx = 0; bx < 128; bx += 32) {
+                for (int bz = 0; bz < 128; bz += 32) {
+                    var selected = cut.shaderFans(bx, bz, bx + 32, 14.0, bz + 32);
+                    for (int s = 0; s < 80; s++) {
+                        float px = bx + random.nextFloat() * 32f;
+                        float py = random.nextFloat() * 14f;
+                        float pz = bz + random.nextFloat() * 32f;
+                        float sx = 0.5f * (px + (float) Math.floor(px) + 0.5f);
+                        float sz = 0.5f * (pz + (float) Math.floor(pz) + 0.5f);
+                        float cy = (float) Math.floor(py) + 0.5f;
+                        assertEquals(sightlineEdgeDistance(full, sx, cy, sz, false),
+                                sightlineEdgeDistance(selected, sx, cy, sz, true), 1e-5f);
+                    }
+                }
+            }
+        }
+    }
+
+    private static float sightlineEdgeDistance(ReplayFanCutaway.ShaderFans fans, float sx, float cellY, float sz, boolean earlyExit) {
+        float edge = ReplayFanCutaway.EDGE_WIDTH;
+        float nearest = edge;
+        var anchors = fans.anchors();
+        for (int i = 0; i < fans.count() * 4; i += 4) {
+            float ax = anchors[i], ay = anchors[i + 1], az = anchors[i + 2], aw = anchors[i + 3];
+            if (cellY <= ay - ReplayFanCutaway.SIGHTLINE_Y_FEATHER) {
+                if (earlyExit) break;
+                continue;
+            }
+            float toCamX = fans.cameraX() - ax, toCamZ = fans.cameraZ() - az;
+            float camDist = (float) Math.hypot(toCamX, toCamZ);
+            float dx = camDist > 0.001f ? toCamX / camDist : fans.directionX();
+            float dz = camDist > 0.001f ? toCamZ / camDist : fans.directionZ();
+            float rx = sx - ax, rz = sz - az;
+            float forward = rx * dx + rz * dz;
+            float side = Math.abs(rx * dz - rz * dx);
+            float maxFwd = camDist > 0.001f ? Math.min(camDist, ReplayFanCutaway.MAX_SIGHTLINE_FORWARD) : ReplayFanCutaway.MAX_SIGHTLINE_FORWARD;
+            if (forward >= maxFwd + edge) continue;
+            float slope = camDist > 0.001f
+                    ? Math.max(0f, Math.min(6f, (fans.cameraY() - (ay + ReplayFanCutaway.SIGHTLINE_TARGET_OFFSET)) / camDist))
+                    : 6f;
+            float cutY = ay + Math.max(0f, forward - aw) * slope;
+            float yDist = ((cutY + 0.01f) - cellY) * (edge / ReplayFanCutaway.SIGHTLINE_Y_FEATHER);
+            if (yDist >= edge) continue;
+            float spatialDist;
+            if (forward >= 0f) {
+                float halfWidth = aw + Math.min(forward * ReplayFanCutaway.SIGHTLINE_HALF_ANGLE_TANGENT,
+                        ReplayFanCutaway.MAX_SIGHTLINE_EXTRA_WIDTH);
+                spatialDist = Math.max(side - halfWidth, forward - maxFwd);
+            } else {
+                float reach = aw + edge;
+                if (-forward >= reach || side >= reach) continue;
+                spatialDist = (float) Math.hypot(forward, side) - aw;
+            }
+            float distance = Math.max(spatialDist, yDist);
+            if (distance <= -edge) return -edge;
+            nearest = Math.min(nearest, distance);
+        }
+        return Math.max(-edge, nearest);
+    }
+
+    private static float edgeDistance(ReplayFanCutaway.ShaderFans fans, float x, float cellY, float z, boolean earlyExit) {
+        float forward = x * fans.directionX() + z * fans.directionZ();
+        float side = x * fans.directionZ() - z * fans.directionX();
+        float nearest = ReplayFanCutaway.EDGE_WIDTH;
+        var anchors = fans.anchors();
+        for (int i = 0; i < fans.count() * 4; i += 4) {
+            if (cellY <= anchors[i + 1] + 0.01f) {
+                if (earlyExit) break;
+                continue;
+            }
+            float f = forward - anchors[i], s = side - anchors[i + 2], r = anchors[i + 3];
+            float distance = f >= 0 ? Math.abs(s) - r - f * ReplayFanCutaway.HALF_ANGLE_TANGENT
+                    : (float) Math.sqrt(f * f + s * s) - r;
+            nearest = Math.min(nearest, distance);
+        }
+        return Math.max(-ReplayFanCutaway.EDGE_WIDTH, nearest);
+    }
+
+    private static ReplayTrackSampler.Pose pose(double x, double y, double z) {
+        return new ReplayTrackSampler.Pose(ReplayTrackSampler.State.ALIVE, x, y, z, 0, ALIVE, 0, 0, false);
+    }
+}

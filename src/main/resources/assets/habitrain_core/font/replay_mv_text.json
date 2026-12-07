@@ -1,0 +1,6 @@
+{
+  "providers": [
+    {"type": "reference", "id": "habitrain_core:replay_cjk"},
+    {"type": "reference", "id": "minecraft:default"}
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "gui.sre.role_rotation.selected": "You selected %s",
+  "message.serverutils.motd.constant": "MOTD constants:\n%%player_count%% player count;\n%%max_player%% max player count;\n%%sre_packet_version%% train network protocol version;\n%%sre_version%% train version",
+  "screen.limited_inventory.menu.map_rotation": "Map Rotation",
+  "screen.limited_inventory.menu.skin_manage": "Wardrobe"
+}

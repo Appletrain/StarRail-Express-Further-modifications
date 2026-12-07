@@ -1,0 +1,41 @@
+{
+  "backpack_search": {
+    "subtitle": "subtitles.habitrain_core.backpack_search",
+    "sounds": [
+      "habitrain_core:backpack_search"
+    ]
+  },
+  "mike_code_edit": {
+    "subtitle": "subtitles.habitrain_core.mike_code_edit",
+    "sounds": [
+      "habitrain_core:mike_code_edit"
+    ]
+  },
+  "swift_wind_psycho": {
+    "subtitle": "subtitles.habitrain_core.swift_wind_psycho",
+    "sounds": [
+      "habitrain_core:swift_wind_psycho"
+    ]
+  },
+  "look_my_eyes": {
+    "subtitle": "subtitles.habitrain_core.look_my_eyes",
+    "sounds": [
+      {
+        "name": "minecraft:entity.player.levelup",
+        "type": "event"
+      }
+    ]
+  },
+  "moving_scene_outside": {
+    "subtitle": "subtitles.habitrain_core.moving_scene_outside",
+    "sounds": [
+      {
+        "name": "minecraft:entity.minecart.riding",
+        "type": "event",
+        "volume": 0.8,
+        "pitch": 0.7,
+        "stream": true
+      }
+    ]
+  }
+}

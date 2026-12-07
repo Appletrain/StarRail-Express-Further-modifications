@@ -1,0 +1,249 @@
+package com.habitrain.core.game.sre.role.sins.win;
+
+import com.habitrain.core.HabiTrainCore;
+import com.habitrain.core.game.sre.role.sins.SevenSins;
+import com.habitrain.core.game.sre.role.sins.component.GreedComponent;
+import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.cca.SREGameRoundEndComponent;
+import io.wifi.starrailexpress.cca.SREGameWorldComponent;
+import io.wifi.starrailexpress.event.AllowGameEnd;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import org.agmas.noellesroles.utils.RoleUtils;
+
+import java.util.ArrayList;
+import java.util.UUID;
+
+/**
+ * Shared sin win hooks for SRE murder ({@link AllowGameEnd}).
+ */
+public final class SinVictoryHooks {
+    private static boolean registered;
+
+    private SinVictoryHooks() {}
+
+    public static void init() {
+        if (registered) return;
+        registered = true;
+        // AllowGameEnd is now owned by v2 RoleWinHooks (SevenSinV2Hooks).
+        // Helpers stay public for CustomWinnerRole.checkWin.
+        HabiTrainCore.LOGGER.info(
+                "[SevenSins] SinVictoryHooks helpers ready (AllowGameEnd migrated to v2 RoleWinHooks)");
+    }
+
+    // review L13：曾存在 prependOurAllowGameEndHandler（反射重排事件监听）与
+    // onAllowGameEnd（返回 NONE 阻断）两个无调用者的遗留路径；AllowGameEnd 语义
+    // 已由 v2 RoleWinHooks（SevenSinV2Hooks）接管，二者已删除，防止未来被误接线。
+
+    /**
+     * Pride is still alive and at least one other assigned/alive participant remains.
+     * Blocks good/bad faction wipe ends (timer ends are not gated by this).
+     */
+    public static boolean isPrideBlocking(ServerLevel level) {
+        PridePresence p = scanPride(level);
+        return p.prideAlive && p.otherAlive;
+    }
+
+    /** Pride is the sole remaining assigned/alive participant. */
+    public static boolean isOnlyPrideAlive(ServerLevel level) {
+        PridePresence p = scanPride(level);
+        return p.prideAlive && !p.otherAlive;
+    }
+
+    public static ServerPlayer findAlivePridePlayer(ServerLevel level) {
+        if (level == null || level.getServer() == null) return null;
+        PridePresence p = scanPride(level);
+        if (!p.prideAlive || p.prideId == null) return null;
+        return level.getServer().getPlayerList().getPlayer(p.prideId);
+    }
+
+    public static boolean isSlothAlive(ServerLevel level) {
+        return scanSloth(level).slothAlive;
+    }
+
+    public static ServerPlayer findAliveSlothPlayer(ServerLevel level) {
+        if (level == null || level.getServer() == null) return null;
+        SlothPresence p = scanSloth(level);
+        if (!p.slothAlive || p.slothId == null) return null;
+        return level.getServer().getPlayerList().getPlayer(p.slothId);
+    }
+
+    private static PridePresence scanPride(ServerLevel level) {
+        PridePresence out = new PridePresence();
+        if (level == null) return out;
+
+        SREGameWorldComponent game = SREGameWorldComponent.KEY.get(level);
+        if (game == null || !game.isRunning()) {
+            return out;
+        }
+        for (ServerPlayer player : level.players()) {
+            if (!com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isAliveParticipant(player)) continue;
+            SRERole role = game.getRole(player);
+            if (role == null) continue;
+            if (SevenSins.PRIDE_ID.equals(role.getIdentifier())) {
+                out.prideAlive = true;
+                out.prideId = player.getUUID();
+            } else {
+                out.otherAlive = true;
+            }
+        }
+        return out;
+    }
+
+    private static SlothPresence scanSloth(ServerLevel level) {
+        SlothPresence out = new SlothPresence();
+        if (level == null) return out;
+
+        SREGameWorldComponent game = SREGameWorldComponent.KEY.get(level);
+        if (game == null || !game.isRunning()) {
+            return out;
+        }
+        for (ServerPlayer player : level.players()) {
+            if (!com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isAliveParticipant(player)) continue;
+            SRERole role = game.getRole(player);
+            if (role == null) continue;
+            if (SevenSins.SLOTH_ID.equals(role.getIdentifier())) {
+                out.slothAlive = true;
+                out.slothId = player.getUUID();
+                break;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Trigger a custom-winner SRE end for an independent sin.
+     */
+    public static void triggerCustomSinWin(ServerLevel level, SRERole role, ServerPlayer winner) {
+        if (level == null || role == null) return;
+        try {
+            String path = role.getIdentifier().getPath();
+            RoleUtils.customWinnerWin(level, path, role.getColor());
+            HabiTrainCore.LOGGER.info("[SinVictoryHooks] customWinnerWin path={} color={} winner={}",
+                    path, role.getColor(), winner != null ? winner.getUUID() : null);
+        } catch (Throwable t) {
+            HabiTrainCore.LOGGER.error("[SinVictoryHooks] triggerCustomSinWin failed for {}",
+                    role.getIdentifier(), t);
+        }
+    }
+
+    /**
+     * True when this greed player has finished the collection goal.
+     */
+    public static boolean isGreedCollectionComplete(ServerLevel level, ServerPlayer player) {
+        if (level == null || player == null) return false;
+        try {
+            GreedComponent greed = GreedComponent.KEY.get(player);
+            return greed != null && greed.isCollectionComplete();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Any alive greed player has completed collection.
+     */
+    public static boolean isGreedWinReady(ServerLevel level) {
+        if (level == null) return false;
+        GreedPresence p = scanGreed(level);
+        return p.greedAlive && p.complete;
+    }
+
+    public static ServerPlayer findAliveGreedPlayer(ServerLevel level) {
+        if (level == null || level.getServer() == null) return null;
+        GreedPresence p = scanGreed(level);
+        if (!p.greedAlive || p.greedId == null) return null;
+        return level.getServer().getPlayerList().getPlayer(p.greedId);
+    }
+
+    /**
+     * Instant Sloth win after max(1, ceil(startingPlayers / 5.0)) induced sleepers and a real bed lie-down.
+     */
+    public static void triggerSlothWin(ServerLevel level, ServerPlayer sloth) {
+        if (level == null || sloth == null || SevenSins.SLOTH == null) return;
+        try {
+            SREGameRoundEndComponent roundEnd = SREGameRoundEndComponent.KEY.get(level);
+            if (roundEnd != null) {
+                if (roundEnd.CustomWinnerPlayers == null) {
+                    roundEnd.CustomWinnerPlayers = new ArrayList<>();
+                } else {
+                    roundEnd.CustomWinnerPlayers.clear();
+                }
+                roundEnd.CustomWinnerPlayers.add(sloth.getUUID());
+            }
+        } catch (Throwable t) {
+            HabiTrainCore.LOGGER.warn("[SinVictoryHooks] set CustomWinnerPlayers for sloth failed", t);
+        }
+        triggerCustomSinWin(level, SevenSins.SLOTH, sloth);
+    }
+
+    /**
+     * Instant greed collection win (SRE custom).
+     */
+    public static void triggerGreedWin(ServerLevel level, ServerPlayer greed) {
+        if (level == null) return;
+        ServerPlayer winner = greed != null ? greed : findAliveGreedPlayer(level);
+        try {
+            SREGameRoundEndComponent roundEnd = SREGameRoundEndComponent.KEY.get(level);
+            if (roundEnd != null) {
+                if (roundEnd.CustomWinnerPlayers == null) {
+                    roundEnd.CustomWinnerPlayers = new ArrayList<>();
+                } else {
+                    roundEnd.CustomWinnerPlayers.clear();
+                }
+                if (winner != null) {
+                    roundEnd.CustomWinnerPlayers.add(winner.getUUID());
+                }
+            }
+        } catch (Throwable t) {
+            HabiTrainCore.LOGGER.warn("[SinVictoryHooks] set CustomWinnerPlayers for greed failed", t);
+        }
+
+        if (SevenSins.GREED != null) {
+            triggerCustomSinWin(level, SevenSins.GREED, winner);
+        }
+    }
+
+    private static GreedPresence scanGreed(ServerLevel level) {
+        GreedPresence out = new GreedPresence();
+        if (level == null || level.getServer() == null) return out;
+
+        SREGameWorldComponent game = SREGameWorldComponent.KEY.get(level);
+        if (game == null || !game.isRunning()) {
+            return out;
+        }
+        for (ServerPlayer player : level.players()) {
+            if (!com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isAliveParticipant(player)) continue;
+            SRERole role = game.getRole(player);
+            if (role == null) continue;
+            if (SevenSins.GREED_ID.equals(role.getIdentifier())) {
+                out.greedAlive = true;
+                out.greedId = player.getUUID();
+                try {
+                    GreedComponent g = GreedComponent.KEY.get(player);
+                    out.complete = g != null && g.isCollectionComplete();
+                } catch (Throwable ignored) {
+                }
+                break;
+            }
+        }
+        return out;
+    }
+
+    private static final class PridePresence {
+        boolean prideAlive;
+        boolean otherAlive;
+        UUID prideId;
+    }
+
+    private static final class SlothPresence {
+        boolean slothAlive;
+        UUID slothId;
+    }
+
+    private static final class GreedPresence {
+        boolean greedAlive;
+        boolean complete;
+        UUID greedId;
+    }
+}

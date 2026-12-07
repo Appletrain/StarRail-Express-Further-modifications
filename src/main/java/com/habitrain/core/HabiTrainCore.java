@@ -1,0 +1,282 @@
+package com.habitrain.core;
+
+
+import com.habitrain.core.game.sre.voice.VoiceGroupService;
+import com.habitrain.core.api.GameModeRegistry;
+import com.habitrain.core.api.TaskRegistry;
+import com.habitrain.core.config.ConfigManager;
+import com.habitrain.core.game.sre.environment.EnvironmentController;
+import com.habitrain.core.game.sre.rest.EliminatedRestAreaService;
+import com.habitrain.core.game.sre.match.MvpScoreTracker;
+import com.habitrain.core.game.sre.mode.SREGameStateProvider;
+import com.habitrain.core.game.sre.mode.SREMurderMode;
+import com.habitrain.core.task.BackpackQuestState;
+import com.habitrain.core.task.BackpackSearchHandler;
+import com.habitrain.core.task.SlownessReapplyManager;
+import com.habitrain.core.task.TaskManager;
+import net.fabricmc.api.ModInitializer;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * 哈比列车核心 — 主入口类。
+ * 职责: 配置初始化、GameMode注册，并委托细分职责给 5 个专业注册器/服务类。
+ * <ul>
+ *   <li>{@link NetworkRegistrar} — 网络数据包类型注册</li>
+ *   <li>{@link CommandRegistrar} — 命令注册</li>
+ *   <li>{@link LifecycleEventsRegistrar} — 生命周期事件</li>
+ *   <li>{@link C2SReceiverRegistrar} — C2S 数据包接收器</li>
+ *   <li>{@link VoiceGroupService} — 语音群组服务（/habi_group）</li>
+ * </ul>
+ */
+public class HabiTrainCore implements ModInitializer {
+    public static final String MOD_ID = "habitrain_core";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+    // ===== 音效事件常量 =====
+    // look_my_eyes 复用原版 minecraft:entity.player.levelup（见 assets/habitrain_core/sounds.json），
+    // 并没有随包分发 .ogg；backpack_search / mike_code_edit / swift_wind_psycho 自带音频文件。
+    public static final ResourceLocation LOOK_MY_EYES_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID, "look_my_eyes");
+    public static final SoundEvent LOOK_MY_EYES_SOUND = SoundEvent.createVariableRangeEvent(LOOK_MY_EYES_ID);
+    public static final ResourceLocation BACKPACK_SEARCH_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID, "backpack_search");
+    public static final SoundEvent BACKPACK_SEARCH_SOUND = SoundEvent.createVariableRangeEvent(BACKPACK_SEARCH_ID);
+    public static final ResourceLocation MIKE_CODE_EDIT_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID, "mike_code_edit");
+    public static final SoundEvent MIKE_CODE_EDIT_SOUND = SoundEvent.createVariableRangeEvent(MIKE_CODE_EDIT_ID);
+    public static final ResourceLocation SWIFT_WIND_PSYCHO_ID = ResourceLocation.fromNamespaceAndPath(MOD_ID, "swift_wind_psycho");
+    public static final SoundEvent SWIFT_WIND_PSYCHO_SOUND = SoundEvent.createVariableRangeEvent(SWIFT_WIND_PSYCHO_ID);
+
+    // ===== 任务 ID 常量（全限定字符串，供 mixin/追踪器按 getFullId() 匹配） =====
+    public static final String TASK_EAT = MOD_ID + ":eat";
+    public static final String TASK_DRINK = MOD_ID + ":drink";
+    /** @deprecated Use {@link #TASK_EAT}; retained for downstream source compatibility. */
+    @Deprecated public static final String TASK_BLACKOUT_EAT = TASK_EAT;
+    /** @deprecated Use {@link #TASK_DRINK}; retained for downstream source compatibility. */
+    @Deprecated public static final String TASK_BLACKOUT_DRINK = TASK_DRINK;
+
+    @Override
+    public void onInitialize() {
+        LOGGER.info("哈比列车核心 (HabiTrain Core) {} 初始化中...",
+                net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer(MOD_ID)
+                        .orElseThrow().getMetadata().getVersion().getFriendlyString());
+        // 1. 配置系统
+        ConfigManager.getInstance().load();
+        // 1a. 装配公开层 SPI（SreRuntime / ExtraSlotReclaim / TaskPoolCache / Scene / MenuGate / Vote）。
+        //     必须在任何公开层调用之前完成，否则 GameModeRegistry 的 SRE 占用判定会退化为「未占用」。
+        //     审核 B14：装配只在 core 生命周期作用域内生效，第三方无法在运行期替换这些桥接。
+        com.habitrain.core.internal.CoreLifecycleScope.run(
+                com.habitrain.core.internal.CoreSpiRegistrar::register);
+        // 角色 SPI 已装配：若 voicechat 插件先初始化过，在此补做语音能力绑定。
+        com.habitrain.core.role.capability.RoleVoiceAdapterBinding.markCoreReady();
+        // Mod 菜单访问门控（独立文件 config/habitrain_menu_gate.json，服务端权威）
+        com.habitrain.core.config.MenuGateService.load();
+        // 角色扩展 v2 配置（独立版本化文件 config/habitrain_role_v2.json，服务端权威）
+        com.habitrain.core.role.config.RoleExtensionConfigService.INSTANCE.load();
+        com.habitrain.core.game.sre.mode.KnifeDurabilityToggleService.register();
+        // 2. 注册内置 GameMode（SRE 模式）
+        //    构造 SRE 模式时会通过 SREGameModeBase 的静态初始化注册原版任务
+        GameModeRegistry.register(MOD_ID, "sre:murder", new SREMurderMode());
+        // 扫描 SRE 原版模式，注册轻量代理进 GameModeRegistry（须在 SERVER_STARTED freeze 前）。
+        // 这样 SRE/Wathe 新版本新增的模式会自动出现在注册表、/habi_api list 与模式投票中。
+        // 投稿职业注册进 TMMRoles（须在对局开始前）
+        // 角色扩展平台（v2 ADD）必须先于 HabiRoles.init()：迁移角色 crime_scapegoat
+        // 由 CoreRoleExtensionProvider 经 role_extensions entrypoint 注册，并回填
+        // HabiRoles.CRIME_SCAPEGOAT，供 HabiRoleEvents.init() 读取。
+        com.habitrain.core.role.extension.RoleExtensionRegistry.init();
+        // Core bootstrap owns the scope; provider construction/callbacks suspend it at their boundary.
+        com.habitrain.core.internal.CoreLifecycleScope.run(() ->
+                com.habitrain.core.api.role.v2.RoleExtensionApi.instance().loadProviders());
+        // MODIFY relation patches are linked only when a compiled lobby/round
+        // snapshot is activated. Resolve keys through the catalog at that
+        // materialization point, never while the pending snapshot is compiled.
+        com.habitrain.core.role.extension.RoleRuntimeOverlayApplier.setRelationResolver(
+                com.habitrain.core.role.change.RoleChangeServiceImpl::resolveViaCatalog);
+        // 中央受管事件 dispatcher：注册全局监听器并绑定快照来源。
+        com.habitrain.core.role.behavior.RoleHookRegistry.init();
+        com.habitrain.core.role.behavior.RoleEventDispatcher.INSTANCE
+                .setSnapshotProvider(com.habitrain.core.api.role.v2.RoleCatalogApi.instance()::snapshot);
+        com.habitrain.core.role.behavior.RoleEventDispatcher.INSTANCE
+                .setHookGates(com.habitrain.core.role.behavior.RuntimeHookGates.INSTANCE);
+        com.habitrain.core.role.behavior.RoleEventDispatcher.INSTANCE.registerGlobalListeners();
+        com.habitrain.core.role.capability.RoleChatCapabilityHooks.init();
+        // 角色状态 v2：绑定 CCA 持久 store + 按 SyncPolicy 推送（Phase E，fix-doc §10）。
+        {
+            com.habitrain.core.role.state.RoleStateServiceImpl stateSvc =
+                    (com.habitrain.core.role.state.RoleStateServiceImpl)
+                            com.habitrain.core.api.role.v2.state.RoleStateApi.instance();
+            stateSvc.setStore(new com.habitrain.core.role.state.CcaRoleStateStore());
+            stateSvc.syncService().setRecipients(new com.habitrain.core.role.state.RoleStateSyncService.RecipientProvider() {
+                @Override
+                public java.util.Collection<java.util.UUID> allOnline() {
+                    net.minecraft.server.MinecraftServer server =
+                            com.habitrain.core.role.state.RuntimeRoleServer.INSTANCE.server();
+                    if (server == null) {
+                        return java.util.List.of();
+                    }
+                    java.util.List<java.util.UUID> ids = new java.util.ArrayList<>();
+                    for (net.minecraft.server.level.ServerPlayer p : server.getPlayerList().getPlayers()) {
+                        ids.add(p.getUUID());
+                    }
+                    return ids;
+                }
+
+                @Override
+                public java.util.Collection<java.util.UUID> inWorld(String worldKey) {
+                    net.minecraft.server.MinecraftServer server =
+                            com.habitrain.core.role.state.RuntimeRoleServer.INSTANCE.server();
+                    if (server == null || worldKey == null) {
+                        return java.util.List.of();
+                    }
+                    for (net.minecraft.server.level.ServerLevel level : server.getAllLevels()) {
+                        if (worldKey.equals(level.dimension().location().toString())) {
+                            java.util.List<net.minecraft.server.level.ServerPlayer> levelPlayers = level.players();
+                            if (levelPlayers.isEmpty()) {
+                                return java.util.List.of();
+                            }
+                            java.util.List<java.util.UUID> ids = new java.util.ArrayList<>(levelPlayers.size());
+                            for (int i = 0, n = levelPlayers.size(); i < n; i++) {
+                                ids.add(levelPlayers.get(i).getUUID());
+                            }
+                            return ids;
+                        }
+                    }
+                    return java.util.List.of();
+                }
+
+                @Override
+                public java.util.Collection<java.util.UUID> trackersOf(java.util.UUID playerId) {
+                    net.minecraft.server.MinecraftServer server =
+                            com.habitrain.core.role.state.RuntimeRoleServer.INSTANCE.server();
+                    if (server == null || playerId == null) {
+                        return java.util.List.of();
+                    }
+                    net.minecraft.server.level.ServerPlayer target =
+                            server.getPlayerList().getPlayer(playerId);
+                    if (target == null) {
+                        return java.util.List.of();
+                    }
+                    java.util.List<net.minecraft.server.level.ServerPlayer> online =
+                            server.getPlayerList().getPlayers();
+                    if (online.size() <= 1) {
+                        return java.util.List.of();
+                    }
+                    java.util.LinkedHashSet<java.util.UUID> ids = null;
+                    // ROLE-RT-13：仅向正以旁观视角附身观察目标玩家的旁观者同步 FOLLOWERS 角色状态，
+                    // 绝不可包含 PlayerLookup.tracking(target)（64m 内所有存活玩家），否则会把目标的
+                    // 私有角色 HUD 状态广播给周围存活玩家造成严重作弊情报泄露。
+                    for (int i = 0, n = online.size(); i < n; i++) {
+                        net.minecraft.server.level.ServerPlayer p = online.get(i);
+                        if (p != target && p.isSpectator()) {
+                            net.minecraft.world.entity.Entity camera = p.getCamera();
+                            if (camera != null && playerId.equals(camera.getUUID())) {
+                                if (ids == null) {
+                                    ids = new java.util.LinkedHashSet<>(4);
+                                }
+                                ids.add(p.getUUID());
+                            }
+                        }
+                    }
+                    return ids == null ? java.util.List.of() : ids;
+                }
+            });
+            stateSvc.syncService().setSender((playerId, payload) -> {
+                net.minecraft.server.MinecraftServer server =
+                        com.habitrain.core.role.state.RuntimeRoleServer.INSTANCE.server();
+                if (server == null) {
+                    return;
+                }
+                net.minecraft.server.level.ServerPlayer p = server.getPlayerList().getPlayer(playerId);
+                if (p != null) {
+                    net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(p, payload);
+                }
+            });
+        }
+        // 角色变更服务：绑定 canonical 角色解析器到目录。
+        ((com.habitrain.core.role.change.RoleChangeServiceImpl)
+                com.habitrain.core.api.role.v2.RoleChangeApi.instance())
+                .setResolver(com.habitrain.core.role.change.RoleChangeServiceImpl::resolveViaCatalog);
+        ((com.habitrain.core.role.action.RoleActionServiceImpl)
+                com.habitrain.core.api.role.v2.action.RoleActionApi.instance())
+                .setS2cSender((player, id, payload) -> net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking
+                        .send(player, new com.habitrain.core.network.RoleActionS2CPayload(id, 0, true,
+                                com.habitrain.core.api.role.v2.action.RoleActionResult.OK, payload, true)));
+        ((com.habitrain.core.role.action.RoleActionServiceImpl)
+                com.habitrain.core.api.role.v2.action.RoleActionApi.instance())
+                .setResultSender((player, id, sequence, ok, reason, payload) -> {
+                    if (ok && player != null && id != null) {
+                        com.habitrain.core.game.sre.replay.MatchReplayRecorder.recordSkillEvent(
+                                player.serverLevel(), player, null, id.toString(), "",
+                                com.habitrain.core.api.match.replay.ReplaySkillEvent.CAT_ROLE_SKILL,
+                                player.position(), null, 40);
+                    }
+                    net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+                            new com.habitrain.core.network.RoleActionS2CPayload(id, sequence, ok, reason,
+                                    payload, false));
+                });
+        // 角色动作握手门控（audit P1-4）：服务端权威决定该玩家能否执行角色动作；
+        // 未完成 §14.2 握手（缺 provider / API 不兼容 / 定义 hash 不一致）一律拒绝。
+        ((com.habitrain.core.role.action.RoleActionServiceImpl)
+                com.habitrain.core.api.role.v2.action.RoleActionApi.instance())
+                .setHandshakeGate(player -> player == null ? null
+                        : com.habitrain.core.role.config.RoleHandshakeGate.INSTANCE
+                                .blockReason(player.getUUID()));
+        com.habitrain.core.game.sre.role.HabiRoles.init();
+        // 七美德修饰符（须在 HabiRoles 之后；慷慨只关联上游，不重复注册）
+        com.habitrain.core.game.sre.modifier.HabiModifiers.init();
+        // 装配 SRE 游戏状态提供者到 TaskManager（解除对 SRE 具体类的编译依赖）
+        TaskManager.getInstance().setGameStateProvider(SREGameStateProvider.INSTANCE);
+        // 按角色能力填充警长/杀手商店目录（canUseKiller=杀手商店, isVigilanteTeam=警长商店）
+        // 3. 网络包类型注册
+        NetworkRegistrar.init();
+        // 4. 命令注册（/habi_group, /habi_api）
+        CommandRegistrar.init();
+        // 5. 生命周期事件注册（SERVER_STARTED/STOPPING/JOIN/DISCONNECT）
+        LifecycleEventsRegistrar.init();
+        // 先于公开 MatchEvents.STARTED 初始化本轮结算与 MVP 状态，确保公开开局监听写入的自定义胜利不会被清空。
+        MvpScoreTracker.init();
+        com.habitrain.core.game.sre.match.MatchEventBridge.register();
+        // 5b. 环境控制器（对局开始/结束应用 lobby/match/post-match 天气与时间）
+        EnvironmentController.registerEvents();
+        com.habitrain.core.game.sre.mode.RepairModeManager.registerEvents();
+        com.habitrain.core.game.sre.replay.ReplayBoardService.register();
+        com.habitrain.core.game.sre.replay.ReplayArchiveService.register();
+        com.habitrain.core.game.sre.task.CustomTaskBlockScanner.register();
+        // 6. C2S 接收器注册
+        C2SReceiverRegistrar.init();
+        EliminatedRestAreaService.init();
+        // 7. 注册集中式缓慢重施管理器
+        SlownessReapplyManager.registerTickHandler();
+        // 8. 注册内置任务
+        BuiltinTaskRegistrar.register();
+        ModTickHandler.register();
+        com.habitrain.core.scene.server.SceneRuntimeCoordinator.getInstance().init();
+        // API 场景实例注册表（数量无上限）：tick 驱动的过期回收与维度对齐同步。
+        com.habitrain.core.scene.server.SceneInstanceService.getInstance().init();
+        com.habitrain.core.scene.compat.builtin.BuiltinSceneAdapters.registerCommon();
+        com.habitrain.core.scene.item.HabiAdminItems.init();
+        registerMoreSounds();
+        initBackpackSystem();
+        LOGGER.info("哈比列车核心 初始化完成！已注册 {} 个 GameMode, {} 个任务",
+                GameModeRegistry.size(), TaskRegistry.size());
+    }
+
+    public static ResourceLocation id(String path) {
+        return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
+    }
+
+    private void registerMoreSounds() {
+        Registry.register(BuiltInRegistries.SOUND_EVENT, LOOK_MY_EYES_ID, LOOK_MY_EYES_SOUND);
+        Registry.register(BuiltInRegistries.SOUND_EVENT, BACKPACK_SEARCH_ID, BACKPACK_SEARCH_SOUND);
+        Registry.register(BuiltInRegistries.SOUND_EVENT, MIKE_CODE_EDIT_ID, MIKE_CODE_EDIT_SOUND);
+        Registry.register(BuiltInRegistries.SOUND_EVENT, SWIFT_WIND_PSYCHO_ID, SWIFT_WIND_PSYCHO_SOUND);
+        LOGGER.info("已注册自定义音效: look_my_eyes, backpack_search, mike_code_edit, swift_wind_psycho");
+    }
+
+    private void initBackpackSystem() {
+        BackpackQuestState.init();
+        BackpackSearchHandler.register();
+    }
+}

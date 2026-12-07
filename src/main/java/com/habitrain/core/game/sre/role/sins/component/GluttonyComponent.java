@@ -1,0 +1,445 @@
+package com.habitrain.core.game.sre.role.sins.component;
+
+import com.habitrain.core.HabiTrainCore;
+import com.habitrain.core.game.sre.role.HabiRoles;
+import com.habitrain.core.game.sre.role.sins.SevenSins;
+import io.wifi.starrailexpress.api.RoleComponent;
+import io.wifi.starrailexpress.api.RoleSkill;
+import io.wifi.starrailexpress.cca.SREAbilityPlayerComponent;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.player.Player;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+import org.ladysnake.cca.api.v3.component.ComponentKey;
+import org.ladysnake.cca.api.v3.component.ComponentRegistry;
+import org.ladysnake.cca.api.v3.component.tick.ServerTickingComponent;
+
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+
+/**
+ * 暴食：进食叠正面效果；重复升级 amp；每次 +30s，单效果时长上限 60s；
+ * 进食加 buff 有 10s CD，用统一技能 HUD 显示。
+ */
+public final class GluttonyComponent implements RoleComponent, ServerTickingComponent {
+    public static final ComponentKey<GluttonyComponent> KEY =
+            ComponentRegistry.getOrCreate(HabiTrainCore.id("sin_gluttony"), GluttonyComponent.class);
+
+    public static final ResourceLocation BUFF_SKILL_ID = HabiTrainCore.id("sin_gluttony_buff");
+    public static final int BUFF_CD_SECONDS = 10;
+    public static final int BUFF_CD_TICKS = BUFF_CD_SECONDS * 20;
+
+    /** 0-based amplifier cap (level = amp + 1). */
+    public static final int LEGACY_MAX_AMPLIFIER = 2;
+    /** Duration added on each successful eat of that effect. */
+    public static final int BUFF_ADD_TICKS = 20 * 30;
+    /** Hard cap on remaining duration for a single effect. */
+    public static final int BUFF_MAX_TICKS = 20 * 60;
+
+    /** Positive effects rolled on successful eat. */
+    public static final List<Holder<MobEffect>> WHITELIST = List.of(
+            MobEffects.MOVEMENT_SPEED,
+            MobEffects.DIG_SPEED,
+            MobEffects.DAMAGE_BOOST,
+            MobEffects.DAMAGE_RESISTANCE,
+            MobEffects.JUMP,
+            MobEffects.REGENERATION,
+            MobEffects.NIGHT_VISION,
+            MobEffects.LUCK
+    );
+
+    /** Ordinary vanilla debuffs scrubbed each tick while gluttony is active. */
+    public static final List<Holder<MobEffect>> CLEARABLE_DEBUFFS = List.of(
+            MobEffects.POISON,
+            MobEffects.WITHER,
+            MobEffects.WEAKNESS,
+            MobEffects.MOVEMENT_SLOWDOWN,
+            MobEffects.DIG_SLOWDOWN,
+            MobEffects.BLINDNESS,
+            MobEffects.HUNGER,
+            MobEffects.CONFUSION
+    );
+
+    /**
+     * Registry path fragments that must never be force-cleared
+     * (betel / psycho / curse / custom filters / mod effects).
+     */
+    public static final List<String> NEVER_CLEAR_PATH_FRAGMENTS = GluttonyDebuffPolicy.NEVER_CLEAR_PATH_FRAGMENTS;
+
+    private final Player player;
+    /** effect registry id → amplifier + remaining ticks for this round */
+    private final Map<ResourceLocation, BuffEntry> buffs = new HashMap<>();
+
+    public GluttonyComponent(Player player) {
+        this.player = player;
+    }
+
+    @Override
+    public Player getPlayer() {
+        return player;
+    }
+
+    public Map<ResourceLocation, BuffEntry> getBuffsView() {
+        return Map.copyOf(buffs);
+    }
+
+    public static boolean isGluttony(Player target) {
+        if (target == null || target.level() == null) return false;
+        try {
+            return HabiRoles.isHabiRole(target, SevenSins.GLUTTONY);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * HUD-only skill: never activates on G press; CD is driven by successful eats.
+     */
+    public static boolean useBuffSkillHud(RoleSkill.RoleSkillContext ctx) {
+        if (ctx != null && ctx.player() != null) {
+            ctx.player().displayClientMessage(
+                    Component.translatable("message.habitrain_core.sin_gluttony.buff_passive"),
+                    true
+            );
+        }
+        return false;
+    }
+
+    /**
+     * Called after a real food consume ({@code Player.eat} RETURN). Rolls one whitelist buff.
+     */
+    public static void onSuccessfulEat(ServerPlayer sp) {
+        if (sp == null || sp.isSpectator()) return;
+        if (!isGluttony(sp)) return;
+        try {
+            if (isBuffOnCooldown(sp)) {
+                sp.displayClientMessage(
+                        Component.translatable("message.habitrain_core.sin_gluttony.buff_cd"),
+                        true
+                );
+                return;
+            }
+            KEY.get(sp).rollBuff(sp);
+            applyBuffSkillCooldown(sp);
+        } catch (Throwable t) {
+            HabiTrainCore.LOGGER.warn("[Gluttony] onSuccessfulEat failed for {}",
+                    sp.getGameProfile().getName(), t);
+        }
+    }
+
+    private static boolean isBuffOnCooldown(ServerPlayer sp) {
+        try {
+            SREAbilityPlayerComponent ability = SREAbilityPlayerComponent.KEY.get(sp);
+            if (ability == null) return false;
+            // Only check skill cooldown ticks — canUseSkill also blocks during SAFE_TIME.
+            return ability.getSkillState(BUFF_SKILL_ID).cooldown > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void applyBuffSkillCooldown(ServerPlayer sp) {
+        try {
+            SREAbilityPlayerComponent ability = SREAbilityPlayerComponent.KEY.get(sp);
+            if (ability != null) {
+                ability.setSkillCooldown(BUFF_SKILL_ID, BUFF_CD_TICKS);
+            }
+        } catch (Throwable t) {
+            HabiTrainCore.LOGGER.debug("[Gluttony] setSkillCooldown failed", t);
+        }
+    }
+
+    public void rollBuff(ServerPlayer self) {
+        if (WHITELIST.isEmpty()) return;
+        Holder<MobEffect> picked = WHITELIST.get(ThreadLocalRandom.current().nextInt(WHITELIST.size()));
+        ResourceLocation id = effectId(picked);
+        if (id == null) return;
+
+        BuffEntry entry = buffs.get(id);
+        if (entry == null) {
+            entry = new BuffEntry(0, BUFF_ADD_TICKS, picked);
+            buffs.put(id, entry);
+            apply(self, picked, entry);
+            self.displayClientMessage(
+                    Component.translatable("message.habitrain_core.sin_gluttony.gained", effectLabel(picked)),
+                    true
+            );
+            KEY.sync(player);
+            return;
+        }
+
+        int cap = maxAmplifier(picked);
+        if (entry.amplifier < cap) {
+            entry.amplifier++;
+            entry.remainingTicks = Math.min(BUFF_MAX_TICKS, entry.remainingTicks + BUFF_ADD_TICKS);
+            apply(self, picked, entry);
+            self.displayClientMessage(
+                    Component.translatable("message.habitrain_core.sin_gluttony.upgraded", effectLabel(picked), roman(entry.amplifier + 1), entry.remainingTicks / 20),
+                    true
+            );
+            KEY.sync(player);
+            return;
+        }
+
+        // Already at amp cap: only extend duration (still capped at 60s).
+        int before = entry.remainingTicks;
+        entry.remainingTicks = Math.min(BUFF_MAX_TICKS, entry.remainingTicks + BUFF_ADD_TICKS);
+        apply(self, picked, entry);
+        if (entry.remainingTicks > before) {
+            self.displayClientMessage(
+                    Component.translatable("message.habitrain_core.sin_gluttony.extended", effectLabel(picked), (entry.remainingTicks - before) / 20),
+                    true
+            );
+        } else {
+            self.displayClientMessage(
+                    Component.translatable("message.habitrain_core.sin_gluttony.capped", effectLabel(picked)),
+                    true
+            );
+        }
+        KEY.sync(player);
+    }
+
+    private void apply(ServerPlayer self, Holder<MobEffect> effect, BuffEntry entry) {
+        int duration = Math.max(1, entry.remainingTicks);
+        self.addEffect(new MobEffectInstance(
+                effect, duration, entry.amplifier, false, true, true));
+    }
+
+    @Override
+    public void init() {
+        clear();
+    }
+
+    @Override
+    public void clear() {
+        if (buffs.isEmpty()) {
+            return;
+        }
+        buffs.clear();
+        if (player != null && player.level() != null && !player.level().isClientSide()) {
+            KEY.sync(player);
+        }
+    }
+
+    @Override
+    public void serverTick() {
+        if (player.level().isClientSide) return;
+        if (!(player instanceof ServerPlayer self)) return;
+        if (self.isSpectator() || !self.isAlive()) return;
+        if (!isGluttony(self)) return;
+
+        tickBuffs(self);
+        scrubDebuffs(self);
+    }
+
+    private void tickBuffs(ServerPlayer self) {
+        if (buffs.isEmpty()) return;
+        boolean removedAny = false;
+        Iterator<Map.Entry<ResourceLocation, BuffEntry>> it = buffs.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<ResourceLocation, BuffEntry> e = it.next();
+            BuffEntry entry = e.getValue();
+            entry.remainingTicks--;
+            if (entry.remainingTicks <= 0) {
+                it.remove();
+                removedAny = true;
+                // Stop maintaining our contribution. Vanilla expires it naturally;
+                // removing by effect id would also delete external/hidden effects.
+                continue;
+            }
+            Holder<MobEffect> holder = entry.cachedHolder;
+            if (holder == null) {
+                holder = resolveEffect(e.getKey());
+                entry.cachedHolder = holder;
+            }
+            if (holder == null) continue;
+            MobEffectInstance active = self.getEffect(holder);
+            if (active == null
+                    || active.getAmplifier() < entry.amplifier
+                    || active.getDuration() < entry.remainingTicks - 2) {
+                apply(self, holder, entry);
+            }
+        }
+        if (removedAny) {
+            KEY.sync(self);
+        }
+    }
+
+    private void scrubDebuffs(ServerPlayer self) {
+        for (Holder<MobEffect> debuff : CLEARABLE_DEBUFFS) {
+            MobEffectInstance active = self.getEffect(debuff);
+            if (active == null) continue;
+            if (!isOrdinaryDebuff(active)) {
+                continue;
+            }
+            self.removeEffect(debuff);
+        }
+    }
+
+    private static boolean isClearableVanilla(Holder<MobEffect> holder) {
+        for (Holder<MobEffect> d : CLEARABLE_DEBUFFS) {
+            if (d.equals(holder) || d.value() == holder.value()) return true;
+        }
+        return false;
+    }
+
+    public static boolean isDenied(@Nullable ResourceLocation id) {
+        return GluttonyDebuffPolicy.isDenied(id);
+    }
+
+    private static @Nullable ResourceLocation effectId(Holder<MobEffect> holder) {
+        if (holder == null) return null;
+        return holder.unwrapKey()
+                .map(k -> k.location())
+                .orElseGet(() -> BuiltInRegistries.MOB_EFFECT.getKey(holder.value()));
+    }
+
+    private static @Nullable Holder<MobEffect> resolveEffect(ResourceLocation id) {
+        if (id == null) return null;
+        return BuiltInRegistries.MOB_EFFECT.getHolder(id).orElse(null);
+    }
+
+    private static Component effectLabel(Holder<MobEffect> holder) {
+        try {
+            return Component.translatable(holder.value().getDescriptionId());
+        } catch (Throwable t) {
+            ResourceLocation id = effectId(holder);
+            return Component.literal(id != null ? id.getPath() : "effect");
+        }
+    }
+
+    private static String roman(int level) {
+        return switch (level) {
+            case 1 -> "I";
+            case 2 -> "II";
+            case 3 -> "III";
+            case 4 -> "IV";
+            case 5 -> "V";
+            case 6 -> "VI";
+            case 7 -> "VII";
+            case 8 -> "VIII";
+            case 9 -> "IX";
+            case 10 -> "X";
+            default -> String.valueOf(level);
+        };
+    }
+
+    @Override
+    public void writeToSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
+        ListTag list = new ListTag();
+        for (Map.Entry<ResourceLocation, BuffEntry> e : buffs.entrySet()) {
+            CompoundTag entry = new CompoundTag();
+            entry.putString("Id", e.getKey().toString());
+            entry.putInt("Amp", e.getValue().amplifier);
+            entry.putInt("Remain", e.getValue().remainingTicks);
+            list.add(entry);
+        }
+        tag.put("Buffs", list);
+    }
+
+    @Override
+    public void readFromSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
+        buffs.clear();
+        if (!tag.contains("Buffs", Tag.TAG_LIST)) return;
+        ListTag list = tag.getList("Buffs", Tag.TAG_COMPOUND);
+        for (int i = 0; i < list.size(); i++) {
+            CompoundTag entry = list.getCompound(i);
+            String idStr = entry.getString("Id");
+            if (idStr == null || idStr.isEmpty()) continue;
+            ResourceLocation id = ResourceLocation.tryParse(idStr);
+            if (id == null) continue;
+            Holder<MobEffect> holder = resolveEffect(id);
+            int cap = holder != null ? maxAmplifier(holder) : LEGACY_MAX_AMPLIFIER;
+            int amp = Math.max(0, Math.min(cap, entry.getInt("Amp")));
+            int remain;
+            if (entry.contains("Remain")) {
+                remain = Math.max(0, Math.min(BUFF_MAX_TICKS, entry.getInt("Remain")));
+            } else {
+                // Legacy permanent/temp entries → give one add window.
+                remain = BUFF_ADD_TICKS;
+            }
+            if (remain > 0) {
+                buffs.put(id, new BuffEntry(amp, remain, holder));
+            }
+        }
+    }
+
+    @Override
+    public void writeToNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
+        // 局内状态只走 writeToSyncNbt，不写入 playerdata。
+    }
+
+    @Override
+    public void readFromNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
+        // 忽略旧版残留；JOIN/init 会 clear 后再按本局角色初始化。
+    }
+
+    public static final class BuffEntry {
+        public int amplifier;
+        public int remainingTicks;
+        transient @Nullable Holder<MobEffect> cachedHolder;
+
+        public BuffEntry(int amplifier, int remainingTicks) {
+            this(amplifier, remainingTicks, null);
+        }
+
+        public BuffEntry(int amplifier, int remainingTicks, @Nullable Holder<MobEffect> cachedHolder) {
+            this.amplifier = amplifier;
+            this.remainingTicks = remainingTicks;
+            this.cachedHolder = cachedHolder;
+        }
+    }
+
+    public static boolean isOrdinaryDebuff(@Nullable MobEffectInstance effect) {
+        if (effect == null) return false;
+        Holder<MobEffect> holder = effect.getEffect();
+        if (holder == null) return false;
+        boolean isSlowness = holder.equals(MobEffects.MOVEMENT_SLOWDOWN)
+                || holder.value() == MobEffects.MOVEMENT_SLOWDOWN.value();
+        return GluttonyDebuffPolicy.shouldImmunityBlockOrScrub(
+                isClearableVanilla(holder),
+                isSlowness,
+                effect.getAmplifier(),
+                effectId(holder)
+        );
+    }
+
+    public static boolean isOrdinaryDebuff(Holder<MobEffect> holder) {
+        if (holder == null) return false;
+        boolean isSlowness = holder.equals(MobEffects.MOVEMENT_SLOWDOWN)
+                || holder.value() == MobEffects.MOVEMENT_SLOWDOWN.value();
+        return GluttonyDebuffPolicy.shouldImmunityBlockOrScrub(
+                isClearableVanilla(holder),
+                isSlowness,
+                0,
+                effectId(holder)
+        );
+    }
+
+    private static int maxAmplifier(Holder<MobEffect> effect) {
+        if (effect.equals(MobEffects.NIGHT_VISION)) return 0;
+        if (effect.equals(MobEffects.DAMAGE_BOOST)
+                || effect.equals(MobEffects.DAMAGE_RESISTANCE)
+                || effect.equals(MobEffects.REGENERATION)
+                || effect.equals(MobEffects.LUCK)) return 1;
+        if (effect.equals(MobEffects.MOVEMENT_SPEED)
+                || effect.equals(MobEffects.DIG_SPEED)
+                || effect.equals(MobEffects.JUMP)) return 2;
+        return LEGACY_MAX_AMPLIFIER;
+    }
+}

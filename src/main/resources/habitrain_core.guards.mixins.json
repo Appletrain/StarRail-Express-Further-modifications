@@ -1,0 +1,22 @@
+{
+  "required": true,
+  "package": "com.habitrain.core.game.sre.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.habitrain.core.mixin.HabiMixinPlugin",
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "mixins": [
+    "GenerateTaskMixin",
+    "MeleeImmuneKillMixin",
+    "OutOfGameKillMixin",
+    "PlayerJoinUtilsMixin",
+    "RestAreaKillMixin",
+    "RestAreaAttackMixin",
+    "RestAreaAttackActionMixin",
+    "SRERepairModeProtectMixin",
+    "SRERepairGameWorldTickMixin",
+    "SRERepairResetPlayerMixin",
+    "SRERepairTeamJoinMixin"
+  ]
+}

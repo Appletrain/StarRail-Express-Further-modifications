@@ -1,0 +1,160 @@
+package com.habitrain.core.game.sre.role.sins;
+
+import com.habitrain.core.HabiTrainCore;
+import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.api.TMMRoles;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.player.Player;
+import org.agmas.harpymodloader.Harpymodloader;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * One deadly sin per round + natural spawn gates.
+ * Forced roles ({@code FORCED_MODDED_ROLE_FLIP}) are never demoted by spawn gates.
+ */
+public final class SevenSinsMutex {
+    private SevenSinsMutex() {}
+
+    static void beforeAssign(ServerLevel level, Map<Player, SRERole> map) {
+        if (map == null || map.isEmpty()) return;
+        boolean hasAnySin = false;
+        for (SRERole role : map.values()) {
+            if (SevenSins.isSin(role)) {
+                hasAnySin = true;
+                break;
+            }
+        }
+        if (!hasAnySin) return;
+        Map<UUID, SRERole> forced = readForcedRoles();
+
+        // Natural Lust needs at least 24 opening participants; forced roles remain available for testing.
+        for (var entry : new ArrayList<>(map.entrySet())) {
+            SRERole role = entry.getValue();
+            if (role == null || !SevenSins.LUST_ID.equals(role.getIdentifier())) continue;
+            if (isForcedSin(entry, forced)) continue;
+            if (!lustEligible(level, map)) {
+                map.put(entry.getKey(), fallbackNonSin(role));
+                HabiTrainCore.LOGGER.info("[SevenSins] lust removed (natural): fewer than 24 participants");
+            }
+        }
+
+        List<Map.Entry<Player, SRERole>> sins = new ArrayList<>();
+        for (var entry : map.entrySet()) {
+            if (SevenSins.isSin(entry.getValue())) sins.add(entry);
+        }
+        if (sins.size() > 1) {
+            // Forced sins first, then stable UUID order.
+            sins.sort(Comparator
+                    .comparing((Map.Entry<Player, SRERole> e) -> !isForcedSin(e, forced))
+                    .thenComparing(e -> e.getKey().getUUID()));
+            for (int i = 1; i < sins.size(); i++) {
+                Player player = sins.get(i).getKey();
+                SRERole removed = sins.get(i).getValue();
+                // If this trailing entry is also forced, still demote (only one sin slot).
+                map.put(player, fallbackNonSin(removed));
+                HabiTrainCore.LOGGER.info("[SevenSins] mutex replaced {} from {} (forcedKeep={})",
+                        player.getGameProfile().getName(),
+                        removed.getIdentifier(),
+                        isForcedSin(sins.get(0), forced));
+            }
+        }
+
+        // Natural Envy only when killer-capable roles ≥ 2; forced Envy kept.
+        int killerCapable = 0;
+        for (SRERole role : map.values()) {
+            if (role != null && role.canUseKiller()) {
+                killerCapable++;
+            }
+        }
+        if (killerCapable < 2) {
+            for (var entry : new ArrayList<>(map.entrySet())) {
+                SRERole role = entry.getValue();
+                if (role == null || !SevenSins.ENVY_ID.equals(role.getIdentifier())) continue;
+                if (isForcedSin(entry, forced)) {
+                    HabiTrainCore.LOGGER.info(
+                            "[SevenSins] envy forced keep for {} despite killer count {}",
+                            entry.getKey().getGameProfile().getName(), killerCapable);
+                    continue;
+                }
+                map.put(entry.getKey(), fallbackNonSin(role));
+                HabiTrainCore.LOGGER.info(
+                        "[SevenSins] envy removed (natural) for {}: killer-capable count {}",
+                        entry.getKey().getGameProfile().getName(), killerCapable);
+            }
+        }
+    }
+
+    /** True if this player is forced to this exact sin role. */
+    public static boolean isForcedSinPlayer(Player player, SRERole role) {
+        if (player == null || role == null || !SevenSins.isSin(role)) return false;
+        Map<UUID, SRERole> forced = readForcedRoles();
+        SRERole f = forced.get(player.getUUID());
+        return f != null && role.getIdentifier().equals(f.getIdentifier());
+    }
+
+    private static boolean isForcedSin(Map.Entry<Player, SRERole> entry, Map<UUID, SRERole> forced) {
+        if (entry == null || entry.getKey() == null || entry.getValue() == null) return false;
+        SRERole forcedRole = forced.get(entry.getKey().getUUID());
+        if (forcedRole == null) return false;
+        return SevenSins.isSin(forcedRole)
+                && forcedRole.getIdentifier().equals(entry.getValue().getIdentifier());
+    }
+
+    private static Map<UUID, SRERole> readForcedRoles() {
+        try {
+            Map<UUID, SRERole> flip = Harpymodloader.FORCED_MODDED_ROLE_FLIP;
+            if (flip == null || flip.isEmpty()) return Map.of();
+            return new HashMap<>(flip);
+        } catch (Throwable t) {
+            HabiTrainCore.LOGGER.debug("[SevenSins] FORCED_MODDED_ROLE_FLIP unavailable", t);
+            return Map.of();
+        }
+    }
+
+    static boolean lustEligible(ServerLevel level, Map<Player, SRERole> map) {
+        return map != null && map.size() >=
+                com.habitrain.core.game.sre.role.sins.component.LustPolicy.MIN_PLAYERS;
+    }
+
+    /**
+     * Same-slot-type fallback that never returns {@link TMMRoles#LOOSE_END}
+     * (亡命徒) for neutral sins — that was turning forced Lust into 亡命徒.
+     */
+    public static SRERole fallbackNonSin(SRERole removed) {
+        SRERole civilian = com.habitrain.core.role.catalog.RoleCatalogConsumer
+                .resolveOrOriginal(TMMRoles.CIVILIAN);
+        SRERole killer = com.habitrain.core.role.catalog.RoleCatalogConsumer
+                .resolveOrOriginal(TMMRoles.KILLER);
+        SRERole vigilante = com.habitrain.core.role.catalog.RoleCatalogConsumer
+                .resolveOrOriginal(TMMRoles.VIGILANTE);
+        SRERole looseEnd = com.habitrain.core.role.catalog.RoleCatalogConsumer
+                .resolveOrOriginal(TMMRoles.LOOSE_END);
+        if (removed == null) return civilian;
+        int type = removed.getRoleType();
+        if (type == killer.getRoleType()) return killer;
+        if (type == vigilante.getRoleType()) return vigilante;
+        if (type == civilian.getRoleType()) return civilian;
+
+        // Neutrals / other: prefer a non-sin same-type role that is not loose-end / other-mode.
+        // Pool comes from the v2 catalog so v2-added roles join the pool (audit P2-1).
+        List<SRERole> candidates =
+                com.habitrain.core.role.catalog.RoleCatalogConsumer.visiblePool().stream()
+                .filter(role -> role != null && !SevenSins.isSin(role))
+                .filter(role -> role.getRoleType() == type)
+                .filter(role -> role != looseEnd)
+                .filter(com.habitrain.core.game.sre.role.SreRolePoolFilter::isCurrentModeRandomizable)
+                .toList();
+        if (!candidates.isEmpty()) {
+            return candidates.get(java.util.concurrent.ThreadLocalRandom.current().nextInt(candidates.size()));
+        }
+
+        // Last resort for neutrals: civilian, never loose_end.
+        return civilian;
+    }
+}

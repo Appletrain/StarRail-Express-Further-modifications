@@ -1,0 +1,25 @@
+package com.habitrain.core.scene;
+
+import com.habitrain.core.api.scene.SceneLimits;
+
+import com.habitrain.core.scene.server.SceneTransferService;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class SceneLimitsTest {
+    @Test
+    void axisLimitCoversSixteenChunkViewDistanceWithHeadroom() {
+        assertEquals(36, SceneLimits.MAX_AXIS_CHUNKS);
+        assertEquals(576, SceneLimits.MAX_AXIS_LENGTH);
+    }
+
+    @Test
+    void loadingAndMatchBandwidthCapsUseRequestedRates() {
+        assertEquals(2L * 1024L * 1024L,
+                SceneTransferService.bytesPerSecond(SceneTransferService.BandwidthPhase.LOADING));
+        assertEquals(512L * 1024L,
+                SceneTransferService.bytesPerSecond(SceneTransferService.BandwidthPhase.MATCH));
+        assertEquals(6L * 1024L * 1024L, SceneTransferService.GLOBAL_BYTES_PER_SECOND);
+    }
+}
