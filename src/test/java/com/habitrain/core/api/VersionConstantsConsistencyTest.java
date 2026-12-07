@@ -6,8 +6,6 @@ import org.junit.jupiter.api.Test;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -96,25 +94,29 @@ class VersionConstantsConsistencyTest {
     }
 
     /**
-     * Regression guard for #52: ensures README.md and docs/版本与安装依赖.md stay strictly in sync
-     * with the actual SHA-256 checksums of the pinned SRE JARs tracked under libs/.
+     * Regression guard for #52: ensures README.md, docs/版本与安装依赖.md, fabric.mod.json,
+     * and gradle.properties stay strictly in sync on the upstream SRE Maven dependency version.
      */
     @Test
-    void pinnedSreDependencyChecksumsMatchDocumentation() throws Exception {
-        String prodSha = sha256Of(resolveProjectFile("libs/star_rail_express-5.0.0.jar"));
-        String devSha = sha256Of(resolveProjectFile("libs/star_rail_express-5.0.0-dev.jar"));
+    void sreMavenDependencyVersionMatchesDocumentation() throws Exception {
+        String gradleProperties = readProjectFile("gradle.properties");
+        String sreVersion = property(gradleProperties, "sre_version");
+        String manifest = readProjectFile("src/main/resources/fabric.mod.json");
+        assertEquals(">=" + sreVersion, jsonString(manifest, "starrailexpress"),
+                "fabric.mod.json depends.starrailexpress must match >=" + sreVersion);
 
+        String mavenCoord = "org.agmas:star_rail_express:" + sreVersion;
         String readme = readProjectFile("README.md");
-        assertTrue(readme.contains("star_rail_express-5.0.0.jar\n" + prodSha)
-                        || readme.contains("star_rail_express-5.0.0.jar\r\n" + prodSha),
-                "README.md SHA-256 for star_rail_express-5.0.0.jar must match libs/ file (" + prodSha + ")");
-        assertTrue(readme.contains("star_rail_express-5.0.0-dev.jar\n" + devSha)
-                        || readme.contains("star_rail_express-5.0.0-dev.jar\r\n" + devSha),
-                "README.md SHA-256 for star_rail_express-5.0.0-dev.jar must match libs/ file (" + devSha + ")");
+        assertTrue(readme.contains(mavenCoord),
+                "README.md must document upstream SRE Maven coordinate " + mavenCoord);
 
         String installDoc = readProjectFile("docs/版本与安装依赖.md");
-        assertTrue(installDoc.contains(prodSha),
-                "docs/版本与安装依赖.md must list the exact SHA-256 for libs/star_rail_express-5.0.0.jar (" + prodSha + ")");
+        assertTrue(installDoc.contains(mavenCoord),
+                "docs/版本与安装依赖.md must document upstream SRE Maven coordinate " + mavenCoord);
+
+        assertNotNull(Class.forName("io.wifi.starrailexpress.SRE", false,
+                VersionConstantsConsistencyTest.class.getClassLoader()),
+                "Upstream SRE entrypoint class must be present on the resolved test classpath");
     }
 
     // ==================== helpers ====================
@@ -139,18 +141,6 @@ class VersionConstantsConsistencyTest {
 
     private static String readProjectFile(String relative) throws Exception {
         return Files.readString(resolveProjectFile(relative), StandardCharsets.UTF_8);
-    }
-
-    private static String sha256Of(Path file) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (var in = Files.newInputStream(file)) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                if (n > 0) digest.update(buf, 0, n);
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest());
     }
 
     private static String property(String properties, String key) {

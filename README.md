@@ -71,38 +71,19 @@ HabiTrain Core 是面向 Minecraft 1.21.1 / Fabric 的《星穹列车》（StarR
 
 1. 准备 Minecraft **1.21.1** 的 Fabric 实例，使用 Java **21** 和 Fabric Loader **0.18.2 或更高版本**。
 2. 将 Core 成品 `habitrain_core-<version>.jar` 放入实例的 `mods/` 目录，联机双方使用相同版本。
-3. 放入仓库提供的 [`libs/star_rail_express-5.0.0.jar`](libs/star_rail_express-5.0.0.jar)。
+3. 放入对应版本的 Appletrain `StarRailExpress` 成品 JAR（`star_rail_express-5.0.0.jar`）。
 4. 按下表补齐依赖，再启动游戏检查加载结果。
 
-### 固定 SRE 依赖
+### 上游 SRE Maven 依赖
 
-**请使用本仓库 `libs/` 中固定的 SRE 文件，不要从其他渠道下载或用其他分支自行构建的同版本 JAR 替换。** Core 调用并适配 SRE 内部接口，仅版本号一致不能保证兼容。
+开发构建通过 Maven 解析 `org.agmas:star_rail_express:5.0.0`（来自 `mavenLocal()` 或 Appletrain GitHub Packages）；请勿混用非团队分支构建的同名 JAR。
 
-| 文件 | 用途 |
+| 坐标 / 工件 | 用途 |
 |---|---|
-| [`star_rail_express-5.0.0.jar`](libs/star_rail_express-5.0.0.jar) | 玩家与服务器使用的成品，放入游戏实例的 `mods/` |
-| [`star_rail_express-5.0.0-dev.jar`](libs/star_rail_express-5.0.0-dev.jar) | 仅供开发编译和开发运行使用，不放入普通游戏实例 |
+| `org.agmas:star_rail_express:5.0.0` | 玩家与服务器使用的成品，放入游戏实例的 `mods/` |
+| `org.agmas:star_rail_express:5.0.0:dev` | 仅供开发编译和开发运行使用，不放入普通游戏实例 |
 
-两个文件不能互换。开发版使用 named 映射，且没有成品内嵌的部分依赖；开发项目中的引入方式见下方说明。
-
-<details>
-<summary>SRE 文件的 SHA-256 校验值</summary>
-
-```text
-star_rail_express-5.0.0.jar
-100dfa0b26a25e3b47504f73227bec55530b51f3913e1c2a75bdf2075b11b835
-
-star_rail_express-5.0.0-dev.jar
-b1a3ec0f2ee27b5884fa03ecce5ade3f61f98c949f879fc94bfaf8f9a4b4eae2
-```
-
-在仓库根目录执行以下命令可校验成品：
-
-```bash
-sha256sum ./libs/star_rail_express-5.0.0.jar
-```
-
-</details>
+两个产物不能互换。开发版使用 named 映射，且没有成品内嵌的部分依赖；开发项目中的引入方式见下方说明。
 
 ### 其余运行依赖
 
@@ -171,9 +152,9 @@ playerAnimator **2.0.4+1.21.1 已内嵌在 Core 中**。Simple Voice Chat 是固
 
 ```groovy
 dependencies {
-    modImplementation files("libs/habitrain_core-<version>.jar")
-    // SRE 开发版已经是 named 映射，使用 implementation，避免再次重映射。
-    implementation files("libs/star_rail_express-5.0.0-dev.jar")
+    modImplementation "com.habitrain.core:habitrain_core:<version>"
+    // SRE 开发版已经是 named 映射，使用 implementation + dev classifier，避免再次重映射。
+    implementation("org.agmas:star_rail_express:5.0.0:dev") { transitive = false }
 }
 ```
 
