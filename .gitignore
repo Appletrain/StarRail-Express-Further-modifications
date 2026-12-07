@@ -55,6 +55,8 @@ libs/*.bak
 # local tooling directories
 
 .*/
+!.github/
+!.github/**
 
 # Loom sidecar target files
 
