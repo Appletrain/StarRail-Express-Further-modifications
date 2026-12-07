@@ -99,7 +99,7 @@ public final class HabiRoleClientHooks {
                             wrath.getBerserkThreshold());
 
             int right = graphics.guiWidth() - 12;
-            int bottom = graphics.guiHeight() - 20;
+            int bottom = graphics.guiHeight() - 54;
             graphics.drawString(client.font, rage,
                     right - client.font.width(rage), bottom - client.font.lineHeight - 4,
                     0xFFE052, true);

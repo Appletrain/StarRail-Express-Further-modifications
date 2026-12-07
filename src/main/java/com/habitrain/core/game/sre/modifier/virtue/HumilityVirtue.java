@@ -9,7 +9,7 @@ import net.minecraft.world.entity.player.Player;
 import org.agmas.harpymodloader.component.WorldModifierComponent;
 
 /**
- * 谦卑：完成任务时，12 格内其他玩家 actionbar 显示「谢谢」（不全服广播）。
+ * 谦卑：完成任务时，向 12 格内其他玩家聊天栏发送「谢谢」（不全服广播）。
  * 覆盖 SRE 原版任务完成路径与 habitrain 自定义任务完成路径。
  */
 public final class HumilityVirtue {
@@ -33,7 +33,7 @@ public final class HumilityVirtue {
     }
 
     /**
-     * Called when {@code completer} finishes a task. Nearby players get actionbar 谢谢.
+     * Called when {@code completer} finishes a task. Nearby players receive a chat thanks message.
      */
     public static void onTaskComplete(ServerPlayer completer) {
         if (completer == null || completer.level().isClientSide) return;
