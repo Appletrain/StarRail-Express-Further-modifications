@@ -597,6 +597,7 @@
   "screen.habitrain_core.scene_performance.mesh_quota.label": "网格显存预算",
   "screen.habitrain_core.scene_performance.mesh_quota.hint": "全部场景网格顶点缓冲的估算上限，超出时淘汰未启用的",
   "menu.habitrain_core.train_website": "进入列车小网站",
+  "menu.habitrain_core.original_title": "返回原版菜单",
   "screen.habitrain_core.scene_motion.section_visibility": "动画可见范围与视距诊断",
   "screen.habitrain_core.scene_motion.visibility_no_bounds": "请先选择并应用场景范围，才能计算视距建议。",
   "screen.habitrain_core.scene_motion.visibility_bounds": "保守动画范围：%s × %s × %s 格（%s）",

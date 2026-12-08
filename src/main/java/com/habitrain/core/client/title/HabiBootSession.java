@@ -408,6 +408,8 @@ public final class HabiBootSession {
 
     /** Called when leaving the title screen flow entirely (entering a world or switching to vanilla TitleScreen). */
     public void onLeaveTitleFlow() {
+        this.activeReload = null;
+        this.phase = Phase.IDLE;
         HabiLoadingPerfMonitor.getInstance().finishSession(
                 HabiLoadingPerfMonitor.SessionKind.GAME_BOOT, "left_title_flow");
         HabiBootAudioEngine.getInstance().fadeOutAndReleaseStems();

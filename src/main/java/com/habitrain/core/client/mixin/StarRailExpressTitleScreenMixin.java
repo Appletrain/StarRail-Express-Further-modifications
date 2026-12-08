@@ -67,6 +67,8 @@ public class StarRailExpressTitleScreenMixin {
     @Unique private static final Component HABITRAIN$FEEDBACK_ENTRY = Component.translatable("menu.sre.feedback");
     @Unique private static final Component HABITRAIN$MOD_CONFIG_ENTRY = Component.translatable("menu.sre.mod_config");
     @Unique private static final Component HABITRAIN$ORIGINAL_ENTRY = Component.translatable("menu.sre.original");
+    @Unique private static final Component HABITRAIN$VANILLA_TITLE_ENTRY =
+            Component.translatable("menu.habitrain_core.original_title");
     @Unique private static final Component HABITRAIN$QUIT_ENTRY = Component.translatable("menu.sre.quit");
 
     @Unique private static Field habitrain$textField;
@@ -201,7 +203,10 @@ public class StarRailExpressTitleScreenMixin {
             boolean removedDiscord = false;
             boolean replacedFeedback = false;
             boolean websitePresent = false;
+            boolean originalPresent = false;
             int qqEntryIndex = -1;
+            int quitEntryIndex = -1;
+            Runnable openVanillaTitle = () -> HabiKineticUiController.openVanillaTitleScreen(Minecraft.getInstance());
 
             for (int i = 0; i < menuEntries.size(); i++) {
                 Object entry = menuEntries.get(i);
@@ -213,8 +218,13 @@ public class StarRailExpressTitleScreenMixin {
                     removedDiscord = true;
                     continue;
                 }
-                if (HABITRAIN$ORIGINAL_ENTRY.equals(text)) {
-                    menuEntries.remove(i--);
+                if (HABITRAIN$ORIGINAL_ENTRY.equals(text) || HABITRAIN$VANILLA_TITLE_ENTRY.equals(text)) {
+                    if (originalPresent) {
+                        menuEntries.remove(i--);
+                    } else {
+                        menuEntries.set(i, ctor.newInstance(HABITRAIN$VANILLA_TITLE_ENTRY, openVanillaTitle));
+                        originalPresent = true;
+                    }
                     continue;
                 }
                 if (HABITRAIN$TRAIN_WEBSITE_ENTRY.equals(text)) {
@@ -248,13 +258,27 @@ public class StarRailExpressTitleScreenMixin {
                         if (origPress != null) origPress.run();
                     };
                     menuEntries.set(i, ctor.newInstance(text, wrapped));
+                    quitEntryIndex = i;
                 }
             }
 
             if (qqEntryIndex >= 0 && !websitePresent) {
-                menuEntries.add(qqEntryIndex + 1, ctor.newInstance(
+                int insertAt = qqEntryIndex + 1;
+                menuEntries.add(insertAt, ctor.newInstance(
                         HABITRAIN$TRAIN_WEBSITE_ENTRY,
                         (Runnable) () -> Util.getPlatform().openUri(HABITRAIN$TRAIN_WEBSITE_URL)));
+                if (quitEntryIndex >= insertAt) {
+                    quitEntryIndex++;
+                }
+            }
+
+            if (!originalPresent) {
+                Object originalEntry = ctor.newInstance(HABITRAIN$VANILLA_TITLE_ENTRY, openVanillaTitle);
+                if (quitEntryIndex >= 0) {
+                    menuEntries.add(quitEntryIndex, originalEntry);
+                } else {
+                    menuEntries.add(originalEntry);
+                }
             }
 
             for (int i = 0; i < menuEntries.size(); i++) {

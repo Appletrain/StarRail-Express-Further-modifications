@@ -276,7 +276,7 @@ public final class HabiWorldEntrySession {
                 if (!preserveAtlasForConfirm) {
                     HabiTunnelAtlas.getInstance().dispose();
                 }
-                if (returningToTitleScreen) {
+                if (returningToTitleScreen && !HabiKineticUiController.isVanillaTitleScreenActive()) {
                     HabiBootSession.getInstance().ensureTitleScreenEntered(mc);
                 } else if (mc.level != null && HabiBootSession.getInstance().getPhase() == HabiBootSession.Phase.IDLE) {
                     HabiKineticAtlas.getInstance().dispose();
@@ -323,7 +323,9 @@ public final class HabiWorldEntrySession {
             if (phase == Phase.START && !pendingLaunchFired && pendingLaunchAction != null) {
                 return; // Waiting on TitleScreen while Act 1 plays before deferred singleplayer launch
             }
-            abort(mc, true);
+            boolean returnToAppleTrainTitle = nextScreen instanceof StarRailExpressTitleScreen
+                    || !HabiKineticUiController.isVanillaTitleScreenActive();
+            abort(mc, returnToAppleTrainTitle);
             return;
         }
         if (nextScreen instanceof BackupConfirmScreen || nextScreen instanceof ConfirmScreen) {

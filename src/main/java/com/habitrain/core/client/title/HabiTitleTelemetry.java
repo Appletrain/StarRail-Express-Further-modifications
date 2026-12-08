@@ -281,14 +281,15 @@ public final class HabiTitleTelemetry {
                     "JVM HEAP", heapPct + "%", heapPct
             );
         }
-        if ("menu.sre.original".equals(key) || label.contains("原版")) {
+        if ("menu.sre.original".equals(key)
+                || "menu.habitrain_core.original_title".equals(key)
+                || label.contains("原版")) {
             return new MenuVisualMeta(
                     "VANILLA MENU", "LEGACY",
                     "FALLBACK // VANILLA SCREEN", "MC 1.21.1",
                     "返回原版 Minecraft 标题界面",
-                    "临时切回原版标题菜单（不影响配置；重新回到标题页后仍遵循主菜单偏好设置）。",
-                    "AUTO-ENTER", ClientVisualPreferences.isKineticUiAutoEnter() ? "ON" : "OFF",
-                    ClientVisualPreferences.isKineticUiAutoEnter() ? 100 : 35
+                    "临时切回原版标题菜单，以便使用其他模组添加的原版主页按钮；进入世界后返回主菜单将恢复苹果列车主页。",
+                    "MODE", "VANILLA", 100
             );
         }
         if ("menu.sre.quit".equals(key) || label.contains("退出")) {

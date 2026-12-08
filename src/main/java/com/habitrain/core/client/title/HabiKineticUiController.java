@@ -28,6 +28,7 @@ import java.util.List;
 public final class HabiKineticUiController {
 
     private static final HabiKineticUiController INSTANCE = new HabiKineticUiController();
+    private static volatile boolean vanillaTitleScreenActive = false;
 
     public static HabiKineticUiController getInstance() {
         return INSTANCE;
@@ -50,11 +51,43 @@ public final class HabiKineticUiController {
         return true;
     }
 
+    public static boolean isVanillaTitleScreenActive() {
+        return vanillaTitleScreenActive;
+    }
+
+    public static void setVanillaTitleScreenActive(boolean active) {
+        vanillaTitleScreenActive = active;
+    }
+
+    /**
+     * Temporarily switches from the AppleTrain title screen to vanilla Minecraft's {@link TitleScreen}
+     * so buttons registered by other mods on the vanilla title screen remain accessible.
+     */
+    public static void openVanillaTitleScreen(@Nullable Minecraft mc) {
+        vanillaTitleScreenActive = true;
+        HabiBootSession.getInstance().onLeaveTitleFlow();
+        if (mc != null) {
+            mc.setScreen(new TitleScreen());
+        }
+    }
+
     public static boolean shouldRedirectToAppleTrainTitle(
             @Nullable Screen screen,
             boolean hasLevel,
             boolean teardownInProgress
     ) {
+        return shouldRedirectToAppleTrainTitle(screen, hasLevel, teardownInProgress, vanillaTitleScreenActive);
+    }
+
+    static boolean shouldRedirectToAppleTrainTitle(
+            @Nullable Screen screen,
+            boolean hasLevel,
+            boolean teardownInProgress,
+            boolean vanillaTitleActive
+    ) {
+        if (vanillaTitleActive) {
+            return false;
+        }
         if (screen instanceof TitleScreen) {
             return true;
         }
@@ -181,6 +214,7 @@ public final class HabiKineticUiController {
     // ── Title Screen (Station 00 READY -> 1.20s Split -> Station 01 Menu) ────
 
     public void onTitleScreenInit(Minecraft mc, @Nullable Screen titleScreen) {
+        vanillaTitleScreenActive = false;
         HabiTitleTelemetry.refreshAsync(mc);
         HabiBootSession.getInstance().ensureTitleScreenEntered(mc);
         stationRenderer.onTitleScreenInit(mc, titleScreen);
@@ -199,6 +233,7 @@ public final class HabiKineticUiController {
     }
 
     public void onWorldJoinedOrShutdown(boolean shutdownExecutor) {
+        vanillaTitleScreenActive = false;
         stationRenderer.onWorldJoinedOrShutdown(shutdownExecutor);
     }
 

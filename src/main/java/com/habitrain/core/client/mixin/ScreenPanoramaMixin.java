@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import org.lwjgl.glfw.GLFW;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -71,6 +72,10 @@ public abstract class ScreenPanoramaMixin {
 
         if (HabiWorldEntrySession.getInstance().isActive() && HabiWorldEntrySession.isAllowedEntryScreen(screen)) {
             ci.cancel();
+            return;
+        }
+
+        if (HabiKineticUiController.isVanillaTitleScreenActive() || screen instanceof TitleScreen) {
             return;
         }
 

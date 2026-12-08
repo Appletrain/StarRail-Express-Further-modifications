@@ -593,6 +593,7 @@
   "screen.habitrain_core.scene_performance.mesh_quota.label": "Mesh VRAM budget",
   "screen.habitrain_core.scene_performance.mesh_quota.hint": "Estimated cap for all scene vertex buffers; unused ones are dropped first",
   "menu.habitrain_core.train_website": "Visit Train Website",
+  "menu.habitrain_core.original_title": "Vanilla Title Screen",
   "screen.habitrain_core.scene_motion.section_visibility": "Animation Visibility & View Distance",
   "screen.habitrain_core.scene_motion.visibility_no_bounds": "Select and apply scene bounds before calculating a view-distance recommendation.",
   "screen.habitrain_core.scene_motion.visibility_bounds": "Conservative animation envelope: %s × %s × %s blocks (%s)",

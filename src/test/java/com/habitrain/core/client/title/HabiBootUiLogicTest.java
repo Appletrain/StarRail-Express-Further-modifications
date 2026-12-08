@@ -580,6 +580,34 @@ class HabiBootUiLogicTest {
         assertFalse(HabiKineticUiController.shouldRedirectToAppleTrainTitle(null, true, false));
         assertFalse(HabiKineticUiController.shouldRedirectToAppleTrainTitle(null, false, true));
 
+        // Switching to vanilla TitleScreen suppresses redirect until leaving/resetting vanilla mode
+        assertFalse(HabiKineticUiController.shouldRedirectToAppleTrainTitle(null, false, false, true));
+        try {
+            HabiKineticUiController.setVanillaTitleScreenActive(true);
+            assertTrue(HabiKineticUiController.isVanillaTitleScreenActive());
+            assertFalse(HabiKineticUiController.shouldRedirectToAppleTrainTitle(null, false, false));
+            HabiKineticUiController.getInstance().onWorldJoinedOrShutdown(false);
+            assertFalse(HabiKineticUiController.isVanillaTitleScreenActive());
+            assertTrue(HabiKineticUiController.shouldRedirectToAppleTrainTitle(null, false, false));
+        } finally {
+            HabiKineticUiController.setVanillaTitleScreenActive(false);
+        }
+
+        // Vanilla title menu entry metadata stays aligned for both habitrain_core and legacy sre keys
+        HabiTitleTelemetry.MenuVisualMeta vanillaMeta = HabiTitleTelemetry.describeEntry(
+                null, Component.translatable("menu.habitrain_core.original_title"));
+        assertEquals("VANILLA MENU", vanillaMeta.enSub());
+        assertEquals("LEGACY", vanillaMeta.tag());
+        assertEquals("VANILLA", vanillaMeta.meterRight());
+        HabiTitleTelemetry.MenuVisualMeta legacyMeta = HabiTitleTelemetry.describeEntry(
+                null, Component.translatable("menu.sre.original"));
+        assertEquals("VANILLA MENU", legacyMeta.enSub());
+
+        // Leaving title flow resets boot session phase to IDLE so vanilla TitleScreen owns audio/UI cleanly
+        HabiBootSession boot = HabiBootSession.getInstance();
+        boot.onLeaveTitleFlow();
+        assertEquals(HabiBootSession.Phase.IDLE, boot.getPhase());
+
         // Legacy 360 panorama & static loading textures must not remain in resources
         ClassLoader cl = getClass().getClassLoader();
         for (int i = 0; i < 6; i++) {
