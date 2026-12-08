@@ -112,6 +112,10 @@ public class HabiTrainCoreClient implements ClientModInitializer {
         // 角色动作客户端结果 API：注册超时 tick
         com.habitrain.core.client.role.RoleActionClientSession.INSTANCE.registerTick();
 
+        // 苹果星夜·列车乘员档案册（接管已从上游移除的 RoleIntroduceScreen）
+        org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry.register(
+                com.habitrain.core.client.gui.AppleRoleArchiveScreen::new);
+
         // 生命周期事件处理（JOIN / DISCONNECT / 游戏结束 / 配置保存回调）
         new ClientLifecycleHandler(shaderMonitor);
         com.habitrain.core.scene.client.replay.ReplayAudioSelfTest.initIfRequested();
