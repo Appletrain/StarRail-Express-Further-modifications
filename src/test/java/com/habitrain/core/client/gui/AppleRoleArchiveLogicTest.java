@@ -1,15 +1,22 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.client.role.RoleIntroduceScreenRefreshAccess;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.ResourceLocation;
 import org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Headless unit tests for the Astral Prism Crew Observatory (3-column role archive) logic,
- * prism geometry/easing invariants, HUD faction emblem mapping, and upstream replacement contracts.
+ * Headless unit tests for the Midnight Sleeper Conductor Confidential Dossier (3-column role archive) logic,
+ * geometry/easing invariants, light-paper ink remapping, HUD faction emblem mapping, and upstream replacement contracts.
  */
 class AppleRoleArchiveLogicTest {
 
@@ -19,7 +26,6 @@ class AppleRoleArchiveLogicTest {
         assertEquals(12, bevel.length, "Asymmetric 45-degree bevel panel must have 6 clockwise vertices");
         assertEquals(16.0f, bevel[0], 1e-4f);
         assertEquals(20.0f, bevel[1], 1e-4f);
-        // Top-right and bottom-left remain crisp 90-degree anchors
         assertEquals(110.0f, bevel[2], 1e-4f);
         assertEquals(20.0f, bevel[3], 1e-4f);
         assertEquals(10.0f, bevel[8], 1e-4f);
@@ -37,18 +43,15 @@ class AppleRoleArchiveLogicTest {
 
     @Test
     void threeColumnLayoutOrdersFiltersRosterDetailStrictlyLeftToRight() {
-        // 1) Unselected browsing state (filterCollapse=0, selectionExpand=0)
         AppleRoleArchiveScreen.ColumnsLayout compact = AppleRoleArchiveScreen.solveColumns(427, 248, 0.0f, 0.0f);
         assertTrue(compact.compact(), "427x248 should engage compact density tuning");
         assertTrue(compact.filterW() >= 96, "Left filter column must preserve readable category labels");
-        assertTrue(compact.rosterW() >= 104, "Middle role list column must fit HUD faction pods + role names");
+        assertTrue(compact.rosterW() >= 104, "Middle role list column must fit mini frames + role names");
         assertTrue(compact.detailW() >= 115, "Right detail column must retain primary reading width");
         assertEquals(compact.filterX() + compact.filterW() + compact.colGap(), compact.rosterX());
         assertEquals(compact.rosterX() + compact.rosterW() + compact.colGap(), compact.detailX());
         assertEquals(compact.stageX() + compact.stageW(), compact.detailX() + compact.detailW());
 
-        // 2) Role selected & collapsed state (filterCollapse=1, selectionExpand=1):
-        //    filter hides off-screen left, expand button docks at stageX, roster compresses & follows left, detail maximizes
         AppleRoleArchiveScreen.ColumnsLayout compactFocused = AppleRoleArchiveScreen.solveColumns(427, 248, 1.0f, 1.0f);
         assertTrue(compactFocused.filterX() + compactFocused.filterW() <= 0,
                 "Collapsed filter panel must slide completely off the left screen edge");
@@ -64,7 +67,6 @@ class AppleRoleArchiveLogicTest {
         assertEquals(compactFocused.stageX() + compactFocused.stageW(),
                 compactFocused.detailX() + compactFocused.detailW());
 
-        // 3) Re-expanded filter drawer while a role remains selected (filterCollapse=0, selectionExpand=1)
         AppleRoleArchiveScreen.ColumnsLayout compactReexpanded = AppleRoleArchiveScreen.solveColumns(427, 248, 0.0f, 1.0f);
         assertEquals(compactReexpanded.stageX(), compactReexpanded.filterX());
         assertEquals(compactFocused.rosterW(), compactReexpanded.rosterW(),
@@ -72,7 +74,6 @@ class AppleRoleArchiveLogicTest {
         assertEquals(compactReexpanded.filterX() + compactReexpanded.filterW() + compactReexpanded.colGap(),
                 compactReexpanded.rosterX());
 
-        // Standard 1080p resolution (1920x1080 @ GUI Scale 2 -> 960x540)
         AppleRoleArchiveScreen.ColumnsLayout desktop = AppleRoleArchiveScreen.solveColumns(960, 540, 0.0f, 0.0f);
         assertFalse(desktop.compact(), "960x540 should use spacious desktop layout");
         assertTrue(desktop.filterX() < desktop.rosterX() && desktop.rosterX() < desktop.detailX());
@@ -101,7 +102,6 @@ class AppleRoleArchiveLogicTest {
                 "Tabs must sort left-to-right: 简介 -> 故事 -> 设定 -> 详细介绍 -> 商店 -> 初始物品 (-> 关联内容)"
         );
 
-        // Simulate 6 CJK tab text widths: 简介(18), 故事(18), 设定(18), 详细介绍(36), 商店(18), 初始物品(36)
         int[] textWidths = {18, 18, 18, 36, 18, 36};
         int[] allocated = AppleRoleArchiveScreen.solveTabWidths(textWidths, 192, 12);
         assertEquals(6, allocated.length);
@@ -109,6 +109,44 @@ class AppleRoleArchiveLogicTest {
             assertTrue(allocated[i] >= textWidths[i] + 6,
                     "Tab " + i + " width (" + allocated[i] + ") must fit full text (" + textWidths[i] + ") without ellipsis");
         }
+    }
+
+    @Test
+    void dossierDesignTokensEliminateNeonCyanAndPreserveHighContrastPaperInk() {
+        assertNotEquals(0xFF4BE3F5, DecoArt.CYAN, "Neon cyan token must be replaced by Orient brass");
+        assertNotEquals(0xFFE2F2FF, DecoArt.SPECULAR, "Plastic white-blue specular token must be eliminated");
+        assertEquals(0xFFF4EAD2, DecoArt.PAPER_CREAM, "Dossier main sheet must use warm antique ivory paper");
+        assertEquals(0xFF2A2114, DecoArt.PAPER_INK_BODY, "Dossier body text must use deep walnut-brown print ink");
+
+        Component brightChat = Component.empty()
+                .append(Component.literal("White").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("Yellow").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal("Aqua").withStyle(ChatFormatting.AQUA));
+        Component remapped = RoleArchiveTabs.editorialInk(brightChat, DecoArt.PAPER_INK_BODY);
+        List<Integer> colors = new ArrayList<>();
+        remapped.visit((style, seg) -> {
+            TextColor tc = style.getColor();
+            if (tc != null && !seg.isEmpty()) colors.add(tc.getValue() & 0x00FFFFFF);
+            return Optional.empty();
+        }, net.minecraft.network.chat.Style.EMPTY);
+        assertEquals(3, colors.size());
+        for (int rgb : colors) {
+            int r = (rgb >>> 16) & 0xFF;
+            int g = (rgb >>> 8) & 0xFF;
+            int b = rgb & 0xFF;
+            float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+            assertTrue(lum < 120.0f, "Remapped ink RGB " + Integer.toHexString(rgb) + " must stay dark and legible on ivory paper");
+        }
+
+        Component coinPrice = DecoArt.priceWithGoldCoin(150, 0x94241C);
+        List<Integer> coinColors = new ArrayList<>();
+        coinPrice.visit((style, seg) -> {
+            if (seg.contains("\uE781") && style.getColor() != null) {
+                coinColors.add(style.getColor().getValue() & 0x00FFFFFF);
+            }
+            return Optional.empty();
+        }, net.minecraft.network.chat.Style.EMPTY);
+        assertEquals(List.of(0xFFFFFF), coinColors, "Coin bitmap glyph must carry 0xFFFFFF style color");
     }
 
     @Test
@@ -121,14 +159,12 @@ class AppleRoleArchiveLogicTest {
         assertEquals(RoleArchiveEdgeFx.FactionTheme.KILLER, RoleArchiveEdgeFx.themeForRoleType(4));
         assertEquals(RoleArchiveEdgeFx.FactionTheme.VIGILANTE, RoleArchiveEdgeFx.themeForRoleType(5));
 
-        // Physiological lub-dub heartbeat wave stays bounded in [0, 1] with distinct peaks
         float peakLub = RoleArchiveEdgeFx.heartbeatWave(0.11f);
         float peakDub = RoleArchiveEdgeFx.heartbeatWave(0.27f);
         float rest = RoleArchiveEdgeFx.heartbeatWave(0.75f);
         assertTrue(peakLub > 0.95f && peakDub > 0.65f && rest < 0.05f,
                 "Low-SAN killer heartbeat must exhibit realistic lub-dub peaks and diastolic rest");
 
-        // Selection surge envelope rises cleanly and decays back to zero
         assertEquals(0.0f, RoleArchiveEdgeFx.surgeEnvelope(-5L), 1e-4f);
         assertEquals(1.0f, RoleArchiveEdgeFx.surgeEnvelope(85L), 1e-4f);
         assertTrue(RoleArchiveEdgeFx.surgeEnvelope(260L) > 0.1f && RoleArchiveEdgeFx.surgeEnvelope(260L) < 0.9f);
@@ -192,7 +228,6 @@ class AppleRoleArchiveLogicTest {
         assertTrue(RoleArchiveCatalog.matchesSearch("jz", "警长", "starrailexpress:sheriff",
                 (q, name) -> "jz".equals(q) && "警长".equals(name)));
         assertFalse(RoleArchiveCatalog.matchesSearch("killer", "警长", "starrailexpress:sheriff", (q, n) -> false));
-        // Faulty pinyin matcher must never crash search
         assertFalse(RoleArchiveCatalog.matchesSearch("boom", "警长", "starrailexpress:sheriff", (q, n) -> {
             throw new IllegalStateException("simulated pinyin error");
         }));
@@ -231,7 +266,6 @@ class AppleRoleArchiveLogicTest {
         assertThrows(ClassNotFoundException.class,
                 () -> Class.forName("com.habitrain.core.client.role.RoleBookTextTab"));
 
-        // Registry contract accepts AppleRoleArchiveScreen constructor reference cleanly
         RoleIntroScreenRegistry.register(AppleRoleArchiveScreen::new);
         try {
             assertTrue(RoleIntroScreenRegistry.isRegistered());

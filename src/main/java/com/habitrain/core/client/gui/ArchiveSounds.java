@@ -8,55 +8,64 @@ import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 
 /**
- * 星穹观测台 · 乘员名录的界面音效：棱镜面板展开的晶簇泛音、选中条目时的五声清铃、
- * 页签切换的轻柔翻页与条件重置的清脆反馈。全部走 UI 声道，不受世界位置影响。
+ * 午夜卧铺 · 列车长机密乘务卷宗的实体触感音效：
+ * 皮革台账翻开、检票钳清脆打孔、档案纸抽拉摩擦、书签夹拨动与油墨邮戳落印。
+ * 全部走 UI 声道，克制沉稳，无科幻水晶泛音干扰。
  */
 @Environment(EnvType.CLIENT)
 final class ArchiveSounds {
 
-    /** 五声音阶（宫商角徵羽）对应的音高倍率，浏览列表时形成通透谐音。 */
-    private static final float[] PENTATONIC = {1.0f, 1.122f, 1.26f, 1.498f, 1.682f, 2.0f};
+    private static final float[] PAPER_PITCHES = {0.94f, 0.99f, 1.04f, 1.09f, 1.14f};
 
     private ArchiveSounds() {
     }
 
     static void open() {
-        play(SoundEvents.AMETHYST_BLOCK_CHIME, 1.28f, 0.78f);
-        play(SoundEvents.AMETHYST_CLUSTER_STEP, 1.65f, 0.22f);
+        play(SoundEvents.BOOK_PUT, 0.84f, 0.52f);
+        play(SoundEvents.BOOK_PAGE_TURN, 0.96f, 0.46f);
     }
 
     static void close() {
-        play(SoundEvents.AMETHYST_CLUSTER_STEP, 1.15f, 0.20f);
+        play(SoundEvents.BOOK_PAGE_TURN, 0.82f, 0.34f);
+        play(SoundEvents.BOOK_PUT, 0.72f, 0.45f);
     }
 
     static void select(int index) {
-        float pitch = PENTATONIC[Math.floorMod(index, PENTATONIC.length)] * 0.82f;
-        play(SoundEvents.NOTE_BLOCK_CHIME.value(), pitch, 0.26f);
+        float paperPitch = PAPER_PITCHES[Math.floorMod(index, PAPER_PITCHES.length)];
+        // 检票钳咔哒打孔 + 新档案纸阻尼抽出
+        play(SoundEvents.UI_BUTTON_CLICK.value(), 1.68f, 0.24f);
+        play(SoundEvents.BOOK_PAGE_TURN, paperPitch, 0.42f);
+    }
+
+    static void stamp() {
+        play(SoundEvents.BOOK_PUT, 0.82f, 0.50f);
     }
 
     static void category() {
-        play(SoundEvents.UI_BUTTON_CLICK.value(), 1.55f, 0.16f);
-        play(SoundEvents.AMETHYST_BLOCK_STEP, 1.4f, 0.14f);
+        play(SoundEvents.UI_BUTTON_CLICK.value(), 1.32f, 0.18f);
+        play(SoundEvents.BOOK_PAGE_TURN, 1.16f, 0.24f);
     }
 
     static void tab() {
-        play(SoundEvents.UI_BUTTON_CLICK.value(), 1.72f, 0.14f);
+        play(SoundEvents.BOOK_PAGE_TURN, 1.26f, 0.32f);
     }
 
     static void toggle() {
-        play(SoundEvents.NOTE_BLOCK_HAT.value(), 1.6f, 0.25f);
+        play(SoundEvents.UI_BUTTON_CLICK.value(), 1.48f, 0.20f);
     }
 
     static void link() {
-        play(SoundEvents.NOTE_BLOCK_BELL.value(), 1.55f, 0.25f);
+        play(SoundEvents.BOOK_PAGE_TURN, 1.08f, 0.38f);
+        play(SoundEvents.UI_BUTTON_CLICK.value(), 1.56f, 0.18f);
     }
 
     static void back() {
-        play(SoundEvents.NOTE_BLOCK_BELL.value(), 1.16f, 0.25f);
+        play(SoundEvents.BOOK_PAGE_TURN, 0.88f, 0.38f);
     }
 
     static void apply() {
-        play(SoundEvents.AMETHYST_BLOCK_CHIME, 1.55f, 0.75f);
+        play(SoundEvents.BOOK_PUT, 0.92f, 0.48f);
+        play(SoundEvents.UI_BUTTON_CLICK.value(), 1.52f, 0.18f);
     }
 
     private static void play(SoundEvent sound, float pitch, float volume) {

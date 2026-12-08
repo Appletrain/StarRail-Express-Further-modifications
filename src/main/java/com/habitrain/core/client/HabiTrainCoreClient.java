@@ -119,6 +119,7 @@ public class HabiTrainCoreClient implements ClientModInitializer {
         // 生命周期事件处理（JOIN / DISCONNECT / 游戏结束 / 配置保存回调）
         new ClientLifecycleHandler(shaderMonitor);
         com.habitrain.core.scene.client.replay.ReplayAudioSelfTest.initIfRequested();
+        com.habitrain.core.client.gui.RoleArchiveScreenshotSelfTest.initIfRequested();
 
         // 注：SREClient.cachedHighLightMap 由 InstinctCacheFixMixin 在 <clinit> 统一替换为 ConcurrentHashMap；
         //     字幕报幕客户端接收由 SRE 原生注册（SREClient），

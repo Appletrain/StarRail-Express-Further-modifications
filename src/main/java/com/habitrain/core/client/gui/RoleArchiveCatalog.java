@@ -5,19 +5,26 @@ import io.wifi.starrailexpress.api.AreasSettings;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.client.SREClient;
 import io.wifi.starrailexpress.client.data.ClientSponsorCache;
+import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
 import io.wifi.starrailexpress.client.util.PinYinUtils;
 import io.wifi.starrailexpress.game.GameUtils;
 import io.wifi.starrailexpress.game.roles.SpecialGameModeRoles;
 import io.wifi.starrailexpress.index.TMMDescItems;
+import io.wifi.starrailexpress.index.TMMItems;
+import io.wifi.starrailexpress.util.ShopEntry;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.agmas.harpymodloader.SREDisableManager;
 import org.agmas.harpymodloader.component.WorldModifierComponent;
 import org.agmas.harpymodloader.modded_murder.PlayerRoleWeightManager;
@@ -25,6 +32,7 @@ import org.agmas.harpymodloader.modifiers.HMLModifiers;
 import org.agmas.harpymodloader.modifiers.SREModifier;
 import org.agmas.noellesroles.Noellesroles;
 import org.agmas.noellesroles.component.DeathPenaltyComponent;
+import org.agmas.noellesroles.init.RoleInitialItems;
 import org.agmas.noellesroles.init.RoleShopHandler;
 import org.agmas.noellesroles.role.ModMeetingRoles;
 import org.agmas.noellesroles.utils.RoleUtils;
@@ -39,24 +47,26 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /**
- * 乘员名录的数据目录、筛选规则、历史栈与视觉配色解析。
+ * 乘员机密卷宗的数据目录、筛选规则、历史栈、复古火漆色板与「角色代表道具 / 自定义肖像」解析。
  *
- * <p>完整承接原上游角色介绍的全部 9 大分类、模式切换、标签筛选、拼音/ID 检索、
- * 孤儿角色隐藏、商店注册兜底以及 {@code habitrain-core} 的 {@link SreRoleResolver} 可见性过滤。</p>
+ * <p>完整保留 9 大分类、模式切换、标签筛选、拼音/ID 检索、孤儿角色隐藏与历史跳转栈；
+ * 同时自动从 {@link RoleInitialItems}、专属车票商店及列车侦探实物池提取每个角色的标志性代表道具
+ * （附带运行时模型有效性校验，杜绝紫黑缺失方块），彻底破解 50+ 扩展角色共用 5 张 {@code 14×17} 心情笑脸贴图导致的「列表脸盲症」。</p>
  */
 @Environment(EnvType.CLIENT)
 public final class RoleArchiveCatalog {
 
     public enum FilterMode {
-        ALL("screen.roleintroduce.mode.all", 0xFF4BE3F5),
-        CURRENT("screen.roleintroduce.mode.current", 0xFF3CE39D),
-        MURDER("screen.roleintroduce.mode.murder", 0xFFFF5E78),
-        FILTER("screen.roleintroduce.mode.flag", 0xFFFFBE55);
+        ALL("screen.roleintroduce.mode.all", 0xFFD0A658),
+        CURRENT("screen.roleintroduce.mode.current", 0xFF2E7D5B),
+        MURDER("screen.roleintroduce.mode.murder", 0xFFA62B38),
+        FILTER("screen.roleintroduce.mode.flag", 0xFFC68B34);
 
         public final String labelKey;
         public final int color;
@@ -73,28 +83,29 @@ public final class RoleArchiveCatalog {
     public record HistoryStep(Object entry, int tabIndex) {
     }
 
+    /** 降饱和复古火漆与黄铜标签色板（杜绝高饱和荧光青紫）。 */
     public static final List<Category> CATEGORIES = List.of(
-            new Category("all", "screen.roleintroduce.category.all", 0xFF7CC8FF, item -> true),
-            new Category("innocent", "display.type.role.innocent", 0xFF3CE39D,
+            new Category("all", "screen.roleintroduce.category.all", 0xFFD0A658, item -> true),
+            new Category("innocent", "display.type.role.innocent", 0xFF2E7D5B,
                     item -> item instanceof SRERole r && isInnocentType(PlayerRoleWeightManager.getRoleType(r))),
-            new Category("vigilante", "display.type.role.vigilante", 0xFF38D6F5,
+            new Category("vigilante", "display.type.role.vigilante", 0xFF2F5E8E,
                     item -> item instanceof SRERole r && PlayerRoleWeightManager.getRoleType(r) == 5),
-            new Category("neutral", "display.type.role.neutral", 0xFFFFCA57,
+            new Category("neutral", "display.type.role.neutral", 0xFFC68B34,
                     item -> item instanceof SRERole r && PlayerRoleWeightManager.getRoleType(r) == 2),
-            new Category("neutral_killer", "display.type.role.neutral_for_killer", 0xFFD17BFF,
+            new Category("neutral_killer", "display.type.role.neutral_for_killer", 0xFF7D4378,
                     item -> item instanceof SRERole r && PlayerRoleWeightManager.getRoleType(r) == 3),
-            new Category("killer", "display.type.role.killer", 0xFFFF5268,
+            new Category("killer", "display.type.role.killer", 0xFFA62B38,
                     item -> item instanceof SRERole r && PlayerRoleWeightManager.getRoleType(r) == 4),
-            new Category("modifier", "screen.roleintroduce.category.modifier", 0xFF9188FF,
+            new Category("modifier", "screen.roleintroduce.category.modifier", 0xFF6B5B95,
                     item -> item instanceof SREModifier),
-            new Category("item", "screen.roleintroduce.category.item", 0xFFFF9E5E,
+            new Category("item", "screen.roleintroduce.category.item", 0xFFB56938,
                     item -> item instanceof Item),
-            new Category("other", "screen.roleintroduce.category.other", 0xFFFF7EB6,
+            new Category("other", "screen.roleintroduce.category.other", 0xFF9C5268,
                     item -> (item instanceof Item it && ClientSponsorCache.isSponsorPlush(it))
                             || item instanceof AreasSettings)
     );
 
-    /** 条目所属的首个具体分类 ID（跳过 {@code all}），用于在详情与分类栏定位对应标识。 */
+    /** 条目所属的首个具体分类 ID（跳过 {@code all}）。 */
     public static String categoryIdOf(@Nullable Object entry) {
         if (entry == null) return "all";
         if (entry instanceof Item it && ClientSponsorCache.isSponsorPlush(it)) return "other";
@@ -103,7 +114,6 @@ public final class RoleArchiveCatalog {
             try {
                 if (c.filter().test(entry)) return c.id();
             } catch (Throwable ignored) {
-                // 分类判定依赖上游运行时数据，异常时回退到通用符号
             }
         }
         return "other";
@@ -142,6 +152,10 @@ public final class RoleArchiveCatalog {
 
     private static final int MAX_HISTORY = 32;
 
+    private static @Nullable ResourceManager cachedPortraitManager;
+    private static final Map<String, Optional<ResourceLocation>> PORTRAIT_CACHE = new HashMap<>();
+    private static final Map<String, ItemStack> SIGNATURE_ITEM_CACHE = new HashMap<>();
+
     private final List<SRERole> availableRoles = new ArrayList<>();
     private final List<Object> filteredEntries = new ArrayList<>();
     private final Set<String> filterFlags = new LinkedHashSet<>();
@@ -153,18 +167,28 @@ public final class RoleArchiveCatalog {
     private String searchQuery = "";
 
     public RoleArchiveCatalog() {
-        ensureShopRegistered();
+        ensureShopAndItemsRegistered();
         reloadAvailableRoles();
     }
 
-    private static void ensureShopRegistered() {
-        if (!RoleShopHandler.haveRegistered) {
-            RoleShopHandler.shopRegister();
+    private static void ensureShopAndItemsRegistered() {
+        try {
+            if (!RoleShopHandler.haveRegistered) {
+                RoleShopHandler.shopRegister();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (RoleInitialItems.INITIAL_ITEMS_MAP.isEmpty()) {
+                RoleInitialItems.initializeInitialItems();
+            }
+        } catch (Throwable ignored) {
         }
     }
 
     public void reloadAvailableRoles() {
         availableRoles.clear();
+        SIGNATURE_ITEM_CACHE.clear();
         List<SRERole> raw = Noellesroles.getAllRolesSorted(true);
         if (raw != null) {
             availableRoles.addAll(SreRoleResolver.visibleRegistryRoles(raw));
@@ -272,6 +296,11 @@ public final class RoleArchiveCatalog {
     public static boolean canUseCurrentMode(@Nullable Minecraft mc) {
         return isGameRunning() && mc != null && mc.player != null
                 && SREClient.gameComponent.getRole(mc.player) != null;
+    }
+
+    public static @Nullable SRERole currentPlayerRole(@Nullable Minecraft mc) {
+        if (!canUseCurrentMode(mc)) return null;
+        return SREClient.gameComponent.getRole(mc.player);
     }
 
     /** 重算所有符合当前模式与搜索词的条目，并刷新各分类角标计数与当前过滤列表。 */
@@ -438,7 +467,7 @@ public final class RoleArchiveCatalog {
         return false;
     }
 
-    // ==================== 视觉元信息映射 ====================
+    // ==================== 阵营徽记、代表道具肖像与票纸色板 ====================
 
     public static ResourceLocation factionSpriteForRoleType(int roleType) {
         return ROLE_TYPE_SPRITES.getOrDefault(roleType, SPRITE_INNOCENT);
@@ -493,27 +522,283 @@ public final class RoleArchiveCatalog {
         return ICON_DEFAULT;
     }
 
+    /**
+     * 可选自定义角色肖像贴图探测（供子模组或资源包按 {@code assets/<ns>/textures/gui/role_portrait/<path>.png}
+     * 或 {@code assets/habitrain_core/textures/gui/role_portrait/<ns>_<path>.png} 无缝注入独立插画肖像）。
+     */
+    public static @Nullable ResourceLocation customPortraitFor(@Nullable Object entry) {
+        if (entry == null) return null;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getResourceManager() == null) return null;
+        ResourceManager rm = mc.getResourceManager();
+        if (rm != cachedPortraitManager) {
+            cachedPortraitManager = rm;
+            PORTRAIT_CACHE.clear();
+        }
+        String key = safeIdentifierString(entry);
+        Optional<ResourceLocation> cached = PORTRAIT_CACHE.get(key);
+        if (cached != null) return cached.orElse(null);
+
+        ResourceLocation found = null;
+        try {
+            ResourceLocation id = RoleUtils.getRoleOrModifierOrItemIdentifier(entry);
+            if (id != null) {
+                ResourceLocation direct = ResourceLocation.fromNamespaceAndPath(
+                        id.getNamespace(), "textures/gui/role_portrait/" + id.getPath() + ".png");
+                if (rm.getResource(direct).isPresent()) {
+                    found = direct;
+                } else {
+                    ResourceLocation global = ResourceLocation.fromNamespaceAndPath(
+                            "habitrain_core", "textures/gui/role_portrait/" + id.getNamespace() + "_" + id.getPath() + ".png");
+                    if (rm.getResource(global).isPresent()) {
+                        found = global;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        PORTRAIT_CACHE.put(key, Optional.ofNullable(found));
+        return found;
+    }
+
+    /** 校验物品是否拥有有效烘焙模型（过滤任何缺失模型资源以杜绝紫黑块）。 */
+    public static boolean hasRenderableItemModel(@Nullable ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getItemRenderer() == null || mc.getModelManager() == null) {
+            return true;
+        }
+        try {
+            BakedModel model = mc.getItemRenderer().getItemModelShaper().getItemModel(stack);
+            return model != null && model != mc.getModelManager().getMissingModel();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /**
+     * 提取条目的标志性代表道具（装裱于中栏车票与右栏齿孔邮票框内，彻底根治 50+ 角色共用 5 张笑脸的脸盲症）：
+     * <ol>
+     *   <li>物品 / 地图规则：直接返回其对应物品或海图；</li>
+     *   <li>角色初始物品（{@link RoleInitialItems#getInitialItemsForRole(SRERole)}）：优先取首件有效模型专属道具；</li>
+     *   <li>角色专属商店（{@link LimitedInventoryScreen#getRoleShopEntries(SRERole)}）：取首件有效模型核心补给商品；</li>
+     *   <li>同路径注册物品探测与列车悬疑实物池确定性回退（左轮、包厢钥匙、药水瓶、怀表、撬锁器、信函、乘车票等）。</li>
+     * </ol>
+     */
+    public static ItemStack signatureItemFor(@Nullable Object entry) {
+        if (entry == null) return ItemStack.EMPTY;
+        try {
+            if (entry instanceof Item item) {
+                ItemStack direct = item.getDefaultInstance();
+                return hasRenderableItemModel(direct) ? direct : Items.PAPER.getDefaultInstance();
+            }
+            if (entry instanceof AreasSettings) {
+                return Items.FILLED_MAP.getDefaultInstance();
+            }
+            String cacheKey = safeIdentifierString(entry);
+            ItemStack cached = SIGNATURE_ITEM_CACHE.get(cacheKey);
+            if (cached != null) {
+                return cached;
+            }
+            ensureShopAndItemsRegistered();
+
+            if (entry instanceof SRERole role) {
+                List<ItemStack> initial = RoleInitialItems.getInitialItemsForRole(role);
+                ItemStack picked = pickBestStack(initial);
+                if (!picked.isEmpty()) {
+                    SIGNATURE_ITEM_CACHE.put(cacheKey, picked);
+                    return picked;
+                }
+                List<ShopEntry> shop = LimitedInventoryScreen.getRoleShopEntries(role);
+                if (shop != null && !shop.isEmpty()) {
+                    for (ShopEntry se : shop) {
+                        if (se != null && se.stack() != null && hasRenderableItemModel(se.stack())) {
+                            ItemStack copy = se.stack().copy();
+                            SIGNATURE_ITEM_CACHE.put(cacheKey, copy);
+                            return copy;
+                        }
+                    }
+                }
+                ItemStack byPath = matchRegisteredItemByRolePath(role);
+                if (!byPath.isEmpty()) {
+                    SIGNATURE_ITEM_CACHE.put(cacheKey, byPath);
+                    return byPath;
+                }
+                ItemStack fallback = fallbackDetectiveArtifact(PlayerRoleWeightManager.getRoleType(role), entrySeed(role));
+                SIGNATURE_ITEM_CACHE.put(cacheKey, fallback);
+                return fallback;
+            }
+            if (entry instanceof SREModifier mod) {
+                Item fallbackItem = mod.killerOnly ? TMMItems.KNIFE
+                        : (mod.civilianOnly ? TMMItems.ADMISSION_TICKET : Items.COMPASS);
+                ItemStack stack = fallbackItem != null ? fallbackItem.getDefaultInstance() : Items.COMPASS.getDefaultInstance();
+                if (!hasRenderableItemModel(stack)) {
+                    stack = Items.COMPASS.getDefaultInstance();
+                }
+                SIGNATURE_ITEM_CACHE.put(cacheKey, stack);
+                return stack;
+            }
+        } catch (Throwable ignored) {
+        }
+        return Items.CLOCK.getDefaultInstance();
+    }
+
+    private static ItemStack pickBestStack(@Nullable List<ItemStack> stacks) {
+        if (stacks == null || stacks.isEmpty()) return ItemStack.EMPTY;
+        ItemStack firstValid = ItemStack.EMPTY;
+        for (ItemStack s : stacks) {
+            if (s == null || s.isEmpty() || !hasRenderableItemModel(s)) continue;
+            if (firstValid.isEmpty()) firstValid = s.copy();
+            String p = BuiltInRegistries.ITEM.getKey(s.getItem()).getPath();
+            if (!p.contains("coin") && !p.contains("money")) {
+                return s.copy();
+            }
+        }
+        return firstValid;
+    }
+
+    private static ItemStack matchRegisteredItemByRolePath(SRERole role) {
+        ResourceLocation id = role.identifier();
+        if (id == null) return ItemStack.EMPTY;
+        String rolePath = id.getPath().toLowerCase(Locale.ROOT);
+        if (rolePath.isEmpty()) return ItemStack.EMPTY;
+        String[] candidates = {
+                rolePath,
+                rolePath + "_item",
+                rolePath + "_weapon",
+                rolePath + "_tool",
+                rolePath + "_badge"
+        };
+        for (String ns : new String[]{id.getNamespace(), "noellesroles", "starrailexpress", "trainmurdermystery", "habitrain_core"}) {
+            for (String cand : candidates) {
+                ResourceLocation itemLoc = ResourceLocation.fromNamespaceAndPath(ns, cand);
+                if (BuiltInRegistries.ITEM.containsKey(itemLoc)) {
+                    Item item = BuiltInRegistries.ITEM.get(itemLoc);
+                    if (item != Items.AIR) {
+                        ItemStack stack = item.getDefaultInstance();
+                        if (hasRenderableItemModel(stack)) {
+                            return stack;
+                        }
+                    }
+                }
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static ItemStack fallbackDetectiveArtifact(int roleType, int seed) {
+        int idx = Math.floorMod(seed, 6);
+        Item chosen = switch (roleType) {
+            case 4 -> switch (idx) { // 杀手阵营：匕首、撬锁器、撬棍、袖珍手枪、定时雷、裹尸袋
+                case 0 -> TMMItems.KNIFE;
+                case 1 -> TMMItems.LOCKPICK;
+                case 2 -> TMMItems.CROWBAR;
+                case 3 -> TMMItems.DERRINGER;
+                case 4 -> TMMItems.GRENADE;
+                default -> TMMItems.BODY_BAG;
+            };
+            case 5 -> switch (idx % 4) { // 警长/义警阵营：左轮手枪、瞄准镜、望远镜、药水瓶
+                case 0 -> TMMItems.REVOLVER;
+                case 1 -> TMMItems.SCOPE;
+                case 2 -> Items.SPYGLASS;
+                default -> Items.POTION;
+            };
+            case 3 -> switch (idx % 4) { // 杀手方中立：伪装面具、爆竹、撬锁器、密信
+                case 0 -> TMMItems.DISGUISE_1;
+                case 1 -> TMMItems.FIRECRACKER;
+                case 2 -> TMMItems.LOCKPICK;
+                default -> TMMItems.LETTER;
+            };
+            case 2 -> switch (idx % 5) { // 独立中立：怀表、信函、罗盘、望远镜、铁门钥匙
+                case 0 -> Items.CLOCK;
+                case 1 -> TMMItems.LETTER;
+                case 2 -> Items.COMPASS;
+                case 3 -> Items.SPYGLASS;
+                default -> TMMItems.IRON_DOOR_KEY;
+            };
+            default -> switch (idx) { // 平民乘客：包厢黄铜钥匙、乘车票、玻璃药瓶、怀表、便签、提灯
+                case 0 -> TMMItems.KEY;
+                case 1 -> TMMItems.ADMISSION_TICKET;
+                case 2 -> Items.GLASS_BOTTLE;
+                case 3 -> Items.CLOCK;
+                case 4 -> TMMItems.NOTE;
+                default -> Items.LANTERN;
+            };
+        };
+        ItemStack stack = chosen != null ? chosen.getDefaultInstance() : Items.CLOCK.getDefaultInstance();
+        return hasRenderableItemModel(stack) ? stack : Items.CLOCK.getDefaultInstance();
+    }
+
     public static boolean isDisabled(@Nullable Object entry) {
         if (entry instanceof SRERole role) return SREDisableManager.isRoleDisabled(role);
         if (entry instanceof SREModifier mod) return SREDisableManager.isModifierDisabled(mod);
         return false;
     }
 
+    /** 是否在中栏使用普尔曼勃艮第红打孔车票（杀手、杀手方中立及杀手限定修饰符使用深红防伪票，其余使用象牙白防伪票）。 */
+    public static boolean isPullmanBurgundyTicket(@Nullable Object entry) {
+        if (entry instanceof SRERole role) {
+            int t = PlayerRoleWeightManager.getRoleType(role);
+            return t == 4 || t == 3;
+        }
+        if (entry instanceof SREModifier mod) {
+            return mod.killerOnly;
+        }
+        return false;
+    }
+
+    /** 齿孔邮票底纹油墨配色（复用 {@link StampArt.Ink} 复古凹版邮票色系）。 */
+    public static StampArt.Ink stampInkFor(@Nullable Object entry) {
+        if (entry instanceof SRERole role) {
+            return switch (PlayerRoleWeightManager.getRoleType(role)) {
+                case 4 -> StampArt.BURGUNDY;
+                case 5 -> StampArt.SAPPHIRE;
+                case 2 -> StampArt.OCHRE;
+                case 3 -> StampArt.PLUM;
+                default -> StampArt.EMERALD;
+            };
+        }
+        if (entry instanceof SREModifier mod) {
+            return mod.killerOnly ? StampArt.VERMILION : StampArt.INDIGO;
+        }
+        if (entry instanceof AreasSettings) return StampArt.TEAL;
+        return StampArt.CHESTNUT;
+    }
+
+    /** 象牙档案纸面上的高对比复古火漆强调色（压低明度、杜绝浅底看不清的荧光色）。 */
+    public static int waxColorOnPaper(@Nullable Object entry) {
+        if (entry instanceof SRERole role) {
+            return switch (PlayerRoleWeightManager.getRoleType(role)) {
+                case 4 -> 0xFF8E202C;
+                case 5 -> 0xFF234B78;
+                case 2 -> 0xFF96641C;
+                case 3 -> 0xFF6B3268;
+                default -> 0xFF215E46;
+            };
+        }
+        if (entry instanceof SREModifier mod) {
+            return mod.killerOnly ? 0xFF8E202C : 0xFF4D3E78;
+        }
+        if (entry instanceof AreasSettings) return 0xFF215E46;
+        return 0xFF7D4B22;
+    }
+
+    /** 深色皮革与黄铜部件上的强调色。 */
     public static int accentColor(@Nullable Object entry) {
-        if (entry == null) return DecoArt.CYAN;
-        if (entry instanceof AreasSettings) return DecoArt.EMERALD;
-        if (entry instanceof Item it && ClientSponsorCache.isSponsorPlush(it)) return 0xFFFF7EB6;
-        if (entry instanceof Item) return 0xFFFF9E5E;
+        if (entry == null) return RailArt.BRASS;
+        if (entry instanceof AreasSettings) return 0xFF3E9472;
+        if (entry instanceof Item it && ClientSponsorCache.isSponsorPlush(it)) return 0xFFC2748A;
+        if (entry instanceof Item) return 0xFFD08C54;
         int raw = RoleUtils.getRoleOrModifierColor(entry) & 0x00FFFFFF;
-        if (raw == 0) return DecoArt.CYAN_SOFT;
-        // 避免过暗角色色在冷灰蓝磨砂底上发闷，向冷瓷白提亮下限
+        if (raw == 0) return RailArt.BRASS;
         int r = (raw >>> 16) & 0xFF;
         int g = (raw >>> 8) & 0xFF;
         int b = raw & 0xFF;
+        int full = 0xFF000000 | raw;
         if (r + g + b < 135) {
-            return TransitionFx.mixRgb(0xFF000000 | raw, DecoArt.CYAN_SOFT, 0.42f);
+            return TransitionFx.mixRgb(full, RailArt.BRASS_LIGHT, 0.38f);
         }
-        return 0xFF000000 | raw;
+        return TransitionFx.mixRgb(full, RailArt.BRASS_LIGHT, 0.14f);
     }
 
     public static Component factionLabel(@Nullable Object entry) {
@@ -545,18 +830,18 @@ public final class RoleArchiveCatalog {
     public static String factionEnglishCode(@Nullable Object entry) {
         if (entry instanceof SRERole role) {
             return switch (PlayerRoleWeightManager.getRoleType(role)) {
-                case 0, 1 -> "INNOCENT";
-                case 2 -> "NEUTRAL";
-                case 3 -> "ALLIED";
-                case 4 -> "KILLER";
-                case 5 -> "VIGILANTE";
+                case 0, 1 -> "PASSENGER";
+                case 2 -> "INDEPENDENT";
+                case 3 -> "ACCOMPLICE";
+                case 4 -> "ASSAILANT";
+                case 5 -> "MARSHAL";
                 default -> "PASSENGER";
             };
         }
         if (entry instanceof SREModifier) return "MODIFIER";
-        if (entry instanceof Item) return "CARRY-ON";
-        if (entry instanceof AreasSettings) return "ROUTE MAP";
-        return "ARCHIVE";
+        if (entry instanceof Item) return "BAGGAGE";
+        if (entry instanceof AreasSettings) return "CARRIAGE RULES";
+        return "DOSSIER";
     }
 
     public static String safeIdentifierString(@Nullable Object entry) {

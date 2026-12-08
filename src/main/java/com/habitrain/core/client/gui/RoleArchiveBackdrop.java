@@ -6,13 +6,19 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.util.Mth;
 
 /**
- * 星穹棱镜 · 乘员观测台舞台背景：深空靛青磨砂天幕、精密正交星图网格、
- * 随角色阵营动态变色的偏心星盘轨道环、漂浮四芒星尘，以及开场横向棱镜扫描光束。
+ * 午夜卧铺 · 列车长检票台背景：
+ * 彻底移除太空正交坐标网格、闪烁星尘、旋转星盘与激光扫描线；
+ * 改用沉稳的胡桃木检票桌面、左上角古董拉丝黄铜台灯底座与单盏暖黄白炽阅读灯柔和漫射衰减。
+ *
+ * <p>静止阅读态保持 0 路循环动画，让视觉注意力完全聚焦于午夜蓝皮革台账与象牙档案纸。</p>
  */
 @Environment(EnvType.CLIENT)
 final class RoleArchiveBackdrop {
 
-    private static final int STAR_COUNT = 36;
+    private static final int WOOD_TOP = 0xFF28190E;
+    private static final int WOOD_DARK = 0xFF0E0804;
+    private static final int WOOD_GRAIN_LIGHT = 0xFF362214;
+    private static final int WOOD_GRAIN_DARK = 0xFF080402;
 
     private RoleArchiveBackdrop() {
     }
@@ -22,100 +28,87 @@ final class RoleArchiveBackdrop {
                        float focusX, float focusY, float detailPresence,
                        float scanProgress, boolean lightweight) {
         if (alpha <= 0.01f) return;
-        float focusWeight = DecoArt.clamp01(detailPresence);
 
-        // 1) 深空靛青磨砂底幕（保留微透层次感，融合局内或主菜单背景）
-        GuiGeo base = GuiGeo.begin(g);
-        base.rectV(0, 0, w, h,
-                DecoArt.a(DecoArt.VOID_1, 0.90f * alpha),
-                DecoArt.a(DecoArt.VOID_0, 0.95f * alpha));
-
-        // 2) 正交观测坐标网格与微十字准星（随鼠标柔和视差）
-        float grid = 34.0f;
-        float ox = (parallaxX * 5.0f) % grid;
-        float oy = (parallaxY * 4.0f) % grid;
-        int lineCol = DecoArt.a(DecoArt.CYAN_SOFT, 0.032f * alpha);
-        int crossCol = DecoArt.a(DecoArt.CYAN, 0.085f * alpha);
-        for (float gx = ox - grid; gx < w + grid; gx += grid) {
-            base.line(gx, 0, gx, h, 0.55f, lineCol);
-        }
-        for (float gy = oy - grid; gy < h + grid; gy += grid) {
-            base.line(0, gy, w, gy, 0.55f, lineCol);
-        }
-        if (!lightweight) {
-            for (float gx = ox + grid; gx < w; gx += grid * 2.0f) {
-                for (float gy = oy + grid; gy < h; gy += grid * 2.0f) {
-                    base.line(gx - 2.0f, gy, gx + 2.0f, gy, 0.55f, crossCol);
-                    base.line(gx, gy - 2.0f, gx, gy + 2.0f, 0.55f, crossCol);
-                }
-            }
-        }
-
-        // 3) 偏心巨型星盘轨道环（仅在选定角色展开详情时浮现，未选定时保持右侧纯净留空）
-        float astroX = focusX + parallaxX * 8.0f;
-        float astroY = focusY + parallaxY * 6.0f;
-        if (focusWeight > 0.01f) {
-            float rOuter = Math.min(w, h) * 0.62f;
-            float rot = lightweight ? 0.25f : timeSec * 0.06f;
-            base.ring(astroX, astroY, rOuter * 0.68f, rOuter * 0.68f + 0.7f,
-                    DecoArt.a(DecoArt.EDGE_CRISP, 0.22f * focusWeight * alpha));
-            base.ring(astroX, astroY, rOuter, rOuter + 0.7f,
-                    DecoArt.a(DecoArt.EDGE_SUBTLE, 0.30f * focusWeight * alpha));
-            for (int i = 0; i < 4; i++) {
-                float a0 = rot + i * Mth.HALF_PI;
-                base.arc(astroX, astroY, rOuter * 0.84f, rOuter * 0.84f + 0.9f, 1.0f,
-                        a0, a0 + 0.55f,
-                        DecoArt.a(accent, 0.16f * focusWeight * alpha),
-                        DecoArt.a(DecoArt.CYAN_SOFT, 0.03f * focusWeight * alpha));
-            }
-        }
-        base.end();
-
-        // 4) 棱镜星云柔光与漂浮四芒星尘（Additive 叠加，避免污染四周阵营边缘动效色相）
-        GuiGeo glow = GuiGeo.glow(g);
-        if (focusWeight > 0.01f) {
-            glow.softGlow(astroX, astroY, w * 0.42f, h * 0.56f, accent, Math.round(30 * focusWeight * alpha));
-        }
-        glow.softGlow(w * 0.18f - parallaxX * 6.0f, h * 0.24f, w * 0.26f, h * 0.36f,
-                DecoArt.CYAN, Math.round(14 * (1.0f - 0.45f * focusWeight) * alpha));
+        // 1) 胡桃木包厢书桌哑光基底（静态木纹肌理，无任何动态闪烁）
+        GuiGeo desk = GuiGeo.begin(g);
+        desk.rectV(0, 0, w, h,
+                DecoArt.a(WOOD_TOP, 0.98f * alpha),
+                DecoArt.a(WOOD_DARK, 0.99f * alpha));
 
         if (!lightweight) {
-            for (int i = 0; i < STAR_COUNT; i++) {
-                float hx = DecoArt.hash(i * 11 + 5);
-                float hy = DecoArt.hash(i * 19 + 7);
-                float hs = DecoArt.hash(i * 37 + 13);
-                float driftX = (hx * (w + 40.0f) + timeSec * (3.0f + hs * 7.0f)) % (w + 40.0f) - 20.0f;
-                float driftY = hy * h + Mth.sin(timeSec * (0.35f + hs * 0.5f) + i) * 8.0f
-                        + parallaxY * (3.0f + hs * 7.0f);
-                float pulse = 0.35f + 0.65f * (0.5f + 0.5f * Mth.sin(timeSec * (1.4f + hs * 2.0f) + i * 2.1f));
-                float edgeFade = Mth.clamp(Math.min(driftY, h - driftY) / 36.0f, 0.0f, 1.0f);
-                int col = (i % 4 == 0) ? accent : (i % 3 == 0 ? DecoArt.CYAN : DecoArt.SPECULAR);
-                DecoArt.starMote(glow, driftX, driftY, 1.0f + hs * 1.6f,
-                        DecoArt.a(col, 0.45f * pulse * edgeFade * alpha));
+            int bands = Math.max(22, h / 8);
+            for (int i = 0; i < bands; i++) {
+                float y = (i + 0.5f) * (h / (float) bands);
+                float n = DecoArt.hash(i * 37 + 11);
+                float thick = 0.7f + n * 1.3f;
+                int grainCol = (i & 1) == 0
+                        ? DecoArt.a(WOOD_GRAIN_LIGHT, (0.16f + 0.12f * n) * alpha)
+                        : DecoArt.a(WOOD_GRAIN_DARK, (0.22f + 0.14f * n) * alpha);
+                desk.rect(0, y, w, y + thick, grainCol);
+                float segX = DecoArt.hash(i * 73 + 5) * w * 0.65f;
+                float segW = w * (0.18f + 0.26f * DecoArt.hash(i * 19 + 3));
+                desk.line(segX, y + 1.1f, Math.min(w, segX + segW), y + 1.1f + (n - 0.5f) * 1.4f,
+                        0.6f, DecoArt.a(WOOD_GRAIN_LIGHT, 0.12f * alpha));
             }
         }
 
-        // 5) 入场棱镜水平扫描光幕
-        if (!lightweight && scanProgress > 0.005f && scanProgress < 0.995f) {
-            float sy = Mth.lerp(DecoArt.easeOutCubic(scanProgress), -12.0f, h + 24.0f);
-            float fade = DecoArt.bump(scanProgress);
-            glow.rectV(0, sy - 22.0f, w, sy,
-                    DecoArt.a(DecoArt.CYAN, 0.0f),
-                    DecoArt.a(DecoArt.CYAN, 0.16f * fade * alpha));
-            glow.rect(0, sy - 0.8f, w, sy + 0.8f,
-                    DecoArt.a(DecoArt.SPECULAR, 0.42f * fade * alpha));
-        }
-        glow.end();
+        // 2) 左上角包厢古董车削黄铜台灯底座与弧形灯罩边缘（复刻概念图左上角黄铜阅读灯实物，不被顶栏文字遮挡）
+        float lampScale = Mth.clamp(Math.min(w, h) / 500.0f, 0.62f, 1.18f);
+        float baseCx = 14.0f * lampScale;
+        float baseCy = 20.0f * lampScale;
+        float baseR = 30.0f * lampScale;
 
-        // 6) 四周冷色光学暗角，聚拢三栏视觉重心
+        // 台灯底座投在胡桃木桌上的柔和阴影
+        desk.disc(baseCx + 3.8f * lampScale, baseCy + 5.2f * lampScale, baseR * 1.16f, baseR * 1.16f,
+                DecoArt.a(0xFF000000, 0.65f * alpha), DecoArt.a(0xFF000000, 0.0f));
+        // 外圈深古铜阶梯底盘
+        desk.disc(baseCx, baseCy, baseR, baseR,
+                DecoArt.a(0xFF8E6B33, alpha), DecoArt.a(0xFF3A270F, alpha));
+        desk.ring(baseCx, baseCy, baseR - 1.5f * lampScale, baseR,
+                DecoArt.a(0xFF261909, 0.94f * alpha));
+        // 中层车削拉丝亮黄铜折光环
+        desk.disc(baseCx - 1.0f * lampScale, baseCy - 1.0f * lampScale, baseR * 0.78f, baseR * 0.78f,
+                DecoArt.a(0xFFF5DA96, alpha), DecoArt.a(0xFF9A7436, alpha));
+        desk.ring(baseCx, baseCy, baseR * 0.61f, baseR * 0.65f,
+                DecoArt.a(0xFF563D19, 0.88f * alpha));
+        // 内层灯柱法兰与黄铜固定圆头螺钉
+        desk.disc(baseCx, baseCy, baseR * 0.43f, baseR * 0.43f,
+                DecoArt.a(0xFFD9AF60, alpha), DecoArt.a(0xFF6B4E20, alpha));
+        float screwOff = baseR * 0.54f;
+        desk.disc(baseCx + screwOff * 0.56f, baseCy + screwOff * 0.62f, 2.3f * lampScale,
+                DecoArt.a(0xFF453012, alpha));
+        desk.disc(baseCx + screwOff * 0.52f, baseCy + screwOff * 0.58f, 1.45f * lampScale,
+                DecoArt.a(0xFFF6DC9B, alpha));
+
+        // 探入左上画面的弧形黄铜灯罩一角
+        float shadeCx = 24.0f * lampScale;
+        float shadeCy = -5.0f * lampScale;
+        float shadeR = 33.0f * lampScale;
+        desk.disc(shadeCx + 1.8f * lampScale, shadeCy + 3.5f * lampScale, shadeR * 1.05f, shadeR * 0.82f,
+                DecoArt.a(0xFF000000, 0.46f * alpha), DecoArt.a(0xFF000000, 0.0f));
+        desk.disc(shadeCx, shadeCy, shadeR, shadeR * 0.76f,
+                DecoArt.a(0xFFE8C477, alpha), DecoArt.a(0xFF5B4119, alpha));
+        desk.arc(shadeCx, shadeCy, shadeR - 1.5f * lampScale, shadeR, 0.76f,
+                0.08f, Mth.PI * 0.88f,
+                DecoArt.a(0xFFF8E2A6, 0.92f * alpha), DecoArt.a(0xFF8A6830, 0.88f * alpha));
+        desk.end();
+
+        // 3) 单盏左上方车厢黄铜阅读灯柔和漫射衰减（静止不闪烁，模拟真实白炽暖光）
+        GuiGeo lamp = GuiGeo.glow(g);
+        lamp.softGlow(w * 0.08f, h * 0.06f, w * 0.64f, h * 0.70f,
+                RailArt.LAMP, Math.round(44 * alpha));
+        lamp.softGlow(32.0f * lampScale, 18.0f * lampScale, 115.0f * lampScale, 90.0f * lampScale,
+                RailArt.CHAMPAGNE, Math.round(36 * alpha));
+        lamp.end();
+
+        // 4) 桌面右下与四周自然暖黑暗角，烘托幽闭悬疑卧铺车厢氛围
         GuiGeo vig = GuiGeo.begin(g);
-        int dark = DecoArt.a(DecoArt.VOID_0, 0.52f * alpha);
-        int clear = DecoArt.a(DecoArt.VOID_0, 0.0f);
-        float side = Math.min(72.0f, w * 0.09f);
-        vig.rectH(0, 0, side, h, dark, clear);
-        vig.rectH(w - side, 0, w, h, clear, dark);
-        vig.rectV(0, 0, w, h * 0.09f, DecoArt.a(DecoArt.VOID_0, 0.42f * alpha), clear);
-        vig.rectV(0, h * 0.90f, w, h, clear, DecoArt.a(DecoArt.VOID_0, 0.55f * alpha));
+        int shadowEdge = DecoArt.a(0xFF050302, 0.56f * alpha);
+        int clear = DecoArt.a(0xFF050302, 0.0f);
+        float side = Math.min(80.0f, w * 0.09f);
+        vig.rectH(w - side * 1.3f, 0, w, h, clear, shadowEdge);
+        vig.rectH(0, h * 0.48f, side * 0.6f, h, DecoArt.a(0xFF050302, 0.28f * alpha), clear);
+        vig.rectV(0, h * 0.85f, w, h, clear, DecoArt.a(0xFF050302, 0.60f * alpha));
         vig.end();
     }
 }
