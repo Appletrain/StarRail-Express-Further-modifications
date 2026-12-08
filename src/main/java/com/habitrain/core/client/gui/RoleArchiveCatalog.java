@@ -53,10 +53,10 @@ import java.util.function.Predicate;
 public final class RoleArchiveCatalog {
 
     public enum FilterMode {
-        ALL("screen.roleintroduce.mode.all", 0xFF55DD88),
-        CURRENT("screen.roleintroduce.mode.current", 0xFF4CC6D8),
-        MURDER("screen.roleintroduce.mode.murder", 0xFFE1364A),
-        FILTER("screen.roleintroduce.mode.flag", 0xFFE6B655);
+        ALL("screen.roleintroduce.mode.all", 0xFF4BE3F5),
+        CURRENT("screen.roleintroduce.mode.current", 0xFF3CE39D),
+        MURDER("screen.roleintroduce.mode.murder", 0xFFFF5E78),
+        FILTER("screen.roleintroduce.mode.flag", 0xFFFFBE55);
 
         public final String labelKey;
         public final int color;
@@ -74,27 +74,27 @@ public final class RoleArchiveCatalog {
     }
 
     public static final List<Category> CATEGORIES = List.of(
-            new Category("all", "screen.roleintroduce.category.all", 0xFFEFD38A, item -> true),
-            new Category("innocent", "display.type.role.innocent", 0xFF52D394,
+            new Category("all", "screen.roleintroduce.category.all", 0xFF7CC8FF, item -> true),
+            new Category("innocent", "display.type.role.innocent", 0xFF3CE39D,
                     item -> item instanceof SRERole r && isInnocentType(PlayerRoleWeightManager.getRoleType(r))),
-            new Category("vigilante", "display.type.role.vigilante", 0xFF4CC9E4,
+            new Category("vigilante", "display.type.role.vigilante", 0xFF38D6F5,
                     item -> item instanceof SRERole r && PlayerRoleWeightManager.getRoleType(r) == 5),
-            new Category("neutral", "display.type.role.neutral", 0xFFF0BE42,
+            new Category("neutral", "display.type.role.neutral", 0xFFFFCA57,
                     item -> item instanceof SRERole r && PlayerRoleWeightManager.getRoleType(r) == 2),
-            new Category("neutral_killer", "display.type.role.neutral_for_killer", 0xFFC274F0,
+            new Category("neutral_killer", "display.type.role.neutral_for_killer", 0xFFD17BFF,
                     item -> item instanceof SRERole r && PlayerRoleWeightManager.getRoleType(r) == 3),
-            new Category("killer", "display.type.role.killer", 0xFFE8465A,
+            new Category("killer", "display.type.role.killer", 0xFFFF5268,
                     item -> item instanceof SRERole r && PlayerRoleWeightManager.getRoleType(r) == 4),
-            new Category("modifier", "screen.roleintroduce.category.modifier", 0xFF968AF0,
+            new Category("modifier", "screen.roleintroduce.category.modifier", 0xFF9188FF,
                     item -> item instanceof SREModifier),
-            new Category("item", "screen.roleintroduce.category.item", 0xFFE6A15C,
+            new Category("item", "screen.roleintroduce.category.item", 0xFFFF9E5E,
                     item -> item instanceof Item),
-            new Category("other", "screen.roleintroduce.category.other", 0xFFFF7FA8,
+            new Category("other", "screen.roleintroduce.category.other", 0xFFFF7EB6,
                     item -> (item instanceof Item it && ClientSponsorCache.isSponsorPlush(it))
                             || item instanceof AreasSettings)
     );
 
-    /** 条目所属的首个具体分类 ID（跳过 {@code all}），用于在档案头部绘制对应分类符号。 */
+    /** 条目所属的首个具体分类 ID（跳过 {@code all}），用于在详情与分类栏定位对应标识。 */
     public static String categoryIdOf(@Nullable Object entry) {
         if (entry == null) return "all";
         if (entry instanceof Item it && ClientSponsorCache.isSponsorPlush(it)) return "other";
@@ -109,8 +109,28 @@ public final class RoleArchiveCatalog {
         return "other";
     }
 
+    /** 与对局开始后左上角 {@code HudMoodRenderer} 完全一致的五大阵营 GUI Sprite ID（原生比例 14x17）。 */
+    public static final ResourceLocation SPRITE_INNOCENT =
+            ResourceLocation.fromNamespaceAndPath("wathe", "hud/mood_happy");
+    public static final ResourceLocation SPRITE_VIGILANTE =
+            ResourceLocation.fromNamespaceAndPath("noellesroles", "hud/mood_vig");
+    public static final ResourceLocation SPRITE_NEUTRAL =
+            ResourceLocation.fromNamespaceAndPath("noellesroles", "hud/mood_neu");
+    public static final ResourceLocation SPRITE_NEUTRAL_KILLER =
+            ResourceLocation.fromNamespaceAndPath("noellesroles", "hud/mood_jester");
+    public static final ResourceLocation SPRITE_KILLER =
+            ResourceLocation.fromNamespaceAndPath("wathe", "hud/mood_killer");
+
     private static final ResourceLocation ICON_DEFAULT =
             ResourceLocation.fromNamespaceAndPath("wathe", "textures/gui/sprites/hud/mood_happy.png");
+    private static final Map<Integer, ResourceLocation> ROLE_TYPE_SPRITES = Map.of(
+            0, SPRITE_INNOCENT,
+            1, SPRITE_INNOCENT,
+            2, SPRITE_NEUTRAL,
+            3, SPRITE_NEUTRAL_KILLER,
+            4, SPRITE_KILLER,
+            5, SPRITE_VIGILANTE
+    );
     private static final Map<Integer, ResourceLocation> ROLE_TYPE_ICONS = Map.of(
             0, ResourceLocation.fromNamespaceAndPath("wathe", "textures/gui/sprites/hud/mood_happy.png"),
             1, ResourceLocation.fromNamespaceAndPath("wathe", "textures/gui/sprites/hud/mood_happy.png"),
@@ -196,6 +216,17 @@ public final class RoleArchiveCatalog {
         if (nextFlags != null) {
             filterFlags.addAll(nextFlags);
         }
+    }
+
+    public boolean hasActiveFilters() {
+        return !searchQuery.isEmpty() || mode != FilterMode.ALL || !filterFlags.isEmpty() || categoryIndex != 0;
+    }
+
+    public void resetAllFilters() {
+        this.searchQuery = "";
+        this.mode = FilterMode.ALL;
+        this.filterFlags.clear();
+        this.categoryIndex = 0;
     }
 
     public List<Object> filteredEntries() {
@@ -409,9 +440,55 @@ public final class RoleArchiveCatalog {
 
     // ==================== 视觉元信息映射 ====================
 
+    public static ResourceLocation factionSpriteForRoleType(int roleType) {
+        return ROLE_TYPE_SPRITES.getOrDefault(roleType, SPRITE_INNOCENT);
+    }
+
+    public static ResourceLocation factionTextureForRoleType(int roleType) {
+        return ROLE_TYPE_ICONS.getOrDefault(roleType, ICON_DEFAULT);
+    }
+
+    public static @Nullable ResourceLocation factionSpriteFor(@Nullable Object entry) {
+        if (entry instanceof SRERole role) {
+            return factionSpriteForRoleType(PlayerRoleWeightManager.getRoleType(role));
+        }
+        return null;
+    }
+
+    public static @Nullable ResourceLocation factionTextureFor(@Nullable Object entry) {
+        if (entry instanceof SRERole role) {
+            return factionTextureForRoleType(PlayerRoleWeightManager.getRoleType(role));
+        }
+        return null;
+    }
+
+    public static @Nullable ResourceLocation categorySprite(@Nullable String categoryId) {
+        if (categoryId == null) return null;
+        return switch (categoryId) {
+            case "innocent" -> SPRITE_INNOCENT;
+            case "vigilante" -> SPRITE_VIGILANTE;
+            case "neutral" -> SPRITE_NEUTRAL;
+            case "neutral_killer" -> SPRITE_NEUTRAL_KILLER;
+            case "killer" -> SPRITE_KILLER;
+            default -> null;
+        };
+    }
+
+    public static @Nullable ResourceLocation categoryTexture(@Nullable String categoryId) {
+        if (categoryId == null) return null;
+        return switch (categoryId) {
+            case "innocent" -> ROLE_TYPE_ICONS.get(1);
+            case "vigilante" -> ROLE_TYPE_ICONS.get(5);
+            case "neutral" -> ROLE_TYPE_ICONS.get(2);
+            case "neutral_killer" -> ROLE_TYPE_ICONS.get(3);
+            case "killer" -> ROLE_TYPE_ICONS.get(4);
+            default -> null;
+        };
+    }
+
     public static ResourceLocation iconFor(Object entry) {
         if (entry instanceof SRERole role) {
-            return ROLE_TYPE_ICONS.getOrDefault(PlayerRoleWeightManager.getRoleType(role), ICON_DEFAULT);
+            return factionTextureForRoleType(PlayerRoleWeightManager.getRoleType(role));
         }
         return ICON_DEFAULT;
     }
@@ -423,17 +500,18 @@ public final class RoleArchiveCatalog {
     }
 
     public static int accentColor(@Nullable Object entry) {
-        if (entry == null) return DecoArt.GOLD;
-        if (entry instanceof AreasSettings) return 0xFF52D394;
-        if (entry instanceof Item) return 0xFFE6B655;
+        if (entry == null) return DecoArt.CYAN;
+        if (entry instanceof AreasSettings) return DecoArt.EMERALD;
+        if (entry instanceof Item it && ClientSponsorCache.isSponsorPlush(it)) return 0xFFFF7EB6;
+        if (entry instanceof Item) return 0xFFFF9E5E;
         int raw = RoleUtils.getRoleOrModifierColor(entry) & 0x00FFFFFF;
-        if (raw == 0) return 0xFFF4D894;
-        // 避免过暗角色色在深色丝绒底上发闷，轻微提亮下限
+        if (raw == 0) return DecoArt.CYAN_SOFT;
+        // 避免过暗角色色在冷灰蓝磨砂底上发闷，向冷瓷白提亮下限
         int r = (raw >>> 16) & 0xFF;
         int g = (raw >>> 8) & 0xFF;
         int b = raw & 0xFF;
-        if (r + g + b < 130) {
-            return TransitionFx.mixRgb(0xFF000000 | raw, DecoArt.GOLD_LIGHT, 0.35f);
+        if (r + g + b < 135) {
+            return TransitionFx.mixRgb(0xFF000000 | raw, DecoArt.CYAN_SOFT, 0.42f);
         }
         return 0xFF000000 | raw;
     }
@@ -514,6 +592,12 @@ public final class RoleArchiveCatalog {
         } catch (Throwable ignored) {
             return "";
         }
+    }
+
+    public static String namespaceOf(@Nullable Object entry) {
+        String full = safeIdentifierString(entry);
+        int idx = full.indexOf(':');
+        return idx > 0 ? full.substring(0, idx) : full;
     }
 
     public static String serialCode(@Nullable String identifier) {

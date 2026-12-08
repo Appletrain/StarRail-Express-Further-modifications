@@ -38,19 +38,17 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * 乘员名录右侧「黑漆展柜」中的多页签内容。
+ * 星穹棱镜 · 乘员观测台右栏「角色具体详情」的多页签模块化内容。
  *
- * <p>覆盖简介（使命牌 / 不可随机警示 / 简述 / 标签）、详细介绍、专属商店（餐车菜单式）、
- * 初始行李（行李牌网格）、故事、设定、关联跳转、地图规则账本，以及 {@code habitrain-core}
- * Role v2 扩展书页（{@code REPLACE} 完全接管、{@code MODIFY} 紧随追加）。</p>
- *
- * <p>所有页面通过 {@link Ctx#reveal(int)} 获得按屏幕位置错峰的入场进度：
- * 越靠下的内容越晚浮现，形成自上而下的“金线展开”节奏。</p>
+ * <p>采用深空磨砂岩蓝卡片、冷铂冰青细线与模块化双列装备网格，完整承载：
+ * 简介（核心目标卡 / 不可随机警示 / 战术简报 / 特性胶囊）、详细档案、专属补给商店、
+ * 初始装备模块、编年故事、设定规范、关联拓扑（全部使用局内左上角阵营标识作为头像）、
+ * 地图规则矩阵以及 {@code habitrain-core} Role v2 扩展书页（{@code REPLACE} / {@code MODIFY}）。</p>
  */
 @Environment(EnvType.CLIENT)
 final class RoleArchiveTabs {
 
-    static final int SECTION_H = 16;
+    static final int SECTION_H = 17;
 
     /** 页面滚动视口。 */
     record Viewport(int x, int y, int w, int h, float scroll) {
@@ -67,11 +65,10 @@ final class RoleArchiveTabs {
     record Ctx(GuiGraphics g, Font font, Minecraft mc, Viewport vp, int mouseX, int mouseY,
                float alpha, float revealMs, boolean lightweight, boolean interactive) {
 
-        /** 按内容在视口中的纵向位置错峰浮现（0..1）。 */
         float reveal(int localY) {
             if (lightweight) return 1.0f;
             float onScreen = Math.max(0.0f, localY - vp.scroll());
-            float t = (revealMs - onScreen * 0.85f) / 260.0f;
+            float t = (revealMs - onScreen * 0.72f) / 240.0f;
             return DecoArt.easeOutCubic(DecoArt.clamp01(t));
         }
 
@@ -105,7 +102,7 @@ final class RoleArchiveTabs {
         int contentHeight();
     }
 
-    /** 与帧率无关的逐行悬停缓动。 */
+    /** 与帧率无关的逐项悬停缓动。 */
     private static final class HoverTrack {
         private float[] values = new float[0];
         private long lastMs = -1L;
@@ -126,6 +123,17 @@ final class RoleArchiveTabs {
     private RoleArchiveTabs() {
     }
 
+    /** 角色详情页签的标准从左往右排列顺序：简介 → 故事 → 设定 → 详细介绍 → 商店 → 初始物品（→ 关联内容）。 */
+    static final List<String> STANDARD_TAB_KEYS = List.of(
+            "screen.roleintroduce.detail.intro",
+            "screen.roleintroduce.detail.story",
+            "screen.roleintroduce.detail.settings",
+            "screen.roleintroduce.detail.description",
+            "screen.roleintroduce.detail.shop",
+            "screen.roleintroduce.detail.initial_item",
+            "screen.roleintroduce.detail.related"
+    );
+
     static List<Tab> buildFor(Object entry, Consumer<Object> navigator) {
         List<Tab> tabs = new ArrayList<>();
         if (entry == null) return tabs;
@@ -135,7 +143,22 @@ final class RoleArchiveTabs {
             return tabs;
         }
 
+        // 严格从左至右排序：1. 简介 → 2. 故事 → 3. 设定 → 4. 详细介绍 → 5. 商店 → 6. 初始物品 → 7. 关联内容
         tabs.add(new IntroTab(entry));
+
+        String type = RoleArchiveCatalog.objectType(entry);
+        String path = RoleArchiveCatalog.objectPath(entry);
+        String storyKey = "star.story." + type + "." + path;
+        if (!path.isEmpty() && Language.getInstance().has(storyKey)) {
+            tabs.add(new NarrativeTab(Component.translatable("screen.roleintroduce.detail.story"),
+                    "CHRONICLE", DecoArt.VIOLET, storyKey));
+        }
+        String settingsKey = "star.settings." + type + "." + path;
+        if (!path.isEmpty() && Language.getInstance().has(settingsKey)) {
+            tabs.add(new NarrativeTab(Component.translatable("screen.roleintroduce.detail.settings"),
+                    "SPECIFICATION", DecoArt.CYAN_SOFT, settingsKey));
+        }
+
         tabs.add(new DescriptionTab(entry));
 
         if (entry instanceof SRERole role) {
@@ -147,19 +170,6 @@ final class RoleArchiveTabs {
             if (initialItems != null && !initialItems.isEmpty()) {
                 tabs.add(new InitialItemsTab(initialItems, navigator));
             }
-        }
-
-        String type = RoleArchiveCatalog.objectType(entry);
-        String path = RoleArchiveCatalog.objectPath(entry);
-        String storyKey = "star.story." + type + "." + path;
-        if (!path.isEmpty() && Language.getInstance().has(storyKey)) {
-            tabs.add(new NarrativeTab(Component.translatable("screen.roleintroduce.detail.story"),
-                    "CHRONICLE", 0xFFF0C66E, storyKey));
-        }
-        String settingsKey = "star.settings." + type + "." + path;
-        if (!path.isEmpty() && Language.getInstance().has(settingsKey)) {
-            tabs.add(new NarrativeTab(Component.translatable("screen.roleintroduce.detail.settings"),
-                    "SPECIFICATION", 0xFF7FC8E6, settingsKey));
         }
 
         if (entry instanceof SREAbstractInfoClass info) {
@@ -184,7 +194,7 @@ final class RoleArchiveTabs {
         return tabs;
     }
 
-    // ==================== 1. 简介：使命牌 + 警示 + 简述 + 标签 ====================
+    // ==================== 1. 简介：核心目标卡 + 警示 + 战术简报 + 特性胶囊 ====================
 
     private static final class IntroTab implements Tab {
         private record Chip(Component text, int x, int y, int w, int h) {}
@@ -196,7 +206,7 @@ final class RoleArchiveTabs {
         private List<FormattedCharSequence> warnLines = List.of();
         private List<FormattedCharSequence> summaryLines = List.of();
         private List<Chip> chips = List.of();
-        private int goalBoxY, goalBoxH, warnY, warnH, summaryHeaderY, summaryY, flagsHeaderY, endY;
+        private int goalBoxY, goalBoxH, warnY, warnH, summaryHeaderY, summaryCardY, summaryCardH, flagsHeaderY, endY;
         private final HoverTrack chipHover = new HoverTrack();
 
         IntroTab(Object entry) {
@@ -210,7 +220,7 @@ final class RoleArchiveTabs {
 
         @Override
         public int accentColor() {
-            return DecoArt.GOLD_LIGHT;
+            return DecoArt.CYAN;
         }
 
         @Override
@@ -218,7 +228,7 @@ final class RoleArchiveTabs {
             if (cachedW == width) return;
             cachedW = width;
             int lineH = font.lineHeight + 3;
-            int innerW = Math.max(40, width - 4);
+            int innerW = Math.max(40, width - 2);
             int y = 0;
 
             Component goal;
@@ -232,16 +242,17 @@ final class RoleArchiveTabs {
                 goal = Component.empty();
             }
             y += SECTION_H;
-            goalLines = font.split(goal, innerW - 24);
+            goalLines = font.split(goal, Math.max(24, innerW - 22));
             goalBoxY = y;
-            goalBoxH = Math.max(22, goalLines.size() * lineH + 12);
-            y += goalBoxH + 8;
+            goalBoxH = Math.max(24, goalLines.size() * lineH + 14);
+            y += goalBoxH + 9;
 
             if (entry instanceof SRERole role && !role.canBeRandomedDefination()) {
-                warnLines = font.split(Component.translatable("screen.roleintroduce.role.cant_be_randomed"), innerW - 28);
+                warnLines = font.split(Component.translatable("screen.roleintroduce.role.cant_be_randomed"),
+                        Math.max(24, innerW - 26));
                 warnY = y;
-                warnH = Math.max(18, warnLines.size() * lineH + 8);
-                y += warnH + 8;
+                warnH = Math.max(20, warnLines.size() * lineH + 10);
+                y += warnH + 9;
             } else {
                 warnLines = List.of();
                 warnH = 0;
@@ -249,25 +260,26 @@ final class RoleArchiveTabs {
 
             List<FormattedCharSequence> body = new ArrayList<>();
             if (entry instanceof SREAbstractInfoClass info) {
-                body.addAll(font.split(info.getSimpleDescription(), innerW - 12));
+                body.addAll(font.split(info.getSimpleDescription(), Math.max(24, innerW - 20)));
             } else if (entry instanceof Item item) {
                 Minecraft mc = Minecraft.getInstance();
                 try {
                     TooltipFlag flag = mc.options.advancedItemTooltips ? TooltipFlag.ADVANCED : TooltipFlag.NORMAL;
                     Item.TooltipContext ctx = mc.level == null ? Item.TooltipContext.EMPTY : Item.TooltipContext.of(mc.level);
                     for (Component line : item.getDefaultInstance().getTooltipLines(ctx, mc.player, flag)) {
-                        body.addAll(font.split(line, innerW - 12));
+                        body.addAll(font.split(line, Math.max(24, innerW - 20)));
                     }
                 } catch (Exception e) {
                     body.addAll(font.split(Component.translatable("screen.roleintroduce.error", e.getMessage())
-                            .withStyle(ChatFormatting.RED), innerW - 12));
+                            .withStyle(ChatFormatting.RED), Math.max(24, innerW - 20)));
                 }
             }
             summaryLines = body;
             summaryHeaderY = y;
             y += SECTION_H;
-            summaryY = y;
-            y += Math.max(1, summaryLines.size()) * lineH + 8;
+            summaryCardY = y;
+            summaryCardH = Math.max(22, Math.max(1, summaryLines.size()) * lineH + 12);
+            y += summaryCardH + 10;
 
             List<Chip> out = new ArrayList<>();
             if (entry instanceof SREAbstractInfoClass info && !info.getFlags().isEmpty()) {
@@ -275,7 +287,7 @@ final class RoleArchiveTabs {
                 y += SECTION_H;
                 int cx = 0;
                 int cy = y;
-                int chipH = 14;
+                int chipH = 15;
                 for (String flag : info.getFlags()) {
                     Component name = FlagUtils.getFlagName(flag);
                     int cw = Math.min(innerW, font.width(name) + 18);
@@ -284,9 +296,9 @@ final class RoleArchiveTabs {
                         cy += chipH + 4;
                     }
                     out.add(new Chip(name, cx, cy, cw, chipH));
-                    cx += cw + 4;
+                    cx += cw + 5;
                 }
-                y = cy + chipH + 8;
+                y = cy + chipH + 10;
             } else {
                 flagsHeaderY = -1;
             }
@@ -306,68 +318,66 @@ final class RoleArchiveTabs {
             int base = vp.baseY();
             int accent = RoleArchiveCatalog.accentColor(entry);
 
-            // 使命
+            // 1) 核心目标卡
             float r0 = c.reveal(0);
             section(c.g(), font, x, base + rise(r0), w,
-                    Component.translatable("screen.habitrain_core.role_archive.goal"), "OBJECTIVE", accent, c.alpha() * r0);
+                    Component.translatable("screen.habitrain_core.role_archive.goal"), "DIRECTIVE", accent, c.alpha() * r0);
 
             float rg = c.reveal(goalBoxY);
             int gy = base + goalBoxY + rise(rg);
             if (c.visible(gy, goalBoxH)) {
                 float al = c.alpha() * rg;
                 GuiGeo geo = GuiGeo.begin(c.g());
-                DecoArt.steppedFill(geo, x, gy, w, goalBoxH, 2.5f,
-                        DecoArt.a(DecoArt.mix(DecoArt.LACQUER_3, accent, 0.16f), 0.96f * al),
-                        DecoArt.a(DecoArt.LACQUER_2, 0.96f * al));
-                geo.outline(DecoArt.steppedOutline(x, gy, w, goalBoxH, 2.5f), 0.8f, DecoArt.a(DecoArt.GOLD, 0.5f * al));
-                geo.rect(x + 5, gy + 5, x + 7, gy + goalBoxH - 5, DecoArt.a(accent, al));
-                DecoArt.fan(geo, x + w - 5, gy + goalBoxH - 5, Math.min(14.0f, goalBoxH - 8.0f),
-                        Mth.PI, Mth.PI * 1.5f, 5, accent, 0.45f * al);
+                DecoArt.glassPanel(geo, x, gy, w, goalBoxH, 5.0f, 5.0f,
+                        DecoArt.a(DecoArt.mix(DecoArt.SLATE_2, accent, 0.20f), 0.94f * al),
+                        DecoArt.a(DecoArt.SLATE_0, 0.96f * al),
+                        DecoArt.a(DecoArt.mix(DecoArt.EDGE_CRISP, accent, 0.45f), 0.78f * al),
+                        0.85f, 0.16f * al);
+                DecoArt.prismBar(geo, x + 4.5f, gy + 5.5f, gy + goalBoxH - 5.5f, 2.2f, accent, al);
+                DecoArt.techBrackets(geo, x, gy, w, goalBoxH, 6.0f, accent, 0.55f * al);
                 geo.end();
                 int ty = gy + 7;
                 for (FormattedCharSequence line : goalLines) {
-                    DecoArt.text(c.g(), font, line, x + 13, ty, DecoArt.a(DecoArt.IVORY, al), false);
+                    DecoArt.text(c.g(), font, line, x + 13, ty, DecoArt.a(DecoArt.INK_BRIGHT, al), false);
                     ty += lineH;
                 }
             }
 
-            // 不可随机警示
+            // 2) 不可随机警示胶囊
             if (warnH > 0) {
                 float rw = c.reveal(warnY);
                 int wy = base + warnY + rise(rw);
                 if (c.visible(wy, warnH)) {
                     float al = c.alpha() * rw;
                     GuiGeo geo = GuiGeo.begin(c.g());
-                    float[] box = RailArt.chamfer(x, wy, w, warnH, 3.0f);
-                    geo.convexV(box, wy, wy + warnH, DecoArt.a(DecoArt.RUBY_DEEP, 0.95f * al),
-                            DecoArt.a(DecoArt.mix(DecoArt.RUBY_DEEP, DecoArt.LACQUER_0, 0.4f), 0.95f * al));
-                    geo.outline(box, 0.8f, DecoArt.a(DecoArt.RUBY, 0.75f * al));
+                    DecoArt.glassPanel(geo, x, wy, w, warnH, 4.0f, 4.0f,
+                            DecoArt.a(DecoArt.CORAL_DEEP, 0.94f * al),
+                            DecoArt.a(DecoArt.mix(DecoArt.CORAL_DEEP, DecoArt.VOID_0, 0.45f), 0.95f * al),
+                            DecoArt.a(DecoArt.CORAL, 0.78f * al),
+                            0.8f, 0.08f * al);
                     float my = wy + warnH * 0.5f;
-                    for (int i = 0; i < 2; i++) {
-                        float cx = x + 6 + i * 4;
-                        geo.line(cx, my - 3, cx + 3, my, 1.0f, DecoArt.a(DecoArt.RUBY, al));
-                        geo.line(cx + 3, my, cx, my + 3, 1.0f, DecoArt.a(DecoArt.RUBY, al));
-                    }
+                    geo.diamondOutline(x + 10.0f, my, 4.0f, 4.0f, 0.85f, DecoArt.a(DecoArt.CORAL, al));
+                    geo.rect(x + 9.4f, my - 1.5f, x + 10.6f, my + 1.5f, DecoArt.a(DecoArt.SPECULAR, al));
                     geo.end();
-                    int ty = wy + 5;
+                    int ty = wy + 6;
                     for (FormattedCharSequence line : warnLines) {
-                        DecoArt.text(c.g(), font, line, x + 20, ty, DecoArt.a(0xFFFFC4CA, al), false);
+                        DecoArt.text(c.g(), font, line, x + 19, ty, DecoArt.a(0xFFFFD0D8, al), false);
                         ty += lineH;
                     }
                 }
             }
 
-            // 简述
+            // 3) 战术简报卡
             float rs = c.reveal(summaryHeaderY);
             section(c.g(), font, x, base + summaryHeaderY + rise(rs), w,
-                    Component.translatable("screen.roleintroduce.detail.simple_description"), "SUMMARY", accent, c.alpha() * rs);
-            paragraph(c, summaryLines, x, summaryY, lineH, accent);
+                    Component.translatable("screen.roleintroduce.detail.simple_description"), "BRIEFING", DecoArt.CYAN_SOFT, c.alpha() * rs);
+            readingSheet(c, summaryLines, x, summaryCardY, w, summaryCardH, lineH, DecoArt.CYAN_SOFT);
 
-            // 标签
+            // 4) 特性标签胶囊
             if (flagsHeaderY >= 0 && !chips.isEmpty()) {
                 float rf = c.reveal(flagsHeaderY);
                 section(c.g(), font, x, base + flagsHeaderY + rise(rf), w,
-                        Component.translatable("screen.roleintroduce.detail.flags"), "TAGS", DecoArt.GOLD, c.alpha() * rf);
+                        Component.translatable("screen.roleintroduce.detail.flags"), "TRAITS", DecoArt.VIOLET, c.alpha() * rf);
                 int hovered = -1;
                 for (int i = 0; i < chips.size(); i++) {
                     Chip chip = chips.get(i);
@@ -383,13 +393,13 @@ final class RoleArchiveTabs {
                     if (!c.visible(cy, chip.h())) continue;
                     float al = c.alpha() * rc;
                     int cx = x + chip.x();
-                    float[] pill = RailArt.chamfer(cx, cy, chip.w(), chip.h(), 4.0f);
-                    geo.convexV(pill, cy, cy + chip.h(),
-                            DecoArt.a(DecoArt.mix(DecoArt.LACQUER_3, DecoArt.GOLD, 0.10f * hv[i]), 0.95f * al),
-                            DecoArt.a(DecoArt.LACQUER_2, 0.95f * al));
-                    geo.outline(pill, 0.7f, DecoArt.a(DecoArt.mix(DecoArt.GOLD_DEEP, DecoArt.GOLD_LIGHT, 0.4f + 0.6f * hv[i]),
-                            (0.6f + 0.4f * hv[i]) * al));
-                    geo.diamond(cx + 7, cy + chip.h() * 0.5f, 1.8f, 1.8f, DecoArt.a(DecoArt.GOLD_LIGHT, 0.9f * al));
+                    DecoArt.glassPill(geo, cx, cy, chip.w(), chip.h(), 3.5f,
+                            DecoArt.a(DecoArt.mix(DecoArt.SLATE_2, accent, 0.14f + 0.16f * hv[i]), 0.92f * al),
+                            DecoArt.a(DecoArt.SLATE_1, 0.94f * al),
+                            DecoArt.a(DecoArt.mix(DecoArt.EDGE_CRISP, DecoArt.CYAN, 0.3f + 0.7f * hv[i]), (0.65f + 0.35f * hv[i]) * al),
+                            0.75f);
+                    geo.diamond(cx + 6.5f, cy + chip.h() * 0.5f, 1.7f, 1.7f,
+                            DecoArt.a(DecoArt.mix(accent, DecoArt.CYAN, 0.4f + 0.6f * hv[i]), al));
                 }
                 geo.end();
                 for (int i = 0; i < chips.size(); i++) {
@@ -397,11 +407,11 @@ final class RoleArchiveTabs {
                     float rc = c.reveal(chip.y());
                     int cy = base + chip.y() + rise(rc);
                     if (!c.visible(cy, chip.h())) continue;
-                    DecoArt.text(c.g(), font, TicketArt.fit(font, chip.text(), chip.w() - 14), x + chip.x() + 12, cy + 3,
-                            DecoArt.a(DecoArt.mix(DecoArt.IVORY_DIM, DecoArt.IVORY, hv[i]), c.alpha() * rc), false);
+                    DecoArt.text(c.g(), font, TicketArt.fit(font, chip.text(), chip.w() - 14), x + chip.x() + 12, cy + 4,
+                            DecoArt.a(DecoArt.mix(DecoArt.INK_SOFT, DecoArt.INK_BRIGHT, hv[i]), c.alpha() * rc), false);
                 }
             }
-            endMark(c, x + w / 2, endY);
+            endMark(c, x + w / 2, endY, accent);
         }
 
         @Override
@@ -410,12 +420,13 @@ final class RoleArchiveTabs {
         }
     }
 
-    // ==================== 2. 详细介绍 ====================
+    // ==================== 2. 详细介绍：完整档案卡 ====================
 
     private static final class DescriptionTab implements Tab {
         private final Object entry;
         private int cachedW = -1;
         private List<FormattedCharSequence> lines = List.of();
+        private int cardH;
         private int totalH;
 
         DescriptionTab(Object entry) {
@@ -429,26 +440,29 @@ final class RoleArchiveTabs {
 
         @Override
         public int accentColor() {
-            return 0xFF8AD4F0;
+            return DecoArt.CYAN_SOFT;
         }
 
         @Override
         public void layout(Font font, int width) {
             if (cachedW == width) return;
             cachedW = width;
-            lines = font.split(RoleUtils.getRoleOrModifierOrItemDescription(entry), Math.max(40, width - 16));
-            totalH = SECTION_H + Math.max(1, lines.size()) * (font.lineHeight + 3) + 26;
+            int lineH = font.lineHeight + 3;
+            lines = font.split(RoleUtils.getRoleOrModifierOrItemDescription(entry), Math.max(40, width - 22));
+            cardH = Math.max(24, Math.max(1, lines.size()) * lineH + 14);
+            totalH = SECTION_H + cardH + 24;
         }
 
         @Override
         public void render(Ctx c) {
             layout(c.font(), c.vp().w());
             int lineH = c.font().lineHeight + 3;
+            int accent = RoleArchiveCatalog.accentColor(entry);
             float r = c.reveal(0);
             section(c.g(), c.font(), c.vp().x(), c.vp().baseY() + rise(r), c.vp().w(), title(), "DOSSIER",
-                    RoleArchiveCatalog.accentColor(entry), c.alpha() * r);
-            paragraph(c, lines, c.vp().x(), SECTION_H, lineH, accentColor());
-            endMark(c, c.vp().x() + c.vp().w() / 2, SECTION_H + Math.max(1, lines.size()) * lineH + 10);
+                    accent, c.alpha() * r);
+            readingSheet(c, lines, c.vp().x(), SECTION_H, c.vp().w(), cardH, lineH, accent);
+            endMark(c, c.vp().x() + c.vp().w() / 2, SECTION_H + cardH + 10, accent);
         }
 
         @Override
@@ -457,16 +471,19 @@ final class RoleArchiveTabs {
         }
     }
 
-    // ==================== 3. 专属商店：餐车菜单 ====================
+    // ==================== 3. 专属商店：响应式战术补给舱 ====================
 
     private static final class ShopTab implements Tab {
-        private static final int ROW_H = 26;
-        private static final int GAP = 3;
+        private static final int CARD_H = 28;
+        private static final int GAP = 4;
 
         private final SRERole role;
         private final List<ShopEntry> entries;
         private final Consumer<Object> navigator;
         private final HoverTrack hover = new HoverTrack();
+        private int cachedW = -1;
+        private int cols = 1;
+        private int cardW = 120;
 
         ShopTab(SRERole role, List<ShopEntry> entries, Consumer<Object> navigator) {
             this.role = role;
@@ -481,77 +498,86 @@ final class RoleArchiveTabs {
 
         @Override
         public int accentColor() {
-            return 0xFFF2C95C;
+            return DecoArt.AMBER;
         }
 
         @Override
         public void layout(Font font, int width) {
+            if (cachedW == width) return;
+            cachedW = width;
+            cols = width >= 310 && entries.size() >= 2 ? 2 : 1;
+            cardW = Math.max(60, (width - (cols - 1) * GAP) / cols);
         }
 
-        private int rowTop(int i) {
-            return SECTION_H + 2 + i * (ROW_H + GAP);
+        private int cardX(int i) {
+            return (i % cols) * (cardW + GAP);
+        }
+
+        private int cardY(int i) {
+            return SECTION_H + 2 + (i / cols) * (CARD_H + GAP);
         }
 
         @Override
         public void render(Ctx c) {
             Font font = c.font();
             Viewport vp = c.vp();
+            layout(font, vp.w());
             int x = vp.x();
-            int w = vp.w();
             int base = vp.baseY();
             float r0 = c.reveal(0);
-            section(c.g(), font, x, base + rise(r0), w, title(), "BILL OF FARE", accentColor(), c.alpha() * r0);
+            section(c.g(), font, x, base + rise(r0), vp.w(), title(), "SUPPLY DEPOT", accentColor(), c.alpha() * r0);
 
             int hovered = hoveredIndex(vp, c.mouseX(), c.mouseY(), c.interactive());
             float[] hv = hover.step(entries.size(), hovered, c.lightweight());
 
             for (int i = 0; i < entries.size(); i++) {
-                float r = c.reveal(rowTop(i));
-                int ry = base + rowTop(i) + rise(r);
-                if (!c.visible(ry, ROW_H)) continue;
+                int localY = cardY(i);
+                float r = c.reveal(localY);
+                int cx = x + cardX(i);
+                int cy = base + localY + rise(r);
+                if (!c.visible(cy, CARD_H)) continue;
                 float al = c.alpha() * r;
                 ShopEntry entry = entries.get(i);
                 ItemStack stack = entry.stack();
                 int price = ShopPriceClientCache.overrideBasePrice(role.getIdentifier(), i, stack, entry.price());
                 Component priceComp = Component.translatable("screen.roleintroduce.shop.price", price);
-                int pw = Math.min(w / 3, font.width(priceComp) + 14);
-                float px = x + w - pw - 4 - hv[i] * 2.0f;
-                float py = ry + (ROW_H - 14) * 0.5f;
-                Component name = TicketArt.fit(font, stack.getHoverName(), Math.max(20, px - (x + 32) - 10));
-                int nameW = font.width(name);
+                int pw = Math.min(cardW / 2, font.width(priceComp) + 12);
+                float px = cx + cardW - pw - 5;
+                float py = cy + (CARD_H - 14) * 0.5f;
+                int textMaxW = Math.max(18, Math.round(px) - (cx + 30) - 5);
 
                 GuiGeo geo = GuiGeo.begin(c.g());
-                geo.rectH(x, ry, x + w, ry + ROW_H,
-                        DecoArt.a(DecoArt.mix(DecoArt.LACQUER_3, accentColor(), 0.10f * hv[i]), (0.55f + 0.35f * hv[i]) * al),
-                        DecoArt.a(DecoArt.LACQUER_2, (0.35f + 0.25f * hv[i]) * al));
-                DecoArt.goldFade(geo, x, x + w * (0.35f + 0.65f * hv[i]), ry + ROW_H - 0.5f, 0.8f, (0.25f + 0.55f * hv[i]) * al, true);
-                // 物品槽
-                float[] slot = RailArt.chamfer(x + 4, ry + 3, 20, 20, 3.0f);
-                geo.convexV(slot, ry + 3, ry + 23, DecoArt.a(DecoArt.LACQUER_1, al), DecoArt.a(DecoArt.LACQUER_0, al));
-                geo.outline(slot, 0.7f, DecoArt.a(hv[i] > 0.3f ? DecoArt.GOLD_LIGHT : DecoArt.GOLD, 0.65f * al));
-                // 菜单引导点
-                float dotStart = x + 32 + nameW + 5;
-                float dotEnd = px - 5;
-                for (float dx = dotStart; dx < dotEnd; dx += 3.0f) {
-                    geo.rect(dx, ry + 10, dx + 1, ry + 11, DecoArt.a(DecoArt.GOLD, 0.35f * al));
-                }
-                // 价格铭牌（悬停时金箔填充）
-                float[] plaque = RailArt.chamfer(px, py, pw, 14, 3.0f);
-                geo.convexV(plaque, py, py + 14,
-                        DecoArt.a(DecoArt.mix(DecoArt.LACQUER_2, DecoArt.GOLD_LIGHT, hv[i] * 0.9f), al),
-                        DecoArt.a(DecoArt.mix(DecoArt.LACQUER_1, DecoArt.GOLD, hv[i] * 0.9f), al));
-                geo.outline(plaque, 0.8f, DecoArt.a(DecoArt.GOLD_LIGHT, 0.85f * al));
+                DecoArt.glassPanel(geo, cx, cy, cardW, CARD_H, 4.0f, 4.0f,
+                        DecoArt.a(DecoArt.mix(DecoArt.SLATE_2, DecoArt.SLATE_3, hv[i]), (0.86f + 0.12f * hv[i]) * al),
+                        DecoArt.a(DecoArt.SLATE_0, 0.94f * al),
+                        DecoArt.a(DecoArt.mix(DecoArt.EDGE_CRISP, DecoArt.AMBER, 0.25f + 0.75f * hv[i]), (0.65f + 0.35f * hv[i]) * al),
+                        0.8f, 0.12f * al);
+                DecoArt.prismBar(geo, cx + 2.5f, cy + 5.0f, cy + CARD_H - 5.0f, 1.6f,
+                        DecoArt.mix(DecoArt.EDGE_BRIGHT, DecoArt.AMBER, hv[i]), (0.5f + 0.5f * hv[i]) * al);
+                // 物品凹槽
+                DecoArt.glassPill(geo, cx + 7, cy + 4, 20, 20, 3.0f,
+                        DecoArt.a(DecoArt.VOID_0, 0.92f * al),
+                        DecoArt.a(DecoArt.SLATE_0, 0.92f * al),
+                        DecoArt.a(DecoArt.mix(DecoArt.EDGE_SUBTLE, DecoArt.AMBER, 0.55f * hv[i]), 0.85f * al),
+                        0.7f);
+                // 价格棱镜胶囊
+                DecoArt.glassPill(geo, px, py, pw, 14, 3.0f,
+                        DecoArt.a(DecoArt.mix(DecoArt.SLATE_1, DecoArt.AMBER, 0.22f + 0.65f * hv[i]), 0.95f * al),
+                        DecoArt.a(DecoArt.mix(DecoArt.VOID_0, DecoArt.AMBER, 0.10f + 0.48f * hv[i]), 0.95f * al),
+                        DecoArt.a(DecoArt.AMBER, (0.75f + 0.25f * hv[i]) * al),
+                        0.8f);
                 geo.end();
 
-                if (r > 0.6f) {
-                    c.g().renderItem(stack, x + 6, ry + 5);
+                if (r > 0.55f) {
+                    c.g().renderItem(stack, cx + 9, cy + 6);
                 }
-                DecoArt.text(c.g(), font, name, x + 32, ry + 5, DecoArt.a(DecoArt.IVORY, al), false);
+                DecoArt.text(c.g(), font, TicketArt.fit(font, stack.getHoverName(), textMaxW), cx + 31, cy + 5,
+                        DecoArt.a(DecoArt.INK_BRIGHT, al), false);
                 DecoArt.text(c.g(), font, TicketArt.fit(font,
-                                Component.literal(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString()), Math.max(20, px - x - 40)),
-                        x + 32, ry + 15, DecoArt.a(DecoArt.MUTED, al), false);
-                int priceCol = DecoArt.mix(DecoArt.GOLD_LIGHT, DecoArt.LACQUER_0, hv[i]);
-                DecoArt.centered(c.g(), font, TicketArt.fit(font, priceComp, pw - 6), px + pw * 0.5f, py + 3,
+                                Component.literal(BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath()), textMaxW),
+                        cx + 31, cy + 15, DecoArt.a(DecoArt.INK_MUTED, al), false);
+                int priceCol = hv[i] > 0.55f ? DecoArt.VOID_0 : DecoArt.AMBER;
+                DecoArt.centered(c.g(), font, TicketArt.fit(font, priceComp, pw - 4), px + pw * 0.5f, py + 3,
                         DecoArt.a(priceCol, al), false);
             }
         }
@@ -576,23 +602,28 @@ final class RoleArchiveTabs {
         }
 
         private int hoveredIndex(Viewport vp, int mx, int my, boolean interactive) {
-            if (!interactive || !vp.contains(mx, my)) return -1;
-            int rel = my - vp.baseY() - SECTION_H - 2;
-            if (rel < 0) return -1;
-            int idx = rel / (ROW_H + GAP);
-            return idx < entries.size() && rel % (ROW_H + GAP) < ROW_H ? idx : -1;
+            if (!interactive || !vp.contains(mx, my) || cachedW < 0) return -1;
+            int relX = mx - vp.x();
+            int relY = my - vp.baseY() - (SECTION_H + 2);
+            if (relX < 0 || relY < 0) return -1;
+            int col = relX / (cardW + GAP);
+            int row = relY / (CARD_H + GAP);
+            if (col >= cols || relX % (cardW + GAP) >= cardW || relY % (CARD_H + GAP) >= CARD_H) return -1;
+            int idx = row * cols + col;
+            return idx < entries.size() ? idx : -1;
         }
 
         @Override
         public int contentHeight() {
-            return SECTION_H + 8 + entries.size() * (ROW_H + GAP);
+            int rows = (entries.size() + Math.max(1, cols) - 1) / Math.max(1, cols);
+            return SECTION_H + 8 + rows * (CARD_H + GAP);
         }
     }
 
-    // ==================== 4. 初始行李：行李牌网格 ====================
+    // ==================== 4. 初始物品：配装模块网格 ====================
 
     private static final class InitialItemsTab implements Tab {
-        private static final int TILE_H = 26;
+        private static final int TILE_H = 28;
         private static final int GAP = 4;
 
         private final List<ItemStack> entries;
@@ -616,7 +647,7 @@ final class RoleArchiveTabs {
 
         @Override
         public int accentColor() {
-            return 0xFF6ED8A8;
+            return DecoArt.EMERALD;
         }
 
         @Override
@@ -625,8 +656,8 @@ final class RoleArchiveTabs {
             cachedW = width;
             tipLines = font.split(Component.translatable("screen.roleintroduce.detail.initial_item.tip"), Math.max(40, width - 8));
             gridY = SECTION_H + (tipLines.isEmpty() ? 2 : tipLines.size() * (font.lineHeight + 2) + 6);
-            cols = Mth.clamp(width / 128, 1, 3);
-            tileW = Math.max(40, (width - (cols - 1) * GAP) / cols);
+            cols = Mth.clamp(width / 132, 1, 3);
+            tileW = Math.max(44, (width - (cols - 1) * GAP) / cols);
         }
 
         private int tileX(int i) {
@@ -645,10 +676,10 @@ final class RoleArchiveTabs {
             int x = vp.x();
             int base = vp.baseY();
             float r0 = c.reveal(0);
-            section(c.g(), font, x, base + rise(r0), vp.w(), title(), "LUGGAGE", accentColor(), c.alpha() * r0);
+            section(c.g(), font, x, base + rise(r0), vp.w(), title(), "LOADOUT", accentColor(), c.alpha() * r0);
             int ty = base + SECTION_H;
             for (FormattedCharSequence line : tipLines) {
-                DecoArt.text(c.g(), font, line, x + 2, ty, DecoArt.a(DecoArt.MUTED, c.alpha() * r0), false);
+                DecoArt.text(c.g(), font, line, x + 2, ty, DecoArt.a(DecoArt.INK_MUTED, c.alpha() * r0), false);
                 ty += font.lineHeight + 2;
             }
 
@@ -662,28 +693,31 @@ final class RoleArchiveTabs {
                 int tyy = base + tileY(i) + rise(r);
                 if (!c.visible(tyy, TILE_H)) continue;
                 float al = c.alpha() * r;
-                float lift = hv[i] * 1.5f;
+                float lift = hv[i] * 1.2f;
 
                 GuiGeo geo = GuiGeo.begin(c.g());
-                float[] tile = RailArt.chamfer(tx, tyy - lift, tileW, TILE_H, 4.0f);
-                geo.convexV(tile, tyy - lift, tyy - lift + TILE_H,
-                        DecoArt.a(DecoArt.mix(DecoArt.LACQUER_3, accentColor(), 0.12f * hv[i]), 0.95f * al),
-                        DecoArt.a(DecoArt.LACQUER_2, 0.95f * al));
-                geo.outline(tile, 0.8f, DecoArt.a(DecoArt.mix(DecoArt.GOLD_DEEP, DecoArt.GOLD_LIGHT, 0.35f + 0.65f * hv[i]),
-                        (0.6f + 0.4f * hv[i]) * al));
-                // 行李牌穿绳孔
-                geo.ring(tx + tileW - 7, tyy - lift + 6, 1.4f, 2.3f, DecoArt.a(DecoArt.GOLD, 0.7f * al));
-                geo.rect(tx + 4, tyy - lift + 4, tx + 24, tyy - lift + 22, DecoArt.a(DecoArt.LACQUER_0, 0.8f * al));
+                DecoArt.glassPanel(geo, tx, tyy - lift, tileW, TILE_H, 4.0f, 4.0f,
+                        DecoArt.a(DecoArt.mix(DecoArt.SLATE_2, accentColor(), 0.14f * hv[i]), 0.94f * al),
+                        DecoArt.a(DecoArt.SLATE_0, 0.96f * al),
+                        DecoArt.a(DecoArt.mix(DecoArt.EDGE_CRISP, accentColor(), 0.3f + 0.7f * hv[i]), (0.65f + 0.35f * hv[i]) * al),
+                        0.8f, 0.12f * al);
+                DecoArt.glassPill(geo, tx + 5, tyy - lift + 4, 20, 20, 3.0f,
+                        DecoArt.a(DecoArt.VOID_0, 0.9f * al),
+                        DecoArt.a(DecoArt.SLATE_0, 0.9f * al),
+                        DecoArt.a(DecoArt.EDGE_SUBTLE, 0.8f * al),
+                        0.65f);
+                geo.diamond(tx + tileW - 6.5f, tyy - lift + 6.5f, 1.6f, 1.6f,
+                        DecoArt.a(DecoArt.mix(DecoArt.EDGE_BRIGHT, accentColor(), hv[i]), 0.85f * al));
                 geo.end();
-                if (r > 0.6f) {
-                    c.g().renderItem(stack, tx + 6, Math.round(tyy - lift) + 5);
+                if (r > 0.55f) {
+                    c.g().renderItem(stack, tx + 7, Math.round(tyy - lift) + 6);
                 }
-                int maxW = Math.max(20, tileW - 40);
-                DecoArt.text(c.g(), font, TicketArt.fit(font, stack.getHoverName(), maxW), tx + 28, tyy - lift + 4,
-                        DecoArt.a(DecoArt.IVORY, al), false);
+                int maxW = Math.max(20, tileW - 38);
+                DecoArt.text(c.g(), font, TicketArt.fit(font, stack.getHoverName(), maxW), tx + 29, tyy - lift + 5,
+                        DecoArt.a(DecoArt.INK_BRIGHT, al), false);
                 DecoArt.text(c.g(), font, TicketArt.fit(font,
                                 Component.literal(BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath()), maxW),
-                        tx + 28, tyy - lift + 14, DecoArt.a(DecoArt.MUTED, al), false);
+                        tx + 29, tyy - lift + 15, DecoArt.a(DecoArt.INK_MUTED, al), false);
             }
         }
 
@@ -724,11 +758,11 @@ final class RoleArchiveTabs {
         @Override
         public int contentHeight() {
             int rows = (entries.size() + Math.max(1, cols) - 1) / Math.max(1, cols);
-            return gridY + rows * (TILE_H + GAP) + 6;
+            return gridY + rows * (TILE_H + GAP) + 8;
         }
     }
 
-    // ==================== 5. 故事 / 设定长文 ====================
+    // ==================== 5. 故事 / 设定长文：观测阅览舱 ====================
 
     private static final class NarrativeTab implements Tab {
         private final Component title;
@@ -737,6 +771,7 @@ final class RoleArchiveTabs {
         private final String langKey;
         private int cachedW = -1;
         private List<FormattedCharSequence> lines = List.of();
+        private int cardH;
         private int totalH;
 
         NarrativeTab(Component title, String code, int accent, String langKey) {
@@ -760,8 +795,10 @@ final class RoleArchiveTabs {
         public void layout(Font font, int width) {
             if (cachedW == width) return;
             cachedW = width;
-            lines = font.split(Component.translatable(langKey), Math.max(40, width - 16));
-            totalH = SECTION_H + Math.max(1, lines.size()) * (font.lineHeight + 4) + 26;
+            int lineH = font.lineHeight + 4;
+            lines = font.split(Component.translatable(langKey), Math.max(40, width - 22));
+            cardH = Math.max(24, Math.max(1, lines.size()) * lineH + 14);
+            totalH = SECTION_H + cardH + 24;
         }
 
         @Override
@@ -770,8 +807,8 @@ final class RoleArchiveTabs {
             int lineH = c.font().lineHeight + 4;
             float r = c.reveal(0);
             section(c.g(), c.font(), c.vp().x(), c.vp().baseY() + rise(r), c.vp().w(), title, code, accent, c.alpha() * r);
-            paragraph(c, lines, c.vp().x(), SECTION_H, lineH, accent);
-            endMark(c, c.vp().x() + c.vp().w() / 2, SECTION_H + Math.max(1, lines.size()) * lineH + 10);
+            readingSheet(c, lines, c.vp().x(), SECTION_H, c.vp().w(), cardH, lineH, accent);
+            endMark(c, c.vp().x() + c.vp().w() / 2, SECTION_H + cardH + 10, accent);
         }
 
         @Override
@@ -780,21 +817,22 @@ final class RoleArchiveTabs {
         }
     }
 
-    // ==================== 6. 关联：宝石连结卡 ====================
+    // ==================== 6. 关联拓扑：阵营徽记连结卡 ====================
 
     private static final class RelatedTab implements Tab {
-        private static final int ROW_H = 24;
-        private static final int GAP = 3;
+        private static final int ROW_H = 28;
+        private static final int GAP = 4;
 
         private record Group(Component title, String code, int color, List<Object> items) {}
 
-        private record Row(Object item, int y, int color, int index) {}
+        private record CardSlot(Object item, int x, int y, int w, int color) {}
 
         private final List<Group> groups = new ArrayList<>();
-        private final List<Row> rows = new ArrayList<>();
+        private final List<CardSlot> cards = new ArrayList<>();
         private final List<int[]> headers = new ArrayList<>();
         private final Consumer<Object> navigator;
         private final HoverTrack hover = new HoverTrack();
+        private int cachedW = -1;
         private int totalH;
 
         RelatedTab(SREAbstractInfoClass info, Consumer<Object> navigator) {
@@ -811,27 +849,13 @@ final class RoleArchiveTabs {
             if (info.getRelatedRoles() != null) other.addAll(info.getRelatedRoles());
             if (info.getRelatedModifiers() != null) mods.addAll(info.getRelatedModifiers());
 
-            addGroup(occ, Component.translatable("screen.roleintroduce.related.occupation"), "CO-SPAWN", 0xFF52D394);
-            addGroup(opp, Component.translatable("screen.roleintroduce.related.opposite"), "OPPOSING", 0xFFE84A5E);
+            addGroup(occ, Component.translatable("screen.roleintroduce.related.occupation"), "CO-SPAWN", DecoArt.EMERALD);
+            addGroup(opp, Component.translatable("screen.roleintroduce.related.opposite"), "OPPOSING", DecoArt.CORAL);
             Component otherTitle = (occ.isEmpty() && opp.isEmpty())
                     ? Component.translatable("screen.roleintroduce.related.other.only")
                     : Component.translatable("screen.roleintroduce.related.other");
-            addGroup(other, otherTitle, "LINKED", 0xFF5CCBEA);
-            addGroup(mods, Component.translatable("screen.roleintroduce.related.modifiers"), "MODIFIERS", 0xFFB88CF2);
-
-            int y = 0;
-            for (int gi = 0; gi < groups.size(); gi++) {
-                Group group = groups.get(gi);
-                headers.add(new int[]{gi, y});
-                y += SECTION_H + 2;
-                int idx = 1;
-                for (Object item : group.items()) {
-                    rows.add(new Row(item, y, group.color(), idx++));
-                    y += ROW_H + GAP;
-                }
-                y += 6;
-            }
-            totalH = y + 4;
+            addGroup(other, otherTitle, "LINKED", DecoArt.CYAN);
+            addGroup(mods, Component.translatable("screen.roleintroduce.related.modifiers"), "MODIFIERS", DecoArt.VIOLET);
         }
 
         private void addGroup(Collection<?> src, Component title, String code, int color) {
@@ -850,17 +874,39 @@ final class RoleArchiveTabs {
 
         @Override
         public int accentColor() {
-            return 0xFFD490E0;
+            return DecoArt.VIOLET;
         }
 
         @Override
         public void layout(Font font, int width) {
+            if (cachedW == width) return;
+            cachedW = width;
+            cards.clear();
+            headers.clear();
+            int cols = width >= 300 ? 2 : 1;
+            int cardW = Math.max(60, (width - (cols - 1) * GAP) / cols);
+            int y = 0;
+            for (int gi = 0; gi < groups.size(); gi++) {
+                Group group = groups.get(gi);
+                headers.add(new int[]{gi, y});
+                y += SECTION_H + 2;
+                List<Object> items = group.items();
+                for (int i = 0; i < items.size(); i++) {
+                    int col = i % cols;
+                    int row = i / cols;
+                    cards.add(new CardSlot(items.get(i), col * (cardW + GAP), y + row * (ROW_H + GAP), cardW, group.color()));
+                }
+                int rows = (items.size() + cols - 1) / cols;
+                y += rows * (ROW_H + GAP) + 6;
+            }
+            totalH = y + 4;
         }
 
         @Override
         public void render(Ctx c) {
             Font font = c.font();
             Viewport vp = c.vp();
+            layout(font, vp.w());
             int x = vp.x();
             int w = vp.w();
             int base = vp.baseY();
@@ -873,38 +919,47 @@ final class RoleArchiveTabs {
                 }
             }
             int hovered = hoveredIndex(vp, c.mouseX(), c.mouseY(), c.interactive());
-            float[] hv = hover.step(rows.size(), hovered, c.lightweight());
-            for (int i = 0; i < rows.size(); i++) {
-                Row row = rows.get(i);
-                float r = c.reveal(row.y());
-                int ry = base + row.y() + rise(r);
-                if (!c.visible(ry, ROW_H)) continue;
+            float[] hv = hover.step(cards.size(), hovered, c.lightweight());
+            for (int i = 0; i < cards.size(); i++) {
+                CardSlot slot = cards.get(i);
+                float r = c.reveal(slot.y());
+                int cx = x + slot.x();
+                int cy = base + slot.y() + rise(r);
+                if (!c.visible(cy, ROW_H)) continue;
                 float al = c.alpha() * r;
-                int itemCol = RoleArchiveCatalog.accentColor(row.item());
-                float shift = hv[i] * 3.0f;
+                int itemCol = RoleArchiveCatalog.accentColor(slot.item());
+                float shift = hv[i] * 1.5f;
+                float podCx = cx + 15.0f;
+                float podCy = cy + ROW_H * 0.5f;
 
                 GuiGeo geo = GuiGeo.begin(c.g());
-                geo.rectH(x, ry, x + w, ry + ROW_H,
-                        DecoArt.a(DecoArt.mix(DecoArt.LACQUER_3, itemCol, 0.14f + 0.12f * hv[i]), (0.6f + 0.3f * hv[i]) * al),
-                        DecoArt.a(DecoArt.LACQUER_2, 0.35f * al));
-                geo.rect(x, ry, x + 1.5f, ry + ROW_H, DecoArt.a(row.color(), al));
-                DecoArt.goldFade(geo, x, x + w * (0.3f + 0.7f * hv[i]), ry + ROW_H - 0.5f, 0.7f, (0.2f + 0.6f * hv[i]) * al, true);
-                DecoArt.jewel(geo, x + 13 + shift, ry + ROW_H * 0.5f, 8.5f, itemCol, hv[i], al);
-                float ax = x + w - 9 + shift;
-                float ay = ry + ROW_H * 0.5f;
-                geo.line(ax - 3, ay - 3.5f, ax, ay, 1.0f, DecoArt.a(DecoArt.GOLD_LIGHT, (0.5f + 0.5f * hv[i]) * al));
-                geo.line(ax, ay, ax - 3, ay + 3.5f, 1.0f, DecoArt.a(DecoArt.GOLD_LIGHT, (0.5f + 0.5f * hv[i]) * al));
+                DecoArt.glassPanel(geo, cx, cy, slot.w(), ROW_H, 4.0f, 4.0f,
+                        DecoArt.a(DecoArt.mix(DecoArt.SLATE_2, itemCol, 0.12f + 0.16f * hv[i]), (0.86f + 0.12f * hv[i]) * al),
+                        DecoArt.a(DecoArt.SLATE_0, 0.94f * al),
+                        DecoArt.a(DecoArt.mix(DecoArt.EDGE_CRISP, itemCol, 0.35f + 0.65f * hv[i]), (0.65f + 0.35f * hv[i]) * al),
+                        0.8f, 0.12f * al);
+                DecoArt.prismBar(geo, cx + 2.2f, cy + 5.0f, cy + ROW_H - 5.0f, 1.8f, slot.color(), al);
+                DecoArt.hexPod(geo, podCx, podCy, 9.2f, 10.6f, itemCol, hv[i], al);
+                float ax = cx + slot.w() - 8.0f + shift;
+                float ay = cy + ROW_H * 0.5f;
+                int arrowCol = DecoArt.a(DecoArt.mix(DecoArt.INK_MUTED, DecoArt.CYAN, hv[i]), (0.65f + 0.35f * hv[i]) * al);
+                geo.line(ax - 3.0f, ay - 3.2f, ax, ay, 1.0f, arrowCol);
+                geo.line(ax, ay, ax - 3.0f, ay + 3.2f, 1.0f, arrowCol);
                 geo.end();
 
-                Component name = RoleUtils.getRoleOrModifierOrItemName(row.item());
-                String mono = DecoArt.monogram(name.getString());
-                DecoArt.text(c.g(), font, mono, x + 13 + shift - font.width(mono) / 2.0f, ry + ROW_H * 0.5f - 4,
-                        DecoArt.a(DecoArt.mix(itemCol, DecoArt.IVORY, 0.45f), al), false);
-                int maxW = Math.max(20, w - 46);
-                DecoArt.text(c.g(), font, TicketArt.fit(font, name, maxW), x + 27 + shift, ry + 3,
-                        DecoArt.a(DecoArt.mix(DecoArt.IVORY, itemCol, 0.25f), al), false);
-                DecoArt.text(c.g(), font, TicketArt.fit(font, Component.literal(RoleArchiveCatalog.safeIdentifierString(row.item())), maxW),
-                        x + 27 + shift, ry + 13, DecoArt.a(DecoArt.MUTED, al), false);
+                // 使用与局内左上角一致的阵营像素标识（或修饰符/物品徽记）作为关联卡片头像
+                DecoArt.entryAvatar(c.g(), slot.item(), podCx, podCy, 15.0f, 1.0f, al);
+
+                Component name = RoleUtils.getRoleOrModifierOrItemName(slot.item());
+                int maxW = Math.max(20, slot.w() - 44);
+                DecoArt.text(c.g(), font, TicketArt.fit(font, name, maxW), cx + 29 + shift * 0.5f, cy + 5,
+                        DecoArt.a(DecoArt.mix(DecoArt.INK_BRIGHT, itemCol, 0.18f), al), false);
+                Component faction = RoleArchiveCatalog.factionLabel(slot.item());
+                String sub = faction.getString().isEmpty()
+                        ? RoleArchiveCatalog.safeIdentifierString(slot.item())
+                        : faction.getString();
+                DecoArt.text(c.g(), font, TicketArt.fit(font, Component.literal(sub), maxW), cx + 29 + shift * 0.5f, cy + 15,
+                        DecoArt.a(DecoArt.INK_MUTED, al), false);
             }
         }
 
@@ -913,18 +968,21 @@ final class RoleArchiveTabs {
             if (button != 0) return false;
             int idx = hoveredIndex(vp, (int) mouseX, (int) mouseY, true);
             if (idx >= 0) {
-                navigator.accept(rows.get(idx).item());
+                navigator.accept(cards.get(idx).item());
                 return true;
             }
             return false;
         }
 
         private int hoveredIndex(Viewport vp, int mx, int my, boolean interactive) {
-            if (!interactive || !vp.contains(mx, my)) return -1;
-            int rel = my - vp.baseY();
-            for (int i = 0; i < rows.size(); i++) {
-                int top = rows.get(i).y();
-                if (rel >= top && rel < top + ROW_H) return i;
+            if (!interactive || !vp.contains(mx, my) || cachedW < 0) return -1;
+            int relX = mx - vp.x();
+            int relY = my - vp.baseY();
+            for (int i = 0; i < cards.size(); i++) {
+                CardSlot s = cards.get(i);
+                if (relX >= s.x() && relX < s.x() + s.w() && relY >= s.y() && relY < s.y() + ROW_H) {
+                    return i;
+                }
             }
             return -1;
         }
@@ -935,10 +993,10 @@ final class RoleArchiveTabs {
         }
     }
 
-    // ==================== 7. 地图规则账本 ====================
+    // ==================== 7. 地图规则矩阵 ====================
 
     private static final class MapSettingsTab implements Tab {
-        private static final int ROW_H = 18;
+        private static final int ROW_H = 19;
 
         private record Row(Component label, Component value, int badgeColor) {}
 
@@ -947,6 +1005,7 @@ final class RoleArchiveTabs {
         private int cachedW = -1;
         private List<FormattedCharSequence> wrappedBanned = List.of();
         private int bannedHeaderY;
+        private int bannedCardH;
         private int totalH;
 
         MapSettingsTab(AreasSettings settings) {
@@ -956,13 +1015,13 @@ final class RoleArchiveTabs {
             addBool("enableOxygenDrowning", settings.enableOxygenDrowning);
             rows.add(new Row(Component.translatable("sre.map_helper.settings.mapStatusBar"),
                     Component.translatableWithFallback("sre.map_helper.settings.mapStatusBar." + settings.mapStatusBar.name(),
-                            settings.mapStatusBar.name()), 0xFF5CCBEA));
+                            settings.mapStatusBar.name()), DecoArt.CYAN));
             rows.add(new Row(Component.translatable("sre.map_helper.settings.fallToDeathHeight"),
                     settings.fallToDeathHeight > 0 ? Component.literal(String.valueOf(settings.fallToDeathHeight))
-                            : Component.translatable("screen.detail.areas_settings.none"), DecoArt.GOLD));
+                            : Component.translatable("screen.detail.areas_settings.none"), DecoArt.AMBER));
             rows.add(new Row(Component.translatable("sre.map_helper.settings.gravityModifier"),
                     settings.gravityModifier != 0 ? Component.literal(String.valueOf(settings.gravityModifier))
-                            : Component.translatable("screen.detail.areas_settings.none"), DecoArt.GOLD));
+                            : Component.translatable("screen.detail.areas_settings.none"), DecoArt.AMBER));
             addBool("minigameQuestEnabled", settings.minigameQuestEnabled);
             addBool("meetingEnabled", settings.meetingEnabled);
             addBool("bellMeetingEnabled", settings.meetingEnabled && settings.bellMeetingEnabled);
@@ -982,7 +1041,7 @@ final class RoleArchiveTabs {
         private void addBool(String key, boolean enabled) {
             rows.add(new Row(Component.translatable("sre.map_helper.settings." + key),
                     Component.translatable("screen.detail.areas_settings." + (enabled ? "yes" : "no")),
-                    enabled ? DecoArt.JADE : DecoArt.RUBY));
+                    enabled ? DecoArt.EMERALD : DecoArt.CORAL));
         }
 
         @Override
@@ -992,7 +1051,7 @@ final class RoleArchiveTabs {
 
         @Override
         public int accentColor() {
-            return DecoArt.JADE;
+            return DecoArt.EMERALD;
         }
 
         @Override
@@ -1001,12 +1060,13 @@ final class RoleArchiveTabs {
             cachedW = width;
             List<FormattedCharSequence> wrapped = new ArrayList<>();
             for (Component c : bannedLines) {
-                wrapped.addAll(font.split(c, Math.max(40, width - 12)));
+                wrapped.addAll(font.split(c, Math.max(40, width - 22)));
             }
             wrappedBanned = wrapped;
-            bannedHeaderY = SECTION_H + 2 + rows.size() * ROW_H + 8;
+            bannedHeaderY = SECTION_H + 2 + rows.size() * ROW_H + 10;
+            bannedCardH = Math.max(22, wrappedBanned.size() * (font.lineHeight + 3) + 12);
             totalH = wrappedBanned.isEmpty() ? bannedHeaderY + 6
-                    : bannedHeaderY + SECTION_H + wrappedBanned.size() * (font.lineHeight + 3) + 8;
+                    : bannedHeaderY + SECTION_H + bannedCardH + 12;
         }
 
         @Override
@@ -1018,7 +1078,7 @@ final class RoleArchiveTabs {
             int w = vp.w();
             int base = vp.baseY();
             float r0 = c.reveal(0);
-            section(c.g(), font, x, base + rise(r0), w, title(), "ROUTE MANIFEST", accentColor(), c.alpha() * r0);
+            section(c.g(), font, x, base + rise(r0), w, title(), "SECTOR RULES", accentColor(), c.alpha() * r0);
             for (int i = 0; i < rows.size(); i++) {
                 Row row = rows.get(i);
                 int local = SECTION_H + 2 + i * ROW_H;
@@ -1027,32 +1087,30 @@ final class RoleArchiveTabs {
                 if (!c.visible(ry, ROW_H)) continue;
                 float al = c.alpha() * r;
                 Component label = TicketArt.fit(font, row.label(), w * 0.6f);
-                int labelW = font.width(label);
                 int vw = Math.min(w / 2, font.width(row.value()) + 14);
-                float vx = x + w - vw - 2;
+                float vx = x + w - vw - 4;
 
                 GuiGeo geo = GuiGeo.begin(c.g());
-                if ((i & 1) == 0) {
-                    geo.rect(x, ry, x + w, ry + ROW_H - 1, DecoArt.a(DecoArt.LACQUER_3, 0.45f * al));
-                }
-                for (float dx = x + 8 + labelW + 5; dx < vx - 5; dx += 3.0f) {
-                    geo.rect(dx, ry + 9, dx + 1, ry + 10, DecoArt.a(DecoArt.GOLD, 0.3f * al));
-                }
-                float[] pill = RailArt.chamfer(vx, ry + 2, vw, ROW_H - 5, 3.0f);
-                geo.convexV(pill, ry + 2, ry + ROW_H - 3,
-                        DecoArt.a(DecoArt.mix(DecoArt.LACQUER_2, row.badgeColor(), 0.22f), al),
-                        DecoArt.a(DecoArt.LACQUER_1, al));
-                geo.outline(pill, 0.7f, DecoArt.a(row.badgeColor(), 0.8f * al));
+                DecoArt.glassPill(geo, x, ry, w, ROW_H - 2, 3.0f,
+                        DecoArt.a((i & 1) == 0 ? DecoArt.SLATE_2 : DecoArt.SLATE_1, 0.72f * al),
+                        DecoArt.a(DecoArt.SLATE_0, 0.78f * al),
+                        DecoArt.a(DecoArt.EDGE_SUBTLE, 0.65f * al),
+                        0.6f);
+                DecoArt.glassPill(geo, vx, ry + 2, vw, ROW_H - 6, 2.5f,
+                        DecoArt.a(DecoArt.mix(DecoArt.SLATE_1, row.badgeColor(), 0.24f), 0.95f * al),
+                        DecoArt.a(DecoArt.VOID_0, 0.95f * al),
+                        DecoArt.a(row.badgeColor(), 0.8f * al),
+                        0.7f);
                 geo.end();
-                DecoArt.text(c.g(), font, label, x + 6, ry + 5, DecoArt.a(DecoArt.IVORY_DIM, al), false);
+                DecoArt.text(c.g(), font, label, x + 8, ry + 5, DecoArt.a(DecoArt.INK_SOFT, al), false);
                 DecoArt.centered(c.g(), font, TicketArt.fit(font, row.value(), vw - 6), vx + vw * 0.5f, ry + 4,
                         DecoArt.a(row.badgeColor(), al), false);
             }
             if (!wrappedBanned.isEmpty()) {
                 float rb = c.reveal(bannedHeaderY);
                 section(c.g(), font, x, base + bannedHeaderY + rise(rb), w,
-                        Component.translatable("sre.map_helper.settings.bannedBlock"), "RESTRICTED", DecoArt.RUBY, c.alpha() * rb);
-                paragraph(c, wrappedBanned, x, bannedHeaderY + SECTION_H, font.lineHeight + 3, DecoArt.RUBY);
+                        Component.translatable("sre.map_helper.settings.bannedBlock"), "RESTRICTED", DecoArt.CORAL, c.alpha() * rb);
+                readingSheet(c, wrappedBanned, x, bannedHeaderY + SECTION_H, w, bannedCardH, font.lineHeight + 3, DecoArt.CORAL);
             }
         }
 
@@ -1071,6 +1129,7 @@ final class RoleArchiveTabs {
         private int cachedW = -1;
         private final List<FormattedCharSequence> lines = new ArrayList<>();
         private final List<Integer> offsets = new ArrayList<>();
+        private int cardH;
         private int totalH;
 
         RoleBookV2Tab(RoleBookPage page) {
@@ -1084,7 +1143,7 @@ final class RoleArchiveTabs {
 
         @Override
         public int accentColor() {
-            return 0xFFE6B655;
+            return DecoArt.CYAN;
         }
 
         @Override
@@ -1094,44 +1153,52 @@ final class RoleArchiveTabs {
             lines.clear();
             offsets.clear();
             int lineH = font.lineHeight + 3;
-            int y = SECTION_H;
+            int y = 7;
             List<Component> paragraphs = page.paragraphs();
             for (int i = 0; i < paragraphs.size(); i++) {
-                for (FormattedCharSequence seq : font.split(paragraphs.get(i), Math.max(40, width - 16))) {
+                for (FormattedCharSequence seq : font.split(paragraphs.get(i), Math.max(40, width - 22))) {
                     lines.add(seq);
                     offsets.add(y);
                     y += lineH;
                 }
                 if (i + 1 < paragraphs.size()) y += PARAGRAPH_GAP;
             }
-            totalH = y + 26;
+            cardH = Math.max(24, y + 7);
+            totalH = SECTION_H + cardH + 24;
         }
 
         @Override
         public void render(Ctx c) {
             layout(c.font(), c.vp().w());
             int x = c.vp().x();
+            int w = c.vp().w();
             int base = c.vp().baseY();
             float r0 = c.reveal(0);
-            section(c.g(), c.font(), x, base + rise(r0), c.vp().w(), page.title(), "EXTENSION", accentColor(), c.alpha() * r0);
-            int lineH = c.font().lineHeight + 3;
-            if (!lines.isEmpty()) {
-                int top = offsets.get(0);
-                int bottom = offsets.get(offsets.size() - 1) + lineH;
-                float rr = c.reveal(top);
+            section(c.g(), c.font(), x, base + rise(r0), w, page.title(), "EXTENSION", accentColor(), c.alpha() * r0);
+
+            float rc = c.reveal(SECTION_H);
+            int cy = base + SECTION_H + rise(rc);
+            if (c.visible(cy, cardH)) {
                 GuiGeo geo = GuiGeo.begin(c.g());
-                DecoArt.goldVFade(geo, x + 3, base + top - 2, base + bottom, 1.0f, accentColor(), 0.55f * c.alpha() * rr);
+                DecoArt.glassPanel(geo, x, cy, w, cardH, 4.5f, 4.5f,
+                        DecoArt.a(DecoArt.SLATE_1, 0.82f * c.alpha() * rc),
+                        DecoArt.a(DecoArt.SLATE_0, 0.90f * c.alpha() * rc),
+                        DecoArt.a(DecoArt.EDGE_SUBTLE, 0.85f * c.alpha() * rc),
+                        0.75f, 0.08f * c.alpha() * rc);
+                DecoArt.verticalFade(geo, x + 5.0f, cy + 5.0f, cy + cardH - 5.0f, 1.4f, accentColor(), 0.7f * c.alpha() * rc);
                 geo.end();
             }
+
+            int lineH = c.font().lineHeight + 3;
             for (int i = 0; i < lines.size(); i++) {
-                int local = offsets.get(i);
+                int local = SECTION_H + offsets.get(i);
                 float r = c.reveal(local);
                 int ty = base + local + rise(r);
                 if (c.visible(ty, lineH)) {
-                    DecoArt.text(c.g(), c.font(), lines.get(i), x + 10, ty, DecoArt.a(DecoArt.IVORY, c.alpha() * r), false);
+                    DecoArt.text(c.g(), c.font(), lines.get(i), x + 12, ty, DecoArt.a(DecoArt.INK_BRIGHT, c.alpha() * r), false);
                 }
             }
-            endMark(c, x + c.vp().w() / 2, totalH - 16);
+            endMark(c, x + w / 2, SECTION_H + cardH + 10, accentColor());
         }
 
         @Override
@@ -1142,17 +1209,16 @@ final class RoleArchiveTabs {
 
     // ==================== 公共装饰 ====================
 
-    /** 入场时的上浮位移（像素）。 */
     private static int rise(float reveal) {
-        return Math.round((1.0f - reveal) * 8.0f);
+        return Math.round((1.0f - reveal) * 7.0f);
     }
 
-    /** 节标题：宝石菱形 + 粗体标题 + 渐隐金线 + 宽字距英文代号。 */
+    /** 节标题：四芒星棱镜节点 + 粗体标题 + 冷铂激光渐隐线 + 宽字距遥测代号。 */
     static void section(GuiGraphics g, Font font, int x, int y, int w, Component title, String code, int accent, float alpha) {
         if (alpha <= 0.01f) return;
         Component bold = title.copy().withStyle(ChatFormatting.BOLD);
         int titleW = font.width(bold);
-        float codeScale = TicketArt.crispAscii(0.6f);
+        float codeScale = TicketArt.crispAscii(0.55f);
         float codeW = code == null || code.isEmpty() ? 0.0f : DecoArt.trackedWidth(font, code, codeScale);
         float ruleStart = x + 12 + titleW + 6;
         float ruleEnd = x + w - (codeW > 0 ? codeW + 8 : 2);
@@ -1160,41 +1226,48 @@ final class RoleArchiveTabs {
         if (!showCode) ruleEnd = x + w - 2;
 
         GuiGeo geo = GuiGeo.begin(g);
-        geo.diamond(x + 4, y + 4.5f, 3.6f, 3.6f, DecoArt.a(accent, alpha));
-        geo.diamond(x + 4, y + 4.5f, 1.4f, 1.4f, DecoArt.a(DecoArt.LACQUER_0, alpha));
-        DecoArt.goldFade(geo, ruleStart, ruleEnd, y + 4.5f, 0.8f, 0.75f * alpha, true);
+        DecoArt.starMote(geo, x + 4.5f, y + 4.5f, 3.8f, DecoArt.a(accent, alpha));
+        DecoArt.laserFade(geo, ruleStart, ruleEnd, y + 4.5f, 0.75f, DecoArt.mix(accent, DecoArt.EDGE_BRIGHT, 0.55f), 0.65f * alpha, true);
         geo.end();
-        DecoArt.text(g, font, bold, x + 12, y, DecoArt.a(DecoArt.IVORY, alpha), false);
+        DecoArt.text(g, font, bold, x + 12, y, DecoArt.a(DecoArt.INK_BRIGHT, alpha), false);
         if (showCode) {
-            DecoArt.tracked(g, font, code, x + w - codeW, y + 2, codeScale, DecoArt.a(DecoArt.MUTED, alpha));
+            DecoArt.tracked(g, font, code, x + w - codeW, y + 2, codeScale, DecoArt.a(DecoArt.INK_FAINT, alpha * 1.25f));
         }
     }
 
-    /** 带左侧金色竖线的正文段落（逐行错峰浮现）。 */
-    private static void paragraph(Ctx c, List<FormattedCharSequence> lines, int x, int localTop, int lineH, int accent) {
-        if (lines.isEmpty()) return;
+    /** 磨砂岩蓝阅览底板 + 左侧冷光导轨 + 逐行错峰浮现正文。 */
+    private static void readingSheet(Ctx c, List<FormattedCharSequence> lines, int x, int localTop,
+                                     int w, int cardH, int lineH, int accent) {
         int base = c.vp().baseY();
         float rr = c.reveal(localTop);
-        GuiGeo geo = GuiGeo.begin(c.g());
-        DecoArt.goldVFade(geo, x + 3, base + localTop - 2, base + localTop + lines.size() * lineH, 1.0f,
-                accent, 0.55f * c.alpha() * rr);
-        geo.end();
+        int cy = base + localTop + rise(rr);
+        if (c.visible(cy, cardH)) {
+            float al = c.alpha() * rr;
+            GuiGeo geo = GuiGeo.begin(c.g());
+            DecoArt.glassPanel(geo, x, cy, w, cardH, 4.5f, 4.5f,
+                    DecoArt.a(DecoArt.SLATE_1, 0.80f * al),
+                    DecoArt.a(DecoArt.SLATE_0, 0.90f * al),
+                    DecoArt.a(DecoArt.EDGE_SUBTLE, 0.85f * al),
+                    0.75f, 0.08f * al);
+            DecoArt.verticalFade(geo, x + 5.0f, cy + 5.0f, cy + cardH - 5.0f, 1.4f, accent, 0.72f * al);
+            geo.end();
+        }
         for (int i = 0; i < lines.size(); i++) {
-            int local = localTop + i * lineH;
+            int local = localTop + 7 + i * lineH;
             float r = c.reveal(local);
             int ty = base + local + rise(r);
             if (c.visible(ty, lineH)) {
-                DecoArt.text(c.g(), c.font(), lines.get(i), x + 10, ty, DecoArt.a(DecoArt.IVORY, c.alpha() * r), false);
+                DecoArt.text(c.g(), c.font(), lines.get(i), x + 12, ty, DecoArt.a(DecoArt.INK_BRIGHT, c.alpha() * r), false);
             }
         }
     }
 
-    private static void endMark(Ctx c, int cx, int localY) {
+    private static void endMark(Ctx c, int cx, int localY, int accent) {
         float r = c.reveal(localY);
         int y = c.vp().baseY() + localY + rise(r);
-        if (!c.visible(y - 3, 6)) return;
+        if (!c.visible(y - 4, 8)) return;
         GuiGeo geo = GuiGeo.begin(c.g());
-        DecoArt.endMark(geo, cx, y, 0.8f * c.alpha() * r);
+        DecoArt.endMark(geo, cx, y, accent, 0.85f * c.alpha() * r);
         geo.end();
     }
 
