@@ -66,16 +66,16 @@ void main() {
     vec3 L1 = toLamp / max(lampDist, 1.0);
     vec2 beamAxis = length(BeamDir.xy) > 0.01 ? normalize(BeamDir.xy) : vec2(0.84, 0.54);
     vec2 screenSz = max(BeamDir.zw, vec2(320.0, 200.0));
-    float reachRadius = length(screenSz) * 0.92;
+    float reachRadius = length(screenSz) * 0.96;
     vec2 d2 = vWorldPos.xy - LampLight.xy;
     float dist2D = length(d2);
     float cosBeam = dist2D > 0.5 ? dot(d2 / dist2D, beamAxis) : 1.0;
-    float cone = pow(smoothstep(0.36, 0.88, cosBeam), 1.08);
+    float cone = pow(smoothstep(0.14, 0.92, cosBeam), 1.05);
     float normD = dist2D / reachRadius;
-    float spotFalloff = (1.0 / (1.0 + normD * normD * 2.25)) * (1.0 - smoothstep(0.62, 1.00, normD));
-    float diffusePool = pow(1.0 - smoothstep(0.0, 0.96, normD), 1.65) * (0.20 + 0.80 * smoothstep(0.24, 0.80, cosBeam));
-    float atten = clamp(cone * spotFalloff * 0.84 + diffusePool * 0.30, 0.0, 1.0);
-    float lampPower = LampLight.w * (0.46 + 0.72 * atten);
+    float spotFalloff = (1.0 / (1.0 + normD * normD * 2.35)) * (1.0 - smoothstep(0.54, 1.02, normD));
+    float diffusePool = pow(1.0 - smoothstep(0.0, 1.00, normD), 1.48) * (0.34 + 0.66 * smoothstep(0.02, 0.82, cosBeam));
+    float atten = clamp(cone * spotFalloff * 0.48 + diffusePool * 0.40, 0.0, 0.86);
+    float lampPower = LampLight.w * (0.50 + 0.62 * atten);
 
     // Secondary crisp studio key from upper-left so fine bevels always read razor-sharp
     vec3 L2 = normalize(vec3(-0.46, -0.58, 0.67));

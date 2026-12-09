@@ -107,12 +107,9 @@ final class RoleArchiveBackdrop implements AutoCloseable {
 
         GuiGeo glow = GuiGeo.glow(g);
 
-        // 1) Whisper-soft volumetric Tyndall air veil aligned strictly along the live lamp spotlight cone
-        int veilCore = DecoArt.a(0xFFFFCA7A, 0.048f * filament * alpha);
-        int veilOuter = DecoArt.a(0xFFFFB85E, 0.0f);
-        glow.ray(lx, ly, beamAngle, 0.62f, 6.0f, diag * 0.78f, 1.0f, veilCore, veilOuter);
-        glow.ray(lx, ly, beamAngle, 0.34f, 4.0f, diag * 0.64f, 1.0f,
-                DecoArt.a(0xFFFFDA98, 0.036f * filament * alpha), veilOuter);
+        // 1) Softly scattered, angularly & radially feathered Tyndall air veil (zero hard cone edges)
+        drawScatteredBeamVeil(glow, lx, ly, beamAngle, 0.96f, 4.0f, diag * 0.74f,
+                0.024f * filament * alpha, 0xFFFFCE86, 0xFFFFB862);
 
         // 2) 56 procedural defocused bokeh dust motes strictly gated by pow(beamField, 1.55) * smoothstep(0.08, 0.28, beamField)
         for (int i = 0; i < DUST_MOTE_COUNT; i++) {
@@ -133,22 +130,75 @@ final class RoleArchiveBackdrop implements AutoCloseable {
             float breathe = 0.56f + 0.44f * Mth.sin(timeSec * dustTwinkleFreq[i] + dustPhaseA[i])
                     * (0.76f + 0.24f * Mth.cos(timeSec * (dustTwinkleFreq[i] * 0.63f) + dustPhaseB[i]));
             float r = dustRadius[i];
-            float sizeDensity = r >= 1.85f ? 0.56f : 0.80f;
-            float moteAlpha = Mth.clamp(lightGate * filament * breathe * sizeDensity * alpha, 0.0f, 0.92f);
+            float sizeDensity = r >= 1.85f ? 0.42f : 0.62f;
+            float moteAlpha = Mth.clamp(lightGate * filament * breathe * sizeDensity * alpha, 0.0f, 0.70f);
             if (moteAlpha <= 0.005f) continue;
 
             int alpha255 = Math.round(255.0f * moteAlpha);
             if (r >= 1.75f) {
                 // Out-of-focus foreground bokeh mote: soft warm amber bokeh disc + luminous ring
-                glow.softGlow(px, py, r * 1.65f, r * 1.65f, 0xFFFFC670, Math.round(alpha255 * 0.48f));
+                glow.softGlow(px, py, r * 1.65f, r * 1.65f, 0xFFFFC670, Math.round(alpha255 * 0.44f));
                 glow.ring(px, py, r * 0.52f, r * 1.02f,
-                        DecoArt.a(0xFFFFE5A8, moteAlpha * 0.42f));
+                        DecoArt.a(0xFFFFE5A8, moteAlpha * 0.36f));
             } else {
                 // Focal-plane fine golden dust glint
-                glow.softGlow(px, py, r * 1.55f, r * 1.55f, 0xFFFFDF9E, Math.round(alpha255 * 0.82f));
+                glow.softGlow(px, py, r * 1.55f, r * 1.55f, 0xFFFFDF9E, Math.round(alpha255 * 0.74f));
             }
         }
         glow.end();
+    }
+
+    /**
+     * Draws a wide, softly scattered volumetric air veil using a 20-slice angular cosine bell
+     * (reaching exact 0 at both side edges) and 3-band radial attenuation to eliminate sharp cone edges.
+     */
+    private static void drawScatteredBeamVeil(GuiGeo glow, float lx, float ly,
+                                              float beamAngle, float halfAngle,
+                                              float rInner, float rOuter,
+                                              float peakAlpha, int coreRgb, int outerRgb) {
+        if (peakAlpha <= 0.0005f || rOuter <= rInner) return;
+        final int slices = 20;
+        float span = rOuter - rInner;
+        float[] radii = {rInner, rInner + span * 0.24f, rInner + span * 0.58f, rOuter};
+        float[] radW = {0.92f, 0.48f, 0.14f, 0.0f};
+        int[] bandRgb = {
+                coreRgb,
+                DecoArt.mix(coreRgb, outerRgb, 0.35f),
+                DecoArt.mix(coreRgb, outerRgb, 0.72f),
+                outerRgb
+        };
+
+        for (int i = 0; i < slices; i++) {
+            float u0 = (i / (float) slices) * 2.0f - 1.0f;
+            float u1 = ((i + 1) / (float) slices) * 2.0f - 1.0f;
+            float a0 = beamAngle + u0 * halfAngle;
+            float a1 = beamAngle + u1 * halfAngle;
+            float w0 = (i == 0) ? 0.0f
+                    : (float) Math.pow(Math.max(0.0f, Mth.cos(u0 * Mth.HALF_PI)), 1.65);
+            float w1 = (i + 1 == slices) ? 0.0f
+                    : (float) Math.pow(Math.max(0.0f, Mth.cos(u1 * Mth.HALF_PI)), 1.65);
+            if (w0 <= 1e-4f && w1 <= 1e-4f) continue;
+
+            float c0 = Mth.cos(a0);
+            float s0 = Mth.sin(a0);
+            float c1 = Mth.cos(a1);
+            float s1 = Mth.sin(a1);
+
+            for (int b = 0; b < 3; b++) {
+                float rA = radii[b];
+                float rB = radii[b + 1];
+                int col00 = DecoArt.a(bandRgb[b], peakAlpha * w0 * radW[b]);
+                int col01 = DecoArt.a(bandRgb[b + 1], peakAlpha * w0 * radW[b + 1]);
+                int col11 = DecoArt.a(bandRgb[b + 1], peakAlpha * w1 * radW[b + 1]);
+                int col10 = DecoArt.a(bandRgb[b], peakAlpha * w1 * radW[b]);
+                glow.quad(
+                        lx + c0 * rA, ly + s0 * rA, col00,
+                        lx + c0 * rB, ly + s0 * rB, col01,
+                        lx + c1 * rB, ly + s1 * rB, col11,
+                        lx + c1 * rA, ly + s1 * rA, col10
+                );
+            }
+        }
     }
 
     private static float wrapUnit(float v) {

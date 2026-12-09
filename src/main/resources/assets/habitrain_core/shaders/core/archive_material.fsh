@@ -156,20 +156,20 @@ float cartouche(vec2 p, vec2 size, float inset) {
     return lines * env;
 }
 
-// Wide-angle directional reading-lamp spotlight (55-deg half-angle cosine feather) + 92%-diagonal diffuse pool (~70% screen lit).
+// Softly scattered, wide-feathered incandescent reading light + broad diffuse pool (matches ArchiveLamp.evalBeamField).
 float evalLampBeamField(vec2 screenPos, vec2 lampOrigin, vec2 beamDir, vec2 screenSize) {
     float diag = max(200.0, length(screenSize));
-    float reachRadius = diag * 0.92;
+    float reachRadius = diag * 0.96;
     vec2 delta = screenPos - lampOrigin;
     float dist = length(delta);
     vec2 dir = dist > 0.5 ? (delta / dist) : beamDir;
     float cosTheta = dot(dir, beamDir);
 
-    float cone = pow(smoothstep(0.36, 0.88, cosTheta), 1.08);
+    float cone = pow(smoothstep(0.14, 0.92, cosTheta), 1.05);
     float normD = dist / reachRadius;
-    float spotFalloff = (1.0 / (1.0 + normD * normD * 2.25)) * (1.0 - smoothstep(0.62, 1.00, normD));
-    float diffusePool = pow(1.0 - smoothstep(0.0, 0.96, normD), 1.65) * (0.20 + 0.80 * smoothstep(0.24, 0.80, cosTheta));
-    return clamp(cone * spotFalloff * 0.84 + diffusePool * 0.30, 0.0, 1.0);
+    float spotFalloff = (1.0 / (1.0 + normD * normD * 2.35)) * (1.0 - smoothstep(0.54, 1.02, normD));
+    float diffusePool = pow(1.0 - smoothstep(0.0, 1.00, normD), 1.48) * (0.34 + 0.66 * smoothstep(0.02, 0.82, cosTheta));
+    return clamp(cone * spotFalloff * 0.48 + diffusePool * 0.40, 0.0, 0.86);
 }
 
 vec3 walnutDesk(vec2 designPos, vec2 lampDesign, float lampCone, float filament, float warmth) {
@@ -193,15 +193,15 @@ vec3 walnutDesk(vec2 designPos, vec2 lampDesign, float lampCone, float filament,
     float plankSeam = exp(-abs(mod(designPos.y + 42.0, 290.0) - 145.0) * 1.6);
     wood *= 1.0 - 0.16 * plankSeam;
 
-    // Physical incandescent reading-lamp illumination & satin varnish wood reflection
-    float directPool = pow(lampCone, 1.35) * filament;
-    float widePool = pow(lampCone, 0.65) * filament;
-    vec3 warmBeam = vec3(0.58, 0.39, 0.19) * warmth;
-    float varnish = pow(lampCone, 2.4) * (0.72 + 0.55 * fiber) * filament;
+    // Softly scattered incandescent reading-lamp illumination & gentle satin varnish wood sheen
+    float directPool = pow(lampCone, 1.25) * filament;
+    float widePool = pow(lampCone, 0.62) * filament;
+    vec3 warmBeam = vec3(0.30, 0.20, 0.10) * warmth;
+    float varnish = pow(lampCone, 1.85) * (0.68 + 0.50 * fiber) * filament;
 
-    vec3 litWood = wood * (0.24 + 0.92 * widePool)
+    vec3 litWood = wood * (0.29 + 0.74 * widePool)
                  + warmBeam * directPool * (0.76 + 0.24 * cathedral)
-                 + vec3(0.36, 0.24, 0.11) * varnish;
+                 + vec3(0.15, 0.10, 0.05) * varnish;
 
     // Double-layer elliptical contact umbra + directional penumbra directly beneath the 3D brass lamp base
     vec2 baseCenter = BeamDir.zw;
@@ -556,11 +556,11 @@ void main() {
     float shadow = (customShadow >= 0.0) ? customShadow : exp(-max(d, 0.0) * shadowFalloff) * shadowStrength;
     float opacity = cover + (1.0 - cover) * shadow;
 
-    // Wide-angle physical incandescent reading-lamp illumination across ~70% of the desk & dossier
-    vec3 darkAmbient = vec3(0.60, 0.58, 0.62);
-    vec3 warmLit = vec3(1.13, 1.05, 0.94) * mix(0.88, 1.04, warmth);
-    vec3 lighting = mix(darkAmbient, warmLit, smoothstep(0.06, 0.88, pow(lamp, 0.78)) * clamp(filament, 0.2, 1.35));
-    color *= mix(vec3(1.0), lighting, clamp(Scene.z * 1.25, 0.0, 1.0));
+    // Softly scattered incandescent reading-lamp illumination across the desk & dossier
+    vec3 darkAmbient = vec3(0.66, 0.64, 0.67);
+    vec3 warmLit = vec3(1.07, 1.01, 0.94) * mix(0.90, 1.03, warmth);
+    vec3 lighting = mix(darkAmbient, warmLit, smoothstep(0.04, 0.92, pow(lamp, 0.72)) * clamp(filament, 0.2, 1.35));
+    color *= mix(vec3(1.0), lighting, clamp(Scene.z * 1.15, 0.0, 1.0));
 
     vec3 shadowTint = vec3(0.052, 0.034, 0.020);
     vec3 rgb = mix(shadowTint, color, cover / max(opacity, 0.0001));

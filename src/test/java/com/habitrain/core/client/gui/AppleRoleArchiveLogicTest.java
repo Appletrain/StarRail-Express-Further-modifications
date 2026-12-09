@@ -468,69 +468,218 @@ class AppleRoleArchiveLogicTest {
     }
 
     @Test
-    void mouseTrackingLamp70PercentCoverageDustLightGateAndClosedSdfFramesAreSound() throws Exception {
-        // 1. Clamped 3D ball-joint mouse tracking (prevents mesh inversion while aiming toward cursor)
-        var aimTopRight = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 590.0f, 55.0f, 640, 360);
-        var aimBottomLeft = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 95.0f, 330.0f, 640, 360);
-        var aimBehind = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, -80.0f, -80.0f, 640, 360);
-
-        assertEquals(1.0f, aimTopRight.length(), 1e-4f);
-        assertEquals(1.0f, aimBottomLeft.length(), 1e-4f);
-        assertEquals(1.0f, aimBehind.length(), 1e-4f);
-        assertTrue(aimTopRight.x > aimBottomLeft.x && aimTopRight.y < aimBottomLeft.y,
-                "Lamp shade axis must rotate smoothly from upper-right toward lower-left following cursor");
-        assertTrue(aimBehind.x > 0.10f && aimBehind.y > 0.10f && aimBehind.z <= -0.23f && aimBehind.z >= -0.51f,
-                "Extreme cursor angles behind the top-left lamp base must stay clamped without mesh flipping");
-
-        // 2. ~70% screen-space wide directional spotlight + 92%-diagonal diffuse pool coverage
+    void subtleCurvedLampTrackingScatteredBeamDustLightGateAndClosedSdfFramesAreSound() throws Exception {
+        // 1. Tightly clamped subtle 3D ball-joint head rotation with soft S-curve low sensitivity
         int sw = 640;
         int sh = 360;
+        var aimTopRight = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 590.0f, 55.0f, sw, sh);
+        var aimExtremeTR = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 640.0f, 0.0f, sw, sh);
+        var aimBottomLeft = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 95.0f, 330.0f, sw, sh);
+        var aimExtremeBL = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 0.0f, 360.0f, sw, sh);
+        var aimCenter = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 346.0f, 180.0f, sw, sh);
+        var aimSmallShift = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 395.0f, 160.0f, sw, sh);
+        var aimNearLamp = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 30.0f, 30.0f, sw, sh);
+        var aimBehind = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, -80.0f, -80.0f, sw, sh);
+
+        for (var v : List.of(aimTopRight, aimExtremeTR, aimBottomLeft, aimExtremeBL, aimCenter, aimSmallShift, aimNearLamp, aimBehind)) {
+            assertEquals(1.0f, v.length(), 1e-4f);
+            float az = (float) Math.atan2(v.y, v.x);
+            assertTrue(az >= ArchiveLamp.MIN_AZIMUTH_RAD - 1e-3f && az <= ArchiveLamp.MAX_AZIMUTH_RAD + 1e-3f,
+                    "Lamp azimuth must stay within subtle micro-turn bounds, got deg=" + Math.toDegrees(az));
+            assertTrue(v.z >= ArchiveLamp.MIN_ELEV_Z - 1e-3f && v.z <= ArchiveLamp.MAX_ELEV_Z + 1e-3f,
+                    "Lamp elevation Z must stay within subtle pitch bounds, got " + v.z);
+        }
+        assertTrue(aimTopRight.x > aimBottomLeft.x && aimTopRight.y < aimBottomLeft.y,
+                "Lamp head must still lean subtly from upper-right toward lower-left");
+
+        double azSpanDeg = Math.toDegrees(Math.atan2(aimExtremeBL.y, aimExtremeBL.x)
+                - Math.atan2(aimExtremeTR.y, aimExtremeTR.x));
+        assertTrue(azSpanDeg >= 10.0 && azSpanDeg <= 16.5,
+                "Full-screen lamp azimuth swing must be tightly limited to subtle turning, got deg=" + azSpanDeg);
+
+        double smallShiftDeg = Math.abs(Math.toDegrees(Math.atan2(aimSmallShift.y, aimSmallShift.x)
+                - Math.atan2(aimCenter.y, aimCenter.x)));
+        assertTrue(smallShiftDeg < 1.5,
+                "Small cursor movement near center must barely nudge the lamp head, got deg=" + smallShiftDeg);
+
+        double nearLampDriftDeg = Math.abs(Math.toDegrees(Math.atan2(aimNearLamp.y, aimNearLamp.x)
+                - ArchiveLamp.REST_AZIMUTH_RAD));
+        assertTrue(nearLampDriftDeg < 2.0,
+                "Hovering near the top-left lamp base must not whip the shade angle, got drift deg=" + nearLampDriftDeg);
+
+        // 2. Sluggish 3rd-order S-curve temporal tracking (ease-in, peak glide, zero-overshoot ease-out, flick rejection)
+        var axis = new ArchiveLamp.CurvedHeadAxis(0.0f);
+        float dt = 1.0f / 60.0f;
+        float prev = 0.0f;
+        float posAt015 = 0.0f;
+        float posAt050 = 0.0f;
+        float velAt010 = 0.0f;
+        float velAt060 = 0.0f;
+        float velAt150 = 0.0f;
+        float maxPos = 0.0f;
+        for (int frame = 1; frame <= 150; frame++) {
+            float p = axis.step(1.0f, dt);
+            assertTrue(p >= prev - 1e-5f, "Curved lamp turn must remain monotonic without bounce");
+            prev = p;
+            maxPos = Math.max(maxPos, p);
+            if (frame == 6) velAt010 = axis.vel;
+            if (frame == 9) posAt015 = p;
+            if (frame == 30) posAt050 = p;
+            if (frame == 36) velAt060 = axis.vel;
+            if (frame == 90) velAt150 = axis.vel;
+        }
+        assertTrue(posAt015 < 0.05f, "Lamp turn must ease in smoothly without instant snap, got " + posAt015);
+        assertTrue(posAt050 < 0.35f, "Lamp turn must stay sluggish and unhurried at 0.5s, got " + posAt050);
+        assertTrue(velAt060 > velAt010 * 2.0f && velAt060 > velAt150,
+                "Lamp turn velocity must follow a true S-curve bell (ease-in -> glide -> ease-out)");
+        assertTrue(maxPos <= 1.0005f && prev > 0.94f,
+                "Lamp turn must converge smoothly with zero overshoot, got final=" + prev + " max=" + maxPos);
+
+        var flickAxis = new ArchiveLamp.CurvedHeadAxis(0.0f);
+        float flickPeak = 0.0f;
+        for (int frame = 1; frame <= 120; frame++) {
+            float target = frame <= 9 ? 1.0f : 0.0f; // 150ms brief cursor flick
+            flickPeak = Math.max(flickPeak, flickAxis.step(target, dt));
+        }
+        assertTrue(flickPeak < 0.18f,
+                "Brief cursor flicks must be damped rather than tightly followed, got peak=" + flickPeak);
+
+        // 3. Softly scattered reading beam field (no harsh clipped 1.0 spotlight core, broad warm coverage)
         var centerAim = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 380.0f, 195.0f, sw, sh);
         int gx = 24;
         int gy = 14;
         int litCells = 0;
         int totalCells = gx * gy;
+        float maxBeam = 0.0f;
         for (int iy = 0; iy < gy; iy++) {
             float py = (iy + 0.5f) / gy * sh;
             for (int ix = 0; ix < gx; ix++) {
                 float px = (ix + 0.5f) / gx * sw;
                 float b = ArchiveLamp.evalBeamField(px, py, 46.0f, 28.0f, centerAim.x, centerAim.y, sw, sh);
+                maxBeam = Math.max(maxBeam, b);
                 if (b >= 0.185f) {
                     litCells++;
                 }
             }
         }
         float coverage = litCells / (float) totalCells;
-        assertTrue(coverage >= 0.62f && coverage <= 0.79f,
-                "Wide spotlight + diffuse pool must illuminate ~70% of the screen, got " + coverage);
+        assertTrue(maxBeam <= 0.87f,
+                "Scattered reading beam must avoid a clipped 1.0 glaring spotlight hotspot, got " + maxBeam);
+        assertTrue(coverage >= 0.62f && coverage <= 0.82f,
+                "Scattered reading beam + diffuse pool must softly illuminate the desk, got " + coverage);
 
-        float rightProbeWhenAimRight = ArchiveLamp.evalBeamField(
-                540.0f, 80.0f, 46.0f, 28.0f, aimTopRight.x, aimTopRight.y, sw, sh);
-        float rightProbeWhenAimDown = ArchiveLamp.evalBeamField(
-                540.0f, 80.0f, 46.0f, 28.0f, aimBottomLeft.x, aimBottomLeft.y, sw, sh);
-        assertTrue(rightProbeWhenAimRight > rightProbeWhenAimDown + 0.12f,
-                "Directional spotlight cone must shift illumination dynamically as the mouse moves");
+        float upperRightProbeWhenAimTR = ArchiveLamp.evalBeamField(
+                540.0f, 55.0f, 46.0f, 28.0f, aimTopRight.x, aimTopRight.y, sw, sh);
+        float upperRightProbeWhenAimBL = ArchiveLamp.evalBeamField(
+                540.0f, 55.0f, 46.0f, 28.0f, aimBottomLeft.x, aimBottomLeft.y, sw, sh);
+        assertTrue(upperRightProbeWhenAimTR > upperRightProbeWhenAimBL,
+                "Subtle head turn must still gently bias the scattered reading light");
+        assertTrue(upperRightProbeWhenAimTR - upperRightProbeWhenAimBL < 0.08f,
+                "Scattered beam shift must remain gentle rather than a harsh sweeping spotlight");
 
-        // 3. Light-gated atmospheric Tyndall dust motes: pow(b, 1.55) * smoothstep(0.08, 0.28, b)
+        // 4. Light-gated atmospheric Tyndall dust motes: pow(b, 1.55) * smoothstep(0.08, 0.28, b)
         assertEquals(0.0f, ArchiveLamp.computeDustLightGate(0.0f), 1e-6f);
         assertEquals(0.0f, ArchiveLamp.computeDustLightGate(0.078f), 1e-6f,
                 "Dust motes in unlit dark zones (beamField <= 0.08) must remain 100% invisible");
         float gLow = ArchiveLamp.computeDustLightGate(0.18f);
         float gMid = ArchiveLamp.computeDustLightGate(0.50f);
-        float gHigh = ArchiveLamp.computeDustLightGate(0.90f);
+        float gHigh = ArchiveLamp.computeDustLightGate(0.86f);
         assertTrue(gLow > 0.0f && gMid > gLow && gHigh > gMid,
                 "Dust Tyndall gate must brighten monotonically inside the illuminated beam path");
 
-        // 4. Shader closed 2D SDF linework audit (no midMask hard-step border cuts)
+        // 5. Shader closed 2D SDF linework & scattered beam synchronization audit
         try (var shaderIn = AppleRoleArchiveLogicTest.class.getClassLoader()
-                .getResourceAsStream("assets/habitrain_core/shaders/core/archive_material.fsh")) {
+                .getResourceAsStream("assets/habitrain_core/shaders/core/archive_material.fsh");
+             var itemShaderIn = AppleRoleArchiveLogicTest.class.getClassLoader()
+                .getResourceAsStream("assets/habitrain_core/shaders/core/archive_item.fsh")) {
             assertNotNull(shaderIn, "archive_material.fsh must exist on classpath");
+            assertNotNull(itemShaderIn, "archive_item.fsh must exist on classpath");
             String fsh = new String(shaderIn.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            String itemFsh = new String(itemShaderIn.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             assertTrue(fsh.contains("uniform vec4 BeamDir;"), "archive_material.fsh must declare BeamDir uniform");
             assertTrue(fsh.contains("float softStroke("), "archive_material.fsh must use 1.25*fwidth softStroke AA");
             assertTrue(fsh.contains("taperedSegmentStroke"), "archive_material.fsh must taper decorative ray ends");
             assertFalse(fsh.contains("midMask"),
                     "archive_material.fsh must not use hard step() midMask cuts that break outer borders");
+            assertTrue(fsh.contains("cone * spotFalloff * 0.48 + diffusePool * 0.40"),
+                    "archive_material.fsh must stay synced with ArchiveLamp scattered beam field");
+            assertTrue(itemFsh.contains("cone * spotFalloff * 0.48 + diffusePool * 0.40"),
+                    "archive_item.fsh must stay synced with ArchiveLamp scattered beam field");
         }
+    }
+
+    @Test
+    void inMatchOpensDirectlyInRightDetailStageWhileOutOfMatchStaysInLeftFilterStage() {
+        assertTrue(AppleRoleArchiveScreen.shouldStartInDetailStage(true, true, true),
+                "Running match with an assigned player role and resolved entry must open directly in right detail view");
+        assertFalse(AppleRoleArchiveScreen.shouldStartInDetailStage(false, true, true),
+                "Lobby or title screen must stay in left filter view");
+        assertFalse(AppleRoleArchiveScreen.shouldStartInDetailStage(false, false, true),
+                "Out-of-match screen with preselected entry must stay in left filter view");
+        assertFalse(AppleRoleArchiveScreen.shouldStartInDetailStage(true, false, true),
+                "In-match spectator without an assigned role must stay in left filter view");
+        assertFalse(AppleRoleArchiveScreen.shouldStartInDetailStage(true, true, false),
+                "Cannot enter detail stage without a valid selected entry");
+
+        List<Object> entries = List.of("alpha", "beta");
+        assertEquals("beta", AppleRoleArchiveScreen.findMatchingEntry(entries, "beta"));
+        assertNull(AppleRoleArchiveScreen.findMatchingEntry(entries, "gamma"));
+        assertNull(AppleRoleArchiveScreen.findMatchingEntry(null, "alpha"));
+        assertNull(AppleRoleArchiveScreen.findMatchingEntry(entries, null));
+    }
+
+    @Test
+    void spectatorTargetResolutionPrioritizesPossessedPlayerThenCrosshairAndGuardsEligibility() {
+        assertTrue(RoleArchiveSpectatorTarget.canInspectOtherPlayers(true, true, false, false),
+                "Dead/creative spectator during a running match without penalties may inspect other players");
+        assertFalse(RoleArchiveSpectatorTarget.canInspectOtherPlayers(false, true, false, false),
+                "Out-of-match spectators must not trigger target inspection");
+        assertFalse(RoleArchiveSpectatorTarget.canInspectOtherPlayers(true, false, false, false),
+                "Alive players and dormant alive split-personality players must not inspect other players");
+        assertFalse(RoleArchiveSpectatorTarget.canInspectOtherPlayers(true, true, true, false),
+                "Spectators under death penalty must not inspect other players");
+        assertFalse(RoleArchiveSpectatorTarget.canInspectOtherPlayers(true, true, false, true),
+                "Pelican-stashed players must not inspect other players");
+
+        assertFalse(RoleArchiveSpectatorTarget.isEligibleRequest(null, null));
+        assertFalse(RoleArchiveSpectatorTarget.isEligibleRequest(
+                new RoleIntroScreenRegistry.Request(null, null, null, null, false), null));
+        assertNull(RoleArchiveSpectatorTarget.resolve(null),
+                "Null request must safely resolve to null without touching Minecraft instance");
+
+        String self = "self";
+        String possessed = "possessed";
+        String lookedAt = "lookedAt";
+        String crosshair = "crosshair";
+        String roleless = "roleless";
+        String nonPlayer = "bat";
+        java.util.Map<String, String> roles = java.util.Map.of(
+                self, "self_role",
+                possessed, "possessed_role",
+                lookedAt, "looked_at_role",
+                crosshair, "crosshair_role"
+        );
+
+        assertEquals("possessed_role",
+                RoleArchiveSpectatorTarget.resolveTargetRole(self, possessed, lookedAt, crosshair, roles::get),
+                "Possessing another player must take priority over crosshair targets");
+        assertNull(
+                RoleArchiveSpectatorTarget.resolveTargetRole(self, nonPlayer, lookedAt, crosshair, roles::get),
+                "Possessing a non-player or roleless entity must not fall back to crosshair raycast");
+        assertEquals("looked_at_role",
+                RoleArchiveSpectatorTarget.resolveTargetRole(self, self, lookedAt, crosshair, roles::get),
+                "Free spectator looking at another player must resolve that player's role");
+        assertEquals("crosshair_role",
+                RoleArchiveSpectatorTarget.resolveTargetRole(self, self, roleless, crosshair, roles::get),
+                "Free spectator must fall back to crosshair target when raycast hit has no role");
+        assertEquals("crosshair_role",
+                RoleArchiveSpectatorTarget.resolveTargetRole(self, null, null, crosshair, roles::get),
+                "Free spectator with null cameraEntity must fall back to crosshair target");
+        assertNull(
+                RoleArchiveSpectatorTarget.resolveTargetRole(self, self, self, self, roles::get),
+                "Target resolution must never treat self as another inspected player");
+        assertNull(
+                RoleArchiveSpectatorTarget.resolveTargetRole(self, self, null, null, roles::get),
+                "Free spectator looking at nobody must return null for default archive behavior");
     }
 }

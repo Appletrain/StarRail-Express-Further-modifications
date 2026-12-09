@@ -165,6 +165,7 @@ public final class RoleArchiveCatalog {
     private FilterMode mode = FilterMode.ALL;
     private int categoryIndex = 0;
     private String searchQuery = "";
+    private @Nullable SRERole pinnedVisibleRole;
 
     public RoleArchiveCatalog() {
         ensureShopAndItemsRegistered();
@@ -240,6 +241,10 @@ public final class RoleArchiveCatalog {
         if (nextFlags != null) {
             filterFlags.addAll(nextFlags);
         }
+    }
+
+    public void setPinnedVisibleRole(@Nullable SRERole role) {
+        this.pinnedVisibleRole = role;
     }
 
     public boolean hasActiveFilters() {
@@ -391,6 +396,9 @@ public final class RoleArchiveCatalog {
                 || RoleUtils.compareRole(role, SpecialGameModeRoles.SEEKER)
                 || RoleUtils.compareRole(role, SpecialGameModeRoles.DIRT);
         if (!orphan) return false;
+        if (pinnedVisibleRole != null && RoleUtils.compareRole(role, pinnedVisibleRole)) {
+            return false;
+        }
         Player player = mc != null ? mc.player : null;
         if (player != null && SREClient.gameComponent != null && SREClient.gameComponent.isRunning()) {
             SRERole currentRole = SREClient.gameComponent.getRole(player);

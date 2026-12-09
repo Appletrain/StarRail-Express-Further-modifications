@@ -44,6 +44,20 @@ final class ArchiveLamp implements AutoCloseable {
     private static final float PIVOT_H = 130.0f;
     private static final float BASE_OUTER_RADIUS = 121.0f;
 
+    static final float REST_AZIMUTH_RAD = (float) Math.toRadians(31.0);
+    static final float MAX_AZIMUTH_SWING_RAD = (float) Math.toRadians(8.0);
+    static final float MIN_AZIMUTH_RAD = REST_AZIMUTH_RAD - MAX_AZIMUTH_SWING_RAD;
+    static final float MAX_AZIMUTH_RAD = REST_AZIMUTH_RAD + MAX_AZIMUTH_SWING_RAD;
+    static final float REST_ELEV_Z = -0.365f;
+    static final float MAX_ELEV_SWING = 0.045f;
+    static final float MIN_ELEV_Z = REST_ELEV_Z - MAX_ELEV_SWING;
+    static final float MAX_ELEV_Z = REST_ELEV_Z + MAX_ELEV_SWING;
+
+    private static final float TARGET_FILTER_RATE = 3.6f;
+    private static final float HEAD_SPRING_OMEGA = 2.9f;
+    private static final float HEAD_SPRING_ZETA = 1.10f;
+    private static final float HEAD_SUBSTEP_MAX_DT = 1.0f / 60.0f;
+
     static final int MAT_SPUN_BRASS = 0;
     static final int MAT_CAST_BRASS = 1;
     static final int MAT_INNER_REFLECTOR = 2;
@@ -112,9 +126,11 @@ final class ArchiveLamp implements AutoCloseable {
     private float parallaxY = 0.0f;
     private float fgShiftPxX = 0.0f;
     private float fgShiftPxY = 0.0f;
-    private float beamDirX = 0.84f;
-    private float beamDirY = 0.48f;
-    private float beamDirZ = -0.34f;
+    private final CurvedHeadAxis azAxis = new CurvedHeadAxis(REST_AZIMUTH_RAD);
+    private final CurvedHeadAxis elevAxis = new CurvedHeadAxis(REST_ELEV_Z);
+    private float beamDirX = 0.798f;
+    private float beamDirY = 0.480f;
+    private float beamDirZ = REST_ELEV_Z;
     private boolean beamInitialized = false;
     private float filamentLevel = 1.0f;
     private float surgePulse = 0.0f;
@@ -163,41 +179,98 @@ final class ArchiveLamp implements AutoCloseable {
     }
 
     /**
-     * Pure deterministic clamped 3D unit target direction from the lamp ball-joint pivot toward the cursor.
-     * Limits azimuth to [7 deg, 83 deg] and elevation Z to [-0.50, -0.24] to prevent 3D shade flipping or stem intersection.
+     * Sluggish 3rd-order S-curve tracker (1st-order target pre-filter feeding an overdamped
+     * 2nd-order angular spring). Produces smooth ease-in acceleration from rest, languid mid-turn
+     * glide, and zero-overshoot ease-out settle, while naturally rejecting brief cursor flicks.
+     */
+    static final class CurvedHeadAxis {
+        float filtered;
+        float pos;
+        float vel;
+
+        CurvedHeadAxis(float initial) {
+            reset(initial);
+        }
+
+        void reset(float value) {
+            this.filtered = value;
+            this.pos = value;
+            this.vel = 0.0f;
+        }
+
+        float step(float target, float dt) {
+            float rem = Math.max(0.0f, dt);
+            while (rem > 1e-6f) {
+                float h = Math.min(rem, HEAD_SUBSTEP_MAX_DT);
+                float k = 1.0f - (float) Math.exp(-TARGET_FILTER_RATE * h);
+                filtered += (target - filtered) * k;
+                float accel = (HEAD_SPRING_OMEGA * HEAD_SPRING_OMEGA) * (filtered - pos)
+                        - (2.0f * HEAD_SPRING_ZETA * HEAD_SPRING_OMEGA) * vel;
+                vel += accel * h;
+                pos += vel * h;
+                rem -= h;
+            }
+            if (Math.abs(target - pos) < 1e-4f
+                    && Math.abs(target - filtered) < 1e-4f
+                    && Math.abs(vel) < 1e-4f) {
+                reset(target);
+            }
+            return pos;
+        }
+    }
+
+    /** Soft S-curve mapping in [-1, 1]: low sensitivity near resting center, smooth rolloff into angular stops. */
+    static float applySoftResponseCurve(float signedUnit, float linearFloor) {
+        float clamped = Mth.clamp(signedUnit, -1.0f, 1.0f);
+        float mag = Math.abs(clamped);
+        float smooth = mag * mag * (3.0f - 2.0f * mag);
+        float shaped = linearFloor * mag + (1.0f - linearFloor) * smooth;
+        return clamped < 0.0f ? -shaped : shaped;
+    }
+
+    /**
+     * Pure deterministic, tightly clamped 3D unit target direction for the lamp ball-joint head.
+     * Uses screen-normalized offsets around the reading center passed through a soft S-curve so the
+     * lamp only subtly turns its head ([23 deg, 39 deg] azimuth, [-0.41, -0.32] elevation Z) without
+     * locking onto the pointer or whipping near the top-left base.
      */
     static Vector3f solveTargetBeamDir(float pivotX, float pivotY, float mouseX, float mouseY, int screenW, int screenH) {
         float safeW = Math.max(160.0f, screenW);
         float safeH = Math.max(120.0f, screenH);
-        float tx = mouseX < -999.0f ? safeW * 0.56f : Mth.clamp(mouseX, 0.0f, safeW);
-        float ty = mouseY < -999.0f ? safeH * 0.52f : Mth.clamp(mouseY, 0.0f, safeH);
+        float tx = mouseX < -999.0f ? safeW * 0.54f : Mth.clamp(mouseX, 0.0f, safeW);
+        float ty = mouseY < -999.0f ? safeH * 0.50f : Mth.clamp(mouseY, 0.0f, safeH);
 
-        float dx = tx - pivotX;
-        float dy = ty - pivotY;
-        float dist = Mth.sqrt(dx * dx + dy * dy);
-        float rawAzimuth = (dist < 2.0f)
-                ? (float) Math.toRadians(31.0)
-                : (float) Mth.atan2(Math.max(4.0f, dy), Math.max(6.0f, dx));
-        float minAz = (float) Math.toRadians(7.0);
-        float maxAz = (float) Math.toRadians(83.0);
-        float clampedAz = Mth.clamp(rawAzimuth, minAz, maxAz);
+        float nx = Mth.clamp((tx / safeW - 0.54f) / 0.54f, -1.0f, 1.0f);
+        float ny = Mth.clamp((ty / safeH - 0.50f) / 0.50f, -1.0f, 1.0f);
 
-        float diag = Mth.sqrt(safeW * safeW + safeH * safeH);
-        float reach01 = Mth.clamp(dist / Math.max(120.0f, diag * 0.72f), 0.08f, 1.0f);
-        float elevZ = Mth.lerp(reach01, -0.50f, -0.24f);
+        // Gentle lateral bias perpendicular to the resting ~31 deg reading beam
+        float lateral = Mth.clamp((-0.56f * nx + 0.82f * ny) * 0.78f, -1.0f, 1.0f);
+        float curvedLateral = applySoftResponseCurve(lateral, 0.22f);
+        float clampedAz = Mth.clamp(
+                REST_AZIMUTH_RAD + curvedLateral * MAX_AZIMUTH_SWING_RAD,
+                MIN_AZIMUTH_RAD, MAX_AZIMUTH_RAD);
+
+        // Subtle elevation nod along the reading diagonal
+        float along = Mth.clamp((0.62f * nx + 0.52f * ny) * 0.85f, -1.0f, 1.0f);
+        float curvedAlong = applySoftResponseCurve(along, 0.28f);
+        float elevZ = Mth.clamp(
+                REST_ELEV_Z + curvedAlong * MAX_ELEV_SWING,
+                MIN_ELEV_Z, MAX_ELEV_Z);
+
         float horiz = Mth.sqrt(Math.max(0.01f, 1.0f - elevZ * elevZ));
         return new Vector3f(Mth.cos(clampedAz) * horiz, Mth.sin(clampedAz) * horiz, elevZ).normalize();
     }
 
     /**
-     * Pure deterministic evaluation of the wide-angle directional spotlight + 92%-diagonal diffuse pool (~70% screen coverage).
+     * Pure deterministic evaluation of the softly scattered, wide-feathered incandescent reading light
+     * + broad ambient diffuse pool (synchronized with {@code archive_material.fsh} and {@code archive_item.fsh}).
      */
     static float evalBeamField(float px, float py, float lampX, float lampY,
                                float dirX, float dirY, int screenW, int screenH) {
         float sw = Math.max(160.0f, screenW);
         float sh = Math.max(120.0f, screenH);
         float diag = Math.max(200.0f, Mth.sqrt(sw * sw + sh * sh));
-        float reachRadius = diag * 0.92f;
+        float reachRadius = diag * 0.96f;
 
         float dLen = Mth.sqrt(dirX * dirX + dirY * dirY);
         float bx = dLen > 0.01f ? (dirX / dLen) : 0.84f;
@@ -208,13 +281,13 @@ final class ArchiveLamp implements AutoCloseable {
         float dist = Mth.sqrt(dx * dx + dy * dy);
         float cosTheta = dist > 0.5f ? ((dx / dist) * bx + (dy / dist) * by) : 1.0f;
 
-        float coneT = smoothstep(0.36f, 0.88f, cosTheta);
-        float cone = (float) Math.pow(coneT, 1.08);
+        float coneT = smoothstep(0.14f, 0.92f, cosTheta);
+        float cone = (float) Math.pow(coneT, 1.05);
         float normD = dist / reachRadius;
-        float spotFalloff = (1.0f / (1.0f + normD * normD * 2.25f)) * (1.0f - smoothstep(0.62f, 1.00f, normD));
-        float diffusePool = (float) Math.pow(1.0f - smoothstep(0.0f, 0.96f, normD), 1.65)
-                * (0.20f + 0.80f * smoothstep(0.24f, 0.80f, cosTheta));
-        return Mth.clamp(cone * spotFalloff * 0.84f + diffusePool * 0.30f, 0.0f, 1.0f);
+        float spotFalloff = (1.0f / (1.0f + normD * normD * 2.35f)) * (1.0f - smoothstep(0.54f, 1.02f, normD));
+        float diffusePool = (float) Math.pow(1.0f - smoothstep(0.0f, 1.00f, normD), 1.48)
+                * (0.34f + 0.66f * smoothstep(0.02f, 0.82f, cosTheta));
+        return Mth.clamp(cone * spotFalloff * 0.48f + diffusePool * 0.40f, 0.0f, 0.86f);
     }
 
     /**
@@ -313,6 +386,9 @@ final class ArchiveLamp implements AutoCloseable {
         Vector3f pivotGui = computePivotGui(scale);
         Vector3f targetDir = solveTargetBeamDir(pivotGui.x, pivotGui.y, mouseX, mouseY, screenW, screenH);
 
+        float targetAz = Mth.clamp((float) Mth.atan2(targetDir.y, targetDir.x), MIN_AZIMUTH_RAD, MAX_AZIMUTH_RAD);
+        float targetElev = Mth.clamp(targetDir.z, MIN_ELEV_Z, MAX_ELEV_Z);
+
         if (!animated) {
             switchImpulse = 0.0f;
             switchPress = highBeamMode ? 0.32f : 0.0f;
@@ -323,9 +399,8 @@ final class ArchiveLamp implements AutoCloseable {
             parallaxY = 0.0f;
             fgShiftPxX = 0.0f;
             fgShiftPxY = 0.0f;
-            beamDirX = targetDir.x;
-            beamDirY = targetDir.y;
-            beamDirZ = targetDir.z;
+            azAxis.reset(targetAz);
+            elevAxis.reset(targetElev);
             beamInitialized = true;
             filamentLevel = highBeamMode ? 1.22f : 1.0f;
         } else {
@@ -349,30 +424,29 @@ final class ArchiveLamp implements AutoCloseable {
             float safeMy = mouseY < -999 ? screenH * 0.5f : mouseY;
             float nx = screenW > 0 ? Mth.clamp((safeMx / (float) screenW) * 2.0f - 1.0f, -1.0f, 1.0f) : 0.0f;
             float ny = screenH > 0 ? Mth.clamp((safeMy / (float) screenH) * 2.0f - 1.0f, -1.0f, 1.0f) : 0.0f;
-            parallaxX = DecoArt.approach(parallaxX, nx, clampedDt, 8.5f);
-            parallaxY = DecoArt.approach(parallaxY, ny, clampedDt, 8.5f);
-            // Foreground reverse parallax (2.5 ~ 4.0 px) reinforcing 3-plane spatial separation
-            fgShiftPxX = -parallaxX * 3.5f;
-            fgShiftPxY = -parallaxY * 2.8f;
+            parallaxX = DecoArt.approach(parallaxX, nx, clampedDt, 2.6f);
+            parallaxY = DecoArt.approach(parallaxY, ny, clampedDt, 2.6f);
+            // Subtle, unhurried foreground reverse parallax
+            fgShiftPxX = -parallaxX * 2.2f;
+            fgShiftPxY = -parallaxY * 1.8f;
 
             if (!beamInitialized) {
-                beamDirX = targetDir.x;
-                beamDirY = targetDir.y;
-                beamDirZ = targetDir.z;
+                azAxis.reset(targetAz);
+                elevAxis.reset(targetElev);
                 beamInitialized = true;
             } else {
-                // Smooth physical inertia (rate = 7.5f) for the ball-joint lamp head tracking the cursor
-                beamDirX = approachFine(beamDirX, targetDir.x, clampedDt, 7.5f);
-                beamDirY = approachFine(beamDirY, targetDir.y, clampedDt, 7.5f);
-                beamDirZ = approachFine(beamDirZ, targetDir.z, clampedDt, 7.5f);
-                float bLen = Mth.sqrt(beamDirX * beamDirX + beamDirY * beamDirY + beamDirZ * beamDirZ);
-                if (bLen > 1e-4f) {
-                    beamDirX /= bLen;
-                    beamDirY /= bLen;
-                    beamDirZ /= bLen;
-                }
+                // Sluggish 3rd-order S-curve tracking for heavy brass ball-joint inertia
+                azAxis.step(targetAz, clampedDt);
+                elevAxis.step(targetElev, clampedDt);
             }
         }
+
+        float curAz = Mth.clamp(azAxis.pos, MIN_AZIMUTH_RAD, MAX_AZIMUTH_RAD);
+        float curElev = Mth.clamp(elevAxis.pos, MIN_ELEV_Z, MAX_ELEV_Z);
+        float curHoriz = Mth.sqrt(Math.max(0.01f, 1.0f - curElev * curElev));
+        beamDirX = Mth.cos(curAz) * curHoriz;
+        beamDirY = Mth.sin(curAz) * curHoriz;
+        beamDirZ = curElev;
 
         // Compute exact live 3D bulb mouth position & 2D desk beam axis in screen GUI coordinates
         Vector3f mouth = computeShadeMouthGui(scale);
@@ -389,15 +463,6 @@ final class ArchiveLamp implements AutoCloseable {
         ArchiveMaterial.updateLampState(
                 lastLampScreenX, lastLampScreenY, filamentLevel, lampWarmth(),
                 normBx, normBy, baseCenterDesignX, baseCenterDesignY);
-    }
-
-    private static float approachFine(float current, float target, float dt, float rate) {
-        float next = DecoArt.approach(current, target, dt, rate);
-        if (next == target && Math.abs(target - current) > 0.0005f) {
-            float k = 1.0f - (float) Math.exp(-rate * Math.max(0.0f, dt));
-            next = current + (target - current) * k;
-        }
-        return Math.abs(target - next) < 0.0004f ? target : next;
     }
 
     private Vector3f computePivotGui(float scale) {
@@ -483,12 +548,13 @@ final class ArchiveLamp implements AutoCloseable {
             float bx = beamDirX / b2Len;
             float by = beamDirY / b2Len;
             GuiGeo glow = GuiGeo.glow(g);
-            int coreAlpha = Math.round(36.0f * Mth.clamp(filamentLevel, 0.0f, 1.35f) * alpha);
-            int coneAlpha = Math.round(20.0f * Mth.clamp(filamentLevel, 0.0f, 1.35f) * alpha);
-            glow.softGlow(lastLampScreenX + bx * 18.0f * scale, lastLampScreenY + by * 18.0f * scale,
-                    155.0f * scale, 130.0f * scale, 0xFFFFC876, coreAlpha);
-            glow.softGlow(lastLampScreenX + bx * 185.0f * scale, lastLampScreenY + by * 185.0f * scale,
-                    420.0f * scale, 315.0f * scale, 0xFFFFB45C, coneAlpha);
+            float clampedFil = Mth.clamp(filamentLevel, 0.0f, 1.35f);
+            int coreAlpha = Math.round(16.0f * clampedFil * alpha);
+            int coneAlpha = Math.round(7.0f * clampedFil * alpha);
+            glow.softGlow(lastLampScreenX + bx * 16.0f * scale, lastLampScreenY + by * 16.0f * scale,
+                    185.0f * scale, 155.0f * scale, 0xFFFFCA7E, coreAlpha);
+            glow.softGlow(lastLampScreenX + bx * 155.0f * scale, lastLampScreenY + by * 155.0f * scale,
+                    560.0f * scale, 440.0f * scale, 0xFFFFB966, coneAlpha);
             glow.end();
         }
 

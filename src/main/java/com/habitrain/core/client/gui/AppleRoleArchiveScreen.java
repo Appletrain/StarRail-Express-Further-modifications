@@ -267,7 +267,34 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         return out;
     }
 
+    /**
+     * 判定首次打开档案界面时是否直接切入右侧详细介绍视角。
+     * 对局运行中且本地玩家拥有已分配身份（或旁观时正在查看/附身的有职业目标玩家）并解析到有效条目时，
+     * 直接聚焦右侧详情长卷；大厅、主菜单或无目标的无身份旁观者保持默认左侧筛选分类视角。
+     */
+    static boolean shouldStartInDetailStage(boolean gameRunning, boolean hasPlayerRole, boolean hasSelectedEntry) {
+        return gameRunning && hasPlayerRole && hasSelectedEntry;
+    }
+
+    static @Nullable Object findMatchingEntry(@Nullable List<?> entries, @Nullable Object target) {
+        if (entries == null || target == null) return null;
+        for (Object entry : entries) {
+            if (target.equals(entry)) {
+                return entry;
+            }
+        }
+        if (target instanceof SRERole targetRole) {
+            for (Object entry : entries) {
+                if (entry instanceof SRERole candidate && RoleUtils.compareRole(candidate, targetRole)) {
+                    return entry;
+                }
+            }
+        }
+        return null;
+    }
+
     private final @Nullable Screen parent;
+    private final @Nullable SRERole inspectedTargetRole;
     private final RoleArchiveCatalog catalog = new RoleArchiveCatalog();
     private final RoleArchiveBackdrop backdrop = new RoleArchiveBackdrop();
     private final RoleArchiveEdgeFx edgeFx = new RoleArchiveEdgeFx();
@@ -275,8 +302,9 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private @Nullable Object selectedEntry;
     private @Nullable Object displayedDetailEntry;
 
-    // 2D 虚拟桌面连续水平镜头偏移系统（首次聚焦左栏 -> 选定右滑 -> 边角 70ms 防抖悬停微左拉窥视）
+    // 2D 虚拟桌面连续水平镜头偏移系统（默认聚焦左栏 / 对局内有身份时直达右栏详情 -> 边角 70ms 防抖悬停微左拉窥视）
     private boolean hasEnteredDetailStage = false;
+    private boolean initialStageResolved = false;
     private boolean edgePeekActive = false;
     private long edgeHoverSinceMs = -1L;
     private float cameraPanX = 0.0f;
@@ -407,7 +435,13 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     public AppleRoleArchiveScreen(RoleIntroScreenRegistry.Request request) {
         super(Component.translatable("screen.habitrain_core.role_archive.title"));
         this.parent = request != null ? request.parent() : null;
-        if (request != null) {
+        SRERole spectatorRole = RoleArchiveSpectatorTarget.resolve(request);
+        this.inspectedTargetRole = spectatorRole;
+        if (spectatorRole != null) {
+            catalog.setPinnedVisibleRole(spectatorRole);
+            this.selectedEntry = catalog.normalizeEntry(spectatorRole);
+            catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
+        } else if (request != null) {
             if (request.initialRole() != null) {
                 this.selectedEntry = catalog.normalizeEntry(request.initialRole());
             } else if (request.initialModifier() != null) {
@@ -433,12 +467,13 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         catalog.reloadAvailableRoles();
         catalog.refresh(this.minecraft);
 
+        SRERole liveRole = RoleArchiveCatalog.currentPlayerRole(this.minecraft);
         if (selectedEntry == null) {
-            SRERole liveRole = RoleArchiveCatalog.currentPlayerRole(this.minecraft);
             if (liveRole != null) {
                 Object normLive = catalog.normalizeEntry(liveRole);
-                if (catalog.filteredEntries().contains(normLive)) {
-                    selectedEntry = normLive;
+                Object matchedLive = findMatchingEntry(catalog.filteredEntries(), normLive);
+                if (matchedLive != null) {
+                    selectedEntry = matchedLive;
                 }
             }
             if (selectedEntry == null && !catalog.filteredEntries().isEmpty()) {
@@ -446,14 +481,19 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             }
         }
 
+        boolean matchedInspectedTarget = false;
         if (selectedEntry != null) {
             selectedEntry = catalog.normalizeEntry(selectedEntry);
-            if (!catalog.filteredEntries().contains(selectedEntry)
-                    && catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT) {
+            Object matched = findMatchingEntry(catalog.filteredEntries(), selectedEntry);
+            if (matched == null && catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT) {
                 catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
                 catalog.refresh(this.minecraft);
+                matched = findMatchingEntry(catalog.filteredEntries(), selectedEntry);
             }
-            if (!catalog.filteredEntries().contains(selectedEntry)) {
+            if (matched != null) {
+                selectedEntry = matched;
+                matchedInspectedTarget = inspectedTargetRole != null;
+            } else {
                 selectedEntry = catalog.filteredEntries().isEmpty() ? null : catalog.filteredEntries().getFirst();
             }
         }
@@ -465,8 +505,17 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         edgeFx.onEntryChanged(selectedEntry, Util.getMillis());
 
         computeLayout();
-        // 首次打开界面（hasEnteredDetailStage == false）：初始镜头始终停留在左侧 (cameraPanX = 0)，窗口缩放时保持当前镜头机位
-        cameraPanX = (!hasEnteredDetailStage || edgePeekActive) ? 0.0f : detailStagePanX;
+        if (!initialStageResolved) {
+            initialStageResolved = true;
+            boolean hasFocusedRole = liveRole != null || matchedInspectedTarget;
+            if (shouldStartInDetailStage(RoleArchiveCatalog.isGameRunning(), hasFocusedRole, selectedEntry != null)) {
+                this.hasEnteredDetailStage = true;
+                this.edgePeekActive = false;
+                this.edgeHoverSinceMs = -1L;
+            }
+        }
+        // 首次打开：对局内有身份时直接定位右侧详细介绍 (cameraPanX = detailStagePanX)，否则停留在左侧筛选视角；窗口缩放保持当前机位
+        cameraPanX = (!hasEnteredDetailStage || edgePeekActive || selectedEntry == null) ? 0.0f : detailStagePanX;
 
         initSearchBoxes();
         syncSearchBoxGeometry();
@@ -497,6 +546,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     /** 编程选择指定条目、滚动位置与镜头机位（供自动化实机采样与外部跳转复用）。 */
     void selectAndScrollForShowcase(@Nullable Object target, float extraScrollRows) {
         if (target == null) return;
+        this.initialStageResolved = true;
         this.hasEnteredDetailStage = true;
         this.edgePeekActive = false;
         selectEntry(target, false, false);
@@ -510,6 +560,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     }
 
     void setFilterDrawerExpandedForShowcase(boolean expanded) {
+        this.initialStageResolved = true;
         if (expanded) {
             this.edgePeekActive = true;
             this.cameraPanX = 0.0f;
