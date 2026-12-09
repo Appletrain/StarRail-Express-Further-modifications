@@ -43,47 +43,50 @@ class AppleRoleArchiveLogicTest {
 
     @Test
     void threeColumnLayoutOrdersFiltersRosterDetailStrictlyLeftToRight() {
-        AppleRoleArchiveScreen.ColumnsLayout compact = AppleRoleArchiveScreen.solveColumns(427, 248, 0.0f, 0.0f);
+        AppleRoleArchiveScreen.ColumnsLayout compact = AppleRoleArchiveScreen.solveColumns(427, 248);
         assertTrue(compact.compact(), "427x248 should engage compact density tuning");
         assertTrue(compact.filterW() >= 96, "Left filter column must preserve readable category labels");
-        assertTrue(compact.rosterW() >= 104, "Middle role list column must fit mini frames + role names");
-        assertTrue(compact.detailW() >= 115, "Right detail column must retain primary reading width");
+        assertTrue(compact.rosterW() >= 100, "Middle role list column must fit mini frames + role names");
+        assertTrue(compact.detailW() >= 118, "Right detail column must retain primary reading width");
         assertEquals(compact.filterX() + compact.filterW() + compact.colGap(), compact.rosterX());
         assertEquals(compact.rosterX() + compact.rosterW() + compact.colGap(), compact.detailX());
         assertEquals(compact.stageX() + compact.stageW(), compact.detailX() + compact.detailW());
+        assertEquals(compact, AppleRoleArchiveScreen.solveColumns(427, 248, 1.0f, 1.0f),
+                "Fixed wide-canvas desk layout must never squeeze or mutate column widths during camera pan");
+        assertEquals(compact.peekLipW(), (compact.filterX() + compact.filterW()) - Math.round(compact.detailStagePanX()),
+                "Detail camera pan must leave peekLipW exposed on the left edge for Edge-Hover Camera Peek");
+        assertTrue((compact.detailX() + compact.detailW() + compact.bookmarkOutW()) - compact.detailStagePanX() <= 427.5f,
+                "Detail Focus viewport must frame [Roster + Unified Dossier + Right-Edge Bookmarks] without clipping");
 
-        AppleRoleArchiveScreen.ColumnsLayout compactFocused = AppleRoleArchiveScreen.solveColumns(427, 248, 1.0f, 1.0f);
-        assertTrue(compactFocused.filterX() + compactFocused.filterW() <= 0,
-                "Collapsed filter panel must slide completely off the left screen edge");
-        assertEquals(compactFocused.stageX(), compactFocused.expandX(),
-                "Re-expand filter button must dock cleanly at the left stage edge");
-        assertEquals(compactFocused.expandX() + compactFocused.expandW() + compactFocused.colGap(),
-                compactFocused.rosterX(),
-                "Compressed roster list must follow left right beside the re-expand button");
-        assertTrue(compactFocused.rosterW() < compact.rosterW(),
-                "Selected state must compress the middle role list width");
-        assertTrue(compactFocused.detailW() >= Math.round(compactFocused.stageW() * 0.68f),
-                "Detail panel must receive the largest screen share once a role is selected");
-        assertEquals(compactFocused.stageX() + compactFocused.stageW(),
-                compactFocused.detailX() + compactFocused.detailW());
+        for (int[] res : new int[][]{{640, 360}, {960, 540}}) {
+            int sw = res[0];
+            int sh = res[1];
+            AppleRoleArchiveScreen.ColumnsLayout desktop = AppleRoleArchiveScreen.solveColumns(sw, sh);
+            assertFalse(desktop.compact(), sw + "x" + sh + " should use spacious desktop layout");
+            assertTrue(desktop.filterX() < desktop.rosterX() && desktop.rosterX() < desktop.detailX());
+            assertTrue(desktop.detailW() > desktop.rosterW() && desktop.rosterW() > desktop.filterW(),
+                    "Desktop visual hierarchy must expand progressively from filters -> roster -> detail");
+            assertEquals(desktop.stageX() + desktop.stageW(), desktop.detailX() + desktop.detailW());
 
-        AppleRoleArchiveScreen.ColumnsLayout compactReexpanded = AppleRoleArchiveScreen.solveColumns(427, 248, 0.0f, 1.0f);
-        assertEquals(compactReexpanded.stageX(), compactReexpanded.filterX());
-        assertEquals(compactFocused.rosterW(), compactReexpanded.rosterW(),
-                "Roster stays compact while viewing a role even when filters are temporarily re-expanded");
-        assertEquals(compactReexpanded.filterX() + compactReexpanded.filterW() + compactReexpanded.colGap(),
-                compactReexpanded.rosterX());
+            // Initial Filter Focus (cameraPanX = 0): full filter column + full ticket roster visible on screen
+            assertTrue(desktop.rosterX() + desktop.rosterW() <= sw - 24,
+                    "Initial Filter Focus (cameraPanX=0) must present both filter column and ticket roster in full");
 
-        AppleRoleArchiveScreen.ColumnsLayout desktop = AppleRoleArchiveScreen.solveColumns(960, 540, 0.0f, 0.0f);
-        assertFalse(desktop.compact(), "960x540 should use spacious desktop layout");
-        assertTrue(desktop.filterX() < desktop.rosterX() && desktop.rosterX() < desktop.detailX());
-        assertTrue(desktop.detailW() > desktop.rosterW() && desktop.rosterW() > desktop.filterW(),
-                "Desktop visual hierarchy must expand progressively from filters -> roster -> detail");
-        assertEquals(desktop.stageX() + desktop.stageW(), desktop.detailX() + desktop.detailW());
+            // Detail Focus (cameraPanX = detailStagePanX): left peek clasp exposed + right bookmarks inside screen
+            assertEquals(desktop.peekLipW(),
+                    Math.round((desktop.filterX() + desktop.filterW()) - desktop.detailStagePanX()),
+                    "Detail Focus must keep the 3-stepped brass filter clasp hotzone exposed at screen left");
+            assertTrue((desktop.detailX() + desktop.detailW() + desktop.bookmarkOutW()) - desktop.detailStagePanX() <= sw,
+                    "Protruding right-edge stereoscopic bookmarks must fit inside the Detail Focus frame");
 
-        AppleRoleArchiveScreen.ColumnsLayout desktopFocused = AppleRoleArchiveScreen.solveColumns(960, 540, 1.0f, 1.0f);
-        assertTrue(desktopFocused.detailW() > desktop.detailW() + 180,
-                "Desktop focused detail width must expand substantially after filter collapse & roster compression");
+            // Item 3: Zero top-left overlap between 3D brass lamp turned base and ledger L-corner / ticket column
+            float horizGap = desktop.stageX() - ArchiveLamp.baseOuterRightScreenX(sw, sh);
+            float vertGap = desktop.panelY() - ArchiveLamp.baseOuterBottomScreenY(sw, sh);
+            assertTrue(horizGap >= 20.0f,
+                    "Horizontal walnut-desk clearance between 3D lamp base and ledger must be >= 20px, got " + horizGap);
+            assertTrue(vertGap >= 18.0f,
+                    "Vertical walnut-desk clearance between 3D lamp base and ledger top must be >= 18px, got " + vertGap);
+        }
     }
 
     @Test
@@ -271,6 +274,263 @@ class AppleRoleArchiveLogicTest {
             assertTrue(RoleIntroScreenRegistry.isRegistered());
         } finally {
             RoleIntroScreenRegistry.register(null);
+        }
+    }
+
+    @Test
+    void pbrDossierTextureAssetsAndSpatialLampLightingArePresentAndWellBehaved() throws Exception {
+        ResourceLocation[] required = {
+                RoleArchiveAssets.WALNUT_DESK,
+                RoleArchiveAssets.BRASS_LAMP,
+                RoleArchiveAssets.LEATHER_BOARD,
+                RoleArchiveAssets.LEDGER_SPINE,
+                RoleArchiveAssets.BRASS_CORNER_TL,
+                RoleArchiveAssets.BRASS_CORNER_TR,
+                RoleArchiveAssets.BRASS_CORNER_BL,
+                RoleArchiveAssets.BRASS_CORNER_BR,
+                RoleArchiveAssets.LEATHER_SPINE_STRAP,
+                RoleArchiveAssets.BRASS_CLASP_DECO,
+                RoleArchiveAssets.BRASS_SPINE_CLIP,
+                RoleArchiveAssets.BRASS_TAB_0,
+                RoleArchiveAssets.BRASS_TAB_1,
+                RoleArchiveAssets.BRASS_TAB_2,
+                RoleArchiveAssets.RIBBON_BOOKMARK_ACTIVE,
+                RoleArchiveAssets.TICKET_IVORY_A,
+                RoleArchiveAssets.TICKET_IVORY_B,
+                RoleArchiveAssets.TICKET_BURGUNDY,
+                RoleArchiveAssets.TICKET_GOLD_SELECTED,
+                RoleArchiveAssets.LEATHER_POCKET_LIP,
+                RoleArchiveAssets.BRASS_CLIPBOARD_CLAMP,
+                RoleArchiveAssets.DOSSIER_SHEET,
+                RoleArchiveAssets.POSTMARK_RED,
+                RoleArchiveAssets.WAX_SEAL,
+                RoleArchiveAssets.POSTAGE_STAMP_FRAME,
+                RoleArchiveAssets.ITEM_CARD_DECO,
+                RoleArchiveAssets.COUPON_STRIP_DECO,
+                RoleArchiveAssets.BRASS_PLATE_BTN,
+                RoleArchiveAssets.BRASS_PLATE_BTN_LIT,
+                RoleArchiveAssets.BRASS_SQUARE_BTN,
+                RoleArchiveAssets.RUBBER_STAMP_FRAME
+        };
+        ClassLoader cl = AppleRoleArchiveLogicTest.class.getClassLoader();
+        for (ResourceLocation loc : required) {
+            String cp = "assets/" + loc.getNamespace() + "/" + loc.getPath();
+            try (var in = cl.getResourceAsStream(cp)) {
+                assertNotNull(in, "Missing PBR GUI texture on classpath: " + cp);
+                byte[] hdr = in.readNBytes(8);
+                assertEquals(8, hdr.length);
+                assertEquals((byte) 0x89, hdr[0], "Invalid PNG magic header for " + cp);
+                assertEquals((byte) 'P', hdr[1]);
+                assertEquals((byte) 'N', hdr[2]);
+                assertEquals((byte) 'G', hdr[3]);
+            }
+            try (var metaIn = cl.getResourceAsStream(cp + ".mcmeta")) {
+                assertNotNull(metaIn, "Missing linear/clamp mcmeta for " + cp);
+                String metaText = new String(metaIn.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                assertTrue(metaText.contains("\"blur\": true"), "Expected blur=true in " + cp + ".mcmeta");
+                assertTrue(metaText.contains("\"clamp\": true"), "Expected clamp=true in " + cp + ".mcmeta");
+            }
+        }
+
+        RoleArchiveAssets.beginFrameLighting(640, 360);
+        int nearLamp = RoleArchiveAssets.lampVertexColor(40.0f, 30.0f, 1.0f, 0.0f, 1.0f);
+        int farCorner = RoleArchiveAssets.lampVertexColor(610.0f, 340.0f, 1.0f, 0.0f, 1.0f);
+        assertTrue(((nearLamp >>> 16) & 0xFF) > ((farCorner >>> 16) & 0xFF) + 20,
+                "Top-left desk lamp must illuminate upper-left vertices significantly warmer/brighter than bottom-right");
+        assertTrue(((nearLamp >>> 16) & 0xFF) >= ((nearLamp) & 0xFF),
+                "Incandescent desk lamp illumination must maintain warm amber color temperature (R >= B)");
+    }
+
+    @Test
+    void procedural3dLampHardwareItemMaterialAndConductorTicketPileContractsAreSound() {
+        // 1. 3D spun-brass desk lamp filament ignition & high-beam inspection dynamics
+        float cold = ArchiveLamp.computeFilamentIgnition(0.0f, false, 0.0f);
+        float warmMid = ArchiveLamp.computeFilamentIgnition(0.55f, false, 0.0f);
+        float warmFull = ArchiveLamp.computeFilamentIgnition(1.0f, false, 0.0f);
+        float highBeam = ArchiveLamp.computeFilamentIgnition(1.0f, true, 0.5f);
+        assertTrue(cold >= 0.15f && cold < 0.30f, "Cold tungsten filament must start with dim ember glow");
+        assertTrue(warmMid > cold && warmFull >= 0.98f, "Filament ignition must ramp smoothly to full reading brightness");
+        assertTrue(highBeam > warmFull, "Depressing the 3D brass switch plunger into high-beam mode must boost output");
+
+        // 2. 3D hinged cast-brass clipboard clamp jaw kinematics during dossier sheet switches
+        assertEquals(0.0f, ArchiveHardware3D.computeClipboardJawAngleDeg(1.0f), 1e-4f);
+        float peakJaw = ArchiveHardware3D.computeClipboardJawAngleDeg(0.32f);
+        float midClose = ArchiveHardware3D.computeClipboardJawAngleDeg(0.65f);
+        assertTrue(peakJaw > 13.5f && peakJaw <= 15.0f, "3D brass clipboard jaw must lift ~14.5 deg to release sheet");
+        assertTrue(midClose > 0.0f && midClose < peakJaw, "3D brass clipboard jaw must snap smoothly onto incoming sheet");
+
+        // 3. Procedural 3D item texel PBR material classifier (Orient Brass, Blued Gunmetal, Crystal Glass, Walnut Wood)
+        assertEquals(ArchiveItemModel3D.MAT_BRASS,
+                ArchiveItemModel3D.classifyTexelMaterial("key", 214, 172, 78, 255),
+                "Warm golden skeleton-key texels must classify as anisotropic Orient brass");
+        assertEquals(ArchiveItemModel3D.MAT_BRASS,
+                ArchiveItemModel3D.classifyTexelMaterial("clock", 220, 178, 82, 255),
+                "Pocket-watch bezel texels must classify as polished brass");
+        assertEquals(ArchiveItemModel3D.MAT_STEEL,
+                ArchiveItemModel3D.classifyTexelMaterial("revolver", 118, 126, 138, 255),
+                "Neutral metallic revolver barrel/cylinder texels must classify as blued gunmetal steel");
+        assertEquals(ArchiveItemModel3D.MAT_WOOD,
+                ArchiveItemModel3D.classifyTexelMaterial("revolver", 122, 70, 38, 255),
+                "Dark reddish-brown revolver grip texels must classify as oiled walnut wood");
+        assertEquals(ArchiveItemModel3D.MAT_GLASS,
+                ArchiveItemModel3D.classifyTexelMaterial("glass_bottle", 178, 212, 224, 210),
+                "Translucent cool vial/bottle body texels must classify as refractive crystal glass");
+        assertEquals(ArchiveItemModel3D.MAT_WOOD,
+                ArchiveItemModel3D.classifyTexelMaterial("glass_bottle", 156, 108, 62, 255),
+                "Warm tan bottle stopper texels must classify as natural cork/wood");
+
+        // 4. Organic conductor-collected ticket pile stagger & fan angles
+        boolean hasLeftShift = false;
+        boolean hasRightShift = false;
+        boolean hasCcwTilt = false;
+        boolean hasCwTilt = false;
+        for (int s = 0; s < 16; s++) {
+            float dx = AppleRoleArchiveScreen.conductorTicketOffsetPx(s, 4.2f);
+            float ang = AppleRoleArchiveScreen.conductorTicketAngleDeg(s);
+            assertTrue(Math.abs(dx) <= 4.21f, "Ticket horizontal stagger must remain bounded inside leather page");
+            assertTrue(Math.abs(ang) <= 5.21f, "Ticket fan angle must remain legible while looking hand-collected");
+            if (dx < -1.0f) hasLeftShift = true;
+            if (dx > 1.0f) hasRightShift = true;
+            if (ang < -1.5f) hasCcwTilt = true;
+            if (ang > 1.5f) hasCwTilt = true;
+        }
+        assertTrue(hasLeftShift && hasRightShift && hasCcwTilt && hasCwTilt,
+                "Conductor ticket stack must alternate left/right stagger and clockwise/counter-clockwise fan angles");
+    }
+
+    @Test
+    void twoStageHorizontalPaperPullAndUnfoldKinematicsAreContinuousAndBounded() {
+        assertEquals(360L, AppleRoleArchiveScreen.DOSSIER_UNFOLD_MS, "Two-stage pull-and-unfold must span 360ms");
+        assertEquals(0.38f, AppleRoleArchiveScreen.UNFOLD_STAGE1_END, 1e-4f);
+
+        float pullX = 242.0f;
+        float pullY = 128.0f;
+        float pullAng = -3.4f;
+        float foldedW = 136.0f;
+        float foldedH = 44.0f;
+        float rosterRightX = 395.0f;
+        float sheetX = 413.0f;
+        float sheetY = 67.0f;
+        float sheetW = 358.0f;
+        float sheetH = 250.0f;
+
+        var p0 = AppleRoleArchiveScreen.solveUnfoldPose(
+                0.0f, pullX, pullY, pullAng, foldedW, foldedH, rosterRightX, sheetX, sheetY, sheetW, sheetH);
+        var pMid1 = AppleRoleArchiveScreen.solveUnfoldPose(
+                0.20f, pullX, pullY, pullAng, foldedW, foldedH, rosterRightX, sheetX, sheetY, sheetW, sheetH);
+        var pEnd1 = AppleRoleArchiveScreen.solveUnfoldPose(
+                0.38f, pullX, pullY, pullAng, foldedW, foldedH, rosterRightX, sheetX, sheetY, sheetW, sheetH);
+
+        assertTrue(p0.underSelectedTicket() && pMid1.underSelectedTicket() && pEnd1.underSelectedTicket(),
+                "Stage 1 [0, 0.38] must pull the folded sheet from beneath the in-place selected ticket");
+        assertTrue(p0.x() < pMid1.x() && pMid1.x() < pEnd1.x(),
+                "Stage 1 must translate monotonically along +X");
+        assertEquals(rosterRightX + 34.0f, pEnd1.x() + pEnd1.w(), 1e-3f,
+                "Stage 1 right edge must extend ~34px past the ticket column right edge");
+        assertEquals(foldedW, pEnd1.w(), 1e-3f);
+        assertEquals(foldedH, pEnd1.h(), 1e-3f);
+        assertEquals(0.0f, pEnd1.angleDeg(), 1e-3f, "Stage 1 must straighten ticket tilt to 0 deg");
+        assertTrue(pEnd1.contactShadow() > p0.contactShadow(), "Stage 1 must deepen contact shadow during pull");
+
+        var pMid2 = AppleRoleArchiveScreen.solveUnfoldPose(
+                0.69f, pullX, pullY, pullAng, foldedW, foldedH, rosterRightX, sheetX, sheetY, sheetW, sheetH);
+        var pEnd2 = AppleRoleArchiveScreen.solveUnfoldPose(
+                1.0f, pullX, pullY, pullAng, foldedW, foldedH, rosterRightX, sheetX, sheetY, sheetW, sheetH);
+
+        assertFalse(pMid2.underSelectedTicket());
+        assertEquals(0.5f, DecoArt.easeInOutQuart(0.5f), 1e-4f);
+        assertTrue(pMid2.w() > foldedW && pMid2.w() < sheetW && pMid2.h() > foldedH && pMid2.h() < sheetH,
+                "Stage 2 must unfold both horizontally and vertically toward full dossier sheet dimensions");
+        assertEquals(sheetX, pEnd2.x(), 1e-3f);
+        assertEquals(sheetY, pEnd2.y(), 1e-3f);
+        assertEquals(sheetW, pEnd2.w(), 1e-3f);
+        assertEquals(sheetH, pEnd2.h(), 1e-3f);
+        assertEquals(0.0f, pEnd2.foldCrease(), 1e-4f, "Fold crease shadow must decay to zero when fully flat");
+        assertEquals(1.0f, pEnd2.contentAlpha(), 1e-4f);
+    }
+
+    @Test
+    void unifiedContinuousScrollSpyAndEdgePeekConstantsBehaveAccurately() {
+        assertEquals(70L, AppleRoleArchiveScreen.EDGE_PEEK_DEBOUNCE_MS,
+                "Edge-Hover Camera Peek must enforce 70ms hover debounce hysteresis");
+
+        int[] anchors = {0, 165, 310, 490, 680, 840};
+        int viewportH = 220;
+        float maxScroll = 670.0f;
+
+        assertEquals(0, AppleRoleArchiveScreen.resolveScrollSpySection(0.0f, maxScroll, viewportH, anchors, 6));
+        assertEquals(1, AppleRoleArchiveScreen.resolveScrollSpySection(120.0f, maxScroll, viewportH, anchors, 6));
+        assertEquals(2, AppleRoleArchiveScreen.resolveScrollSpySection(260.0f, maxScroll, viewportH, anchors, 6));
+        assertEquals(3, AppleRoleArchiveScreen.resolveScrollSpySection(440.0f, maxScroll, viewportH, anchors, 6));
+        assertEquals(4, AppleRoleArchiveScreen.resolveScrollSpySection(625.0f, maxScroll, viewportH, anchors, 6));
+        assertEquals(5, AppleRoleArchiveScreen.resolveScrollSpySection(maxScroll, maxScroll, viewportH, anchors, 6),
+                "Scrolling to the bottom of the continuous dossier must highlight the final right-edge bookmark");
+    }
+
+    @Test
+    void mouseTrackingLamp70PercentCoverageDustLightGateAndClosedSdfFramesAreSound() throws Exception {
+        // 1. Clamped 3D ball-joint mouse tracking (prevents mesh inversion while aiming toward cursor)
+        var aimTopRight = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 590.0f, 55.0f, 640, 360);
+        var aimBottomLeft = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 95.0f, 330.0f, 640, 360);
+        var aimBehind = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, -80.0f, -80.0f, 640, 360);
+
+        assertEquals(1.0f, aimTopRight.length(), 1e-4f);
+        assertEquals(1.0f, aimBottomLeft.length(), 1e-4f);
+        assertEquals(1.0f, aimBehind.length(), 1e-4f);
+        assertTrue(aimTopRight.x > aimBottomLeft.x && aimTopRight.y < aimBottomLeft.y,
+                "Lamp shade axis must rotate smoothly from upper-right toward lower-left following cursor");
+        assertTrue(aimBehind.x > 0.10f && aimBehind.y > 0.10f && aimBehind.z <= -0.23f && aimBehind.z >= -0.51f,
+                "Extreme cursor angles behind the top-left lamp base must stay clamped without mesh flipping");
+
+        // 2. ~70% screen-space wide directional spotlight + 92%-diagonal diffuse pool coverage
+        int sw = 640;
+        int sh = 360;
+        var centerAim = ArchiveLamp.solveTargetBeamDir(26.0f, 18.0f, 380.0f, 195.0f, sw, sh);
+        int gx = 24;
+        int gy = 14;
+        int litCells = 0;
+        int totalCells = gx * gy;
+        for (int iy = 0; iy < gy; iy++) {
+            float py = (iy + 0.5f) / gy * sh;
+            for (int ix = 0; ix < gx; ix++) {
+                float px = (ix + 0.5f) / gx * sw;
+                float b = ArchiveLamp.evalBeamField(px, py, 46.0f, 28.0f, centerAim.x, centerAim.y, sw, sh);
+                if (b >= 0.185f) {
+                    litCells++;
+                }
+            }
+        }
+        float coverage = litCells / (float) totalCells;
+        assertTrue(coverage >= 0.62f && coverage <= 0.79f,
+                "Wide spotlight + diffuse pool must illuminate ~70% of the screen, got " + coverage);
+
+        float rightProbeWhenAimRight = ArchiveLamp.evalBeamField(
+                540.0f, 80.0f, 46.0f, 28.0f, aimTopRight.x, aimTopRight.y, sw, sh);
+        float rightProbeWhenAimDown = ArchiveLamp.evalBeamField(
+                540.0f, 80.0f, 46.0f, 28.0f, aimBottomLeft.x, aimBottomLeft.y, sw, sh);
+        assertTrue(rightProbeWhenAimRight > rightProbeWhenAimDown + 0.12f,
+                "Directional spotlight cone must shift illumination dynamically as the mouse moves");
+
+        // 3. Light-gated atmospheric Tyndall dust motes: pow(b, 1.55) * smoothstep(0.08, 0.28, b)
+        assertEquals(0.0f, ArchiveLamp.computeDustLightGate(0.0f), 1e-6f);
+        assertEquals(0.0f, ArchiveLamp.computeDustLightGate(0.078f), 1e-6f,
+                "Dust motes in unlit dark zones (beamField <= 0.08) must remain 100% invisible");
+        float gLow = ArchiveLamp.computeDustLightGate(0.18f);
+        float gMid = ArchiveLamp.computeDustLightGate(0.50f);
+        float gHigh = ArchiveLamp.computeDustLightGate(0.90f);
+        assertTrue(gLow > 0.0f && gMid > gLow && gHigh > gMid,
+                "Dust Tyndall gate must brighten monotonically inside the illuminated beam path");
+
+        // 4. Shader closed 2D SDF linework audit (no midMask hard-step border cuts)
+        try (var shaderIn = AppleRoleArchiveLogicTest.class.getClassLoader()
+                .getResourceAsStream("assets/habitrain_core/shaders/core/archive_material.fsh")) {
+            assertNotNull(shaderIn, "archive_material.fsh must exist on classpath");
+            String fsh = new String(shaderIn.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(fsh.contains("uniform vec4 BeamDir;"), "archive_material.fsh must declare BeamDir uniform");
+            assertTrue(fsh.contains("float softStroke("), "archive_material.fsh must use 1.25*fwidth softStroke AA");
+            assertTrue(fsh.contains("taperedSegmentStroke"), "archive_material.fsh must taper decorative ray ends");
+            assertFalse(fsh.contains("midMask"),
+                    "archive_material.fsh must not use hard step() midMask cuts that break outer borders");
         }
     }
 }

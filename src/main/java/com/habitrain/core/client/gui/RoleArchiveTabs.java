@@ -334,13 +334,42 @@ final class RoleArchiveTabs {
             y += SECTION_H;
             goalLines = font.split(inkGoal, Math.max(24, innerW - 18));
             goalBoxY = y;
-            goalBoxH = Math.max(20, goalLines.size() * lineH + 10);
-            y += goalBoxH + 8;
+            goalBoxH = Math.max(19, goalLines.size() * lineH + 7);
+            y += goalBoxH + 6;
+
+            // Prioritize 2x2 Art Deco Loadout Plaques + 4-Segment Perforated Coupon Strip right below Directive (1:1 Reference Image 1 centerpiece!)
+            if (!gearCards.isEmpty()) {
+                gearHeaderY = y;
+                y += SECTION_H;
+                gearGridY = y;
+                gearCols = (innerW >= 188 && gearCards.size() >= 2) ? 2 : 1;
+                int gap = 5;
+                gearCardW = Math.max(64, (innerW - (gearCols - 1) * gap) / gearCols);
+                gearCardH = Mth.clamp(Math.round(gearCardW * 0.68f), 52, 76);
+                int rows = (gearCards.size() + gearCols - 1) / gearCols;
+                gearGridH = rows * gearCardH + Math.max(0, rows - 1) * gap;
+                y += gearGridH + 5;
+
+                if (!couponStubs.isEmpty()) {
+                    couponY = y;
+                    couponH = 22;
+                    y += couponH + 8;
+                } else {
+                    couponH = 0;
+                }
+            } else {
+                gearHeaderY = -1;
+                gearGridH = 0;
+                couponH = 0;
+            }
 
             List<FormattedCharSequence> body = new ArrayList<>();
             if (entry instanceof SREAbstractInfoClass info) {
-                body.addAll(font.split(editorialInk(info.getSimpleDescription(), DecoArt.PAPER_INK_BODY),
-                        Math.max(24, innerW - 8)));
+                Component simple = info.getSimpleDescription();
+                if (simple != null && !simple.getString().isBlank()) {
+                    body.addAll(font.split(editorialInk(simple, DecoArt.PAPER_INK_BODY),
+                            Math.max(24, innerW - 8)));
+                }
             } else if (entry instanceof Item item) {
                 Minecraft mc = Minecraft.getInstance();
                 try {
@@ -354,35 +383,15 @@ final class RoleArchiveTabs {
                 }
             }
             summaryLines = body;
-            summaryHeaderY = y;
-            y += SECTION_H;
-            summaryBodyY = y;
-            summaryBodyH = Math.max(14, Math.max(1, summaryLines.size()) * lineH + 4);
-            y += summaryBodyH + 8;
-
-            if (!gearCards.isEmpty()) {
-                gearHeaderY = y;
-                y += SECTION_H + 1;
-                gearGridY = y;
-                gearCols = (innerW >= 188 && gearCards.size() >= 2) ? 2 : 1;
-                int gap = 6;
-                gearCardW = Math.max(64, (innerW - (gearCols - 1) * gap) / gearCols);
-                gearCardH = 34;
-                int rows = (gearCards.size() + gearCols - 1) / gearCols;
-                gearGridH = rows * gearCardH + Math.max(0, rows - 1) * gap;
-                y += gearGridH + 7;
-
-                if (!couponStubs.isEmpty()) {
-                    couponY = y;
-                    couponH = 22;
-                    y += couponH + 9;
-                } else {
-                    couponH = 0;
-                }
+            if (!summaryLines.isEmpty()) {
+                summaryHeaderY = y;
+                y += SECTION_H;
+                summaryBodyY = y;
+                summaryBodyH = summaryLines.size() * lineH + 3;
+                y += summaryBodyH + 6;
             } else {
-                gearHeaderY = -1;
-                gearGridH = 0;
-                couponH = 0;
+                summaryHeaderY = -1;
+                summaryBodyH = 0;
             }
 
             List<TraitTag> out = new ArrayList<>();
@@ -407,16 +416,16 @@ final class RoleArchiveTabs {
                 traitsHeaderY = -1;
             }
             traits = out;
-            endY = y + 3;
-            totalH = y + 12;
+            endY = y + 2;
+            totalH = y + 4;
         }
 
         private int gearCardX(int i) {
-            return (i % gearCols) * (gearCardW + 6);
+            return (i % gearCols) * (gearCardW + 5);
         }
 
         private int gearCardY(int i) {
-            return gearGridY + (i / gearCols) * (gearCardH + 6);
+            return gearGridY + (i / gearCols) * (gearCardH + 5);
         }
 
         @Override
@@ -439,21 +448,34 @@ final class RoleArchiveTabs {
             if (c.visible(gy, goalBoxH)) {
                 float al = c.alpha() * rg;
                 GuiGeo geo = GuiGeo.begin(c.g());
-                geo.rect(x, gy, x + w, gy + goalBoxH, DecoArt.a(DecoArt.PAPER_TINT, 0.72f * al));
-                geo.rectOutline(x, gy, x + w, gy + goalBoxH, 0.65f, DecoArt.a(DecoArt.PAPER_RULE, 0.68f * al));
-                geo.rect(x, gy, x + 2.4f, gy + goalBoxH, DecoArt.a(wax, 0.92f * al));
+                // 开放式连续纸墨引文排版：去除生硬封闭实心方框，改为左缘柔和火漆双锚线 + 向右自然淡入纸色的微晕底衬
+                geo.rectH(x + 3.5f, gy + 0.5f, x + w - 4.0f, gy + goalBoxH - 0.5f,
+                        DecoArt.a(DecoArt.PAPER_TINT, 0.52f * al),
+                        DecoArt.a(DecoArt.PAPER_TINT, 0.0f));
+                float cyMid = gy + goalBoxH * 0.5f;
+                int waxTop = DecoArt.a(wax, 0.08f * al);
+                int waxPeak = DecoArt.a(wax, 0.88f * al);
+                geo.quad(x + 1.8f, gy + 1.5f, waxTop, x + 3.0f, cyMid, waxPeak,
+                        x + 1.8f, cyMid, waxPeak, x + 1.2f, gy + 1.5f, waxTop);
+                geo.quad(x + 1.8f, cyMid, waxPeak, x + 3.0f, cyMid, waxPeak,
+                        x + 1.8f, gy + goalBoxH - 1.5f, waxTop, x + 1.2f, gy + goalBoxH - 1.5f, waxTop);
+                geo.diamond(x + 2.1f, cyMid, 1.8f, 1.8f, DecoArt.a(wax, 0.92f * al));
+                DecoArt.taperedHorizQuad(geo, x + 5.0f, x + Math.min(w - 8.0f, w * 0.72f), gy + goalBoxH,
+                        0.28f, DecoArt.PAPER_RULE, 0.44f * al);
                 geo.end();
-                int ty = gy + 5;
+                int ty = gy + 4;
                 for (FormattedCharSequence line : goalLines) {
                     DecoArt.text(c.g(), font, line, x + 9, ty, DecoArt.a(DecoArt.PAPER_INK_TITLE, al), false);
                     ty += lineH;
                 }
             }
 
-            float rs = c.reveal(summaryHeaderY);
-            section(c.g(), font, x, base + summaryHeaderY + rise(rs), w,
-                    Component.translatable("screen.roleintroduce.detail.simple_description"), "TACTICAL BRIEF", wax, c.alpha() * rs);
-            openPaperText(c, summaryLines, x + 3, summaryBodyY, lineH, DecoArt.PAPER_INK_BODY);
+            if (summaryHeaderY >= 0 && !summaryLines.isEmpty()) {
+                float rs = c.reveal(summaryHeaderY);
+                section(c.g(), font, x, base + summaryHeaderY + rise(rs), w,
+                        Component.translatable("screen.roleintroduce.detail.simple_description"), "TACTICAL BRIEF", wax, c.alpha() * rs);
+                openPaperText(c, summaryLines, x + 3, summaryBodyY, lineH, DecoArt.PAPER_INK_BODY);
+            }
 
             if (gearHeaderY >= 0 && !gearCards.isEmpty()) {
                 float rk = c.reveal(gearHeaderY);
@@ -469,7 +491,7 @@ final class RoleArchiveTabs {
                     int cy = base + ly + rise(rc);
                     if (!c.visible(cy, gearCardH)) continue;
                     DecoArt.drawArtDecoItemCard(c.g(), font, gc.stack(), gc.subtitle(), gc.priceBadge(), gc.richBadge(),
-                            x + gearCardX(i), cy, gearCardW, gearCardH, hv[i], c.alpha() * rc);
+                            x + gearCardX(i), cy, gearCardW, gearCardH, hv[i], rc, c.alpha() * rc, c.lightweight());
                 }
 
                 if (couponH > 0 && !couponStubs.isEmpty()) {
@@ -478,7 +500,7 @@ final class RoleArchiveTabs {
                     if (c.visible(cpy, couponH)) {
                         int hovStub = hoveredCouponIndex(vp, c.mouseX(), c.mouseY(), c.interactive());
                         DecoArt.drawPerforatedCouponStrip(c.g(), font, couponStubs, x, cpy, w, couponH,
-                                hovStub, c.alpha() * rcp);
+                                hovStub, c.alpha() * rcp, c.lightweight());
                     }
                 }
             }
@@ -494,9 +516,11 @@ final class RoleArchiveTabs {
                     if (!c.visible(cy, tag.h())) continue;
                     float al = c.alpha() * rc;
                     int cx = x + tag.x();
-                    geo.rect(cx, cy, cx + tag.w(), cy + tag.h(), DecoArt.a(DecoArt.PAPER_CARD_TOP, 0.85f * al));
-                    geo.rectOutline(cx, cy, cx + tag.w(), cy + tag.h(), 0.65f, DecoArt.a(DecoArt.PAPER_RULE, 0.78f * al));
-                    geo.diamond(cx + 4.8f, cy + tag.h() * 0.5f, 1.4f, 1.4f, DecoArt.a(wax, 0.85f * al));
+                    DecoArt.softChamferBox(geo, cx, cy, tag.w(), tag.h(), 2.6f,
+                            DecoArt.a(DecoArt.PAPER_CARD_TOP, 0.84f * al),
+                            DecoArt.a(DecoArt.PAPER_CARD_BOT, 0.78f * al),
+                            DecoArt.a(DecoArt.PAPER_RULE, 0.68f * al), al);
+                    geo.diamond(cx + 5.0f, cy + tag.h() * 0.5f, 1.35f, 1.35f, DecoArt.a(wax, 0.86f * al));
                 }
                 geo.end();
                 for (TraitTag tag : traits) {
@@ -507,8 +531,6 @@ final class RoleArchiveTabs {
                             x + tag.x() + 9, cy + 3, DecoArt.a(DecoArt.PAPER_INK_SEPIA, c.alpha() * rc), false);
                 }
             }
-
-            endMark(c, x + w / 2, endY, wax);
         }
 
         @Override
@@ -561,8 +583,8 @@ final class RoleArchiveTabs {
             int relX = mx - vp.x();
             int relY = my - vp.baseY() - couponY;
             if (relX < 0 || relX >= vp.w() || relY < 0 || relY >= couponH) return -1;
-            int idx = (int) (relX / (vp.w() / (float) couponStubs.size()));
-            return Mth.clamp(idx, 0, couponStubs.size() - 1);
+            int idx = (int) (relX / (vp.w() / 4.0f));
+            return idx >= 0 && idx < couponStubs.size() ? idx : -1;
         }
 
         @Override
@@ -601,8 +623,8 @@ final class RoleArchiveTabs {
             int lineH = font.lineHeight + 4;
             Component raw = RoleUtils.getRoleOrModifierOrItemDescription(entry);
             lines = font.split(editorialInk(raw, DecoArt.PAPER_INK_BODY), Math.max(40, width - 10));
-            bodyH = Math.max(20, Math.max(1, lines.size()) * lineH + 6);
-            totalH = SECTION_H + bodyH + 20;
+            bodyH = Math.max(20, Math.max(1, lines.size()) * lineH + 4);
+            totalH = SECTION_H + bodyH + 6;
         }
 
         @Override
@@ -614,7 +636,6 @@ final class RoleArchiveTabs {
             section(c.g(), c.font(), c.vp().x(), c.vp().baseY() + rise(r), c.vp().w(), title(), "DOSSIER RECORD",
                     wax, c.alpha() * r);
             openPaperText(c, lines, c.vp().x() + 4, SECTION_H + 2, lineH, DecoArt.PAPER_INK_BODY);
-            endMark(c, c.vp().x() + c.vp().w() / 2, SECTION_H + bodyH + 8, wax);
         }
 
         @Override
@@ -692,9 +713,9 @@ final class RoleArchiveTabs {
                 ShopEntry entry = entries.get(i);
                 ItemStack stack = entry.stack();
                 int price = ShopPriceClientCache.overrideBasePrice(role.getIdentifier(), i, stack, entry.price());
-                Component priceComp = DecoArt.priceWithGoldCoin(price, DecoArt.BRASS_HI);
+                Component priceComp = DecoArt.priceWithGoldCoin(price, 0x94241C);
                 DecoArt.drawSupplyTearTicket(c.g(), font, stack, i, priceComp, cx, cy, cardW, CARD_H,
-                        hv[i], c.alpha() * r);
+                        hv[i], r, c.alpha() * r, c.lightweight());
             }
         }
 
@@ -814,7 +835,7 @@ final class RoleArchiveTabs {
                 Component sub = Component.literal(BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
                 Component countBadge = stack.getCount() > 1 ? Component.literal("x" + stack.getCount()) : null;
                 DecoArt.drawArtDecoItemCard(c.g(), font, stack, sub, countBadge, false,
-                        tx, tyy, tileW, TILE_H, hv[i], c.alpha() * r);
+                        tx, tyy, tileW, TILE_H, hv[i], r, c.alpha() * r, c.lightweight());
             }
         }
 
@@ -896,8 +917,8 @@ final class RoleArchiveTabs {
             int lineH = font.lineHeight + 4;
             lines = font.split(editorialInk(Component.translatable(langKey), DecoArt.PAPER_INK_BODY),
                     Math.max(40, width - 10));
-            bodyH = Math.max(20, Math.max(1, lines.size()) * lineH + 6);
-            totalH = SECTION_H + bodyH + 20;
+            bodyH = Math.max(20, Math.max(1, lines.size()) * lineH + 4);
+            totalH = SECTION_H + bodyH + 6;
         }
 
         @Override
@@ -907,7 +928,6 @@ final class RoleArchiveTabs {
             float r = c.reveal(0);
             section(c.g(), c.font(), c.vp().x(), c.vp().baseY() + rise(r), c.vp().w(), title, code, accent, c.alpha() * r);
             openPaperText(c, lines, c.vp().x() + 4, SECTION_H + 2, lineH, DecoArt.PAPER_INK_BODY);
-            endMark(c, c.vp().x() + c.vp().w() / 2, SECTION_H + bodyH + 8, accent);
         }
 
         @Override
@@ -1154,9 +1174,12 @@ final class RoleArchiveTabs {
                 float al = c.alpha() * r;
                 GuiGeo geo = GuiGeo.begin(c.g());
                 if ((i & 1) == 0) {
-                    geo.rect(x, ry, x + w, ry + ROW_H - 1, DecoArt.a(DecoArt.PAPER_TINT, 0.45f * al));
+                    float[] rowPoly = RailArt.chamfer(x, ry, w, ROW_H - 1, 2.0f);
+                    int tint = DecoArt.a(DecoArt.PAPER_TINT, 0.44f * al);
+                    geo.convexV(rowPoly, ry, ry + ROW_H - 1, tint, tint);
                 }
-                geo.line(x, ry + ROW_H - 1, x + w, ry + ROW_H - 1, 0.55f, DecoArt.a(DecoArt.PAPER_RULE, 0.45f * al));
+                DecoArt.taperedHorizQuad(geo, x + 2.0f, x + w - 2.0f, ry + ROW_H - 1, 0.28f,
+                        DecoArt.PAPER_RULE, 0.45f * al);
                 geo.end();
                 Component label = TicketArt.fit(font, editorialInk(row.label(), DecoArt.PAPER_INK_BODY), w * 0.65f);
                 DecoArt.text(c.g(), font, label, x + 5, ry + 4, DecoArt.a(DecoArt.PAPER_INK_BODY, al), false);
@@ -1221,8 +1244,8 @@ final class RoleArchiveTabs {
                 }
                 if (i + 1 < paragraphs.size()) y += PARAGRAPH_GAP;
             }
-            bodyH = Math.max(20, y + 6);
-            totalH = SECTION_H + bodyH + 20;
+            bodyH = Math.max(20, y + 4);
+            totalH = SECTION_H + bodyH + 6;
         }
 
         @Override
@@ -1244,7 +1267,6 @@ final class RoleArchiveTabs {
                             DecoArt.a(DecoArt.PAPER_INK_BODY, c.alpha() * r), false);
                 }
             }
-            endMark(c, x + w / 2, SECTION_H + bodyH + 8, accentColor());
         }
 
         @Override
@@ -1273,9 +1295,11 @@ final class RoleArchiveTabs {
         if (!showCode) ruleEnd = x + w - 2;
 
         GuiGeo geo = GuiGeo.begin(g);
-        geo.diamond(x + 4.0f, y + 4.2f, 2.6f, 2.6f, DecoArt.a(accent, alpha));
-        if (ruleEnd > ruleStart) {
-            geo.line(ruleStart, y + 4.5f, ruleEnd, y + 4.5f, 0.7f, DecoArt.a(DecoArt.PAPER_RULE, 0.78f * alpha));
+        geo.ring(x + 4.2f, y + 4.3f, 1.85f, 2.65f, DecoArt.a(accent, 0.72f * alpha));
+        geo.diamond(x + 4.2f, y + 4.3f, 1.35f, 1.35f, DecoArt.a(accent, alpha));
+        if (ruleEnd > ruleStart + 4.0f) {
+            DecoArt.softOrnateRule(geo, ruleStart, ruleEnd, y + 4.5f,
+                    DecoArt.PAPER_RULE, accent, 0.82f * alpha, false);
         }
         geo.end();
         DecoArt.text(g, font, bold, x + 10, y, DecoArt.a(DecoArt.PAPER_INK_TITLE, alpha), false);
@@ -1363,9 +1387,11 @@ final class RoleArchiveTabs {
             Item.TooltipContext ctx = mc.level == null ? Item.TooltipContext.EMPTY : Item.TooltipContext.of(mc.level);
             List<Component> lines = stack.getTooltipLines(ctx, mc.player, flag);
             g.renderTooltip(font, lines, stack.getTooltipImage(), mouseX, mouseY);
+            g.flush();
         } catch (Exception e) {
             g.renderTooltip(font, font.split(Component.translatable("screen.roleintroduce.error", e.getMessage()),
                     Math.max(120, maxW)), mouseX, mouseY);
+            g.flush();
         }
     }
 }

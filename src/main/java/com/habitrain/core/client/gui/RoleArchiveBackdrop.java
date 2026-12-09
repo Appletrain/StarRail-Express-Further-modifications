@@ -6,109 +6,166 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.util.Mth;
 
 /**
- * 午夜卧铺 · 列车长检票台背景：
- * 彻底移除太空正交坐标网格、闪烁星尘、旋转星盘与激光扫描线；
- * 改用沉稳的胡桃木检票桌面、左上角古董拉丝黄铜台灯底座与单盏暖黄白炽阅读灯柔和漫射衰减。
- *
- * <p>静止阅读态保持 0 路循环动画，让视觉注意力完全聚焦于午夜蓝皮革台账与象牙档案纸。</p>
+ * The walnut desk, articulated 3D brass reading lamp, light-gated atmospheric Tyndall dust motes,
+ * and shared 3D hardware/item caches share a 1600x900 design space.
  */
 @Environment(EnvType.CLIENT)
-final class RoleArchiveBackdrop {
+final class RoleArchiveBackdrop implements AutoCloseable {
+    static final int DUST_MOTE_COUNT = 56;
 
-    private static final int WOOD_TOP = 0xFF28190E;
-    private static final int WOOD_DARK = 0xFF0E0804;
-    private static final int WOOD_GRAIN_LIGHT = 0xFF362214;
-    private static final int WOOD_GRAIN_DARK = 0xFF080402;
+    private final ArchiveLamp lamp = new ArchiveLamp();
+    private final float[] dustU = new float[DUST_MOTE_COUNT];
+    private final float[] dustV = new float[DUST_MOTE_COUNT];
+    private final float[] dustVelX = new float[DUST_MOTE_COUNT];
+    private final float[] dustVelY = new float[DUST_MOTE_COUNT];
+    private final float[] dustRadius = new float[DUST_MOTE_COUNT];
+    private final float[] dustPhaseA = new float[DUST_MOTE_COUNT];
+    private final float[] dustPhaseB = new float[DUST_MOTE_COUNT];
+    private final float[] dustTwinkleFreq = new float[DUST_MOTE_COUNT];
+    private boolean dustSeeded;
 
-    private RoleArchiveBackdrop() {
+    static float photoScale(int w, int h) {
+        return Math.min(w / 1600.0f, h / 900.0f);
     }
 
-    static void render(GuiGraphics g, int w, int h, float timeSec, float alpha,
-                       float parallaxX, float parallaxY, int accent,
-                       float focusX, float focusY, float detailPresence,
-                       float scanProgress, boolean lightweight) {
+    ArchiveLamp lamp() {
+        return lamp;
+    }
+
+    void onScreenOpened(boolean animated) {
+        lamp.onScreenOpened(animated);
+        ensureDustSeeded();
+    }
+
+    void triggerCarriageShimmer() {
+        lamp.triggerCarriageShimmer();
+    }
+
+    boolean mouseClicked(double mx, double my, int w, int h) {
+        return lamp.onMouseClicked(mx, my, w, h);
+    }
+
+    private void ensureDustSeeded() {
+        if (dustSeeded) return;
+        dustSeeded = true;
+        for (int i = 0; i < DUST_MOTE_COUNT; i++) {
+            // Quasi-random golden-ratio distribution across the viewport
+            dustU[i] = (i * 0.6180339887f + 0.137f) % 1.0f;
+            dustV[i] = (DecoArt.hash(i * 31 + 11) * 0.85f + (i / (float) DUST_MOTE_COUNT) * 0.15f) % 1.0f;
+            // Defocused bokeh sizes in [0.8px, 2.6px]
+            float sizeCurve = (float) Math.pow(DecoArt.hash(i * 47 + 5), 1.35);
+            dustRadius[i] = 0.80f + 1.80f * sizeCurve;
+            // Slow thermal-convection drift speed in [3.0, 8.0] px/s
+            float speed = 3.0f + 5.0f * DecoArt.hash(i * 73 + 19);
+            float driftAng = (DecoArt.hash(i * 97 + 29) - 0.5f) * 2.1f - 0.42f;
+            dustVelX[i] = Mth.cos(driftAng) * speed;
+            dustVelY[i] = Mth.sin(driftAng) * speed;
+            dustPhaseA[i] = DecoArt.hash(i * 59 + 3) * Mth.TWO_PI;
+            dustPhaseB[i] = DecoArt.hash(i * 83 + 41) * Mth.TWO_PI;
+            dustTwinkleFreq[i] = 1.15f + 1.85f * DecoArt.hash(i * 109 + 7);
+        }
+    }
+
+    void renderDesk(GuiGraphics g, int w, int h, int mouseX, int mouseY, float dt,
+                    float openProgress, float alpha, boolean animated) {
         if (alpha <= 0.01f) return;
+        ArchiveMaterial.beginFrame(w, h);
+        lamp.step(w, h, mouseX, mouseY, dt, openProgress, animated);
+        RoleArchiveAssets.beginFrameLighting(
+                w, h, lamp.lampScreenX(), lamp.lampScreenY(), lamp.beamDirX(), lamp.beamDirY());
+        ArchiveMaterial.draw(g, ArchiveMaterial.WALNUT_DESK, 0, 0, w, h, alpha);
+    }
 
-        // 1) 胡桃木包厢书桌哑光基底（静态木纹肌理，无任何动态闪烁）
-        GuiGeo desk = GuiGeo.begin(g);
-        desk.rectV(0, 0, w, h,
-                DecoArt.a(WOOD_TOP, 0.98f * alpha),
-                DecoArt.a(WOOD_DARK, 0.99f * alpha));
+    /**
+     * Renders light-gated atmospheric Tyndall dust motes & soft volumetric beam haze above the ledger/dossier
+     * and strictly beneath {@link #renderLampForeground}. Zero texture-atlas pixels; additive warm-gold blending
+     * ({@code GL_SRC_ALPHA, GL_ONE}); completely invisible in unlit dark regions and disabled in lightweight mode.
+     */
+    void renderAtmosphericDust(GuiGraphics g, int w, int h, float dt, float timeSec,
+                               float alpha, boolean lightweight) {
+        if (lightweight || alpha <= 0.01f || w <= 16 || h <= 16) return;
+        ensureDustSeeded();
 
-        if (!lightweight) {
-            int bands = Math.max(22, h / 8);
-            for (int i = 0; i < bands; i++) {
-                float y = (i + 0.5f) * (h / (float) bands);
-                float n = DecoArt.hash(i * 37 + 11);
-                float thick = 0.7f + n * 1.3f;
-                int grainCol = (i & 1) == 0
-                        ? DecoArt.a(WOOD_GRAIN_LIGHT, (0.16f + 0.12f * n) * alpha)
-                        : DecoArt.a(WOOD_GRAIN_DARK, (0.22f + 0.14f * n) * alpha);
-                desk.rect(0, y, w, y + thick, grainCol);
-                float segX = DecoArt.hash(i * 73 + 5) * w * 0.65f;
-                float segW = w * (0.18f + 0.26f * DecoArt.hash(i * 19 + 3));
-                desk.line(segX, y + 1.1f, Math.min(w, segX + segW), y + 1.1f + (n - 0.5f) * 1.4f,
-                        0.6f, DecoArt.a(WOOD_GRAIN_LIGHT, 0.12f * alpha));
+        float lx = lamp.lampScreenX();
+        float ly = lamp.lampScreenY();
+        float bx = lamp.beamDirX();
+        float by = lamp.beamDirY();
+        float bLen = Mth.sqrt(bx * bx + by * by);
+        if (bLen > 1e-4f) {
+            bx /= bLen;
+            by /= bLen;
+        } else {
+            bx = 0.84f;
+            by = 0.54f;
+        }
+        float filament = Mth.clamp(lamp.filamentIntensity(), 0.0f, 1.35f);
+        if (filament <= 0.05f) return;
+
+        float clampedDt = Mth.clamp(dt, 0.0f, 0.05f);
+        float diag = Mth.sqrt((float) w * w + (float) h * h);
+        float beamAngle = (float) Mth.atan2(by, bx);
+
+        GuiGeo glow = GuiGeo.glow(g);
+
+        // 1) Whisper-soft volumetric Tyndall air veil aligned strictly along the live lamp spotlight cone
+        int veilCore = DecoArt.a(0xFFFFCA7A, 0.048f * filament * alpha);
+        int veilOuter = DecoArt.a(0xFFFFB85E, 0.0f);
+        glow.ray(lx, ly, beamAngle, 0.62f, 6.0f, diag * 0.78f, 1.0f, veilCore, veilOuter);
+        glow.ray(lx, ly, beamAngle, 0.34f, 4.0f, diag * 0.64f, 1.0f,
+                DecoArt.a(0xFFFFDA98, 0.036f * filament * alpha), veilOuter);
+
+        // 2) 56 procedural defocused bokeh dust motes strictly gated by pow(beamField, 1.55) * smoothstep(0.08, 0.28, beamField)
+        for (int i = 0; i < DUST_MOTE_COUNT; i++) {
+            float brownianX = Mth.sin(timeSec * 0.75f + dustPhaseA[i]) * 2.1f
+                    + Mth.cos(timeSec * 1.35f + dustPhaseB[i]) * 1.1f;
+            float brownianY = Mth.cos(timeSec * 0.68f + dustPhaseB[i]) * 1.9f
+                    + Mth.sin(timeSec * 1.22f + dustPhaseA[i]) * 0.9f;
+            dustU[i] = wrapUnit(dustU[i] + ((dustVelX[i] + brownianX) * clampedDt) / w);
+            dustV[i] = wrapUnit(dustV[i] + ((dustVelY[i] + brownianY) * clampedDt) / h);
+
+            float px = (dustU[i] * 1.08f - 0.04f) * w;
+            float py = (dustV[i] * 1.08f - 0.04f) * h;
+
+            float beamField = ArchiveLamp.evalBeamField(px, py, lx, ly, bx, by, w, h);
+            float lightGate = ArchiveLamp.computeDustLightGate(beamField);
+            if (lightGate <= 0.002f) continue;
+
+            float breathe = 0.56f + 0.44f * Mth.sin(timeSec * dustTwinkleFreq[i] + dustPhaseA[i])
+                    * (0.76f + 0.24f * Mth.cos(timeSec * (dustTwinkleFreq[i] * 0.63f) + dustPhaseB[i]));
+            float r = dustRadius[i];
+            float sizeDensity = r >= 1.85f ? 0.56f : 0.80f;
+            float moteAlpha = Mth.clamp(lightGate * filament * breathe * sizeDensity * alpha, 0.0f, 0.92f);
+            if (moteAlpha <= 0.005f) continue;
+
+            int alpha255 = Math.round(255.0f * moteAlpha);
+            if (r >= 1.75f) {
+                // Out-of-focus foreground bokeh mote: soft warm amber bokeh disc + luminous ring
+                glow.softGlow(px, py, r * 1.65f, r * 1.65f, 0xFFFFC670, Math.round(alpha255 * 0.48f));
+                glow.ring(px, py, r * 0.52f, r * 1.02f,
+                        DecoArt.a(0xFFFFE5A8, moteAlpha * 0.42f));
+            } else {
+                // Focal-plane fine golden dust glint
+                glow.softGlow(px, py, r * 1.55f, r * 1.55f, 0xFFFFDF9E, Math.round(alpha255 * 0.82f));
             }
         }
+        glow.end();
+    }
 
-        // 2) 左上角包厢古董车削黄铜台灯底座与弧形灯罩边缘（复刻概念图左上角黄铜阅读灯实物，不被顶栏文字遮挡）
-        float lampScale = Mth.clamp(Math.min(w, h) / 500.0f, 0.62f, 1.18f);
-        float baseCx = 14.0f * lampScale;
-        float baseCy = 20.0f * lampScale;
-        float baseR = 30.0f * lampScale;
+    private static float wrapUnit(float v) {
+        float m = v % 1.0f;
+        return m < 0.0f ? m + 1.0f : m;
+    }
 
-        // 台灯底座投在胡桃木桌上的柔和阴影
-        desk.disc(baseCx + 3.8f * lampScale, baseCy + 5.2f * lampScale, baseR * 1.16f, baseR * 1.16f,
-                DecoArt.a(0xFF000000, 0.65f * alpha), DecoArt.a(0xFF000000, 0.0f));
-        // 外圈深古铜阶梯底盘
-        desk.disc(baseCx, baseCy, baseR, baseR,
-                DecoArt.a(0xFF8E6B33, alpha), DecoArt.a(0xFF3A270F, alpha));
-        desk.ring(baseCx, baseCy, baseR - 1.5f * lampScale, baseR,
-                DecoArt.a(0xFF261909, 0.94f * alpha));
-        // 中层车削拉丝亮黄铜折光环
-        desk.disc(baseCx - 1.0f * lampScale, baseCy - 1.0f * lampScale, baseR * 0.78f, baseR * 0.78f,
-                DecoArt.a(0xFFF5DA96, alpha), DecoArt.a(0xFF9A7436, alpha));
-        desk.ring(baseCx, baseCy, baseR * 0.61f, baseR * 0.65f,
-                DecoArt.a(0xFF563D19, 0.88f * alpha));
-        // 内层灯柱法兰与黄铜固定圆头螺钉
-        desk.disc(baseCx, baseCy, baseR * 0.43f, baseR * 0.43f,
-                DecoArt.a(0xFFD9AF60, alpha), DecoArt.a(0xFF6B4E20, alpha));
-        float screwOff = baseR * 0.54f;
-        desk.disc(baseCx + screwOff * 0.56f, baseCy + screwOff * 0.62f, 2.3f * lampScale,
-                DecoArt.a(0xFF453012, alpha));
-        desk.disc(baseCx + screwOff * 0.52f, baseCy + screwOff * 0.58f, 1.45f * lampScale,
-                DecoArt.a(0xFFF6DC9B, alpha));
+    void renderLampForeground(GuiGraphics g, int w, int h, int mouseX, int mouseY, float alpha) {
+        if (alpha <= 0.01f) return;
+        lamp.draw(g, w, h, mouseX, mouseY, alpha);
+    }
 
-        // 探入左上画面的弧形黄铜灯罩一角
-        float shadeCx = 24.0f * lampScale;
-        float shadeCy = -5.0f * lampScale;
-        float shadeR = 33.0f * lampScale;
-        desk.disc(shadeCx + 1.8f * lampScale, shadeCy + 3.5f * lampScale, shadeR * 1.05f, shadeR * 0.82f,
-                DecoArt.a(0xFF000000, 0.46f * alpha), DecoArt.a(0xFF000000, 0.0f));
-        desk.disc(shadeCx, shadeCy, shadeR, shadeR * 0.76f,
-                DecoArt.a(0xFFE8C477, alpha), DecoArt.a(0xFF5B4119, alpha));
-        desk.arc(shadeCx, shadeCy, shadeR - 1.5f * lampScale, shadeR, 0.76f,
-                0.08f, Mth.PI * 0.88f,
-                DecoArt.a(0xFFF8E2A6, 0.92f * alpha), DecoArt.a(0xFF8A6830, 0.88f * alpha));
-        desk.end();
-
-        // 3) 单盏左上方车厢黄铜阅读灯柔和漫射衰减（静止不闪烁，模拟真实白炽暖光）
-        GuiGeo lamp = GuiGeo.glow(g);
-        lamp.softGlow(w * 0.08f, h * 0.06f, w * 0.64f, h * 0.70f,
-                RailArt.LAMP, Math.round(44 * alpha));
-        lamp.softGlow(32.0f * lampScale, 18.0f * lampScale, 115.0f * lampScale, 90.0f * lampScale,
-                RailArt.CHAMPAGNE, Math.round(36 * alpha));
-        lamp.end();
-
-        // 4) 桌面右下与四周自然暖黑暗角，烘托幽闭悬疑卧铺车厢氛围
-        GuiGeo vig = GuiGeo.begin(g);
-        int shadowEdge = DecoArt.a(0xFF050302, 0.56f * alpha);
-        int clear = DecoArt.a(0xFF050302, 0.0f);
-        float side = Math.min(80.0f, w * 0.09f);
-        vig.rectH(w - side * 1.3f, 0, w, h, clear, shadowEdge);
-        vig.rectH(0, h * 0.48f, side * 0.6f, h, DecoArt.a(0xFF050302, 0.28f * alpha), clear);
-        vig.rectV(0, h * 0.85f, w, h, clear, DecoArt.a(0xFF050302, 0.60f * alpha));
-        vig.end();
+    @Override
+    public void close() {
+        lamp.close();
+        ArchiveHardware3D.closeShared();
+        ArchiveItemModel3D.closeShared();
     }
 }
+

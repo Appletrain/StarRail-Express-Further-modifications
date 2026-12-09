@@ -1,6 +1,7 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.HabiTrainCore;
+import com.mojang.blaze3d.platform.Window;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
 import net.fabricmc.api.EnvType;
@@ -36,6 +37,7 @@ public final class RoleArchiveScreenshotSelfTest {
         WAIT_BOOT,
         RENDER_MAIN_DOSSIER,
         RENDER_MIXED_BURGUNDY_DOSSIER,
+        RENDER_THREE_COLUMN_DRAWER,
         RENDER_SHOP_TAB,
         RENDER_SUSPENDED_STAMP,
         DONE
@@ -69,6 +71,31 @@ public final class RoleArchiveScreenshotSelfTest {
         ClientTickEvents.END_CLIENT_TICK.register(RoleArchiveScreenshotSelfTest::onEndTick);
     }
 
+    private static void ensureFullHdDesktopViewport(Minecraft mc) {
+        try {
+            if (!"zh_cn".equals(mc.options.languageCode)) {
+                mc.options.languageCode = "zh_cn";
+                mc.getLanguageManager().setSelected("zh_cn");
+                mc.reloadResourcePacks();
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Window win = mc.getWindow();
+            if (win != null && (win.getWidth() < 1600 || win.getHeight() < 900)) {
+                GLFW.glfwSetWindowSize(win.getWindow(), 1920, 1080);
+            }
+            if (win != null) {
+                GLFW.glfwSetCursorPos(win.getWindow(), 1910.0, 1070.0);
+            }
+            if (mc.options.guiScale().get() != 3) {
+                mc.options.guiScale().set(3);
+                mc.resizeDisplay();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void onEndTick(Minecraft mc) {
         if (stage == Stage.DONE) return;
         try {
@@ -76,10 +103,17 @@ public final class RoleArchiveScreenshotSelfTest {
                 if (mc.getOverlay() != null || mc.screen == null) {
                     return;
                 }
-                bootReadyTicks++;
-                if (bootReadyTicks < 25) {
+                if (bootReadyTicks == 0) {
+                    ensureFullHdDesktopViewport(mc);
+                }
+                if (mc.getOverlay() != null) {
                     return;
                 }
+                bootReadyTicks++;
+                if (bootReadyTicks < 28) {
+                    return;
+                }
+                ensureFullHdDesktopViewport(mc);
                 if (!RoleShopHandler.haveRegistered) {
                     RoleShopHandler.shopRegister();
                 }
@@ -91,6 +125,9 @@ public final class RoleArchiveScreenshotSelfTest {
                 AppleRoleArchiveScreen archive = new AppleRoleArchiveScreen(
                         new RoleIntroScreenRegistry.Request(mc.screen, null, chosenRole, null, false));
                 mc.setScreen(archive);
+                if (mc.getWindow() != null) {
+                    GLFW.glfwSetCursorPos(mc.getWindow().getWindow(), 1910.0, 1070.0);
+                }
                 hookScreenCapture(archive);
                 framesOnStage = 0;
                 stage = Stage.RENDER_MAIN_DOSSIER;
@@ -108,7 +145,7 @@ public final class RoleArchiveScreenshotSelfTest {
         ScreenEvents.afterRender(screen).register((scr, graphics, mouseX, mouseY, tickDelta) -> {
             if (stage == Stage.DONE || !(scr instanceof AppleRoleArchiveScreen archive)) return;
             framesOnStage++;
-            if (framesOnStage < 38) {
+            if (framesOnStage < 42) {
                 return;
             }
             Minecraft mc = Minecraft.getInstance();
@@ -117,7 +154,7 @@ public final class RoleArchiveScreenshotSelfTest {
                 if (stage == Stage.RENDER_MAIN_DOSSIER) {
                     saveFramebuffer(mc, outDir.resolve("archive_main_dossier.png"));
                     if (mixedBoundaryRole != null) {
-                        archive.selectAndScrollForShowcase(mixedBoundaryRole, 5.0f);
+                        archive.selectAndScrollForShowcase(mixedBoundaryRole, 0.0f);
                     }
                     framesOnStage = 0;
                     stage = Stage.RENDER_MIXED_BURGUNDY_DOSSIER;
@@ -126,6 +163,12 @@ public final class RoleArchiveScreenshotSelfTest {
                     if (chosenRole != null) {
                         archive.selectAndScrollForShowcase(chosenRole, 0.0f);
                     }
+                    archive.setFilterDrawerExpandedForShowcase(true);
+                    framesOnStage = 0;
+                    stage = Stage.RENDER_THREE_COLUMN_DRAWER;
+                } else if (stage == Stage.RENDER_THREE_COLUMN_DRAWER) {
+                    saveFramebuffer(mc, outDir.resolve("archive_three_column_drawer.png"));
+                    archive.setFilterDrawerExpandedForShowcase(false);
                     int shopClicks = findShopSteps(chosenRole);
                     for (int i = 0; i < shopClicks; i++) {
                         archive.keyPressed(GLFW.GLFW_KEY_PAGE_DOWN, 0, 0);
@@ -151,7 +194,7 @@ public final class RoleArchiveScreenshotSelfTest {
                         SREDisableManager.config.disabled.remove(chosenRole.identifier().toString());
                     }
                     stage = Stage.DONE;
-                    HabiTrainCore.LOGGER.info("[RoleArchiveScreenshotSelfTest] Captured all 4 in-game screenshots cleanly.");
+                    HabiTrainCore.LOGGER.info("[RoleArchiveScreenshotSelfTest] Captured all 5 Full-HD in-game screenshots cleanly.");
                     mc.stop();
                 }
             } catch (Throwable t) {
@@ -173,6 +216,12 @@ public final class RoleArchiveScreenshotSelfTest {
         List<SRERole> roles = Noellesroles.getAllRolesSorted(true);
         if (roles == null || roles.isEmpty()) return null;
         for (SRERole r : roles) {
+            if (r != null && r.identifier() != null && "attendant".equals(r.identifier().getPath())
+                    && !SREDisableManager.isRoleDisabled(r)) {
+                return r;
+            }
+        }
+        for (SRERole r : roles) {
             if (r == null || SREDisableManager.isRoleDisabled(r)) continue;
             List<?> init = RoleInitialItems.getInitialItemsForRole(r);
             List<?> shop = LimitedInventoryScreen.getRoleShopEntries(r);
@@ -190,17 +239,12 @@ public final class RoleArchiveScreenshotSelfTest {
         return roles.getFirst();
     }
 
-    /**
-     * 定位象牙白车票与普尔曼勃艮第红车票交界处且携带丰富商店/初始装备的角色，
-     * 用于在单个实机画面中同屏呈现「象牙白票 + 头等烫金打孔选中票 + 普尔曼勃艮第红票」的叠放效果。
-     */
     private static SRERole pickMixedBoundaryRole() {
         List<SRERole> roles = Noellesroles.getAllRolesSorted(true);
         if (roles == null || roles.isEmpty()) return null;
         for (int i = 0; i < roles.size(); i++) {
             SRERole r = roles.get(i);
             if (r == null || !RoleArchiveCatalog.isPullmanBurgundyTicket(r)) continue;
-            // 找到首个勃艮第红车票附近拥有多件配装/商店的角色
             for (int j = Math.max(0, i - 2); j < Math.min(roles.size(), i + 6); j++) {
                 SRERole cand = roles.get(j);
                 if (cand == null || SREDisableManager.isRoleDisabled(cand)) continue;
