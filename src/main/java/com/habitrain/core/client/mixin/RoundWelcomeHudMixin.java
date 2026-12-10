@@ -156,8 +156,8 @@ public abstract class RoundWelcomeHudMixin {
                 cachedGoalWidth,
                 cachedCanJumpTip,
                 cachedCanJumpWidth,
-                copyright,
-                copyrightWidth,
+                null,
+                0,
                 accentRgb,
                 baseTextRgb
         );

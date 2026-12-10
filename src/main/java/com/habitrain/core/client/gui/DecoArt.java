@@ -29,6 +29,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.agmas.harpymodloader.modded_murder.PlayerRoleWeightManager;
 import org.agmas.harpymodloader.modifiers.SREModifier;
 import org.agmas.noellesroles.utils.RoleUtils;
 import org.jetbrains.annotations.Nullable;
@@ -121,12 +122,85 @@ final class DecoArt {
     static final ResourceLocation FONT_BEBAS =
             ResourceLocation.fromNamespaceAndPath("habitrain_core", "replay_big");
 
+    static final float TICKET_STUB_FRACTION = 0.78f;
+    static final float MIN_OSWALD_READABLE_SCALE = 0.65f;
+
     private static final int MIN_TEXT_ALPHA = 6;
 
     static final float FACTION_NATIVE_W = 14.0f;
     static final float FACTION_NATIVE_H = 17.0f;
 
     record CouponStub(ItemStack stack, String code, Component label, boolean richStyledLabel, @Nullable Object jumpTarget) {
+    }
+
+    record FluorescentPalette(int outerRgb, int neonRgb, int coreRgb) {
+    }
+
+    /**
+     * Exact native 14x17 texel eye centers and per-texel eye emission tuples {@code [px, py, weight, ...]}
+     * extracted directly from {@code mood_happy}, {@code mood_vig}, {@code mood_neu}, {@code mood_jester}, and {@code mood_killer}.
+     */
+    record FactionEyeLayout(float leftCx, float leftCy, float rightCx, float rightCy, float[] eyePixelsXyw) {
+    }
+
+    private static final FactionEyeLayout EYES_HAPPY_AND_VIG = new FactionEyeLayout(
+            5.18f, 7.15f, 8.82f, 7.15f,
+            new float[]{
+                    5, 6, 0.92f, 4, 7, 0.95f, 5, 7, 1.00f,
+                    8, 6, 0.92f, 8, 7, 1.00f, 9, 7, 0.95f
+            }
+    );
+    private static final FactionEyeLayout EYES_NEUTRAL_AND_JESTER = new FactionEyeLayout(
+            4.75f, 7.75f, 9.25f, 7.75f,
+            new float[]{
+                    4, 7, 1.00f, 5, 7, 1.00f, 3, 8, 0.88f, 5, 8, 1.00f,
+                    8, 7, 1.00f, 9, 7, 1.00f, 8, 8, 1.00f, 10, 8, 0.88f
+            }
+    );
+    private static final FactionEyeLayout EYES_KILLER = new FactionEyeLayout(
+            5.15f, 7.72f, 8.85f, 7.72f,
+            new float[]{
+                    4, 6, 0.55f, 4, 7, 0.78f, 5, 7, 1.00f, 5, 8, 1.00f,
+                    9, 6, 0.55f, 9, 7, 0.78f, 8, 7, 1.00f, 8, 8, 1.00f
+            }
+    );
+
+    static int resolveWatermarkRoleType(@Nullable Object entry) {
+        if (entry instanceof SRERole role) {
+            return PlayerRoleWeightManager.getRoleType(role);
+        }
+        if (entry instanceof SREModifier mod) {
+            return mod.killerOnly ? 4 : (mod.civilianOnly ? 1 : 2);
+        }
+        return 1;
+    }
+
+    static FactionEyeLayout resolveFactionEyes(int roleType) {
+        return switch (roleType) {
+            case 4 -> EYES_KILLER;
+            case 2, 3 -> EYES_NEUTRAL_AND_JESTER;
+            default -> EYES_HAPPY_AND_VIG;
+        };
+    }
+
+    static int paperInkTitle() {
+        return mix(PAPER_INK_TITLE, 0xFF0C101C, ArchiveMaterial.lampDarkness());
+    }
+
+    static int paperInkBody() {
+        return mix(PAPER_INK_BODY, 0xFF121828, ArchiveMaterial.lampDarkness());
+    }
+
+    static int paperInkSepia() {
+        return mix(PAPER_INK_SEPIA, 0xFF1E2940, ArchiveMaterial.lampDarkness());
+    }
+
+    static int paperInkMuted() {
+        return mix(PAPER_INK_MUTED, 0xFF2B3A56, ArchiveMaterial.lampDarkness());
+    }
+
+    static int paperRuleCol() {
+        return mix(PAPER_RULE, 0xFF3E5378, ArchiveMaterial.lampDarkness());
     }
 
     private DecoArt() {
@@ -191,6 +265,117 @@ final class DecoArt {
         return Math.abs(target - next) < 0.01f ? target : next;
     }
 
+    static int factionFluorescentBase(@Nullable Object entry) {
+        RoleArchiveEdgeFx.FactionTheme theme = RoleArchiveEdgeFx.resolveTheme(entry);
+        if (entry instanceof SREModifier mod) {
+            if (mod.killerOnly) return 0xFFFF1E5E;
+            if (mod.civilianOnly) return 0xFF00FFA6;
+            return 0xFFA24BFF;
+        }
+        return switch (theme) {
+            case INNOCENT -> 0xFF00FFA6;
+            case VIGILANTE -> 0xFF00DCFF;
+            case NEUTRAL -> 0xFFB8FF2E;
+            case NEUTRAL_KILLER -> 0xFFD938FF;
+            case KILLER -> 0xFFFF1E5A;
+            case MODIFIER -> 0xFFA24BFF;
+            case ITEM -> 0xFF28F0FF;
+            case NONE -> 0xFF00E8C6;
+        };
+    }
+
+    /**
+     * Pure deterministic spectral fluorescence synthesizer: converts any role/faction color into a vivid
+     * 3-stop UV-excited phosphor emission palette {@code (outerRgb, neonRgb, coreRgb)} with guaranteed high chroma.
+     */
+    static FluorescentPalette synthesizeFluorescentSpectrum(int rawRgb, int factionFallbackRgb) {
+        int cleanRaw = rawRgb & 0x00FFFFFF;
+        int cleanFac = (factionFallbackRgb & 0x00FFFFFF) != 0 ? (factionFallbackRgb & 0x00FFFFFF) : 0x00FFA6;
+
+        float rr = ((cleanRaw >>> 16) & 0xFF) / 255.0f;
+        float rg = ((cleanRaw >>> 8) & 0xFF) / 255.0f;
+        float rb = (cleanRaw & 0xFF) / 255.0f;
+        float rMax = Math.max(rr, Math.max(rg, rb));
+        float rMin = Math.min(rr, Math.min(rg, rb));
+        float rSat = rMax <= 0.001f ? 0.0f : (rMax - rMin) / rMax;
+
+        int seedRgb;
+        if (cleanRaw == 0 || rMax < 0.14f || rSat < 0.18f) {
+            seedRgb = 0xFF000000 | cleanFac;
+        } else if (rSat < 0.42f) {
+            seedRgb = mix(0xFF000000 | cleanFac, 0xFF000000 | cleanRaw, 0.58f);
+        } else {
+            seedRgb = mix(0xFF000000 | cleanRaw, 0xFF000000 | cleanFac, 0.22f);
+        }
+
+        float rf = ((seedRgb >>> 16) & 0xFF) / 255.0f;
+        float gf = ((seedRgb >>> 8) & 0xFF) / 255.0f;
+        float bf = (seedRgb & 0xFF) / 255.0f;
+        float max = Math.max(rf, Math.max(gf, bf));
+        float min = Math.min(rf, Math.min(gf, bf));
+        float delta = max - min;
+        float sat = max <= 0.001f ? 0.0f : delta / max;
+
+        float hue = 162.0f;
+        if (delta > 0.001f) {
+            if (max == rf) {
+                hue = ((gf - bf) / delta) % 6.0f;
+            } else if (max == gf) {
+                hue = ((bf - rf) / delta) + 2.0f;
+            } else {
+                hue = ((rf - gf) / delta) + 4.0f;
+            }
+            hue *= 60.0f;
+            if (hue < 0.0f) hue += 360.0f;
+        }
+
+        float neonSat = Mth.clamp(0.84f + 0.12f * sat, 0.84f, 0.96f);
+        int neonRgb = hsvToArgb(hue, neonSat, 1.0f);
+        float shift = (hue >= 170.0f && hue <= 315.0f) ? -22.0f : 22.0f;
+        float outerHue = (hue + shift + 360.0f) % 360.0f;
+        int outerRgb = hsvToArgb(outerHue, 0.96f, 0.92f);
+        int coreRgb = mix(neonRgb, 0xFFFFFFFF, 0.68f);
+        return new FluorescentPalette(outerRgb, neonRgb, coreRgb);
+    }
+
+    static FluorescentPalette computeFluorescentPalette(@Nullable Object entry) {
+        int raw = 0;
+        if (entry != null && !(entry instanceof Item) && !(entry instanceof AreasSettings)) {
+            try {
+                raw = RoleUtils.getRoleOrModifierColor(entry) & 0x00FFFFFF;
+            } catch (Throwable ignored) {
+            }
+        }
+        return synthesizeFluorescentSpectrum(raw, factionFluorescentBase(entry));
+    }
+
+    private static int hsvToArgb(float hueDeg, float sat, float val) {
+        float h = ((hueDeg % 360.0f) + 360.0f) % 360.0f;
+        float s = clamp01(sat);
+        float v = clamp01(val);
+        float c = v * s;
+        float x = c * (1.0f - Math.abs(((h / 60.0f) % 2.0f) - 1.0f));
+        float m = v - c;
+        float r1, g1, b1;
+        if (h < 60.0f) {
+            r1 = c; g1 = x; b1 = 0.0f;
+        } else if (h < 120.0f) {
+            r1 = x; g1 = c; b1 = 0.0f;
+        } else if (h < 180.0f) {
+            r1 = 0.0f; g1 = c; b1 = x;
+        } else if (h < 240.0f) {
+            r1 = 0.0f; g1 = x; b1 = c;
+        } else if (h < 300.0f) {
+            r1 = x; g1 = 0.0f; b1 = c;
+        } else {
+            r1 = c; g1 = 0.0f; b1 = x;
+        }
+        int r = Math.round((r1 + m) * 255.0f);
+        int g = Math.round((g1 + m) * 255.0f);
+        int b = Math.round((b1 + m) * 255.0f);
+        return 0xFF000000 | (Mth.clamp(r, 0, 255) << 16) | (Mth.clamp(g, 0, 255) << 8) | Mth.clamp(b, 0, 255);
+    }
+
     static float hash(int n) {
         int h = n;
         h = (h ^ 61) ^ (h >>> 16);
@@ -253,6 +438,14 @@ final class DecoArt {
         return Component.literal(text == null ? "" : text).withStyle(Style.EMPTY.withFont(FONT_BEBAS));
     }
 
+    /**
+     * Minimum readable scale floor for {@link #FONT_OSWALD} TrueType glyphs so narrow uppercase vector labels
+     * never drop into sub-9px smeared noise under GUI Scale 2/3/4.
+     */
+    static float oswaldScale(float desired) {
+        return Math.max(MIN_OSWALD_READABLE_SCALE, desired);
+    }
+
     static Component priceWithGoldCoin(int price, int numberRgb) {
         MutableComponent out = Component.empty();
         out.append(Component.literal(String.valueOf(price))
@@ -268,7 +461,6 @@ final class DecoArt {
                                float spineX, float alpha, boolean lightweight) {
         if (w <= 4.0f || h <= 4.0f || alpha <= 0.01f) return;
 
-        // 1) 台账投在胡桃木桌面上的多层台灯定向偏移软阴影 + 加厚摩洛哥皮革书壳立体厚度边（强化远/中/前景三层景深）
         float dirX = Mth.clamp(ArchiveMaterial.beamDirX(), 0.20f, 0.96f);
         float dirY = Mth.clamp(ArchiveMaterial.beamDirY(), 0.20f, 0.96f);
         GuiGeo shGeo = GuiGeo.begin(g);
@@ -281,15 +473,12 @@ final class DecoArt {
             float layerA = (0.145f - i * 0.012f) * alpha;
             shGeo.convexV(sh, y, y + h + sp, a(0xFF040201, layerA * 0.78f), a(0xFF020100, layerA * 1.25f));
         }
-        // 加厚皮革精装书壳底缘与右缘立体厚度切面
         float[] thickEdge = RailArt.chamfer(x + 1.5f, y + 2.2f, w + 2.2f, h + 2.8f, 3.8f);
         shGeo.convexV(thickEdge, y, y + h + 3.0f, a(0xFF09101E, 0.94f * alpha), a(0xFF050811, 0.96f * alpha));
         shGeo.end();
 
-        // 2) 高清摩洛哥小牛皮双开封套（带实时左上台灯凹凸颗粒受光与蜡线车缝针孔）
         ArchiveMaterial.lit(g, ArchiveMaterial.LEATHER_BOARD, x, y, w, h, 0.82f, 0.0f, alpha);
 
-        // 3) 中央对开立体圆柱皮革书脊、横箍、双排竖向车缝线与书沟环境遮蔽
         if (spineX > x + 40.0f && spineX < x + w - 40.0f) {
             float spineW = 26.0f;
             ArchiveMaterial.lit(g, ArchiveMaterial.LEDGER_SPINE,
@@ -297,7 +486,6 @@ final class DecoArt {
                     0.80f, 0.0f, alpha);
         }
 
-        // 4) 四枚程序化 3D 斜接铸造东方黄铜 L 型包角（带圆顶铆钉与真实三维法线受光）
         float cSize = 23.5f;
         float ov = 1.4f;
         ArchiveHardware3D.drawCornerBracket(g, 0, x - ov, y - ov, cSize, alpha);
@@ -306,11 +494,8 @@ final class DecoArt {
         ArchiveHardware3D.drawCornerBracket(g, 3, x + w - cSize + ov, y + h - cSize + ov, cSize, alpha);
     }
 
-    // ==================== 4. 左栏：烫金回纹皮革竖向护封带 + 程序化 3D 镂空黄铜书签 + 顶层双铆钉竖向铜夹扣 ====================
+    // ==================== 4. 左栏：摩洛哥皮革竖向护封带 + 程序化 3D 镂空黄铜书签 ====================
 
-    /**
-     * 绘制左栏展开态摩洛哥皮革竖向护封压带与右缘中央程序化 3D 三阶梯黄铜三角搭扣。
-     */
     static void drawLeatherSpinePocket(GuiGraphics g, float x, float y, float w, float h,
                                        float unlatchProgress, float claspHover, float alpha) {
         if (w <= 4.0f || h <= 4.0f || alpha <= 0.01f) return;
@@ -324,184 +509,155 @@ final class DecoArt {
         ArchiveHardware3D.drawSteppedClasp(g, claspX, claspY, claspW, claspH, unlatchProgress, claspHover, alpha);
     }
 
-    /**
-     * 在左栏收起态（经典双开台账态）1:1 复刻图1：
-     * 1) 探出皮套左缘至胡桃木桌面上的 5 种异形程序化 3D 冲压/镂空拉丝黄铜书签 + 选中阵营的深蓝罗纹燕尾丝带；
-     * 2) 皮套内部左侧的罗纹装订带与 24K 烫金希腊回纹竖向摩洛哥皮革护封压带；
-     * 3) 压在皮革装订带左缘顶层的程序化 3D 双铆钉竖向弧面黄铜压扣 + 右缘中央程序化 3D 三阶梯黄铜三角搭扣！
-     */
-    static void drawCollapsedSpineStrapWithBookmarks(GuiGraphics g, Font font,
-                                                     int strapX, int strapY, int strapW, int strapH,
-                                                     int coverLeftX,
-                                                     int activeCategoryIdx, float[] tabHovers,
-                                                     float strapHover, float unlatchProgress,
-                                                     boolean hasFilters, float alpha) {
-        if (alpha <= 0.01f || strapW <= 4) return;
-
-        List<RoleArchiveCatalog.Category> cats = RoleArchiveCatalog.CATEGORIES;
-        int n = cats.size();
-        float topPad = 23.0f;
-        float botPad = 23.0f;
-        float availH = Math.max(60.0f, strapH - topPad - botPad);
-        float gap = 3.2f;
-        float tabH = Mth.clamp((availH - (n - 1) * gap) / n, 11.0f, 18.0f);
-        float totalTabsH = n * tabH + (n - 1) * gap;
-        float startY = strapY + (strapH - totalTabsH) * 0.5f;
-        float protrudeW = 22.0f;
-
-        float clipRowY = startY + Math.min(1, n - 1) * (tabH + gap);
-
-        // 1) 从封套左缘（coverLeftX，避开上下两枚 3D 黄铜包角）探出至胡桃木桌面上的程序化 3D 异形黄铜书签群与深蓝罗纹丝带
-        for (int i = 0; i < n; i++) {
-            float ry = startY + i * (tabH + gap);
-            boolean act = i == activeCategoryIdx;
-            float hv = (tabHovers != null && i < tabHovers.length) ? tabHovers[i] : 0.0f;
-            if (act) {
-                float ribX = coverLeftX - protrudeW - 5.5f;
-                ArchiveMaterial.lit(g, ArchiveMaterial.RIBBON_BOOKMARK_ACTIVE,
-                        ribX, ry - 1.2f, protrudeW + 16.0f, tabH + 2.4f,
-                        0.82f, 0.35f, alpha);
-            } else {
-                float tx = coverLeftX - protrudeW + 1.5f;
-                ArchiveHardware3D.drawBookmarkTab(g, i, tx, ry, protrudeW + 7.5f, tabH, hv, alpha);
-            }
-            if (i == 1) {
-                clipRowY = ry;
-            }
-        }
-
-        // 2) 封套左封面内侧（保留外圈深蓝摩洛哥皮边与上下 3D 黄铜包角！）的罗纹装订带与 24K 烫金希腊回纹竖向皮革护封压带
-        float flapX = coverLeftX + 7.5f;
-        float flapY = strapY + 5.5f;
-        float flapRight = Math.max(flapX + 18.0f, strapX + strapW + 3.0f);
-        float flapW = flapRight - flapX;
-        float flapH = strapH - 11.0f;
-        ArchiveMaterial.lit(g, ArchiveMaterial.LEATHER_SPINE_STRAP,
-                flapX, flapY, flapW, flapH, 0.80f, strapHover * 0.25f, alpha);
-
-        // 3) 右缘正中央程序化 3D 三阶梯铸造黄铜三角搭扣（1:1 复刻图1护封带右侧中央三角铜扣！）
-        float claspW = 14.0f;
-        float claspH = 25.0f;
-        ArchiveHardware3D.drawSteppedClasp(g,
-                flapX + flapW - 1.5f, strapY + strapH * 0.50f - claspH * 0.5f,
-                claspW, claspH, unlatchProgress, strapHover, alpha);
-
-        // 4) 顶层程序化 3D 双铆钉弧面弹簧黄铜压扣（压在护封装订带左缘第 2 枚书签处）
-        float clipW = 11.0f;
-        float clipH = tabH + 8.5f;
-        ArchiveHardware3D.drawSpineClip(g,
-                flapX - 2.5f, clipRowY - 4.2f, clipW, clipH,
-                strapHover * 0.5f, alpha);
-
-        if (hasFilters) {
-            float sx = flapX + flapW * 0.62f;
-            float sy = strapY + strapH - 16.0f;
-            ArchiveMaterial.tinted(g, ArchiveMaterial.WAX_SEAL, sx - 4.5f, sy - 4.5f, 9.0f, 9.0f, POSTMARK_RED, alpha);
-        }
-    }
-
-    /**
-     * 展开三栏筛选抽屉时，绘制每行分类的探出式程序化 3D 黄铜书签头 / 深蓝罗纹燕尾丝带与右侧皮革索引槽。
-     */
     static void drawExpandedBookmarkRow(GuiGraphics g, float rowX, float rowY, float rowW, float rowH,
                                         float pocketLeftX, int index, boolean active, float hover,
                                         int waxColor, float alpha) {
         if (alpha <= 0.01f || rowW <= 8.0f || rowH <= 6.0f) return;
 
-        float tabW = Math.max(18.0f, pocketLeftX - rowX + 6.0f);
-        float ty0 = rowY + 0.4f;
-        float th = rowH - 0.8f;
-
-        if (active) {
-            ArchiveMaterial.lit(g, ArchiveMaterial.RIBBON_BOOKMARK_ACTIVE,
-                    rowX - 5.5f, ty0 - 1.0f, tabW + 8.5f, th + 2.0f,
-                    0.82f, 0.35f, alpha);
-        } else {
-            ArchiveHardware3D.drawBookmarkTab(g, index, rowX, ty0, tabW + 2.5f, th, hover, alpha);
-        }
-
+        // Clean recessed leather-mounted faction row with zero left bookmark/ribbon/clip protrusions
+        float ty0 = rowY + 0.5f;
+        float th = rowH - 1.0f;
         float bodyX0 = pocketLeftX + 5.0f;
-        float bodyX1 = rowX + rowW - 3.0f;
+        float bodyX1 = rowX + rowW - 4.0f;
+        if (bodyX1 <= bodyX0 + 8.0f) return;
+
         GuiGeo geo = GuiGeo.begin(g);
         if (active) {
-            softChamferBox(geo, bodyX0, ty0 + 0.5f, bodyX1 - bodyX0, th - 1.0f, 2.4f,
-                    a(mix(0xFF223659, waxColor, 0.25f), 0.92f * alpha),
-                    a(mix(0xFF14223B, waxColor, 0.14f), 0.92f * alpha),
-                    a(BRASS_BRIGHT, 0.88f * alpha), alpha);
+            softChamferBox(geo, bodyX0, ty0, bodyX1 - bodyX0, th, 2.4f,
+                    a(mix(0xFF23385C, waxColor, 0.26f), 0.94f * alpha),
+                    a(mix(0xFF14223B, waxColor, 0.15f), 0.94f * alpha),
+                    a(BRASS_BRIGHT, 0.90f * alpha), alpha);
+            // Crisp vertical brass-wax bar inside the left edge of the active faction plate
+            geo.rectV(bodyX0 + 1.2f, ty0 + 2.2f, bodyX0 + 2.8f, ty0 + th - 2.2f,
+                    a(BRASS_HI, 0.95f * alpha), a(waxColor, 0.90f * alpha));
         } else {
             if (hover > 0.01f) {
-                float[] hovPoly = RailArt.chamfer(bodyX0, ty0 + 0.5f, bodyX1 - bodyX0, th - 1.0f, 2.2f);
-                int hc = a(mix(0xFF1A2B48, waxColor, 0.16f * hover), (0.30f + 0.38f * hover) * alpha);
+                float[] hovPoly = RailArt.chamfer(bodyX0, ty0, bodyX1 - bodyX0, th, 2.2f);
+                int hc = a(mix(0xFF1A2B48, waxColor, 0.18f * hover), (0.28f + 0.42f * hover) * alpha);
                 geo.convexV(hovPoly, ty0, ty0 + th, hc, hc);
             }
-            taperedHorizQuad(geo, bodyX0 + 2.0f, bodyX1 - 2.0f, ty0 + th, 0.32f,
-                    BRASS_DARK, (0.32f + 0.35f * hover) * alpha);
+            taperedHorizQuad(geo, bodyX0 + 2.5f, bodyX1 - 2.5f, ty0 + th, 0.30f,
+                    BRASS_DARK, (0.30f + 0.36f * hover) * alpha);
         }
-        geo.diamond(bodyX1 - 3.8f, ty0 + th * 0.5f, 1.5f, 1.5f,
-                a(waxColor, (active ? 0.95f : 0.52f + 0.35f * hover) * alpha));
+        geo.diamond(bodyX1 - 4.2f, ty0 + th * 0.5f, 1.5f, 1.5f,
+                a(waxColor, (active ? 0.96f : 0.50f + 0.38f * hover) * alpha));
         geo.end();
-
-        if (active) {
-            ArchiveHardware3D.drawSpineClip(g, pocketLeftX - 3.0f, ty0 - 2.6f, 10.5f, th + 5.2f, 0.35f, alpha);
-        }
     }
 
-    // ==================== 5. 左侧角色卡片：PBR 锯齿撕边防伪穿孔火车票 + 45 度阶梯车缝皮革插兜 ====================
+    // ==================== 5. 车票卡片：锯齿撕边防伪穿孔火车票（区分叠压瀑布态与独立平铺网格态） ====================
 
     static void drawRosterTicket(GuiGraphics g, Font font, Object entry, int index,
                                  float x, float y, float w, float h,
                                  boolean selected, float hover, float compressRatio,
                                  float alpha, boolean lightweight) {
+        drawRosterTicket(g, font, entry, index, x, y, w, h, selected, hover, compressRatio, alpha, lightweight, true);
+    }
+
+    static void drawRosterTicket(GuiGraphics g, Font font, Object entry, int index,
+                                 float x, float y, float w, float h,
+                                 boolean selected, float hover, float compressRatio,
+                                 float alpha, boolean lightweight, boolean stackedCascade) {
+        drawRosterTicket(g, font, entry, index, x, y, w, h,
+                selected ? 1.0f : 0.0f, hover, compressRatio, alpha, lightweight, stackedCascade);
+    }
+
+    static void drawRosterTicket(GuiGraphics g, Font font, Object entry, int index,
+                                 float x, float y, float w, float h,
+                                 float selectRatio, float hover, float compressRatio,
+                                 float alpha, boolean lightweight, boolean stackedCascade) {
         if (alpha <= 0.01f || w <= 16.0f || h <= 10.0f) return;
 
-        boolean burgundy = !selected && RoleArchiveCatalog.isPullmanBurgundyTicket(entry);
+        float sel = clamp01(selectRatio);
+        boolean burgundyBase = RoleArchiveCatalog.isPullmanBurgundyTicket(entry);
         boolean disabled = RoleArchiveCatalog.isDisabled(entry);
 
-        ArchiveMaterial ticketTex;
-        int inkMain, inkSub;
-        if (selected) {
-            ticketTex = ArchiveMaterial.TICKET_GOLD_SELECTED;
-            inkMain = PAPER_INK_TITLE;
-            inkSub = 0xFF684B1C;
-        } else if (burgundy) {
-            ticketTex = ArchiveMaterial.TICKET_BURGUNDY;
-            inkMain = BURGUNDY_INK;
-            inkSub = BURGUNDY_SUB;
-        } else {
-            ticketTex = (index & 1) == 0 ? ArchiveMaterial.TICKET_IVORY_A : ArchiveMaterial.TICKET_IVORY_B;
-            inkMain = PAPER_INK_TITLE;
-            inkSub = PAPER_INK_SEPIA;
-        }
+        ArchiveMaterial baseTex = burgundyBase
+                ? ArchiveMaterial.TICKET_BURGUNDY
+                : ((index & 1) == 0 ? ArchiveMaterial.TICKET_IVORY_A : ArchiveMaterial.TICKET_IVORY_B);
+        int baseInkMain = burgundyBase ? BURGUNDY_INK : PAPER_INK_TITLE;
+        int baseInkSub = burgundyBase ? BURGUNDY_SUB : PAPER_INK_SEPIA;
+        int inkMain = mix(baseInkMain, PAPER_INK_TITLE, sel);
+        int inkSub = mix(baseInkSub, 0xFF684B1C, sel);
+        boolean burgundy = burgundyBase && sel < 0.5f;
 
         int variant = Math.abs(index * 7 + RoleArchiveCatalog.entrySeed(entry));
-        ArchiveMaterial.litVariant(g, ticketTex, variant, x - 1.5f, y - 1.2f, w + 3.5f, h + 2.8f,
-                0.80f, (selected ? 0.20f : hover * 0.35f), alpha);
+        if (sel <= 0.008f) {
+            ArchiveMaterial.litVariant(g, baseTex, variant, x - 1.5f, y - 1.2f, w + 3.5f, h + 2.8f,
+                    0.80f, hover * 0.32f, alpha);
+        } else if (sel >= 0.992f) {
+            ArchiveMaterial.litVariant(g, ArchiveMaterial.TICKET_GOLD_SELECTED, variant,
+                    x - 1.5f, y - 1.2f, w + 3.5f, h + 2.8f, 0.80f, 0.20f, alpha);
+        } else {
+            // Pure smooth color cross-fade between base ticket cardstock and gilded selected cardstock
+            ArchiveMaterial.litVariant(g, baseTex, variant, x - 1.5f, y - 1.2f, w + 3.5f, h + 2.8f,
+                    0.80f, hover * 0.25f, alpha);
+            ArchiveMaterial.litVariant(g, ArchiveMaterial.TICKET_GOLD_SELECTED, variant,
+                    x - 1.5f, y - 1.2f, w + 3.5f, h + 2.8f, 0.80f, 0.20f * sel, alpha * sel);
+        }
+
+        // Faint UV-phosphorescent item halo & crisp moonlit-ticket typography (strictly 0.0 when lamp is ON!)
+        float fluo = stackedCascade ? ArchiveMaterial.fluorescenceStrength() : 0.0f;
+        FluorescentPalette fluoPal = fluo > 0.004f ? computeFluorescentPalette(entry) : null;
+        if (fluoPal != null) {
+            float emph = Math.max(sel, hover * 0.65f);
+            int phosphorTitle = mix(0xFFEEF5FD, fluoPal.coreRgb(), 0.14f + 0.22f * emph);
+            int phosphorSub = mix(0xFFA2B6D0, fluoPal.neonRgb(), 0.16f + 0.16f * sel);
+            inkMain = mix(inkMain, phosphorTitle, fluo);
+            inkSub = mix(inkSub, phosphorSub, fluo);
+        }
 
         float padR = w * (14.0f / 512.0f);
-        float stubX = x + w * 0.70f;
+        float stubX = x + w * TICKET_STUB_FRACTION;
 
-        float frameSize = Mth.clamp(h * 0.42f, 12.5f, 19.5f);
-        float fx = x + w * 0.105f;
-        // 叠压瀑布态下所有车票（含原位烫金选中票）固定保持统一上露区锚点（41.5%），严禁垂直跳变或被下层车票遮挡
-        float centerY = y + h * 0.415f;
+        float frameSize = stackedCascade
+                ? Mth.clamp(h * (w < 122.0f ? 0.38f : 0.42f), 11.5f, 18.5f)
+                : Mth.clamp(h * 0.46f, 11.5f, 15.0f);
+        float fx = x + Math.max(4.8f, Math.min(w * 0.068f, h * 0.14f));
+        // 叠压瀑布态保持 41.5% 上露区锚点，平铺网格态（RelatedTab）采用 50% 几何中心，绝不撞顶框
+        float centerY = y + h * (stackedCascade ? 0.415f : 0.50f);
         float fy = centerY - frameSize * 0.5f;
+        float icx = fx + frameSize * 0.5f;
+        float icy = fy + frameSize * 0.5f;
 
-        // 2) 左侧角色程序化 3D 浮雕标志性代表道具 + 右下角 3D 浮雕火漆阵营小章
-        renderEntryMiniPortrait(g, entry, fx + frameSize * 0.5f, fy + frameSize * 0.5f,
-                frameSize, selected ? 0.45f : hover, alpha, lightweight);
+        if (fluoPal != null) {
+            drawFluorescentItemBackdrop(g, entry, index, icx, icy, frameSize,
+                    x, y, w, h, fluoPal, fluo, sel, hover, alpha, lightweight);
+        }
 
-        // 3) 角色名称与阵营/序列号副标
+        renderEntryMiniPortrait(g, entry, icx, icy,
+                frameSize, Math.max(hover, sel * 0.45f), alpha, lightweight, !stackedCascade,
+                fluoPal != null ? fluoPal.neonRgb() : 0, fluo * 0.45f);
+
         float subAlpha = clamp01(1.0f - compressRatio * 1.45f);
-        int textLeft = Math.round(fx + frameSize + 4.5f);
-        int textMaxW = Math.max(16, Math.round(stubX - 5.5f) - textLeft);
+        int textLeft = Math.round(fx + frameSize + 3.6f);
+        int textMaxW = Math.max(18, Math.round(stubX - 3.6f) - textLeft);
 
         Component roleName = RoleUtils.getRoleOrModifierOrItemName(entry);
         Component cleanName = Component.literal(roleName.getString())
-                .withStyle(selected ? ChatFormatting.BOLD : ChatFormatting.RESET);
+                .withStyle(sel >= 0.50f ? ChatFormatting.BOLD : ChatFormatting.RESET);
         boolean showSub = subAlpha > 0.04f && h >= 26.0f;
-        float nameY = centerY - (showSub ? 8.2f : 4.0f);
-        text(g, font, TicketArt.fit(font, cleanName, textMaxW), textLeft, nameY,
-                a(disabled && !burgundy ? mix(inkMain, PAPER_INK_MUTED, 0.34f) : inkMain, alpha), false);
+
+        int rawNameW = Math.max(1, font.width(cleanName));
+        float nameScale = 1.0f;
+        if (rawNameW > textMaxW && textMaxW < 64) {
+            float targetSc = Mth.clamp(textMaxW / (float) rawNameW, 0.75f, 1.0f);
+            float crisped = TicketArt.crisp(targetSc);
+            nameScale = (rawNameW * crisped <= textMaxW + 1.0f) ? crisped : targetSc;
+        }
+        float nameH = 8.0f * nameScale;
+        float nameY = stackedCascade
+                ? (centerY - (showSub ? (nameH * 0.5f + 3.8f) : nameH * 0.5f))
+                : (centerY - (showSub ? (nameH * 0.5f + 3.4f) : nameH * 0.5f));
+        int baseNameRgb = disabled && !burgundy
+                ? mix(inkMain, fluoPal != null ? mix(PAPER_INK_MUTED, 0xFF7B8DA6, fluo) : PAPER_INK_MUTED, 0.34f)
+                : inkMain;
+        int resolvedNameCol = a(baseNameRgb, alpha);
+        Component fittedName = TicketArt.fit(font, cleanName, textMaxW / nameScale);
+        if (Math.abs(nameScale - 1.0f) < 0.02f) {
+            text(g, font, fittedName, textLeft, nameY, resolvedNameCol, fluo > 0.38f);
+        } else {
+            scaled(g, font, fittedName, textLeft, nameY, nameScale, resolvedNameCol, fluo > 0.38f);
+        }
 
         if (showSub) {
             Component faction = RoleArchiveCatalog.factionLabel(entry);
@@ -509,23 +665,29 @@ final class DecoArt {
                     ? RoleUtils.getRoleOrModifierOrItemTypeName(entry).getString()
                     : faction.getString();
             String serial = RoleArchiveCatalog.serialCode(RoleArchiveCatalog.safeIdentifierString(entry));
-            String combined = textMaxW >= 72 ? (subPlain + " \u00B7 " + serial) : subPlain;
+            String combined = textMaxW >= 78 ? (subPlain + " \u00B7 " + serial) : subPlain;
             float subScale = TicketArt.crisp(0.70f);
+            float subY = nameY + nameH + (stackedCascade ? 1.4f : 1.2f);
             Component fittedSub = TicketArt.fit(font, Component.literal(combined), textMaxW / subScale);
-            scaled(g, font, fittedSub, textLeft, nameY + 9.4f, subScale, a(inkSub, alpha * subAlpha), false);
+            scaled(g, font, fittedSub, textLeft, subY, subScale, a(inkSub, alpha * subAlpha), false);
         }
 
-        // 4) 右侧副券票根：编号（避开真实打孔位置） / 干墨橡皮「停运」斜章
+        // 右侧副券票根：编号（严格避开副券上下打孔位置） / 干墨橡皮「停运」斜章
         float stubCx = (stubX + (x + w - padR)) * 0.5f;
         if (disabled) {
             g.pose().pushPose();
             try {
-                g.pose().translate(stubCx, y + h * 0.52f, 0.0f);
+                g.pose().translate(stubCx, y + h * 0.50f, 0.0f);
                 g.pose().mulPose(Axis.ZP.rotationDegrees(-14.0f));
                 int stampRgb = burgundy ? 0xFFF7C8BA : POSTMARK_RED;
+                if (fluo > 0.01f) {
+                    stampRgb = mix(stampRgb, 0xFFFF5E7E, fluo * 0.85f);
+                }
+                float sw = Math.min(20.0f, (x + w - padR - stubX) - 2.0f);
+                float sh = Math.max(8.6f, sw * 0.49f);
                 ArchiveMaterial.tinted(g, ArchiveMaterial.RUBBER_STAMP_FRAME,
-                        -11.0f, -5.4f, 22.0f, 10.8f, stampRgb, 0.92f * alpha);
-                float sc = TicketArt.crisp(0.62f);
+                        -sw * 0.5f, -sh * 0.5f, sw, sh, stampRgb, 0.92f * alpha);
+                float sc = TicketArt.crisp(0.60f);
                 Component voidTag = Component.translatable("screen.habitrain_core.role_archive.stamp_void_short");
                 scaled(g, font, voidTag, -font.width(voidTag) * sc * 0.5f, -3.6f * sc, sc,
                         a(stampRgb, 0.95f * alpha), false);
@@ -534,12 +696,49 @@ final class DecoArt {
             }
         } else if (h >= 24.0f) {
             String numStr = String.format(Locale.ROOT, "#%02d", index + 1);
-            float ns = TicketArt.crispAscii(0.54f);
+            float ns = oswaldScale(0.65f);
             Component numComp = oswald(numStr);
+            float stubAvail = Math.max(10.0f, (x + w - padR) - stubX - 3.0f);
             float nw = font.width(numComp) * ns;
-            float numY = ((variant & 3) <= 1) ? (y + h * 0.56f) : (y + h * 0.24f);
+            if (nw > stubAvail) {
+                ns = Math.max(0.54f, stubAvail / Math.max(1.0f, font.width(numComp)));
+                nw = font.width(numComp) * ns;
+            }
+            float numY = stackedCascade
+                ? (((variant & 3) <= 1) ? (y + h * 0.41f) : (y + h * 0.16f))
+                : (((variant & 3) <= 1) ? (y + h * 0.48f) : (y + h * 0.20f));
             scaled(g, font, numComp, stubCx - nw * 0.5f, numY, ns, a(inkSub, 0.90f * alpha), false);
         }
+    }
+
+    /**
+     * Delicate, restrained UV-phosphorescent mist hugging strictly around each role roster item when the desk lamp is OFF.
+     * Completely bypassed (zero vertices emitted) whenever the reading lamp is ON.
+     */
+    private static void drawFluorescentItemBackdrop(GuiGraphics g, Object entry, int index,
+                                                    float icx, float icy, float frameSize,
+                                                    float ticketX, float ticketY, float ticketW, float ticketH,
+                                                    FluorescentPalette pal, float fluo,
+                                                    float sel, float hover, float alpha, boolean lightweight) {
+        if (fluo <= 0.004f || alpha <= 0.01f) return;
+
+        float timeSec = lightweight ? 0.0f : ((net.minecraft.Util.getMillis() % 3600_000L) / 1000.0f);
+        float phase = (index * 1.37f) + (RoleArchiveCatalog.entrySeed(entry) & 255) * 0.045f;
+        float breathe = lightweight ? 1.0f : (0.92f + 0.08f * Mth.sin(timeSec * 2.05f + phase));
+        float energy = clamp01(fluo) * clamp01(alpha);
+        float emph = clamp01(Math.max(sel, hover * 0.72f));
+        float boost = (1.0f + 0.28f * emph) * breathe;
+
+        GuiGeo glow = GuiGeo.glow(g);
+        // 1) Faint outer phosphor mist softly hugging the item perimeter (zero rings, spikes, or loud radar arcs)
+        glow.softGlow(icx, icy, frameSize * 0.82f, frameSize * 0.80f,
+                mix(pal.outerRgb(), pal.neonRgb(), 0.45f),
+                Math.min(255, Math.round(22.0f * energy * boost)));
+        // 2) Gentle inner phosphor cushion right behind the 3D item silhouette
+        glow.softGlow(icx, icy, frameSize * 0.52f, frameSize * 0.52f,
+                mix(pal.neonRgb(), pal.coreRgb(), 0.26f),
+                Math.min(255, Math.round(35.0f * energy * boost)));
+        glow.end();
     }
 
     private static void drawPortrait(GuiGraphics g, ResourceLocation portrait, float cx, float cy,
@@ -555,17 +754,19 @@ final class DecoArt {
     }
 
     private static void renderEntryMiniPortrait(GuiGraphics g, Object entry, float cx, float cy,
-                                                float boxSize, float hover, float alpha, boolean lightweight) {
+                                                float boxSize, float hover, float alpha,
+                                                boolean lightweight, boolean compactSeal,
+                                                int fluoRgb, float fluoStrength) {
         ResourceLocation custom = RoleArchiveCatalog.customPortraitFor(entry);
         if (custom != null) {
-            float half = (boxSize - 2.2f) * 0.5f;
+            float half = (boxSize - 2.0f) * 0.5f;
             drawPortrait(g, custom, cx, cy, half, half, alpha);
         } else {
             ItemStack sig = RoleArchiveCatalog.signatureItemFor(entry);
             if (!sig.isEmpty() && alpha > 0.35f) {
                 ArchiveItemModel3D.renderItemSpecimen(g, null, sig, cx, cy,
-                        Mth.clamp(boxSize - 1.2f, 11.0f, 18.5f),
-                        hover * 0.65f, 1.0f, alpha, false, lightweight);
+                        Mth.clamp(boxSize - 1.0f, 10.5f, 18.0f),
+                        hover * 0.65f, 1.0f, alpha, false, lightweight, fluoRgb, fluoStrength);
             } else {
                 entryAvatar(g, entry, cx, cy, boxSize * 0.72f, 1.0f, alpha);
             }
@@ -574,24 +775,30 @@ final class DecoArt {
         if (entry instanceof SRERole) {
             ResourceLocation sp = RoleArchiveCatalog.factionSpriteFor(entry);
             if (sp != null) {
-                float bx = cx + boxSize * 0.5f - 1.4f;
-                float by = cy + boxSize * 0.5f - 1.4f;
+                float sealSize = compactSeal
+                        ? Mth.clamp(boxSize * 0.45f, 5.8f, 6.8f)
+                        : Mth.clamp(boxSize * 0.50f, 6.6f, 8.8f);
+                float bx = cx + boxSize * 0.5f - (compactSeal ? 0.5f : 1.1f);
+                float by = cy + boxSize * 0.5f - (compactSeal ? 0.5f : 1.1f);
                 int wax = RoleArchiveCatalog.waxColorOnPaper(entry);
+                if (fluoStrength > 0.01f && fluoRgb != 0) {
+                    wax = mix(wax, fluoRgb, fluoStrength * 0.45f);
+                }
                 ArchiveMaterial.tinted(g, ArchiveMaterial.WAX_SEAL,
-                        bx - 4.5f, by - 4.5f, 9.0f, 9.0f, wax, alpha);
-                factionEmblem(g, sp, RoleArchiveCatalog.factionTextureFor(entry), bx, by, 5.4f, alpha);
+                        bx - sealSize * 0.5f, by - sealSize * 0.5f, sealSize, sealSize, wax, alpha);
+                factionEmblem(g, sp, RoleArchiveCatalog.factionTextureFor(entry),
+                        bx, by, sealSize * 0.60f, alpha);
             }
         }
     }
 
-    /** 中栏底部的 45 度阶梯车缝线摩洛哥皮革插兜（自带投向票堆上沿的深邃柔和向上阴影，并承载底部前置主车票，1:1 复刻图1）。 */
     static void drawTicketPocketLip(GuiGraphics g, float x, float bottomY, float w, float pocketH, float alpha) {
         if (alpha <= 0.01f || w <= 10.0f || pocketH <= 8.0f) return;
         ArchiveMaterial.lit(g, ArchiveMaterial.LEATHER_POCKET_LIP,
                 x, bottomY - pocketH + 1.0f, w, pocketH, 0.80f, 0.0f, alpha);
     }
 
-    // ==================== 6. 右栏：三层错落棉浆档案纸 + 程序化 3D 可动铸造黄铜大夹扣 + 邮戳与邮票 ====================
+    // ==================== 6. 右栏：棉浆档案纸（单页折叠态 <-> 三层叠纸平滑过渡） + 黄铜大夹扣 + 邮戳与邮票 ====================
 
     static void drawDossierStackedSheet(GuiGraphics g, float x, float y, float w, float h, float alpha) {
         if (alpha <= 0.01f || w <= 12.0f || h <= 12.0f) return;
@@ -600,13 +807,191 @@ final class DecoArt {
     }
 
     /**
+     * Renders the non-rectangular shaped decorative-border clipping mask ({@code Shape == 30}) right above
+     * scrolled dossier text &amp; 3D item specimens so content smoothly clips inside the Cove-Fillet corners
+     * and 45-degree diamond alcoves of {@code dossierTripleFrame} with zero overlap/bleed.
+     */
+    static void drawDossierFrameClipMask(GuiGraphics g, float x, float y, float w, float h, float alpha) {
+        if (alpha <= 0.01f || w <= 12.0f || h <= 12.0f) return;
+        ArchiveMaterial.lit(g, ArchiveMaterial.DOSSIER_FRAME_CLIP_MASK, x - 4, y - 4, w + 8, h + 8,
+                0.76f, 0.0f, alpha);
+    }
+
+    /**
+     * Renders a sunken bottom-layer faction emblem watermark onto the dossier base sheet strictly when the desk lamp is OFF,
+     * with the faction icon's exact pixel-art eyes emitting soft phosphorescent light from beneath the dossier text.
+     */
+    static void drawNocturnalFactionWatermark(GuiGraphics g, @Nullable Object entry,
+                                              float sheetX, float sheetY, float sheetW, float sheetH,
+                                              float contentX, float contentW,
+                                              float fluo, float alpha, boolean lightweight) {
+        if (entry == null || fluo <= 0.004f || alpha <= 0.01f || sheetW <= 40.0f || sheetH <= 40.0f) return;
+
+        int roleType = resolveWatermarkRoleType(entry);
+        ResourceLocation spriteId = RoleArchiveCatalog.factionSpriteForRoleType(roleType);
+        ResourceLocation fallbackPng = RoleArchiveCatalog.factionTextureForRoleType(roleType);
+
+        float targetH = Mth.clamp(Math.min(sheetW * 0.56f, sheetH * 0.56f), 72.0f, 158.0f);
+        float targetW = targetH * (FACTION_NATIVE_W / FACTION_NATIVE_H);
+        float cx = contentX + contentW * 0.52f;
+        float cy = sheetY + sheetH * 0.57f;
+
+        float energy = clamp01(fluo) * clamp01(alpha);
+        int factionBase = factionFluorescentBase(entry);
+        FluorescentPalette rolePal = computeFluorescentPalette(entry);
+        FluorescentPalette eyePal = synthesizeFluorescentSpectrum(factionBase, factionBase);
+        int eyeOuter = mix(eyePal.outerRgb(), rolePal.outerRgb(), 0.25f);
+        int eyeNeon = mix(eyePal.neonRgb(), rolePal.neonRgb(), 0.25f);
+        int eyeCore = mix(eyePal.coreRgb(), rolePal.coreRgb(), 0.25f);
+
+        // 1) Sunken nocturnal paper watermark crest (subtle low-contrast silhouette so foreground dark text stays razor-sharp)
+        factionEmblemTinted(g, spriteId, fallbackPng, cx, cy, targetH,
+                0.50f, 0.59f, 0.76f, 0.165f * energy);
+
+        // 2) Exact pixel-aligned fluorescent glowing eyes + soft atmospheric gaze bloom
+        float timeSec = lightweight ? 0.0f : ((net.minecraft.Util.getMillis() % 3600_000L) / 1000.0f);
+        float breathe = lightweight ? 1.0f : (0.89f + 0.11f * Mth.sin(timeSec * 2.15f + (RoleArchiveCatalog.entrySeed(entry) & 63) * 0.1f));
+        float pw = targetW / FACTION_NATIVE_W;
+        float ph = targetH / FACTION_NATIVE_H;
+        float x0 = cx - targetW * 0.5f;
+        float y0 = cy - targetH * 0.5f;
+
+        FactionEyeLayout eyes = resolveFactionEyes(roleType);
+        float lx = x0 + eyes.leftCx() * pw;
+        float ly = y0 + eyes.leftCy() * ph;
+        float rx = x0 + eyes.rightCx() * pw;
+        float ry = y0 + eyes.rightCy() * ph;
+
+        GuiGeo glow = GuiGeo.glow(g);
+        // Subtle ambient UV reaction behind the sunken crest
+        glow.softGlow(cx, cy - targetH * 0.04f, targetW * 0.56f, targetH * 0.46f,
+                eyeOuter, Math.min(255, Math.round(14.0f * energy)));
+
+        // Left & right eye atmospheric phosphor bloom + horizontal eerie gaze wisp
+        for (int e = 0; e < 2; e++) {
+            float ex = (e == 0) ? lx : rx;
+            float ey = (e == 0) ? ly : ry;
+            glow.softGlow(ex, ey, pw * 3.15f, ph * 2.65f,
+                    eyeOuter, Math.min(255, Math.round(44.0f * energy * breathe)));
+            glow.softGlow(ex, ey, pw * 1.75f, ph * 1.60f,
+                    eyeNeon, Math.min(255, Math.round(82.0f * energy * breathe)));
+            glow.softGlow(ex, ey, pw * 2.45f, ph * 0.56f,
+                    eyeCore, Math.min(255, Math.round(36.0f * energy * breathe)));
+        }
+
+        // Crisp per-texel phosphorescent eye emission matching each faction's exact 14x17 pixel-art eye shape
+        float[] pxTuples = eyes.eyePixelsXyw();
+        for (int i = 0; i + 2 < pxTuples.length; i += 3) {
+            float px = pxTuples[i];
+            float py = pxTuples[i + 1];
+            float wgt = pxTuples[i + 2];
+            float ex0 = x0 + px * pw;
+            float ey0 = y0 + py * ph;
+            glow.softGlow(ex0 + pw * 0.5f, ey0 + ph * 0.5f, pw * 0.94f, ph * 0.94f,
+                    eyeNeon, Math.min(255, Math.round(64.0f * wgt * energy * breathe)));
+            glow.rect(ex0 + pw * 0.08f, ey0 + ph * 0.08f, ex0 + pw * 0.92f, ey0 + ph * 0.92f,
+                    a(mix(eyeNeon, eyeCore, 0.58f), Math.min(1.0f, 0.56f * wgt * energy * breathe)));
+        }
+        glow.end();
+    }
+
+    /**
+     * Draws an inline editorial section-jump classification tag beneath the role name &amp; faction metadata line.
+     */
+    static void drawSectionJumpTag(GuiGraphics g, Font font,
+                                   float x, float y, float w, float h,
+                                   Component title, int waxColor,
+                                   float activeRatio, float hover, float alpha, boolean compact) {
+        if (alpha <= 0.01f || w <= 10.0f || h <= 8.0f) return;
+        float act = clamp01(activeRatio);
+        float hv = clamp01(hover);
+        float emph = Math.max(act, hv * 0.65f);
+
+        int topFill = mix(mix(0xFFE7DBC0, 0xFFF4EAD4, hv), 0xFFFFF8E8, act);
+        int botFill = mix(mix(0xFFDCCBA8, 0xFFEADBC0, hv), 0xFFEAD6AE, act);
+        int strokeCol = mix(PAPER_RULE, waxColor, 0.18f + 0.72f * act + 0.22f * hv);
+        float dark = ArchiveMaterial.lampDarkness();
+        float fluo = ArchiveMaterial.fluorescenceStrength();
+        int fluoRgb = ArchiveMaterial.detailFluorescentRgb();
+        if (dark > 0.004f) {
+            float moon = Mth.clamp(ArchiveMaterial.evalMoonlightLocal(x + w * 0.5f, y + h * 0.5f), 0.0f, 1.0f);
+            int moonTop = mix(0xFF8396B5, 0xFFE8F1FC, moon);
+            int moonBot = mix(0xFF7285A4, 0xFFD8E5F6, moon);
+            topFill = mix(topFill, mix(moonTop, 0xFFF2F7FF, act * 0.35f), dark * 0.86f);
+            botFill = mix(botFill, mix(moonBot, 0xFFE2ECF9, act * 0.35f), dark * 0.86f);
+            strokeCol = mix(strokeCol, mix(0xFF42577A, fluoRgb, 0.22f + 0.52f * act), dark * 0.78f);
+        }
+        float fillAlpha = (0.58f + 0.38f * emph) * alpha;
+        float strokeAlpha = (0.52f + 0.44f * emph) * alpha;
+
+        GuiGeo geo = GuiGeo.begin(g);
+        softChamferBox(geo, x, y, w, h, 2.2f,
+                a(topFill, fillAlpha),
+                a(botFill, fillAlpha),
+                a(strokeCol, strokeAlpha), alpha);
+
+        if (act > 0.04f) {
+            // Crisp wax-ink bottom underline bar & left micro-diamond pip on the active section tag
+            int barCol = fluo > 0.004f ? mix(waxColor, fluoRgb, fluo * 0.65f) : waxColor;
+            geo.rect(x + 2.2f, y + h - 1.5f, x + w - 2.2f, y + h - 0.35f,
+                    a(barCol, 0.90f * act * alpha));
+        }
+        float pipReserve = 0.0f;
+        float pipDrawX = -1.0f;
+        float pipDrawY = y + h * 0.5f;
+        float textScale = compact ? TicketArt.crisp(0.76f) : TicketArt.crisp(0.84f);
+        Component clean = Component.literal(title.getString())
+                .withStyle(act >= 0.50f ? ChatFormatting.BOLD : ChatFormatting.RESET);
+        float rawTextW = font.width(clean) * textScale;
+        if (w - rawTextW >= (compact ? 10.0f : 13.0f)) {
+            pipReserve = compact ? 4.8f : 5.8f;
+            pipDrawX = x + (compact ? 4.4f : 5.4f);
+            pipDrawY = y + h * 0.5f - (act > 0.2f ? 0.3f : 0.0f);
+            int pipBase = mix(paperInkMuted(), waxColor, 0.38f + 0.62f * emph);
+            if (fluo > 0.004f && emph > 0.05f) {
+                pipBase = mix(pipBase, fluoRgb, fluo * (0.35f + 0.45f * act));
+            }
+            geo.diamond(pipDrawX, pipDrawY, 1.25f + 0.30f * act, 1.25f + 0.30f * act,
+                    a(pipBase, (0.68f + 0.32f * emph) * alpha));
+        }
+        geo.end();
+
+        if (fluo > 0.004f && emph > 0.06f) {
+            GuiGeo tagGlow = GuiGeo.glow(g);
+            if (pipDrawX > 0.0f) {
+                tagGlow.softGlow(pipDrawX, pipDrawY, 4.2f, 4.2f, fluoRgb,
+                        Math.min(255, Math.round(34.0f * emph * fluo * alpha)));
+            }
+            if (act > 0.05f) {
+                tagGlow.softGlow(x + w * 0.5f, y + h - 0.9f, w * 0.48f, 3.2f, fluoRgb,
+                        Math.min(255, Math.round(24.0f * act * fluo * alpha)));
+            }
+            tagGlow.end();
+        }
+
+        float availW = Math.max(8.0f, w - (compact ? 5.0f : 7.0f) - pipReserve);
+        if (rawTextW > availW + 0.4f) {
+            textScale = Math.max(0.64f, availW / Math.max(1, font.width(clean)));
+        }
+        Component fitted = TicketArt.fit(font, clean, availW / textScale);
+        float fw = font.width(fitted) * textScale;
+        float tx = pipReserve > 0.0f
+                ? (x + pipReserve + (w - pipReserve - fw) * 0.5f - 0.4f)
+                : (x + (w - fw) * 0.5f);
+        float ty = y + (h - 8.0f * textScale) * 0.5f + (act > 0.4f ? -0.2f : 0.1f);
+        int inkTitle = paperInkTitle();
+        int inkCol = act >= 0.50f ? inkTitle : mix(paperInkSepia(), inkTitle, hv);
+        scaled(g, font, fitted, tx, ty, textScale, a(inkCol, alpha), false);
+    }
+
+    /**
      * 绘制两段式「抽纸 -> 展开铺平」动效中的棉浆档案纸与随展开归零的柔和折痕阴影。
-     *
-     * @param foldRatio 折痕强度 {@code [0..1]}（1.0 = 完全折叠车票态，0.0 = 完全展开铺平态）
+     * 通过 {@code Scene.w = foldRatio} 通知 {@code archive_material.fsh} 在折叠态收敛为纯净单页纸。
      */
     static void drawUnfoldingDossierSheet(GuiGraphics g, float x, float y, float w, float h,
                                           float foldRatio, float contactShadowBoost, float alpha) {
         if (alpha <= 0.01f || w <= 12.0f || h <= 10.0f) return;
+        float clampedFold = clamp01(foldRatio);
         if (contactShadowBoost > 0.01f) {
             GuiGeo sh = GuiGeo.begin(g);
             float sp = 2.5f + contactShadowBoost * 4.5f;
@@ -617,36 +1002,48 @@ final class DecoArt {
             sh.end();
         }
 
-        ArchiveMaterial.lit(g, ArchiveMaterial.DOSSIER_SHEET, x - 3.5f, y - 3.5f, w + 7.0f, h + 7.0f,
-                0.78f, foldRatio * 0.12f, alpha);
+        float pad = Mth.lerp(clampedFold, 3.5f, 1.5f);
+        ArchiveMaterial.lit(g, ArchiveMaterial.DOSSIER_SHEET,
+                x - pad, y - pad, w + pad * 2.0f, h + pad * 2.0f,
+                0.78f, clampedFold, alpha);
 
-        float creaseA = clamp01(foldRatio) * clamp01(foldRatio) * alpha;
+        float creaseA = clampedFold * clampedFold * alpha;
         if (creaseA > 0.008f) {
             GuiGeo fg = GuiGeo.begin(g);
-            // 两条横向三折痕柔和阴影与受光高光脊线，随展开平滑归零
             float[] ratios = {0.34f, 0.67f};
             for (float r : ratios) {
                 float cy = y + h * r;
-                float band = Math.max(2.2f, Math.min(8.5f, h * 0.055f));
-                fg.rectV(x + 3.0f, cy - band, x + w - 3.0f, cy,
-                        a(0xFF6B5332, 0.0f), a(0xFF564023, 0.26f * creaseA));
-                fg.rectV(x + 3.0f, cy, x + w - 3.0f, cy + band * 0.65f,
-                        a(0xFFFFF8E8, 0.22f * creaseA), a(0xFFFFF8E8, 0.0f));
+                float band = Math.max(2.0f, Math.min(7.5f, h * 0.055f));
+                fg.rectV(x + 2.5f, cy - band, x + w - 2.5f, cy,
+                        a(0xFF6B5332, 0.0f), a(0xFF564023, 0.24f * creaseA));
+                fg.rectV(x + 2.5f, cy, x + w - 2.5f, cy + band * 0.65f,
+                        a(0xFFFFF8E8, 0.20f * creaseA), a(0xFFFFF8E8, 0.0f));
             }
-            // 中轴竖向折痕微影
             float midX = x + w * 0.50f;
-            float vBand = Math.max(2.0f, Math.min(7.5f, w * 0.045f));
-            fg.rectH(midX - vBand, y + 3.0f, midX, y + h - 3.0f,
-                    a(0xFF5E4728, 0.0f), a(0xFF564023, 0.20f * creaseA));
-            fg.rectH(midX, y + 3.0f, midX + vBand * 0.7f, y + h - 3.0f,
-                    a(0xFFFFF8E8, 0.16f * creaseA), a(0xFFFFF8E8, 0.0f));
+            float vBand = Math.max(1.8f, Math.min(6.5f, w * 0.042f));
+            fg.rectH(midX - vBand, y + 2.5f, midX, y + h - 2.5f,
+                    a(0xFF5E4728, 0.0f), a(0xFF564023, 0.18f * creaseA));
+            fg.rectH(midX, y + 2.5f, midX + vBand * 0.7f, y + h - 2.5f,
+                    a(0xFFFFF8E8, 0.15f * creaseA), a(0xFFFFF8E8, 0.0f));
             fg.end();
         }
     }
 
     /**
-     * 绘制卷宗长卷右侧边缘向外探出的纵向阶梯立体索引书签（3D 冲压东方黄铜签 + 激活态阵营火漆烫金罗纹丝带）。
+     * Pure helper returning the unscaled text pixel budget inside a right-edge bookmark nameplate
+     * (verified directly by {@code AppleRoleArchiveLogicTest} to guarantee zero ellipsis on index titles).
      */
+    static float bookmarkAvailableTextWidth(float baseW, float activeRatio, boolean compact, boolean includePip) {
+        float act = clamp01(activeRatio);
+        float extraOut = act * (compact ? 4.0f : 6.0f);
+        float totalW = baseW + extraOut;
+        float stackOverhang = compact ? 5.8f : 6.4f;
+        float insetSpan = totalW - (compact ? 3.2f : 4.8f) - stackOverhang;
+        float leftPad = compact ? 2.8f : 3.4f;
+        float rightReserve = includePip ? (compact ? 5.2f : 6.4f) : (compact ? 2.0f : 2.6f);
+        return Math.max(8.0f, insetSpan - leftPad - rightReserve);
+    }
+
     static void drawRightSectionBookmark(GuiGraphics g, Font font, int index,
                                          float sheetRightX, float y, float baseW, float h,
                                          Component title, int waxColor,
@@ -656,16 +1053,27 @@ final class DecoArt {
         float hv = clamp01(hover);
         float extraOut = act * (compact ? 4.0f : 6.0f);
         float totalW = baseW + extraOut;
-        float tuckX = sheetRightX - 2.0f;
+        float tuckX = sheetRightX - 1.0f;
 
-        // 1) 底层 3D 冲压/镂空拉丝黄铜实体索引签（带真实台灯 BRDF 高光与投影）
         ArchiveHardware3D.drawRightBookmarkTab(g, index, tuckX, y, baseW, h,
                 extraOut, Math.max(hv, act * 0.65f), alpha);
 
-        // 2) 镶嵌在书签表面的烫金罗纹皮革铭牌 / 激活态阵营火漆主题色流光标签
-        float insetL = tuckX + 1.5f;
-        float insetR = tuckX + totalW + hv * 2.2f - (compact ? 4.2f : 6.2f);
+        // Start enamel plaque strictly past the 3-layer paper stack right overhang (sheetRightX + 4.8..5.4px)
+        float insetL = tuckX + (compact ? 5.8f : 6.4f);
+        float insetR = tuckX + totalW + hv * 2.2f - (compact ? 3.2f : 4.8f);
         if (insetR > insetL + 6.0f) {
+            float textScale = compact ? TicketArt.crisp(0.72f) : TicketArt.crisp(0.78f);
+            Component styled = act > 0.55f
+                    ? Component.literal(title.getString()).withStyle(ChatFormatting.BOLD)
+                    : Component.literal(title.getString());
+            float neededTextW = font.width(styled) * textScale;
+            float availWithPip = bookmarkAvailableTextWidth(baseW + hv * 2.2f, act, compact, true);
+            boolean showPip = neededTextW <= availWithPip + 0.5f;
+            float availTextW = showPip ? availWithPip : bookmarkAvailableTextWidth(baseW + hv * 2.2f, act, compact, false);
+            if (neededTextW > availTextW + 0.3f) {
+                textScale = Math.max(0.65f, availTextW / Math.max(1, font.width(styled)));
+            }
+
             GuiGeo geo = GuiGeo.begin(g);
             float padY = compact ? 1.8f : 2.3f;
             float iy0 = y + padY;
@@ -678,15 +1086,16 @@ final class DecoArt {
                     a(darkBase, (0.90f + 0.08f * act) * alpha),
                     a(rimCol, (0.68f + 0.28f * Math.max(act, hv)) * alpha), alpha);
 
-            // 激活态左侧火漆金线压边与右侧微菱形火漆高光点
             if (act > 0.04f) {
-                geo.rectV(insetL + 0.6f, iy0 + 1.2f, insetL + 2.2f, iy0 + ih - 1.2f,
+                geo.rectV(insetL + 0.6f, iy0 + 1.2f, insetL + 2.1f, iy0 + ih - 1.2f,
                         a(BRASS_HI, 0.92f * act * alpha), a(waxColor, 0.88f * act * alpha));
             }
-            float pipX = insetR - (compact ? 3.2f : 4.2f);
-            float pipY = y + h * 0.5f;
-            geo.diamond(pipX, pipY, 1.5f + 0.4f * act, 1.5f + 0.4f * act,
-                    a(act > 0.5f ? BRASS_HI : waxColor, (0.65f + 0.35f * Math.max(act, hv)) * alpha));
+            if (showPip) {
+                float pipX = insetR - (compact ? 3.0f : 4.0f);
+                float pipY = y + h * 0.5f;
+                geo.diamond(pipX, pipY, 1.4f + 0.35f * act, 1.4f + 0.35f * act,
+                        a(act > 0.5f ? BRASS_HI : waxColor, (0.65f + 0.35f * Math.max(act, hv)) * alpha));
+            }
             geo.end();
 
             if (act > 0.15f) {
@@ -697,35 +1106,22 @@ final class DecoArt {
                 glow.end();
             }
 
-            float textScale = compact ? TicketArt.crisp(0.68f) : TicketArt.crisp(0.76f);
-            float availTextW = Math.max(8.0f, (pipX - 3.0f) - (insetL + 3.6f));
-            Component styled = act > 0.55f
-                    ? Component.literal(title.getString()).withStyle(ChatFormatting.BOLD)
-                    : Component.literal(title.getString());
+            float leftPad = compact ? 2.8f : 3.4f;
             Component fitted = TicketArt.fit(font, styled, availTextW / textScale);
             int textCol = act > 0.5f ? 0xFFFFF5DF : mix(INK_SOFT, BRASS_HI, Math.max(hv, act));
-            scaled(g, font, fitted, insetL + 3.6f, y + (h - 8.0f * textScale) * 0.5f + 0.3f,
+            float drawX = showPip ? (insetL + leftPad)
+                    : Math.max(insetL + 2.0f, (insetL + insetR - font.width(fitted) * textScale) * 0.5f + (act > 0.2f ? 0.6f : 0.0f));
+            scaled(g, font, fitted, drawX, y + (h - 8.0f * textScale) * 0.5f + 0.3f,
                     textScale, a(textCol, alpha), act > 0.4f);
         }
     }
 
-    static void drawDossierMainSheet(GuiGraphics g, float x, float y, float w, float h,
-                                     int seed, float alpha, boolean lightweight) {
-        drawDossierStackedSheet(g, x, y, w, h, alpha);
-    }
-
-    /**
-     * 绘制右栏顶部正中央的「程序化 3D 可动五阶梯放射折扇铸造黄铜大夹扣」（翻阅切换角色时下颌铰链真实张合夹纸）。
-     */
     static void drawBrassClipboardClamp(GuiGraphics g, float cx, float sheetTopY, float clampW,
                                         float switchProgress01, float hover, float alpha) {
-        if (alpha <= 0.01f || clampW <= 24.0f) return;
+        if (alpha <= 0.01f || clampW <= 18.0f) return;
         ArchiveHardware3D.drawClipboardClamp(g, cx, sheetTopY, clampW, switchProgress01, hover, alpha);
     }
 
-    /**
-     * 绘制右栏详情头部的「模切齿孔邮票角色肖像框 + 程序化 3D 标志性道具 + 右下角 3D 浮雕阵营火漆印章」。
-     */
     static void drawRolePostageStamp(GuiGraphics g, Font font, Object entry,
                                      float x, float y, float w, float h,
                                      float hover, float reveal01, float alpha, boolean lightweight) {
@@ -760,14 +1156,27 @@ final class DecoArt {
         }
         geo.end();
 
-        float tiny = TicketArt.crispAscii(0.5f);
-        scaled(g, font, oswald("HT"), ix0 + 2.2f, iy0 + 1.8f, tiny, a(StampArt.INK_LIGHT, 0.84f * alpha), false);
-        Component denom = oswald("50\u00A2");
-        scaled(g, font, denom, ix1 - 2.2f - font.width(denom) * tiny, iy0 + 1.8f, tiny,
-                a(StampArt.INK_LIGHT, 0.75f * alpha), false);
+        if (w >= 40.0f) {
+            float tiny = oswaldScale(0.64f);
+            scaled(g, font, oswald("HT"), ix0 + 2.4f, iy0 + 1.8f, tiny, a(StampArt.INK_LIGHT, 0.82f * alpha), false);
+            Component denom = oswald("50\u00A2");
+            scaled(g, font, denom, ix1 - 2.4f - font.width(denom) * tiny, iy0 + 1.8f, tiny,
+                    a(StampArt.INK_LIGHT, 0.74f * alpha), false);
+        }
 
         float cx = x + w * 0.5f;
-        float cy = y + h * 0.53f;
+        float cy = y + h * (w >= 40.0f ? 0.53f : 0.50f);
+        float fluo = ArchiveMaterial.fluorescenceStrength();
+        FluorescentPalette fluoPal = fluo > 0.004f ? computeFluorescentPalette(entry) : null;
+        if (fluoPal != null) {
+            float haloR = Math.min(w, h) * 0.36f;
+            GuiGeo stampGlow = GuiGeo.glow(g);
+            stampGlow.softGlow(cx, cy, haloR * 1.25f, haloR * 1.20f, fluoPal.outerRgb(),
+                    Math.min(255, Math.round(20.0f * fluo * alpha)));
+            stampGlow.softGlow(cx, cy, haloR * 0.78f, haloR * 0.78f, fluoPal.neonRgb(),
+                    Math.min(255, Math.round(28.0f * fluo * alpha)));
+            stampGlow.end();
+        }
         ResourceLocation custom = RoleArchiveCatalog.customPortraitFor(entry);
         if (custom != null) {
             float hw = (ix1 - ix0 - 5.0f) * 0.5f;
@@ -776,9 +1185,10 @@ final class DecoArt {
         } else {
             ItemStack sig = RoleArchiveCatalog.signatureItemFor(entry);
             if (!sig.isEmpty() && alpha > 0.35f) {
-                float boxSize = Mth.clamp(Math.min(w, h) * 0.58f, 16.0f, 30.0f);
+                float boxSize = Mth.clamp(Math.min(w, h) * 0.58f, 15.0f, 30.0f);
                 ArchiveItemModel3D.renderItemSpecimen(g, null, sig, cx, cy, boxSize,
-                        hover, reveal01, alpha, false, lightweight);
+                        hover, reveal01, alpha, false, lightweight,
+                        fluoPal != null ? fluoPal.neonRgb() : 0, fluo * 0.38f);
             } else {
                 entryAvatar(g, entry, cx, cy, (iy1 - iy0) * 0.62f, 1.0f, alpha);
             }
@@ -786,26 +1196,50 @@ final class DecoArt {
 
         ResourceLocation factionSp = RoleArchiveCatalog.factionSpriteFor(entry);
         if (factionSp != null) {
-            float sealR = Mth.clamp(Math.min(w, h) * 0.23f, 7.5f, 10.6f);
+            float sealR = Mth.clamp(Math.min(w, h) * 0.22f, 6.8f, 10.4f);
             float sx = x + w - 1.5f;
             float sy = y + h - 2.0f;
             int wax = RoleArchiveCatalog.waxColorOnPaper(entry);
             ArchiveMaterial.tinted(g, ArchiveMaterial.WAX_SEAL,
                     sx - sealR * 1.15f, sy - sealR * 1.15f, sealR * 2.3f, sealR * 2.3f, wax, alpha);
-            factionEmblem(g, factionSp, RoleArchiveCatalog.factionTextureFor(entry), sx, sy, sealR * 1.22f, alpha);
+            float embH = sealR * 1.22f;
+            factionEmblem(g, factionSp, RoleArchiveCatalog.factionTextureFor(entry), sx, sy, embH, alpha);
+            if (fluoPal != null) {
+                FactionEyeLayout sealEyes = resolveFactionEyes(resolveWatermarkRoleType(entry));
+                float embW = embH * (FACTION_NATIVE_W / FACTION_NATIVE_H);
+                float ex0 = sx - embW * 0.5f;
+                float ey0 = sy - embH * 0.5f;
+                float pw = embW / FACTION_NATIVE_W;
+                float ph = embH / FACTION_NATIVE_H;
+                GuiGeo sealGlow = GuiGeo.glow(g);
+                sealGlow.softGlow(ex0 + sealEyes.leftCx() * pw, ey0 + sealEyes.leftCy() * ph,
+                        1.8f, 1.6f, fluoPal.neonRgb(), Math.min(255, Math.round(52.0f * fluo * alpha)));
+                sealGlow.softGlow(ex0 + sealEyes.rightCx() * pw, ey0 + sealEyes.rightCy() * ph,
+                        1.8f, 1.6f, fluoPal.neonRgb(), Math.min(255, Math.round(52.0f * fluo * alpha)));
+                sealGlow.end();
+            }
         }
     }
 
     /**
-     * 绘制档案纸右上角做旧干墨朱红双圈菱星波浪铁路邮戳（1:1 复刻图1右上角红色邮戳）。
+     * Exact leftmost screen/local X reached by {@link #drawCircularPostmark}'s wavy cancellation bars
+     * ({@code anchorOffX = 266 / 68 * r = 3.912 * r}).
      */
+    static float circularPostmarkLeftExtent(float postCx, float postR) {
+        return postCx - postR * 3.92f;
+    }
+
+    /** Exact rightmost outer ink ring extent of {@link #drawCircularPostmark} ({@code ~1.08 * r}). */
+    static float circularPostmarkRightExtent(float postCx, float postR) {
+        return postCx + postR * 1.08f;
+    }
+
     static void drawCircularPostmark(GuiGraphics g, float cx, float cy, float r,
                                      float slamProgress, float alpha, int seed) {
         if (alpha <= 0.02f || r < 6.0f) return;
         float impact = slamProgress >= 1.0f ? 1.0f : 1.0f + (1.0f - easeOutCubic(slamProgress)) * 0.34f;
         float visA = alpha * (slamProgress >= 1.0f ? 1.0f : clamp01(slamProgress * 2.6f));
 
-        // 将邮戳的圆心对齐到锚点
         float scale = r / 68.0f;
         float drawW = 360.0f * scale;
         float drawH = 180.0f * scale;
@@ -824,20 +1258,44 @@ final class DecoArt {
         }
     }
 
-    /** 斜盖斑驳干墨双框橡皮业务印章（{@code [本班次停运]} / {@code [特种乘务]}）。 */
+    /** Returns {@code [rotatedWidth, rotatedHeight]} of {@link #drawAngledStatusStamp} at rest impact=1. */
+    static float[] angledStatusStampEnvelope(Font font, Component mainLabel, @Nullable String subCode,
+                                             float rotDeg, float scaleMul) {
+        float k = Mth.clamp(scaleMul, 0.62f, 1.25f);
+        float mainSc = TicketArt.crisp(0.80f * k);
+        boolean showSub = subCode != null && !subCode.isBlank() && k >= 0.88f;
+        float subSc = showSub ? oswaldScale(0.64f * k) : 0.0f;
+        Component subComp = showSub ? oswald(subCode) : Component.empty();
+        float boxW = Math.max(font.width(mainLabel) * mainSc, showSub ? font.width(subComp) * subSc : 0.0f) + 12.0f * k + 3.0f;
+        float boxH = showSub ? (19.0f * k) : Math.max(12.2f, 15.2f * k);
+        float rad = (float) Math.toRadians(Math.abs(rotDeg));
+        float cos = Mth.cos(rad);
+        float sin = Mth.sin(rad);
+        return new float[]{boxW * cos + boxH * sin, boxW * sin + boxH * cos};
+    }
+
     static void drawAngledStatusStamp(GuiGraphics g, Font font, float cx, float cy,
                                       Component mainLabel, String subCode,
                                       float rotDeg, float slamProgress,
                                       int inkColor, float alpha, int seed) {
+        drawAngledStatusStamp(g, font, cx, cy, mainLabel, subCode, rotDeg, slamProgress, inkColor, alpha, seed, 1.0f);
+    }
+
+    static void drawAngledStatusStamp(GuiGraphics g, Font font, float cx, float cy,
+                                      Component mainLabel, @Nullable String subCode,
+                                      float rotDeg, float slamProgress,
+                                      int inkColor, float alpha, int seed, float scaleMul) {
         if (alpha <= 0.02f) return;
-        float impact = slamProgress >= 1.0f ? 1.0f : 1.0f + (1.0f - easeOutCubic(slamProgress)) * 0.42f;
+        float k = Mth.clamp(scaleMul, 0.62f, 1.25f);
+        float impact = slamProgress >= 1.0f ? 1.0f : 1.0f + (1.0f - easeOutCubic(slamProgress)) * 0.36f;
         float visA = alpha * (slamProgress >= 1.0f ? 1.0f : clamp01(slamProgress * 2.8f));
 
-        float mainSc = TicketArt.crisp(0.80f);
-        float subSc = TicketArt.crispAscii(0.46f);
-        Component subComp = oswald(subCode);
-        float boxW = Math.max(font.width(mainLabel) * mainSc, font.width(subComp) * subSc) + 16.0f;
-        float boxH = 19.5f;
+        float mainSc = TicketArt.crisp(0.80f * k);
+        boolean showSub = subCode != null && !subCode.isBlank() && k >= 0.88f;
+        float subSc = showSub ? oswaldScale(0.64f * k) : 0.0f;
+        Component subComp = showSub ? oswald(subCode) : Component.empty();
+        float boxW = Math.max(font.width(mainLabel) * mainSc, showSub ? font.width(subComp) * subSc : 0.0f) + 12.0f * k + 3.0f;
+        float boxH = showSub ? (19.0f * k) : Math.max(12.2f, 15.2f * k);
 
         g.pose().pushPose();
         try {
@@ -846,10 +1304,15 @@ final class DecoArt {
             g.pose().scale(impact, impact, 1.0f);
             ArchiveMaterial.tinted(g, ArchiveMaterial.RUBBER_STAMP_FRAME,
                     -boxW * 0.5f, -boxH * 0.5f, boxW, boxH, inkColor, visA * 0.88f);
-            scaled(g, font, mainLabel, -font.width(mainLabel) * mainSc * 0.5f, -boxH * 0.5f + 3.4f,
-                    mainSc, a(inkColor, visA * 0.92f), false);
-            scaled(g, font, subComp, -font.width(subComp) * subSc * 0.5f, boxH * 0.5f - 7.2f,
-                    subSc, a(inkColor, visA * 0.80f), false);
+            if (showSub) {
+                scaled(g, font, mainLabel, -font.width(mainLabel) * mainSc * 0.5f, -boxH * 0.5f + 2.8f * k,
+                        mainSc, a(inkColor, visA * 0.92f), false);
+                scaled(g, font, subComp, -font.width(subComp) * subSc * 0.5f, boxH * 0.5f - 7.0f * k,
+                        subSc, a(inkColor, visA * 0.80f), false);
+            } else {
+                scaled(g, font, mainLabel, -font.width(mainLabel) * mainSc * 0.5f, -4.0f * mainSc,
+                        mainSc, a(inkColor, visA * 0.94f), false);
+            }
         } finally {
             g.pose().popPose();
         }
@@ -866,93 +1329,148 @@ final class DecoArt {
         float lift = hover * 1.2f;
         float cy = y - lift;
 
-        // 1) 厚卡纸博物馆级倒角装裱卡与 Art Deco 双线希腊回纹四角框（受左上台灯空间光照）
         ArchiveMaterial.lit(g, ArchiveMaterial.ITEM_CARD_DECO, x - 1.6f, cy - 1.4f, w + 3.8f, h + 3.8f,
                 0.72f, hover * 0.32f, alpha);
 
-        // 2) 程序化 3D 浮雕与可动机构实物道具（带台灯定向投影、金属/玻璃/胡桃木 PBR 高光及悬停 3D 检视旋转）
         boolean specimen = h >= 50.0f;
-        float iconScale = specimen ? Mth.clamp((h - 27.0f) / 16.0f, 1.55f, 2.65f)
-                : (h >= 32.0f ? 1.24f : 1.02f);
-        float iconBox = 16.0f * iconScale;
-        float icx = specimen ? x + w * 0.5f : x + 9.0f + iconBox * 0.5f;
-        float icy = specimen ? cy + (h - 15.5f) * 0.5f : cy + h * 0.5f;
-        if (stack != null && !stack.isEmpty() && alpha > 0.35f) {
-            ArchiveItemModel3D.renderItemSpecimen(g, font, stack, icx, icy, iconBox,
-                    hover, reveal01, alpha, true, lightweight);
+        float nameY = specimen
+                ? (cy + h - (subtitle != null ? 22.5f : 15.0f))
+                : (subtitle != null ? cy + (h - 18.0f) * 0.5f : cy + (h - 8.0f) * 0.5f);
+
+        float iconBox;
+        float icx;
+        float icy;
+        if (specimen) {
+            float topInset = 4.6f;
+            float availIconH = Math.max(14.0f, (nameY - 2.6f) - (cy + topInset));
+            // Reserve 1.07x envelope for 1.065x hover turntable zoom so 3D specimen bottom never touches bold item name
+            iconBox = Mth.clamp(Math.min(availIconH / 1.075f, Math.min(w * 0.44f, 16.0f * 2.35f)), 14.0f, 36.0f);
+            icx = x + w * 0.5f;
+            icy = cy + topInset + availIconH * 0.5f;
+        } else {
+            float iconScale = h >= 32.0f ? 1.22f : 1.00f;
+            iconBox = 16.0f * iconScale;
+            icx = x + 9.0f + iconBox * 0.5f;
+            icy = cy + h * 0.5f;
         }
 
-        // 3) 道具标题、槽位副标与金币价格徽章
-        int tx = Math.round(specimen ? x + 9.0f : (icx + iconBox * 0.5f + 7.0f));
-        float bScale = TicketArt.crisp(0.85f);
-        int badgeW = badgeRight != null ? Math.round(font.width(badgeRight) * bScale) + 13 : 0;
-        int maxW = Math.max(18, Math.round(x + w - 8.5f) - tx - badgeW);
+        float fluo = ArchiveMaterial.fluorescenceStrength();
+        int fluoRgb = ArchiveMaterial.detailFluorescentRgb();
+        if (stack != null && !stack.isEmpty() && alpha > 0.35f) {
+            if (fluo > 0.004f) {
+                GuiGeo itemGlow = GuiGeo.glow(g);
+                itemGlow.softGlow(icx, icy, iconBox * 0.72f, iconBox * 0.70f, fluoRgb,
+                        Math.min(255, Math.round((18.0f + 12.0f * hover) * fluo * alpha)));
+                itemGlow.end();
+            }
+            ArchiveItemModel3D.renderItemSpecimen(g, font, stack, icx, icy, iconBox,
+                    hover, reveal01, alpha, true, lightweight, fluoRgb, fluo * 0.32f);
+        }
+
+        int tx = Math.round(specimen ? x + 8.5f : (icx + iconBox * 0.5f + 6.5f));
+        float bScale = TicketArt.crisp(0.82f);
+        int badgeW = 0;
+        if (badgeRight != null) {
+            int rawBw = Math.max(1, font.width(badgeRight));
+            float maxBadgeAlloc = Math.max(22.0f, w * 0.38f);
+            if (rawBw * bScale > maxBadgeAlloc) {
+                bScale = Math.max(0.56f, maxBadgeAlloc / rawBw);
+            }
+            badgeW = Math.round(rawBw * bScale) + 6;
+        }
+        int maxW = Math.max(18, Math.round(x + w - 8.0f) - tx - badgeW);
         Component name = stack != null ? stack.getHoverName() : Component.empty();
         Component plainName = Component.literal(name.getString()).withStyle(ChatFormatting.BOLD);
-        float nameY = specimen ? cy + h - 24.5f : (subtitle != null ? cy + (h - 18.0f) * 0.5f : cy + (h - 8.0f) * 0.5f);
-        text(g, font, TicketArt.fit(font, plainName, maxW), tx, nameY, a(PAPER_INK_TITLE, alpha), false);
+        text(g, font, TicketArt.fit(font, plainName, maxW), tx, nameY, a(paperInkTitle(), alpha), false);
 
         if (subtitle != null) {
-            float sc = TicketArt.crisp(0.75f);
-            scaled(g, font, TicketArt.fit(font, subtitle, maxW / sc), tx, nameY + 10.0f, sc,
-                    a(PAPER_INK_MUTED, alpha), false);
+            float sc = TicketArt.crisp(0.74f);
+            int subMaxW = Math.max(18, Math.round(x + w - 8.0f) - tx);
+            scaled(g, font, TicketArt.fit(font, subtitle, subMaxW / sc), tx, nameY + 9.8f, sc,
+                    a(paperInkMuted(), alpha), false);
         }
         if (badgeRight != null) {
-            float bx = x + w - 8.5f - font.width(badgeRight) * bScale;
+            float bx = x + w - 8.0f - font.width(badgeRight) * bScale;
             int baseVertexCol = richStyledBadge ? a(0xFFFFFFFF, alpha) : a(0xFF8E3024, alpha);
-            scaled(g, font, badgeRight, bx, specimen ? nameY : cy + (h - 7.5f) * 0.5f, bScale, baseVertexCol, false);
+            scaled(g, font, badgeRight, bx, specimen ? nameY + 0.5f : cy + (h - 7.5f) * 0.5f, bScale, baseVertexCol, false);
         }
     }
 
-    /**
-     * 绘制图1右页底部的「四联打孔做旧撕裂残票式补给存根条」（带程序化 3D 微型道具与撕口纹理）。
-     */
     static void drawPerforatedCouponStrip(GuiGraphics g, Font font, List<CouponStub> stubs,
                                           float x, float y, float w, float h,
                                           int hoveredIdx, float alpha, boolean lightweight) {
-        if (stubs == null || stubs.isEmpty() || alpha <= 0.01f || w <= 24.0f || h <= 14.0f) return;
+        drawPerforatedCouponStrip(g, font, stubs, 0, w < 212.0f ? 2 : 4, x, y, w, h, hoveredIdx, alpha, lightweight);
+    }
 
-        ArchiveMaterial.lit(g, ArchiveMaterial.COUPON_STRIP_DECO,
+    static void drawPerforatedCouponStrip(GuiGraphics g, Font font, List<CouponStub> stubs,
+                                          int startIndex, int cols,
+                                          float x, float y, float w, float h,
+                                          int hoveredIdx, float alpha, boolean lightweight) {
+        if (stubs == null || stubs.isEmpty() || alpha <= 0.01f || w <= 24.0f || h <= 14.0f) return;
+        int slots = (cols == 2) ? 2 : 4;
+
+        ArchiveMaterial.litVariant(g, ArchiveMaterial.COUPON_STRIP_DECO, slots,
                 x - 1.5f, y - 1.2f, w + 3.5f, h + 3.0f, 0.72f, 0.0f, alpha);
 
-        int slots = 4;
         float segW = w / slots;
-        int actual = Math.min(slots, stubs.size());
-
-        if (hoveredIdx >= 0 && hoveredIdx < actual) {
+        int localHover = hoveredIdx - startIndex;
+        if (localHover >= 0 && localHover < slots && startIndex + localHover < stubs.size()) {
             GuiGeo hl = GuiGeo.begin(g);
-            float hx0 = x + hoveredIdx * segW + 2.5f;
+            float hx0 = x + localHover * segW + 2.5f;
             hl.rect(hx0, y + 2.2f, hx0 + segW - 5.0f, y + h - 2.2f, a(0xFFFFFCF2, 0.42f * alpha));
             hl.end();
         }
 
+        float fluo = ArchiveMaterial.fluorescenceStrength();
+        int fluoRgb = ArchiveMaterial.detailFluorescentRgb();
         for (int i = 0; i < slots; i++) {
             float sx0 = x + i * segW;
-            if (i < actual) {
-                CouponStub stub = stubs.get(i);
-                boolean hov = (i == hoveredIdx);
+            int globalIdx = startIndex + i;
+            if (globalIdx < stubs.size()) {
+                CouponStub stub = stubs.get(globalIdx);
+                boolean hov = (globalIdx == hoveredIdx);
+                float iconBox = segW < 62.0f ? 11.8f : 13.5f;
+                float iconLeft = segW < 62.0f ? 4.2f : 5.0f;
                 if (stub.stack() != null && !stub.stack().isEmpty() && alpha > 0.35f) {
-                    float box = 13.5f;
+                    float icx = sx0 + iconLeft + iconBox * 0.5f;
+                    float icy = y + h * 0.5f;
+                    if (fluo > 0.004f) {
+                        GuiGeo cGlow = GuiGeo.glow(g);
+                        cGlow.softGlow(icx, icy, iconBox * 0.70f, iconBox * 0.70f, fluoRgb,
+                                Math.min(255, Math.round((15.0f + (hov ? 12.0f : 0.0f)) * fluo * alpha)));
+                        cGlow.end();
+                    }
                     ArchiveItemModel3D.renderItemSpecimen(g, null, stub.stack(),
-                            sx0 + 5.0f + box * 0.5f, y + h * 0.5f, box,
-                            hov ? 1.0f : 0.0f, 1.0f, alpha, false, lightweight);
+                            icx, icy, iconBox,
+                            hov ? 1.0f : 0.0f, 1.0f, alpha, false, lightweight, fluoRgb, fluo * 0.30f);
                 }
-                float tx = sx0 + 20.5f;
-                int avail = Math.max(12, Math.round(segW - 25.0f));
-                float codeSc = TicketArt.crispAscii(0.5f);
-                scaled(g, font, oswald(stub.code()), tx, y + 4.0f, codeSc, a(PAPER_INK_MUTED, 0.92f * alpha), false);
+                float tx = sx0 + iconLeft + iconBox + 2.6f;
+                float avail = Math.max(14.0f, (sx0 + segW - 3.8f) - tx);
+                float codeSc = oswaldScale(0.64f);
+                Component codeComp = TicketArt.fit(font, oswald(stub.code()), avail / codeSc);
+                scaled(g, font, codeComp, tx, y + 3.6f, codeSc, a(paperInkMuted(), 0.90f * alpha), false);
+
                 float lblSc = TicketArt.crisp(0.76f);
                 int lblCol = stub.richStyledLabel()
                         ? a(0xFFFFFFFF, alpha)
-                        : a(hov ? POSTMARK_RED : PAPER_INK_TITLE, alpha);
-                Component lbl = stub.richStyledLabel() ? stub.label() : TicketArt.fit(font, stub.label(), avail / lblSc);
-                scaled(g, font, lbl, tx, y + h - 10.8f, lblSc, lblCol, false);
+                        : a(hov ? POSTMARK_RED : paperInkTitle(), alpha);
+                Component lbl = stub.label();
+                if (stub.richStyledLabel()) {
+                    // Proportionally shrink rich gold-coin price labels so 3~4 digit prices never cross tear seams
+                    int rawW = Math.max(1, font.width(lbl));
+                    if (rawW * lblSc > avail) {
+                        lblSc = Math.max(0.50f, avail / (float) rawW);
+                    }
+                } else {
+                    lbl = TicketArt.fit(font, lbl, avail / lblSc);
+                }
+                scaled(g, font, lbl, tx, y + h - 10.6f, lblSc, lblCol, false);
             } else {
-                float wmSc = TicketArt.crispAscii(0.50f);
-                Component wm = oswald(String.format(Locale.ROOT, "STUB-%02d \u00B7 N/A", i + 1));
+                float wmSc = oswaldScale(0.64f);
+                Component wm = oswald(String.format(Locale.ROOT, "STUB-%02d", globalIdx + 1));
                 float ww = font.width(wm) * wmSc;
-                scaled(g, font, wm, sx0 + (segW - ww) * 0.5f, y + (h - 4.5f) * 0.5f, wmSc,
-                        a(PAPER_INK_FAINT, 0.62f * alpha), false);
+                scaled(g, font, wm, sx0 + (segW - ww) * 0.5f, y + (h - 5.5f) * 0.5f, wmSc,
+                        a(PAPER_INK_FAINT, 0.58f * alpha), false);
             }
         }
     }
@@ -972,36 +1490,49 @@ final class DecoArt {
 
         float padL = w * (10.0f / 512.0f);
         float padR = w * (14.0f / 512.0f);
-        float stubX = x + w * 0.70f;
+        float stubX = x + w * TICKET_STUB_FRACTION;
 
+        float fluo = ArchiveMaterial.fluorescenceStrength();
+        int fluoRgb = ArchiveMaterial.detailFluorescentRgb();
         if (stack != null && !stack.isEmpty() && alpha > 0.35f) {
+            float icx = x + padL + 15.0f;
+            float icy = cy + h * 0.5f;
+            if (fluo > 0.004f) {
+                GuiGeo sGlow = GuiGeo.glow(g);
+                sGlow.softGlow(icx, icy, 11.5f, 11.5f, fluoRgb,
+                        Math.min(255, Math.round((16.0f + 12.0f * hover) * fluo * alpha)));
+                sGlow.end();
+            }
             ArchiveItemModel3D.renderItemSpecimen(g, font, stack,
-                    x + padL + 16.0f, cy + h * 0.5f, 16.5f,
-                    hover, reveal01, alpha, true, lightweight);
+                    icx, icy, 16.0f,
+                    hover, reveal01, alpha, true, lightweight, fluoRgb, fluo * 0.32f);
         }
 
-        int tx = Math.round(x + padL + 29.0f);
-        int maxW = Math.max(16, Math.round(stubX - 5.0f) - tx);
+        int tx = Math.round(x + padL + 27.5f);
+        int maxW = Math.max(16, Math.round(stubX - 4.5f) - tx);
         Component name = stack != null
                 ? Component.literal(stack.getHoverName().getString()).withStyle(ChatFormatting.BOLD)
                 : Component.empty();
-        text(g, font, TicketArt.fit(font, name, maxW), tx, cy + 5.0f, a(PAPER_INK_TITLE, alpha), false);
+        text(g, font, TicketArt.fit(font, name, maxW), tx, cy + 5.0f, a(paperInkTitle(), alpha), false);
 
         Component slotHint = Component.translatable("screen.habitrain_core.role_archive.shop_slot", slotIndex + 1);
         float sc = TicketArt.crisp(0.72f);
         scaled(g, font, TicketArt.fit(font, slotHint, maxW / sc), tx, cy + 15.8f, sc,
-                a(PAPER_INK_MUTED, alpha), false);
+                a(paperInkMuted(), alpha), false);
 
         float stubCx = (stubX + (x + w - padR)) * 0.5f;
-        float tiny = TicketArt.crispAscii(0.50f);
+        float stubW = Math.max(14.0f, (x + w - padR) - stubX - 3.0f);
+        float tiny = oswaldScale(0.64f);
         Component stubNo = oswald(String.format(Locale.ROOT, "NO.%02d", slotIndex + 1));
-        scaled(g, font, stubNo, stubCx - font.width(stubNo) * tiny * 0.5f, cy + 4.5f, tiny,
+        if (font.width(stubNo) * tiny > stubW) {
+            tiny = Math.max(0.52f, stubW / Math.max(1.0f, font.width(stubNo)));
+        }
+        scaled(g, font, stubNo, stubCx - font.width(stubNo) * tiny * 0.5f, cy + 4.2f, tiny,
                 a(PAPER_INK_SEPIA, 0.90f * alpha), false);
 
-        float stubW = (x + w - padR) - stubX - 4.0f;
         float pScale = Math.min(TicketArt.crisp(0.82f), stubW / Math.max(1, font.width(priceComp)));
-        pScale = Math.max(0.55f, pScale);
-        scaled(g, font, priceComp, stubCx - font.width(priceComp) * pScale * 0.5f, cy + h - 12.0f, pScale,
+        pScale = Math.max(0.50f, pScale);
+        scaled(g, font, priceComp, stubCx - font.width(priceComp) * pScale * 0.5f, cy + h - 11.8f, pScale,
                 a(0xFFFFFFFF, alpha), false);
     }
 
@@ -1019,29 +1550,6 @@ final class DecoArt {
         }
     }
 
-    static void glassPanel(GuiGeo geo, float x, float y, float w, float h, float cutTL, float cutBR,
-                           int topBg, int bottomBg, int borderCol, float borderWidth, float specularAlpha) {
-        if (w <= 1.0f || h <= 1.0f) return;
-        float[] poly = bevelPolygon(x, y, w, h, cutTL, cutBR);
-        geo.convexV(poly, y, y + h, topBg, bottomBg);
-        if (((borderCol >>> 24) & 0xFF) > 0 && borderWidth > 0.05f) {
-            geo.outline(poly, borderWidth, borderCol);
-        }
-    }
-
-    static void glassPill(GuiGeo geo, float x, float y, float w, float h, float cut,
-                          int topBg, int bottomBg, int borderCol, float borderWidth) {
-        if (w <= 1.0f || h <= 1.0f) return;
-        float[] poly = pillPolygon(x, y, w, h, cut);
-        geo.convexV(poly, y, y + h, topBg, bottomBg);
-        if (((borderCol >>> 24) & 0xFF) > 0 && borderWidth > 0.05f) {
-            geo.outline(poly, borderWidth, borderCol);
-        }
-    }
-
-    /**
-     * 首尾线宽与透明度双平滑收尖的书法感渐变横线（Tapered Quad + 微晕羽化边），彻底消灭生硬平头截断单线。
-     */
     static void taperedHorizQuad(GuiGeo geo, float x0, float x1, float y,
                                  float maxHalfThickness, int rgb, float alpha) {
         float span = x1 - x0;
@@ -1055,14 +1563,12 @@ final class DecoArt {
         float ht = Math.max(0.24f, maxHalfThickness);
         float haloHt = ht + 0.55f;
 
-        // Soft paper-ink capillary feather halo
         geo.quad(x0, y, cZero, xm0, y - haloHt, cHalo, xm0, y + haloHt, cHalo, x0, y, cZero);
         if (xm1 > xm0 + 0.1f) {
             geo.quad(xm0, y - haloHt, cHalo, xm1, y - haloHt, cHalo, xm1, y + haloHt, cHalo, xm0, y + haloHt, cHalo);
         }
         geo.quad(xm1, y - haloHt, cHalo, x1, y, cZero, x1, y, cZero, xm1, y + haloHt, cHalo);
 
-        // Crisp tapered core stroke
         geo.quad(x0, y, cZero, xm0, y - ht, cPeak, xm0, y + ht, cPeak, x0, y, cZero);
         if (xm1 > xm0 + 0.1f) {
             geo.quad(xm0, y - ht, cPeak, xm1, y - ht, cPeak, xm1, y + ht, cPeak, xm0, y + ht, cPeak);
@@ -1070,13 +1576,6 @@ final class DecoArt {
         geo.quad(xm1, y - ht, cPeak, x1, y, cZero, x1, y, cZero, xm1, y + ht, cPeak);
     }
 
-    /**
-     * 统一有始有终的柔和古典装饰分割线：
-     * <ul>
-     *   <li>{@code symmetricCenter == false}：起笔设置精巧双环微菱形锚点，线身采用 Tapered Quad 平滑收尖，尾端配呼应收束止点（Finial）；</li>
-     *   <li>{@code symmetricCenter == true}：中央设置双层镂空微菱形与对称星点，两侧翼线平滑收尖渐隐并配微锚点。</li>
-     * </ul>
-     */
     static void softOrnateRule(GuiGeo geo, float x0, float x1, float y,
                                int lineColor, int accentColor, float alpha, boolean symmetricCenter) {
         float span = x1 - x0;
@@ -1096,7 +1595,6 @@ final class DecoArt {
             return;
         }
 
-        // Left-to-right editorial rule: twin-ring diamond origin anchor -> tapered stroke -> delicate tail finial
         float ax = x0 + 2.2f;
         geo.ring(ax, y, 1.45f, 2.15f, a(lineColor, 0.62f * alpha));
         geo.diamond(ax, y, 1.20f, 1.20f, a(accentColor, 0.92f * alpha));
@@ -1113,9 +1611,6 @@ final class DecoArt {
         }
     }
 
-    /**
-     * 柔和切角/古典内凹扇角框（替代生硬 90 度直角 {@code rectOutline}）。
-     */
     static void softChamferBox(GuiGeo geo, float x, float y, float w, float h, float cut,
                                int fillTop, int fillBot, int strokeCol, float alpha) {
         if (w <= 2.0f || h <= 2.0f || alpha <= 0.01f) return;
@@ -1135,12 +1630,15 @@ final class DecoArt {
 
     static void endMark(GuiGeo geo, float cx, float cy, int accent, float alpha) {
         if (alpha <= 0.01f) return;
-        taperedHorizQuad(geo, cx - 44.0f, cx - 7.5f, cy, 0.36f, PAPER_RULE, 0.68f * alpha);
-        taperedHorizQuad(geo, cx + 7.5f, cx + 44.0f, cy, 0.36f, PAPER_RULE, 0.68f * alpha);
-        geo.ring(cx, cy, 2.3f, 3.1f, a(accent, 0.72f * alpha));
-        geo.diamond(cx, cy, 1.45f, 1.45f, a(accent, 0.90f * alpha));
-        geo.disc(cx - 5.8f, cy, 0.65f, a(PAPER_RULE, 0.65f * alpha));
-        geo.disc(cx + 5.8f, cy, 0.65f, a(PAPER_RULE, 0.65f * alpha));
+        int ruleCol = paperRuleCol();
+        float fluo = ArchiveMaterial.fluorescenceStrength();
+        int gemCol = fluo > 0.004f ? mix(accent, ArchiveMaterial.detailFluorescentRgb(), fluo * 0.55f) : accent;
+        taperedHorizQuad(geo, cx - 44.0f, cx - 7.5f, cy, 0.36f, ruleCol, 0.68f * alpha);
+        taperedHorizQuad(geo, cx + 7.5f, cx + 44.0f, cy, 0.36f, ruleCol, 0.68f * alpha);
+        geo.ring(cx, cy, 2.3f, 3.1f, a(gemCol, 0.72f * alpha));
+        geo.diamond(cx, cy, 1.45f, 1.45f, a(gemCol, 0.90f * alpha));
+        geo.disc(cx - 5.8f, cy, 0.65f, a(ruleCol, 0.65f * alpha));
+        geo.disc(cx + 5.8f, cy, 0.65f, a(ruleCol, 0.65f * alpha));
     }
 
     // ==================== 9. 阵营像素标识贴图与非角色徽记渲染 ====================
@@ -1148,7 +1646,14 @@ final class DecoArt {
     static void factionEmblem(GuiGraphics g, @Nullable ResourceLocation spriteId,
                               @Nullable ResourceLocation fallbackPng,
                               float cx, float cy, float targetHeight, float alpha) {
-        if (alpha <= 0.01f || targetHeight <= 1.0f || (spriteId == null && fallbackPng == null)) return;
+        factionEmblemTinted(g, spriteId, fallbackPng, cx, cy, targetHeight, 1.0f, 1.0f, 1.0f, alpha);
+    }
+
+    static void factionEmblemTinted(GuiGraphics g, @Nullable ResourceLocation spriteId,
+                                    @Nullable ResourceLocation fallbackPng,
+                                    float cx, float cy, float targetHeight,
+                                    float red, float green, float blue, float alpha) {
+        if (alpha <= 0.004f || targetHeight <= 1.0f || (spriteId == null && fallbackPng == null)) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc == null) return;
 
@@ -1172,13 +1677,16 @@ final class DecoArt {
                 try {
                     g.pose().translate(x0, y0, 0.0f);
                     g.pose().scale(scale, scale, 1.0f);
-                    g.blit(0, 0, 0, 14, 17, sprite, 1.0f, 1.0f, 1.0f, clampedAlpha);
+                    g.blit(0, 0, 0, 14, 17, sprite, red, green, blue, clampedAlpha);
                     g.flush();
                 } finally {
                     g.pose().popPose();
                 }
             } else if (fallbackPng != null) {
-                blitTexturedQuad(g, fallbackPng, x0, y0, x0 + drawW, y0 + drawH, clampedAlpha);
+                int tintRgb = (Mth.clamp(Math.round(red * 255.0f), 0, 255) << 16)
+                        | (Mth.clamp(Math.round(green * 255.0f), 0, 255) << 8)
+                        | Mth.clamp(Math.round(blue * 255.0f), 0, 255);
+                blitTexturedQuadColor(g, fallbackPng, x0, y0, x0 + drawW, y0 + drawH, a(0xFF000000 | tintRgb, clampedAlpha));
             }
         } finally {
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -1188,10 +1696,14 @@ final class DecoArt {
 
     static void blitTexturedQuad(GuiGraphics g, ResourceLocation tex,
                                  float x0, float y0, float x1, float y1, float alpha) {
+        blitTexturedQuadColor(g, tex, x0, y0, x1, y1, a(0xFFFFFFFF, alpha));
+    }
+
+    private static void blitTexturedQuadColor(GuiGraphics g, ResourceLocation tex,
+                                              float x0, float y0, float x1, float y1, int col) {
         RenderSystem.setShaderTexture(0, tex);
         RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
         Matrix4f pose = g.pose().last().pose();
-        int col = a(0xFFFFFFFF, alpha);
         BufferBuilder buf = Tesselator.getInstance().begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_TEX_COLOR);
         buf.addVertex(pose, x0, y0, 0.0f).setUv(0.0f, 0.0f).setColor(col);
         buf.addVertex(pose, x0, y1, 0.0f).setUv(0.0f, 1.0f).setColor(col);

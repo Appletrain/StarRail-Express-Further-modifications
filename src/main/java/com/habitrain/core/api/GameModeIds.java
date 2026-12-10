@@ -6,29 +6,28 @@ import java.util.Locale;
  * Canonical short game-mode ids and mapping from registry / SRE identifiers.
  *
  * <p>Registry keys are {@code habitrain_core:<shortId>} (see
- * {@link GameModeRegistry#register}). Upstream SRE blackout is {@code sre:blackout}
- * and canonicalizes to {@link #BLACKOUT}.
+ * {@link GameModeRegistry#register}).
  */
 public final class GameModeIds {
-    /**
-     * 停电模式的规范短 ID。
-     *
-     * <p>审核 B8：本常量曾被标为 {@code @Deprecated}（"this mode is no longer registered
-     * or playable"），但它同时是 {@link #canonical} 的活跃返回值之一，也是
-     * {@link com.habitrain.core.api.match.MatchSettlement#modeId()} 的合法取值——「已废弃的常量」与「当前对外返回值」
-     * 自相矛盾，按文档避开它的第三方会漏判停电局。现在恢复为活跃语义：
-     * <b>本模组不再注册/不可玩该模式，但历史与上游对局仍然会产生这个 ID。</b></p>
-     */
-    public static final String BLACKOUT = "habitrain:blackout";
     public static final String MURDER = "sre:murder";
+    public static final String ROLE_ROTATION = "sre:role_rotation";
+    public static final String TNT_TAG = "sre:tnt_tag";
+    public static final String EVIL_WAR = "sre:evil_war";
+    public static final String SUPER_LOOSE_END = "sre:super_loose_end";
+    public static final String GAMBLER = "sre:gambler";
+    public static final String ROLE_PICK = "sre:role_pick";
     public static final String REPAIR = "sre:repair";
     public static final String LOOSE_ENDS = "wathe:loose_ends";
 
-    public static final String REGISTRY_BLACKOUT = "habitrain_core:habitrain:blackout";
     public static final String REGISTRY_MURDER = "habitrain_core:sre:murder";
+    public static final String REGISTRY_ROLE_ROTATION = "habitrain_core:sre:role_rotation";
+    public static final String REGISTRY_TNT_TAG = "habitrain_core:sre:tnt_tag";
+    public static final String REGISTRY_EVIL_WAR = "habitrain_core:sre:evil_war";
+    public static final String REGISTRY_SUPER_LOOSE_END = "habitrain_core:sre:super_loose_end";
+    public static final String REGISTRY_GAMBLER = "habitrain_core:sre:gambler";
+    public static final String REGISTRY_ROLE_PICK = "habitrain_core:sre:role_pick";
     public static final String REGISTRY_REPAIR = "habitrain_core:sre:repair";
 
-    public static final String SRE_BLACKOUT = "sre:blackout";
     public static final String SRE_REPAIR_ESCAPE = "canyuesama:repair_escape";
 
     private GameModeIds() {}
@@ -46,7 +45,7 @@ public final class GameModeIds {
      * {@link #MURDER}。<b>需要区分「未知」的调用方请用
      * {@link #canonicalOrNull(String)}</b>——它只做映射，不做回落。
      *
-     * @param raw 上游模式 id（{@code sre:murder} / {@code sre:blackout} /
+     * @param raw 上游模式 id（{@code sre:murder} / {@code sre:role_rotation} /
      *            {@code canyuesama:repair_escape} / 类名片段 / 注册表 fullId）
      * @return 规范短 id；{@code null} 或空白按 {@link #MURDER} 处理（见上）
      */
@@ -57,14 +56,15 @@ public final class GameModeIds {
         String trimmed = raw.trim();
         // 审核 B9：Locale.ROOT，避免 tr/az 默认 Locale 让 "REPAIR"/"MURDER" 漏判。
         String lower = trimmed.toLowerCase(Locale.ROOT);
-        if (isBlackout(lower)) {
-            return BLACKOUT;
-        }
         if (isRepair(lower)) {
             return REPAIR;
         }
         if (isMurder(lower)) {
             return MURDER;
+        }
+        String bridged = canonicalBridgedSre(trimmed, lower);
+        if (bridged != null) {
+            return bridged;
         }
         int dot = trimmed.lastIndexOf('.');
         if (dot >= 0 && dot + 1 < trimmed.length() && trimmed.indexOf(':') < 0) {
@@ -93,16 +93,29 @@ public final class GameModeIds {
         return raw == null || raw.isBlank() ? null : canonical(raw);
     }
 
-    public static boolean isBlackout(String raw) {
-        if (raw == null) {
+    /**
+     * True iff {@code raw} is an authoritative {@code habitrain_core:sre:*} or {@code sre:*}
+     * built-in SRE game mode id that boots through upstream {@code GameUtils.startGame -> trueStartGame}.
+     */
+    public static boolean isNativeSreMode(String raw) {
+        if (raw == null || raw.isBlank()) {
             return false;
         }
-        String lower = stripKnownPrefix(raw.trim().toLowerCase(Locale.ROOT));
-        return BLACKOUT.equals(lower)
-                || REGISTRY_BLACKOUT.equals(lower)
-                || SRE_BLACKOUT.equals(lower)
-                || "blackout".equals(lower)
-                || (raw.indexOf(':') < 0 && SetAliases.BLACKOUT_CLASSES.contains(lower));
+        String lower = raw.trim().toLowerCase(Locale.ROOT);
+        return MURDER.equals(lower)
+                || REGISTRY_MURDER.equals(lower)
+                || ROLE_ROTATION.equals(lower)
+                || REGISTRY_ROLE_ROTATION.equals(lower)
+                || TNT_TAG.equals(lower)
+                || REGISTRY_TNT_TAG.equals(lower)
+                || EVIL_WAR.equals(lower)
+                || REGISTRY_EVIL_WAR.equals(lower)
+                || SUPER_LOOSE_END.equals(lower)
+                || REGISTRY_SUPER_LOOSE_END.equals(lower)
+                || GAMBLER.equals(lower)
+                || REGISTRY_GAMBLER.equals(lower)
+                || ROLE_PICK.equals(lower)
+                || REGISTRY_ROLE_PICK.equals(lower);
     }
 
     public static boolean isRepair(String raw) {
@@ -132,14 +145,48 @@ public final class GameModeIds {
                 || (raw.indexOf(':') < 0 && SetAliases.MURDER_CLASSES.contains(lower));
     }
 
+    private static @org.jetbrains.annotations.Nullable String canonicalBridgedSre(String rawTrimmed, String lower) {
+        boolean hasColon = rawTrimmed.indexOf(':') >= 0;
+        String stripped = stripKnownPrefix(lower);
+        if (ROLE_ROTATION.equals(stripped) || (!hasColon && SetAliases.ROLE_ROTATION_CLASSES.contains(stripped))) {
+            return ROLE_ROTATION;
+        }
+        if (TNT_TAG.equals(stripped) || (!hasColon && SetAliases.TNT_TAG_CLASSES.contains(stripped))) {
+            return TNT_TAG;
+        }
+        if (EVIL_WAR.equals(stripped) || (!hasColon && SetAliases.EVIL_WAR_CLASSES.contains(stripped))) {
+            return EVIL_WAR;
+        }
+        if (SUPER_LOOSE_END.equals(stripped) || (!hasColon && SetAliases.SUPER_LOOSE_END_CLASSES.contains(stripped))) {
+            return SUPER_LOOSE_END;
+        }
+        if (GAMBLER.equals(stripped) || (!hasColon && SetAliases.GAMBLER_CLASSES.contains(stripped))) {
+            return GAMBLER;
+        }
+        if (ROLE_PICK.equals(stripped) || (!hasColon && SetAliases.ROLE_PICK_CLASSES.contains(stripped))) {
+            return ROLE_PICK;
+        }
+        return null;
+    }
+
     private static final class SetAliases {
-        private static final java.util.Set<String> BLACKOUT_CLASSES = java.util.Set.of(
-                "sreblackoutgamemode", "blackoutgamemode");
         private static final java.util.Set<String> REPAIR_CLASSES = java.util.Set.of(
                 "srerepairgamemode", "repairgamemode", "repairescapegamemode",
                 "srerepairescapegamemode");
         private static final java.util.Set<String> MURDER_CLASSES = java.util.Set.of(
                 "sremurdergamemode", "murdergamemode");
+        private static final java.util.Set<String> ROLE_ROTATION_CLASSES = java.util.Set.of(
+                "srerolerotationgamemode", "rolerotationgamemode");
+        private static final java.util.Set<String> TNT_TAG_CLASSES = java.util.Set.of(
+                "sretnttaggamemode", "tnttaggamemode");
+        private static final java.util.Set<String> EVIL_WAR_CLASSES = java.util.Set.of(
+                "sreevilwargamemode", "evilwargamemode");
+        private static final java.util.Set<String> SUPER_LOOSE_END_CLASSES = java.util.Set.of(
+                "sresuperlooseendgamemode", "superlooseendgamemode");
+        private static final java.util.Set<String> GAMBLER_CLASSES = java.util.Set.of(
+                "sregamblergamemode", "gamblergamemode");
+        private static final java.util.Set<String> ROLE_PICK_CLASSES = java.util.Set.of(
+                "srerolepickgamemode", "rolepickgamemode");
     }
 
     private static String stripKnownPrefix(String lower) {

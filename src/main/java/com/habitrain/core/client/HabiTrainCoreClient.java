@@ -112,14 +112,17 @@ public class HabiTrainCoreClient implements ClientModInitializer {
         // 角色动作客户端结果 API：注册超时 tick
         com.habitrain.core.client.role.RoleActionClientSession.INSTANCE.registerTick();
 
-        // 苹果星夜·列车乘员档案册（接管已从上游移除的 RoleIntroduceScreen）
+        // 苹果星夜·列车乘员档案册（接管已从上游移除的 RoleIntroduceScreen）与双阶段死亡/旁观 Tab 乘员点名舱单
         org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry.register(
                 com.habitrain.core.client.gui.AppleRoleArchiveScreen::new);
+        org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry.setSuppressDefaultInventoryIntroOverlay(true);
+        com.habitrain.core.client.gui.PassengerManifestController.init();
 
         // 生命周期事件处理（JOIN / DISCONNECT / 游戏结束 / 配置保存回调）
         new ClientLifecycleHandler(shaderMonitor);
         com.habitrain.core.scene.client.replay.ReplayAudioSelfTest.initIfRequested();
         com.habitrain.core.client.gui.RoleArchiveScreenshotSelfTest.initIfRequested();
+        com.habitrain.core.client.gui.PassengerManifestScreenshotSelfTest.initIfRequested();
 
         // 注：SREClient.cachedHighLightMap 由 InstinctCacheFixMixin 在 <clinit> 统一替换为 ConcurrentHashMap；
         //     字幕报幕客户端接收由 SRE 原生注册（SREClient），

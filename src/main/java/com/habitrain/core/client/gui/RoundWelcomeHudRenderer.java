@@ -307,10 +307,6 @@ public final class RoundWelcomeHudRenderer {
                     context.pose().popPose();
                 }
             }
-            if (state.premiseVisible() && credit != null) {
-                renderCenteredScaledText(renderer, context, credit, creditWidth,
-                        CREDIT_TOP_Y + renderer.lineHeight / 2f, 0.9f, baseTextRgb, state.premiseAlpha(), false);
-            }
         }
 
         context.pose().popPose();

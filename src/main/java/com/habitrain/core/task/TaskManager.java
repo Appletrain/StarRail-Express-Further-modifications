@@ -455,7 +455,11 @@ public class TaskManager {
             if (modeId.contains("repair_escape") || modeId.contains("repair")) {
                 return TaskCategory.REPAIR;
             }
-            if (modeId.contains("murder")) {
+            if (modeId.contains("murder")
+                    || com.habitrain.core.api.GameModeIds.ROLE_ROTATION.equals(modeId)
+                    || com.habitrain.core.api.GameModeIds.EVIL_WAR.equals(modeId)
+                    || com.habitrain.core.api.GameModeIds.GAMBLER.equals(modeId)
+                    || com.habitrain.core.api.GameModeIds.ROLE_PICK.equals(modeId)) {
                 return TaskCategory.MURDER;
             }
             return TaskCategory.ALL;

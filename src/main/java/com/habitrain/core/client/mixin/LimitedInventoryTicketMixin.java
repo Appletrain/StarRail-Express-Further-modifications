@@ -1,6 +1,7 @@
 package com.habitrain.core.client.mixin;
 
 import com.habitrain.core.client.EliminatedRestPromptState;
+import com.habitrain.core.client.gui.AppleInventoryCrewDocket;
 import com.habitrain.core.client.gui.TicketInventoryLayer;
 import com.habitrain.core.client.gui.TicketMenuTray;
 import com.habitrain.core.client.gui.TicketPerformanceButton;
@@ -98,6 +99,8 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
     @Unique
     private TicketShopRenderer habitrain$shop;
     @Unique
+    private AppleInventoryCrewDocket habitrain$crewDocket;
+    @Unique
     private boolean habitrain$shopActive;
     @Unique
     private boolean habitrain$expandedShop;
@@ -192,6 +195,7 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         habitrain$tray.layout(this.width, this.height);
         this.addWidget(habitrain$tray);
         if (habitrain$shop == null) habitrain$shop = new TicketShopRenderer();
+        if (habitrain$crewDocket == null) habitrain$crewDocket = new AppleInventoryCrewDocket();
         habitrain$initializing = false;
         habitrain$syncTicketState();
         refreshShopLayout();
@@ -235,7 +239,17 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         habitrain$hideUpstreamGameMenu();
         if (habitrain$gameView()) {
             LimitedInventoryScreen self = (LimitedInventoryScreen) (Object) this;
-            habitrain$shop.beginFrame(self.getShopEntries(), habitrain$tray.isMouseOver(mouseX, mouseY));
+            boolean trayHover = habitrain$tray.isMouseOver(mouseX, mouseY);
+            if (habitrain$crewDocket != null) {
+                habitrain$crewDocket.prepareFrame(self, this.x, this.y,
+                        habitrain$expandedShop ? habitrain$shop.currentLayout() : null,
+                        shopWidgets, habitrain$directRoleWidgets.keySet(), trayHover);
+            }
+            boolean pointerBlocked = trayHover
+                    || (habitrain$crewDocket != null && habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY));
+            habitrain$shop.beginFrame(self.getShopEntries(), pointerBlocked);
+        } else if (habitrain$crewDocket != null) {
+            habitrain$crewDocket.setInactive();
         }
     }
 
@@ -408,6 +422,9 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                 habitrain$hideUpstreamGameMenu();
                 habitrain$shop.renderPanel(graphics);
                 habitrain$tray.renderStrip(graphics, this.x, this.y, mouseX, mouseY);
+                if (habitrain$crewDocket != null) {
+                    habitrain$crewDocket.renderBackgroundLayer(graphics, mouseX, mouseY, delta);
+                }
             }
         })) {
             ci.cancel();
@@ -445,6 +462,9 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
             // The album is in front of role/shop widgets. Its input has the same priority below.
             habitrain$renderSafely(graphics, () -> {
                 habitrain$shop.renderTooltip(graphics, mouseX, mouseY);
+                if (habitrain$crewDocket != null) {
+                    habitrain$crewDocket.renderOverlayLayer(graphics, mouseX, mouseY, delta);
+                }
                 habitrain$tray.renderTray(graphics, mouseX, mouseY);
                 habitrain$tray.renderOverlay(graphics, mouseX, mouseY);
             });
@@ -489,6 +509,10 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
             if (this.getFocused() == habitrain$tray) {
                 this.setFocused(null);
             }
+            if (habitrain$crewDocket != null
+                    && habitrain$crewDocket.mouseClicked((LimitedInventoryScreen) (Object) this, mouseX, mouseY, button)) {
+                return true;
+            }
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }
@@ -499,6 +523,7 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         if (habitrain$ticketView()) return !habitrain$ticket.isMouseOver(mouseX, mouseY);
         if (habitrain$expandedShop && habitrain$shop.contains(mouseX, mouseY)) return false;
         if (habitrain$gameView() && habitrain$tray.isMouseOver(mouseX, mouseY)) return false;
+        if (habitrain$gameView() && habitrain$crewDocket != null && habitrain$crewDocket.isMouseOver(mouseX, mouseY)) return false;
         return super.isClickOutsideBounds(mouseX, mouseY, left, top, button);
     }
 
@@ -507,6 +532,8 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         if (habitrain$ticketView() && habitrain$ticket.isMouseOver(mouseX, mouseY)
                 && habitrain$ticket.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) return true;
         if (habitrain$gameView() && habitrain$tray.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) return true;
+        if (habitrain$gameView() && habitrain$crewDocket != null
+                && habitrain$crewDocket.mouseScrolled(mouseX, mouseY, scrollY)) return true;
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
@@ -523,6 +550,10 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         }
         if (habitrain$gameView() && habitrain$tray.keyPressed(key, scanCode, modifiers)) {
             setFocused(habitrain$tray);
+            return true;
+        }
+        if (habitrain$gameView() && habitrain$crewDocket != null
+                && habitrain$crewDocket.keyPressed((LimitedInventoryScreen) (Object) this, key, scanCode)) {
             return true;
         }
         return super.keyPressed(key, scanCode, modifiers);
@@ -542,6 +573,7 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                 habitrain$tray.releaseResources();
             }
             if (habitrain$shop != null) habitrain$shop.beginFrame(List.of(), true);
+            if (habitrain$crewDocket != null) habitrain$crewDocket.onRemoved();
         }
     }
 
@@ -596,6 +628,8 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                                          Operation<Void> original) {
         if (!habitrain$ticketView() && !habitrain$expandedShop) {
             if (habitrain$gameView() && habitrain$tray.isMouseOver(mouseX, mouseY)) return;
+            if (habitrain$gameView() && habitrain$crewDocket != null
+                    && habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY)) return;
             original.call(self, graphics, mouseX, mouseY);
             return;
         }

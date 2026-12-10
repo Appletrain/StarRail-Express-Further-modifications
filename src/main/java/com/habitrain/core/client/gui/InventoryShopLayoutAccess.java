@@ -93,4 +93,33 @@ public interface InventoryShopLayoutAccess {
             return true;
         }
     }
+
+    /**
+     * Leftmost X coordinate among live, visible tracked role-selector widgets on {@code screen},
+     * or {@code fallback} when no tracked widgets are currently visible.
+     */
+    static int minTrackedWidgetLeft(Screen screen, int fallback) {
+        synchronized (ROLE_WIDGETS) {
+            Set<WeakReference<Button>> tracked = ROLE_WIDGETS.get(screen);
+            if (tracked == null || tracked.isEmpty()) return fallback;
+            Set<Object> childrenSet = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            childrenSet.addAll(screen.children());
+            int minX = fallback;
+            var it = tracked.iterator();
+            while (it.hasNext()) {
+                Button widget = it.next().get();
+                if (widget == null || !childrenSet.contains(widget)) {
+                    it.remove();
+                    continue;
+                }
+                if (widget.visible && widget.getWidth() > 0 && widget.getHeight() > 0) {
+                    minX = Math.min(minX, widget.getX());
+                }
+            }
+            if (tracked.isEmpty()) {
+                ROLE_WIDGETS.remove(screen);
+            }
+            return minX;
+        }
+    }
 }

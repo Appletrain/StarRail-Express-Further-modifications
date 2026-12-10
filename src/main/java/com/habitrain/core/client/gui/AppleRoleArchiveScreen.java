@@ -18,7 +18,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry;
-import org.agmas.noellesroles.utils.FlagUtils;
 import org.agmas.noellesroles.utils.RoleUtils;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
@@ -26,15 +25,12 @@ import org.lwjgl.glfw.GLFW;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
- * 午夜卧铺 · 列车长机密乘务卷宗（2D 虚拟桌面镜头平移 + 原位抽纸展开 + 一体化连续长卷与右侧立体书签 + 70% 鼠标跟随台灯与丁达尔浮尘重构版）。
+ * 午夜卧铺 · 列车长机密乘务卷宗（纯净阵营栏 + 职业列表底部唯一搜索框 + 卡牌颜色/文本柔和淡入淡出 + 做旧锈蚀金属卡钳 + 边缘装饰真裁切 + 名字下方章节跳转标签版）。
  */
 @Environment(EnvType.CLIENT)
 public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduceScreenRefreshAccess {
@@ -46,10 +42,13 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
     private static final long OPEN_MS = 280L;
     private static final long CLOSE_MS = 190L;
-    static final long DOSSIER_UNFOLD_MS = 360L;
-    static final float UNFOLD_STAGE1_END = 0.38f;
+    static final long ROLE_SWITCH_MS = 340L;
+    static final float ROLE_SWITCH_SWAP_POINT = 0.42f;
+    private static final long CLAMP_CLICK_MS = 320L;
     private static final long STAMP_SLAM_MS = 220L;
-    static final long EDGE_PEEK_DEBOUNCE_MS = 70L;
+    static final long EDGE_PEEK_DEBOUNCE_MS = 160L;
+    private static final long ANCHOR_JUMP_SAFETY_MS = 2500L;
+    static final float ANCHOR_JUMP_CONVERGE_EPS = 1.25f;
     private static final float CAMERA_PAN_RATE = 9.5f;
 
     static float conductorTicketOffsetPx(int slot, float maxShiftPx) {
@@ -83,22 +82,17 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     ) {
     }
 
-    record UnfoldPose(
-            float x, float y, float w, float h,
-            float angleDeg,
-            float foldCrease,
-            float contactShadow,
-            float contentAlpha,
-            boolean underSelectedTicket
-    ) {
+    record TagChipRect(int x, int w) {
     }
 
     /**
-     * 固定宽幅虚拟桌面三栏几何排布（整体视野微后拉至约 0.89x，左上角与 3D 黄铜台灯旋削底座保留 >= 20px 胡桃木桌面净空）。
+     * 固定宽幅虚拟桌面三栏几何排布（去除阵营左探书签与详情右探书签，将全部右缘富余宽度归还详情卷宗纸面）。
      */
     static ColumnsLayout solveColumns(int screenW, int screenH) {
-        boolean compact = screenH <= 275 || screenW <= 470;
+        boolean compact = ArchiveLamp.isCompactViewport(screenW, screenH);
         float photoScale = RoleArchiveBackdrop.photoScale(screenW, screenH);
+        int lampRight = Math.max(0, Math.round(ArchiveLamp.baseOuterRightScreenX(screenW, screenH)));
+        int lampBottom = Math.max(0, Math.round(ArchiveLamp.baseOuterBottomScreenY(screenW, screenH)));
 
         int stageX;
         int headerY;
@@ -107,22 +101,19 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         int panelY;
         int panelH;
         if (compact) {
-            stageX = 10;
+            stageX = Math.max(18, lampRight + 10);
             headerY = 3;
-            headerH = 17;
+            headerH = 16;
             footerH = 10;
-            panelY = headerY + headerH + 4;
+            panelY = Math.max(headerY + headerH + 10, lampBottom + 10);
             panelH = Math.max(110, screenH - panelY - footerH - 3);
         } else {
-            int lampRight = Math.round(ArchiveLamp.baseOuterRightScreenX(screenW, screenH));
-            int lampBottom = Math.round(ArchiveLamp.baseOuterBottomScreenY(screenW, screenH));
             stageX = Math.max(lampRight + 22, Math.round(photoScale * 172.0f));
             headerY = Math.max(9, Math.round(screenH * 0.024f));
             headerH = 22;
             footerH = 16;
             int baseTop = headerY + headerH + 7;
             int fullAvailH = Math.max(120, screenH - baseTop - footerH - 3);
-            // 整体台账高度微缩至约 0.89x，释放顶部与底部胡桃木桌面呼吸空间，并在任何平移态下与台灯底座保持 >=19px 垂直净空
             panelH = Math.max(115, Math.round(fullAvailH * 0.89f));
             panelY = Math.max(lampBottom + 19, baseTop + Math.round((fullAvailH - panelH) * 0.58f));
             int maxFitH = Math.max(115, screenH - panelY - footerH - 4);
@@ -133,30 +124,30 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
         int colGap = compact ? 5 : 9;
         int peekLipW = compact ? 14 : (screenW >= 800 ? 28 : 24);
-        int bookmarkOutW = compact ? 28 : (screenW >= 800 ? 48 : 40);
-        int rightDeskPad = compact ? 6 : Math.max(16, Math.round(photoScale * 40.0f));
+        int bookmarkOutW = 0;
+        int rightDeskPad = compact ? 7 : Math.max(16, Math.round(photoScale * 40.0f));
 
-        int filterW = Mth.clamp(Math.round(screenW * (compact ? 0.265f : 0.240f)), compact ? 104 : 148, 220);
-        int rosterW = Mth.clamp(Math.round(screenW * (compact ? 0.270f : 0.252f)), compact ? 108 : 156, 236);
-
-        int detailBudget = screenW - peekLipW - colGap * 2 - rosterW - bookmarkOutW - rightDeskPad;
-        if (detailBudget < (compact ? 120 : 180)) {
-            int deficit = (compact ? 120 : 180) - detailBudget;
-            rosterW = Math.max(compact ? 96 : 136, rosterW - deficit);
-            detailBudget = screenW - peekLipW - colGap * 2 - rosterW - bookmarkOutW - rightDeskPad;
-        }
-        int detailW = Mth.clamp(detailBudget, compact ? 118 : 180, 568);
-        if (!compact && detailW <= rosterW) {
-            detailW = rosterW + 24;
-        }
+        int filterW = Mth.clamp(Math.round(screenW * (compact ? 0.242f : 0.224f)), compact ? 96 : 136, 204);
+        int rosterW = Mth.clamp(Math.round(screenW * (compact ? 0.268f : 0.252f)), compact ? 106 : 156, 236);
 
         // 确保首次进入态 (cameraPanX = 0) 下左侧筛选栏与车票名录完整落于当前屏幕视野内
         int leftTwoEnd = stageX + filterW + colGap + rosterW;
-        int maxLeftTwoEnd = screenW - (compact ? 14 : 36);
+        int maxLeftTwoEnd = screenW - (compact ? 12 : 36);
         if (leftTwoEnd > maxLeftTwoEnd) {
             float k = Math.max(0.65f, (maxLeftTwoEnd - stageX - colGap) / (float) Math.max(1, filterW + rosterW));
-            filterW = Math.max(compact ? 96 : 128, Math.round(filterW * k));
+            filterW = Math.max(compact ? 96 : 126, Math.round(filterW * k));
             rosterW = Math.max(compact ? 100 : 138, Math.round(rosterW * k));
+        }
+
+        int detailBudget = screenW - peekLipW - colGap * 2 - rosterW - rightDeskPad;
+        if (detailBudget < (compact ? 136 : 210)) {
+            int deficit = (compact ? 136 : 210) - detailBudget;
+            rosterW = Math.max(compact ? 100 : 136, rosterW - deficit);
+            detailBudget = screenW - peekLipW - colGap * 2 - rosterW - rightDeskPad;
+        }
+        int detailW = Mth.clamp(detailBudget, compact ? 132 : 210, 610);
+        if (!compact && detailW <= rosterW) {
+            detailW = rosterW + 28;
         }
 
         int filterX = stageX;
@@ -175,33 +166,96 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     }
 
     /**
-     * 纯函数求解两段式「从原位车票下方水平右抽 -> 平移并展开铺平」360ms 动效姿态。
+     * 求解右栏顶部 3D 黄铜大夹扣安全宽度，严格保证最高放射扇头不越过顶栏底界（留出 >= 2.5px 桌面净空）。
      */
-    static UnfoldPose solveUnfoldPose(float progress01,
-                                      float pullOriginX, float pullOriginY, float pullOriginAngle,
-                                      float foldedW, float foldedH, float rosterRightX,
-                                      float sheetX, float sheetY, float sheetW, float sheetH) {
-        float t = DecoArt.clamp01(progress01);
-        float stage1X = Math.max(pullOriginX + 20.0f, rosterRightX + 34.0f - foldedW);
-        float stage1Y = pullOriginY;
+    static float solveClipboardClampWidth(int sheetW, int sheetY, int headerBottom, boolean compact) {
+        float desired = compact
+                ? Mth.clamp(sheetW * 0.25f, 40.0f, 56.0f)
+                : Mth.clamp(sheetW * 0.34f, 74.0f, 138.0f);
+        // clipboardClampTopY = sheetY - drawH * 0.53f, where drawH = clampW * 1.16f * 0.50f = 0.58f * clampW
+        float maxAvailRise = Math.max(8.0f, sheetY - (headerBottom + 2.5f));
+        float maxSafeW = maxAvailRise / (1.16f * 0.50f * 0.53f);
+        return Math.max(24.0f, Math.min(desired, maxSafeW));
+    }
 
-        if (t <= UNFOLD_STAGE1_END) {
-            float p1 = DecoArt.easeOutCubic(t / UNFOLD_STAGE1_END);
-            float x = Mth.lerp(p1, pullOriginX + 4.0f, stage1X);
-            float angle = pullOriginAngle * (1.0f - p1);
-            float contactShadow = 0.32f + 0.68f * p1;
-            return new UnfoldPose(x, stage1Y, foldedW, foldedH, angle, 1.0f, contactShadow, 0.0f, true);
+    static int solvePeekHotzoneRightX(int peekLipW, int colGap) {
+        return peekLipW + Math.min(2, Math.max(0, colGap - 3));
+    }
+
+    static boolean hasAnchorJumpConverged(float currentScroll, float targetScroll) {
+        return Math.abs(targetScroll - currentScroll) <= ANCHOR_JUMP_CONVERGE_EPS;
+    }
+
+    /**
+     * 纯函数求解职业切换时的详情页文本淡出与淡入曲线（零纸张抽拉，纯文本柔和淡出 -> 金属卡钳张角峰值切换 -> 新文本淡入）：
+     * {@code [0.00, 0.42)}: 旧角色文本从 {@code 1.0 -> 0.0} 平滑淡出；
+     * {@code [0.42, 1.00]}: 新角色文本从 {@code 0.0 -> 1.0} 平滑淡入。
+     */
+    static float computeRoleTextFadeAlpha(float switchProgress01, boolean hadOutgoingRole) {
+        float t = DecoArt.clamp01(switchProgress01);
+        if (t >= 1.0f) return 1.0f;
+        if (!hadOutgoingRole) {
+            return DecoArt.easeOutCubic(t);
         }
+        if (t < ROLE_SWITCH_SWAP_POINT) {
+            float u = t / ROLE_SWITCH_SWAP_POINT;
+            return 1.0f - u * u;
+        }
+        return DecoArt.easeOutCubic((t - ROLE_SWITCH_SWAP_POINT) / (1.0f - ROLE_SWITCH_SWAP_POINT));
+    }
 
-        float p2 = DecoArt.easeInOutQuart((t - UNFOLD_STAGE1_END) / (1.0f - UNFOLD_STAGE1_END));
-        float x = Mth.lerp(p2, stage1X, sheetX);
-        float y = Mth.lerp(p2, stage1Y, sheetY);
-        float w = Mth.lerp(p2, foldedW, sheetW);
-        float h = Mth.lerp(p2, foldedH, sheetH);
-        float foldCrease = 1.0f - p2;
-        float contactShadow = (1.0f - p2) * 0.85f;
-        float contentAlpha = Mth.clamp((p2 - 0.24f) / 0.70f, 0.0f, 1.0f);
-        return new UnfoldPose(x, y, w, h, 0.0f, foldCrease, contactShadow, contentAlpha, false);
+    static boolean isShowingOutgoingRoleDuringFade(float switchProgress01, boolean hadOutgoingRole) {
+        return hadOutgoingRole && DecoArt.clamp01(switchProgress01) < ROLE_SWITCH_SWAP_POINT;
+    }
+
+    /**
+     * 纯函数求解置于职业列表（中栏）底部空白皮革插袋区的唯一搜索框矩形 {@code [x, y, w, h]}。
+     */
+    static int[] solveRosterBottomSearchBox(int rosterX, int rosterW, int panelY, int panelH, boolean compact) {
+        int sh = compact ? 14 : 16;
+        int padX = compact ? 6 : 9;
+        int sx = rosterX + padX;
+        int sw = Math.max(48, rosterW - padX * 2);
+        int pocketBot = Math.round(panelY + panelH - 5.5f);
+        int sy = pocketBot - sh - (compact ? 4 : 6);
+        return new int[]{sx, sy, sw, sh};
+    }
+
+    /**
+     * 纯函数求解名字与阵营信息下方的章节跳转标签横排坐标（确保任意数量标签单排自适应不溢出 {@code contentW}）。
+     */
+    static List<TagChipRect> solveSectionTagStrip(int contentX, int contentW, int[] rawLabelWidths, boolean compact) {
+        if (rawLabelWidths == null || rawLabelWidths.length == 0) return List.of();
+        int n = rawLabelWidths.length;
+        float textScale = compact ? TicketArt.crisp(0.76f) : TicketArt.crisp(0.84f);
+        int gap = compact ? 3 : 5;
+        int padX = compact ? 11 : 16;
+        int minW = compact ? 24 : 34;
+        int maxW = compact ? 66 : 92;
+
+        int[] widths = new int[n];
+        int totalW = (n - 1) * gap;
+        for (int i = 0; i < n; i++) {
+            widths[i] = Mth.clamp(Math.round(rawLabelWidths[i] * textScale) + padX, minW, maxW);
+            totalW += widths[i];
+        }
+        if (totalW > contentW && n > 1) {
+            gap = Math.max(2, gap - 2);
+            int availForChips = Math.max(n * 14, contentW - (n - 1) * gap);
+            int sumChipW = totalW - (n - 1) * (compact ? 3 : 5);
+            float k = availForChips / (float) Math.max(1, sumChipW);
+            for (int i = 0; i < n; i++) {
+                widths[i] = Math.max(14, Math.round(widths[i] * k));
+            }
+        }
+        List<TagChipRect> out = new ArrayList<>(n);
+        int cx = contentX;
+        for (int i = 0; i < n; i++) {
+            int w = (i == n - 1) ? Math.min(widths[i], Math.max(12, contentX + contentW - cx)) : widths[i];
+            out.add(new TagChipRect(cx, w));
+            cx += w + gap;
+        }
+        return out;
     }
 
     /**
@@ -229,51 +283,25 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         return matched;
     }
 
-    static int[] solveTabWidths(int[] textWidths, int innerW, int idealPad) {
-        int count = textWidths.length;
-        int[] out = new int[count];
-        if (count == 0) return out;
-        int sumText = 0;
-        for (int tw : textWidths) {
-            sumText += Math.max(0, tw);
-        }
-        if (sumText + idealPad * count <= innerW) {
-            for (int i = 0; i < count; i++) {
-                out[i] = Math.max(8, textWidths[i] + idealPad);
-            }
-            return out;
-        }
-        int minPad = 6;
-        if (sumText + minPad * count <= innerW) {
-            int availPad = innerW - sumText;
-            int basePad = availPad / count;
-            int rem = availPad - basePad * count;
-            for (int i = 0; i < count; i++) {
-                out[i] = Math.max(8, textWidths[i] + basePad + (i < rem ? 1 : 0));
-            }
-            return out;
-        }
-        int totalWeight = Math.max(1, sumText + minPad * count);
-        int used = 0;
-        for (int i = 0; i < count; i++) {
-            if (i == count - 1) {
-                out[i] = Math.max(8, innerW - used);
-            } else {
-                int w = Math.max(8, Math.round(innerW * ((textWidths[i] + minPad) / (float) totalWeight)));
-                out[i] = w;
-                used += w;
-            }
-        }
-        return out;
-    }
-
     /**
      * 判定首次打开档案界面时是否直接切入右侧详细介绍视角。
-     * 对局运行中且本地玩家拥有已分配身份（或旁观时正在查看/附身的有职业目标玩家）并解析到有效条目时，
-     * 直接聚焦右侧详情长卷；大厅、主菜单或无目标的无身份旁观者保持默认左侧筛选分类视角。
      */
     static boolean shouldStartInDetailStage(boolean gameRunning, boolean hasPlayerRole, boolean hasSelectedEntry) {
         return gameRunning && hasPlayerRole && hasSelectedEntry;
+    }
+
+    static boolean shouldStartInDetailStage(boolean gameRunningOrPostRound,
+                                            boolean hasPlayerOrInspectedRole,
+                                            boolean hasExplicitTarget,
+                                            boolean fromPassengerManifest,
+                                            boolean hasSelectedEntry) {
+        if (!hasSelectedEntry) {
+            return false;
+        }
+        if (fromPassengerManifest && hasExplicitTarget) {
+            return true;
+        }
+        return gameRunningOrPostRound && (hasPlayerOrInspectedRole || hasExplicitTarget);
     }
 
     static @Nullable Object findMatchingEntry(@Nullable List<?> entries, @Nullable Object target) {
@@ -295,6 +323,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
     private final @Nullable Screen parent;
     private final @Nullable SRERole inspectedTargetRole;
+    private final boolean hasExplicitTarget;
     private final RoleArchiveCatalog catalog = new RoleArchiveCatalog();
     private final RoleArchiveBackdrop backdrop = new RoleArchiveBackdrop();
     private final RoleArchiveEdgeFx edgeFx = new RoleArchiveEdgeFx();
@@ -302,7 +331,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private @Nullable Object selectedEntry;
     private @Nullable Object displayedDetailEntry;
 
-    // 2D 虚拟桌面连续水平镜头偏移系统（默认聚焦左栏 / 对局内有身份时直达右栏详情 -> 边角 70ms 防抖悬停微左拉窥视）
+    // 2D 虚拟桌面连续水平镜头偏移系统（左缘 160ms 防抖悬停微左拉窥视，严格限制在 peekLipW+2 内不侵入中栏车票）
     private boolean hasEnteredDetailStage = false;
     private boolean initialStageResolved = false;
     private boolean edgePeekActive = false;
@@ -317,7 +346,16 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private final int[] tabOffsetY = new int[MAX_BOOKMARKS];
     private int unifiedContentHeight;
     private int endMarkLocalY;
-    private long anchorJumpLockUntilMs = -1L;
+    private boolean jumpingToAnchor = false;
+    private long anchorJumpSafetyUntilMs = -1L;
+
+    // 340ms 纯文本淡出淡入过渡期间保留的上一角色文本快照（零抽纸动画）
+    private @Nullable Object previousDetailEntry;
+    private final List<RoleArchiveTabs.Tab> previousDetailTabs = new ArrayList<>();
+    private final int[] previousTabOffsetY = new int[MAX_BOOKMARKS];
+    private int previousEndMarkLocalY;
+    private float previousDetailScroll;
+    private int previousActiveTabIndex;
 
     // 三栏独立平滑滚动
     private float catScroll;
@@ -351,29 +389,24 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private float backAnim;
     private float resetHover;
     private float emptyResetHover;
-    private float shopChipHover;
     private float clampHover;
     private float stampHover;
 
-    // 两段式原位抽纸 -> 向右展开铺平动效锚点（360ms）
-    private long unfoldAtMs = -1L;
-    private float pullOriginX;
-    private float pullOriginY;
-    private float pullOriginAngle;
-    private int pullOriginSlot = -1;
+    // 角色切换纯文本淡出淡入与顶部做旧金属卡钳「打开 -> 页面切换 -> 闭合」机械时序
+    private long roleSwitchAtMs = -1L;
+    private long clampClickAtMs = -1L;
     private boolean hadPreviousDossier;
 
-    private float filterAnim;
     private final float[] catHover = new float[RoleArchiveCatalog.CATEGORIES.size()];
-    private final float[] modeHover = new float[RoleArchiveCatalog.FilterMode.values().length];
     private final float[] bookmarkHover = new float[MAX_BOOKMARKS];
     private final float[] bookmarkActiveAnim = new float[MAX_BOOKMARKS];
     private int hoveredBookmarkIdx = -1;
     private final float[] btnHover = new float[3];
-    private final float[] fBtnHover = new float[4];
     private final Map<Object, Float> cardHover = new HashMap<>();
     private final Map<Object, Float> cardSelectAnim = new HashMap<>();
     private boolean lightweight;
+    private boolean suppressHoverForShowcase;
+    private float frozenUnfoldProgressForShowcase = -1.0f;
     private float motionScale = 1.0f;
 
     private float offX;
@@ -386,83 +419,81 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private int peekLipW, bookmarkOutW;
     private int filterX, filterW, rosterX, rosterW, detailX, detailW;
 
-    private int tabProtrude;
     private int pocketX, pocketW;
     private int pocketLipH;
     private int sheetX, sheetY, sheetW, sheetH;
 
-    // 左栏（固定宽幅桌面左翼）
+    // 左栏（纯净阵营分类护封，无左侧探出书签、无上半部搜索框与模式选择）
     private int collapseBtnX, collapseBtnY, collapseBtnW, collapseBtnH;
     private int resetX, resetY, resetW, resetH;
-    private int searchX, searchY, searchW, searchH, clearX, clearY, clearSize;
-    private int modeAreaX, modeAreaY, modeAreaW, modeAreaH, modeRowH;
-    private int catSubLabelY;
     private int catListX, catListY, catListW, catListH, catSbX, catRowH, catGap;
 
-    // 中栏（固定顺序锯齿打孔车票名录）
-    private int listX, listY, listW, listH, listSbX, cardH, cardGap;
+    // 中栏（固定顺序锯齿打孔车票名录 + 底部空白皮袋区的唯一搜索框）
+    private int searchX, searchY, searchW, searchH, clearX, clearY, clearSize;
+    private int listX, listY, listW, listH, listSbX, listScissorTop, cardH, cardGap;
     private int emptyResetX, emptyResetY, emptyResetW, emptyResetH;
 
-    // 右栏（一体化连续滚动棉浆档案长卷 + 右侧边缘立体索引书签）
-    private int heroW, heroH;
-    private int shopChipLocalX, shopChipLocalY, shopChipW, shopChipH, shopTabIndex = -1;
+    // 右栏（内廓真裁切棉浆档案长卷 + 名字与阵营下方的章节跳转标签栏）
+    private int heroW, heroTopH, tagBarLocalY, tagBarH;
+    private List<TagChipRect> tagChipRects = List.of();
     private int contentX, contentY, contentW, contentH, detailSbX;
-    private int bookmarkStartY, bookmarkH, bookmarkGap, bookmarkBaseW;
 
-    // 顶栏按钮（固定在屏幕空间右上角）
+    // 顶栏按钮（固定在屏幕空间右上角，渲染与点击均位于最顶层 HUD）
     private int backX, perfX, closeX, btnY, btnH, backW, perfW, closeW;
-
-    private final int[] modeRectX = new int[RoleArchiveCatalog.FilterMode.values().length];
-    private final int[] modeRectY = new int[RoleArchiveCatalog.FilterMode.values().length];
-    private final int[] modeRectW = new int[RoleArchiveCatalog.FilterMode.values().length];
-    private final int[] modeRectH = new int[RoleArchiveCatalog.FilterMode.values().length];
-
-    // 多标签筛选台账弹窗
-    private boolean filterOpen;
-    private final LinkedHashMap<String, Component> allFlagOptions = new LinkedHashMap<>();
-    private final List<String> visibleFlagKeys = new ArrayList<>();
-    private final Set<String> draftFlags = new LinkedHashSet<>();
-    private EditBox filterSearchBox;
-    private float filterScroll;
-    private float filterMaxScroll;
-    private int fModalX, fModalY, fModalW, fModalH;
-    private int fSearchX, fSearchY, fSearchW, fSearchH;
-    private int fListX, fListY, fListW, fListH;
-    private int fBtnAllX, fBtnClearX, fBtnCancelX, fBtnApplyX, fBtnY, fBtnW, fBtnH;
-    private static final int F_ROW_H = 18;
-    private static final int F_ROW_STRIDE = 20;
 
     public AppleRoleArchiveScreen(RoleIntroScreenRegistry.Request request) {
         super(Component.translatable("screen.habitrain_core.role_archive.title"));
         this.parent = request != null ? request.parent() : null;
+        this.hasExplicitTarget = request != null
+                && (request.initialRole() != null || request.initialModifier() != null);
         SRERole spectatorRole = RoleArchiveSpectatorTarget.resolve(request);
         this.inspectedTargetRole = spectatorRole;
+        catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
         if (spectatorRole != null) {
             catalog.setPinnedVisibleRole(spectatorRole);
             this.selectedEntry = catalog.normalizeEntry(spectatorRole);
-            catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
         } else if (request != null) {
             if (request.initialRole() != null) {
+                // 即使带有 parent（例如从乘员舱单点击直跳），也必须 pin 住目标角色，确保孤立/特殊动态角色可被解析定位
+                catalog.setPinnedVisibleRole(request.initialRole());
                 this.selectedEntry = catalog.normalizeEntry(request.initialRole());
             } else if (request.initialModifier() != null) {
                 this.selectedEntry = request.initialModifier();
-            }
-            if (request.preferCurrentMode() && RoleArchiveCatalog.isGameRunning()) {
-                catalog.setMode(RoleArchiveCatalog.FilterMode.CURRENT);
             }
         }
         this.hasEnteredDetailStage = false;
         this.edgePeekActive = false;
     }
 
+    @Nullable Screen parentScreen() {
+        return parent;
+    }
+
+    boolean isInDetailStageForTest() {
+        return hasEnteredDetailStage && !edgePeekActive;
+    }
+
+    @Nullable Object selectedEntryForTest() {
+        return selectedEntry;
+    }
+
+    RoleArchiveCatalog catalogForTest() {
+        return catalog;
+    }
+
+    boolean isLampOnForTest() {
+        return backdrop.lamp().isLampOn();
+    }
+
+    void setLampOnForShowcase(boolean on) {
+        backdrop.lamp().setLampOn(on, true);
+    }
+
     @Override
     protected void init() {
         super.init();
-        lightweight = ClientVisualPreferences.isLightweightInventory();
-        if (catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT
-                && !RoleArchiveCatalog.canUseCurrentMode(this.minecraft)) {
-            catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
-        }
+        lightweight = ClientVisualPreferences.isLightweightRoleArchive();
+        catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
 
         catalog.reloadAvailableRoles();
         catalog.refresh(this.minecraft);
@@ -499,6 +530,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         }
 
         displayedDetailEntry = selectedEntry;
+        clearPreviousDossierSnapshot();
         if (selectedEntry != null) {
             cardSelectAnim.put(selectedEntry, 1.0f);
         }
@@ -508,13 +540,15 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         if (!initialStageResolved) {
             initialStageResolved = true;
             boolean hasFocusedRole = liveRole != null || matchedInspectedTarget;
-            if (shouldStartInDetailStage(RoleArchiveCatalog.isGameRunning(), hasFocusedRole, selectedEntry != null)) {
+            boolean gameOrPostRound = RoleArchiveCatalog.isGameRunning()
+                    || io.wifi.starrailexpress.client.gui.RoundTextRenderer.endTime > 0;
+            boolean fromManifest = parent instanceof ApplePassengerManifestScreen;
+            if (shouldStartInDetailStage(gameOrPostRound, hasFocusedRole, hasExplicitTarget, fromManifest, selectedEntry != null)) {
                 this.hasEnteredDetailStage = true;
                 this.edgePeekActive = false;
                 this.edgeHoverSinceMs = -1L;
             }
         }
-        // 首次打开：对局内有身份时直接定位右侧详细介绍 (cameraPanX = detailStagePanX)，否则停留在左侧筛选视角；窗口缩放保持当前机位
         cameraPanX = (!hasEnteredDetailStage || edgePeekActive || selectedEntry == null) ? 0.0f : detailStagePanX;
 
         initSearchBoxes();
@@ -549,8 +583,11 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         this.initialStageResolved = true;
         this.hasEnteredDetailStage = true;
         this.edgePeekActive = false;
+        catalog.clearHistory();
         selectEntry(target, false, false);
-        this.unfoldAtMs = -1L;
+        this.roleSwitchAtMs = -1L;
+        this.clampClickAtMs = -1L;
+        clearPreviousDossierSnapshot();
         this.cameraPanX = this.detailStagePanX;
         scrollSelectedIntoView(true);
         if (Math.abs(extraScrollRows) > 0.01f) {
@@ -572,16 +609,71 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         syncSearchBoxGeometry();
     }
 
+    void setCategoryForShowcase(int categoryIdx) {
+        catalog.setCategoryIndex(Mth.clamp(categoryIdx, 0, RoleArchiveCatalog.CATEGORIES.size() - 1));
+        applyListChange(true);
+    }
+
+    void navigateCrossLinkForShowcase(@Nullable Object target) {
+        if (target == null) return;
+        this.initialStageResolved = true;
+        this.hasEnteredDetailStage = true;
+        this.edgePeekActive = false;
+        this.cameraPanX = this.detailStagePanX;
+        navigateCrossLink(target);
+        this.roleSwitchAtMs = -1L;
+        this.clampClickAtMs = -1L;
+        clearPreviousDossierSnapshot();
+    }
+
+    void jumpToSectionImmediateForShowcase(int sectionIdx) {
+        int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
+        if (sectionIdx < 0 || sectionIdx >= count) return;
+        this.hasEnteredDetailStage = true;
+        this.edgePeekActive = false;
+        this.cameraPanX = this.detailStagePanX;
+        recomputeDetailScrollBounds();
+        activeTabIndex = sectionIdx;
+        detailTargetScroll = Mth.clamp(sectionAnchorY[sectionIdx], 0.0f, maxDetailScroll);
+        detailScroll = detailTargetScroll;
+        jumpingToAnchor = false;
+    }
+
+    void setSuppressHoverForShowcase(boolean suppress) {
+        this.suppressHoverForShowcase = suppress;
+    }
+
+    void setDetailScrollImmediateForShowcase(float scrollPx) {
+        recomputeDetailScrollBounds();
+        this.detailTargetScroll = Mth.clamp(scrollPx, 0.0f, maxDetailScroll);
+        this.detailScroll = this.detailTargetScroll;
+        this.jumpingToAnchor = false;
+    }
+
+    void clearFrozenUnfoldForShowcase() {
+        this.frozenUnfoldProgressForShowcase = -1.0f;
+        this.roleSwitchAtMs = -1L;
+        this.clampClickAtMs = -1L;
+        clearPreviousDossierSnapshot();
+    }
+
+    void triggerMidUnfoldForShowcase(@Nullable Object nextTarget, float switchProgress01) {
+        if (nextTarget == null) return;
+        this.initialStageResolved = true;
+        this.hasEnteredDetailStage = true;
+        this.edgePeekActive = false;
+        this.cameraPanX = this.detailStagePanX;
+        selectEntry(nextTarget, false, false);
+        scrollSelectedIntoView(true);
+        this.frozenUnfoldProgressForShowcase = Mth.clamp(switchProgress01, 0.02f, 0.95f);
+        long elapsed = Math.round(this.frozenUnfoldProgressForShowcase * ROLE_SWITCH_MS);
+        this.roleSwitchAtMs = Util.getMillis() - elapsed;
+    }
+
     private void enterDetailStage() {
         this.hasEnteredDetailStage = true;
         this.edgePeekActive = false;
         this.edgeHoverSinceMs = -1L;
-        if (searchBox != null && searchBox.isFocused()) {
-            searchBox.setFocused(false);
-            if (getFocused() == searchBox) {
-                setFocused(null);
-            }
-        }
     }
 
     private void computeLayout() {
@@ -608,16 +700,15 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         pad = compact ? 5 : 8;
         colHeadH = compact ? 13 : 16;
 
-        // ---- 左栏：探出皮套左缘的燕尾黄铜书签耳片 + 皮革竖向护封插袋 ----
-        tabProtrude = compact ? 10 : 18;
-        pocketX = filterX + tabProtrude;
-        pocketW = Math.max(64, filterW - tabProtrude);
+        // ---- 左栏：无左侧探出书签、无上半部搜索框与模式选择的纯净阵营分类栏 ----
+        pocketX = filterX;
+        pocketW = Math.max(64, filterW);
         int pPad = compact ? 5 : 8;
 
         collapseBtnH = compact ? 11 : 12;
         collapseBtnW = selectedEntry != null ? (compact ? 13 : 15) : 0;
         collapseBtnX = pocketX + pocketW - pPad - collapseBtnW;
-        collapseBtnY = panelY + pad + (colHeadH - collapseBtnH) / 2 + 5;
+        collapseBtnY = panelY + pad + (colHeadH - collapseBtnH) / 2 + 1;
 
         Component resetLabel = Component.translatable("screen.habitrain_core.role_archive.reset");
         resetW = this.font.width(resetLabel) + 10;
@@ -625,139 +716,104 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         resetX = (collapseBtnW > 0 ? collapseBtnX - 3 : pocketX + pocketW - pPad) - resetW;
         resetY = collapseBtnY;
 
-        searchX = pocketX + pPad;
-        searchY = panelY + pad + colHeadH + (compact ? 4 : 6);
-        searchW = Math.max(40, pocketW - pPad * 2);
-        searchH = compact ? 14 : 16;
+        catListX = pocketX;
+        catListY = panelY + pad + colHeadH + (compact ? 6 : 8);
+        catListH = Math.max(36, panelY + panelH - pad - 5 - catListY);
+        int nCats = RoleArchiveCatalog.CATEGORIES.size();
+        catGap = compact ? 2 : 3;
+        int minCatH = compact ? 14 : 18;
+        int maxCatH = compact ? 20 : 25;
+        catRowH = Mth.clamp((catListH - (nCats - 1) * catGap) / nCats, minCatH, maxCatH);
+        boolean catNeedsScroll = nCats * (catRowH + catGap) - catGap > catListH;
+        catSbX = pocketX + pocketW - pPad - SCROLL_W;
+        catListW = Math.max(50, pocketW - (catNeedsScroll ? SCROLL_W + 4 : 0));
+
+        // ---- 中栏：固定顺序锯齿打孔车票名录 + 置于列表底部空白皮袋区的唯一搜索框 ----
+        listX = rosterX + pad;
+        listScissorTop = Math.max(0, Math.round(panelY + pad + colHeadH + 2.8f));
+        listY = panelY + pad + colHeadH + (compact ? 6 : 8);
+        listW = Math.max(44, rosterW - pad * 2 - SCROLL_W - 4);
+        cardH = Mth.clamp(Math.round(listW * 0.415f), compact ? 31 : 41, compact ? 42 : 55);
+        cardGap = -Math.round(cardH * 0.255f);
+
+        int[] sBox = solveRosterBottomSearchBox(rosterX, rosterW, panelY, panelH, compact);
+        searchX = sBox[0];
+        searchY = sBox[1];
+        searchW = sBox[2];
+        searchH = sBox[3];
         clearSize = 10;
         clearX = searchX + searchW - clearSize - 2;
         clearY = searchY + (searchH - clearSize) / 2;
 
-        modeRowH = compact ? 13 : 14;
-        modeAreaX = pocketX + pPad;
-        modeAreaY = searchY + searchH + (compact ? 3 : 4);
-        modeAreaW = searchW;
-        modeAreaH = modeRowH * 2 + (compact ? 2 : 3);
-
-        catSubLabelY = modeAreaY + modeAreaH + (compact ? 3 : 5);
-        int catHeaderSpan = compact ? 10 : 12;
-        catListX = filterX;
-        catListY = catSubLabelY + catHeaderSpan;
-        catListH = Math.max(36, panelY + panelH - pad - 5 - catListY);
-        int nCats = RoleArchiveCatalog.CATEGORIES.size();
-        catGap = compact ? 1 : 2;
-        int minCatH = compact ? 13 : 15;
-        int maxCatH = compact ? 18 : 21;
-        catRowH = Mth.clamp((catListH - (nCats - 1) * catGap) / nCats, minCatH, maxCatH);
-        boolean catNeedsScroll = nCats * (catRowH + catGap) - catGap > catListH;
-        catSbX = pocketX + pocketW - pPad - SCROLL_W;
-        catListW = Math.max(50, filterW - pPad - (catNeedsScroll ? SCROLL_W + 3 : 0));
-
-        // ---- 中栏：固定顺序锯齿打孔车票名录 + 底部 45 度阶梯车缝摩洛哥皮革插兜 ----
-        listX = rosterX + pad;
-        listY = panelY + pad + colHeadH + (compact ? 3 : 5);
-        listW = Math.max(44, rosterW - pad * 2 - SCROLL_W - 4);
-        cardH = Mth.clamp(Math.round(listW * 0.415f), compact ? 31 : 41, compact ? 42 : 55);
-        cardGap = -Math.round(cardH * 0.255f);
-        pocketLipH = Math.round(cardH * (compact ? 1.05f : 1.15f));
-        listH = Math.max(40, panelY + panelH - 6 - listY);
+        pocketLipH = Math.max(searchH + (compact ? 14 : 19), Math.round(cardH * (compact ? 0.96f : 1.08f)));
+        listH = Math.max(40, searchY - (compact ? 4 : 6) - listY);
         listSbX = rosterX + rosterW - pad - SCROLL_W + 1;
 
         emptyResetW = Math.min(listW - 4, this.font.width(resetLabel) + 18);
         emptyResetH = 15;
         emptyResetX = listX + (listW - emptyResetW) / 2;
-        emptyResetY = listY + listH / 2 + 18;
+        emptyResetY = listY + Math.max(18, listH / 2 + 12);
 
-        // ---- 右栏：一体化连续滚动棉浆档案长卷 + 右侧边缘纵向阶梯立体索引书签 ----
-        int sheetMarginX = compact ? 5 : 9;
-        int sheetMarginTop = compact ? 6 : 10;
+        // ---- 右栏：内廓真裁切棉浆档案长卷 + 名字与阵营下方的章节跳转标签栏 ----
+        int sheetMarginX = compact ? 4 : 8;
+        int sheetMarginTop = compact ? 7 : 10;
         int sheetMarginBot = compact ? 6 : 10;
         sheetX = detailX + sheetMarginX;
         sheetY = panelY + sheetMarginTop;
-        sheetW = Math.max(96, detailW - sheetMarginX * 2 - 4);
-        sheetH = Math.max(88, panelH - sheetMarginTop - sheetMarginBot - 2);
+        sheetW = Math.max(108, detailW - sheetMarginX * 2);
+        sheetH = Math.max(84, panelH - sheetMarginTop - sheetMarginBot - 2);
 
-        int innerMargin = compact ? 8 : 14;
-        int clampClearance = compact ? 9 : 14;
-        contentX = sheetX + innerMargin;
-        contentY = sheetY + clampClearance;
-        contentW = Math.max(52, sheetW - innerMargin * 2 - SCROLL_W - 4);
-        contentH = Math.max(36, sheetY + sheetH - (compact ? 8 : 13) - contentY);
-        detailSbX = sheetX + sheetW - innerMargin - SCROLL_W + 1;
+        // 安全内边距避开四角内凹花饰与左右腰部菱形龛位，并为滚动条预留独立内轨
+        int innerPadX = compact ? 13 : 19;
+        int innerPadTop = compact ? 13 : 17;
+        int innerPadBot = compact ? 12 : 17;
+        contentX = sheetX + innerPadX;
+        contentY = sheetY + innerPadTop;
+        detailSbX = sheetX + sheetW - (compact ? 11 : 15) - SCROLL_W;
+        contentW = Math.max(60, detailSbX - (compact ? 4 : 6) - contentX);
+        contentH = Math.max(40, sheetY + sheetH - innerPadBot - contentY);
 
         heroW = contentW;
-        heroH = compact ? 44 : 58;
-        shopChipW = 0;
-        shopChipH = 0;
-
-        bookmarkBaseW = Math.max(24, bookmarkOutW - (compact ? 3 : 5));
-        bookmarkStartY = sheetY + (compact ? 12 : 18);
-        bookmarkGap = compact ? 3 : 4;
-        bookmarkH = compact ? 15 : 20;
+        heroTopH = compact ? 50 : 64;
+        tagBarH = compact ? 13 : 16;
+        tagBarLocalY = heroTopH + (compact ? 3 : 5);
 
         // ---- 顶栏按钮（锁定屏幕右上角，不受 cameraPanX 影响） ----
-        btnH = compact ? 15 : 16;
+        btnH = compact ? 14 : 16;
         btnY = headerY + (headerH - btnH) / 2;
         closeW = btnH;
         int rightScreenMargin = compact ? 8 : 18;
         closeX = this.width - rightScreenMargin - closeW;
         refreshHeaderButtonWidths();
-
-        // ---- 标签筛选台账弹窗（锁定屏幕居中） ----
-        fModalW = Math.min(this.width - 20, 348);
-        fModalH = Math.min(this.height - 20, 272);
-        fModalX = Math.max(8, (this.width - fModalW) / 2);
-        fModalY = (this.height - fModalH) / 2;
-        fSearchX = fModalX + 14;
-        fSearchY = fModalY + 34;
-        fSearchW = fModalW - 28;
-        fSearchH = 15;
-        fListX = fModalX + 12;
-        fListY = fSearchY + fSearchH + 6;
-        fListW = fModalW - 24;
-        fBtnH = 16;
-        fBtnY = fModalY + fModalH - fBtnH - 9;
-        fListH = Math.max(40, fBtnY - 6 - fListY);
-        fBtnW = (fModalW - 24 - 12) / 4;
-        fBtnAllX = fModalX + 12;
-        fBtnClearX = fBtnAllX + fBtnW + 4;
-        fBtnCancelX = fBtnClearX + fBtnW + 4;
-        fBtnApplyX = fBtnCancelX + fBtnW + 4;
     }
 
     private void syncSearchBoxGeometry() {
         if (searchBox == null) return;
         searchBox.setX(searchX + 14);
         searchBox.setY(searchY + (searchH - 8) / 2);
-        searchBox.setWidth(Math.max(20, searchW - 28));
-        boolean leftReadable = cameraPanX < Math.max(24.0f, detailStagePanX * 0.55f);
-        searchBox.visible = leftReadable;
-        searchBox.active = leftReadable;
-        if (!leftReadable && searchBox.isFocused()) {
-            searchBox.setFocused(false);
-            if (getFocused() == searchBox) {
-                setFocused(null);
-            }
-        }
+        searchBox.setWidth(Math.max(20, searchW - 26));
+        boolean enabled = closingAtMs < 0L;
+        searchBox.visible = true;
+        searchBox.active = enabled;
     }
 
     private void refreshHeaderButtonWidths() {
         Component perfLabel = Component.translatable(lightweight
                 ? "screen.habitrain_core.role_archive.mode_light"
                 : "screen.habitrain_core.role_archive.mode_full");
-        perfW = Math.max(58, this.font.width(perfLabel) + 16);
-        perfX = closeX - perfW - 5;
+        perfW = Math.max(compact ? 54 : 58, this.font.width(perfLabel) + (compact ? 12 : 16));
+        perfX = closeX - perfW - (compact ? 4 : 5);
         Component backLabel = Component.translatable("screen.habitrain_core.role_archive.back",
                 Math.max(1, catalog.historyDepth()));
-        backW = Math.max(54, this.font.width(backLabel) + 16);
-        backX = perfX - backW - 5;
+        backW = Math.max(compact ? 50 : 54, this.font.width(backLabel) + (compact ? 12 : 16));
+        backX = perfX - backW - (compact ? 4 : 5);
     }
 
     private void initSearchBoxes() {
         String existing = searchBox != null ? searchBox.getValue() : catalog.searchQuery();
         if (searchBox != null) removeWidget(searchBox);
         searchBox = new EditBox(this.font, searchX + 14, searchY + (searchH - 8) / 2,
-                Math.max(20, searchW - 28), 10, Component.translatable("screen.noellesroles.search.placeholder"));
+                Math.max(20, searchW - 26), 10, Component.translatable("screen.noellesroles.search.placeholder"));
         searchBox.setBordered(false);
         searchBox.setMaxLength(64);
         searchBox.setHint(Component.translatable("screen.noellesroles.search.placeholder").withStyle(ChatFormatting.GRAY));
@@ -765,20 +821,6 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         searchBox.setValue(existing);
         searchBox.setResponder(this::onSearchChanged);
         addWidget(searchBox);
-
-        String existingFilter = filterSearchBox != null ? filterSearchBox.getValue() : "";
-        if (filterSearchBox != null) removeWidget(filterSearchBox);
-        filterSearchBox = new EditBox(this.font, fSearchX + 15, fSearchY + (fSearchH - 8) / 2,
-                Math.max(40, fSearchW - 20), 10, Component.translatable("screen.noellesroles.search.placeholder"));
-        filterSearchBox.setBordered(false);
-        filterSearchBox.setMaxLength(48);
-        filterSearchBox.setHint(Component.translatable("screen.noellesroles.search.placeholder").withStyle(ChatFormatting.GRAY));
-        filterSearchBox.setTextColor(DecoArt.PAPER_INK_TITLE);
-        filterSearchBox.setValue(existingFilter);
-        filterSearchBox.setResponder(text -> refreshVisibleFlagKeys());
-        filterSearchBox.visible = filterOpen;
-        filterSearchBox.active = filterOpen;
-        addWidget(filterSearchBox);
     }
 
     @Override
@@ -800,16 +842,13 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
     @Override
     public void removed() {
+        clearPreviousDossierSnapshot();
         backdrop.close();
         super.removed();
     }
 
     @Override
     public void onClose() {
-        if (filterOpen) {
-            closeFilterModal();
-            return;
-        }
         beginClose();
     }
 
@@ -839,7 +878,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     }
 
     private boolean interactive() {
-        return closingAtMs < 0L && !filterOpen;
+        return closingAtMs < 0L;
     }
 
     // ==================== 数据联动 ====================
@@ -892,18 +931,6 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         ArchiveSounds.category();
     }
 
-    private void setMode(RoleArchiveCatalog.FilterMode mode) {
-        if (mode == RoleArchiveCatalog.FilterMode.FILTER) {
-            openFilterModal();
-            return;
-        }
-        enterDetailStage();
-        if (catalog.mode() == mode) return;
-        catalog.setMode(mode);
-        applyListChange(true);
-        ArchiveSounds.toggle();
-    }
-
     private void recomputeCategoryScrollBounds() {
         int n = RoleArchiveCatalog.CATEGORIES.size();
         int stride = catRowH + catGap;
@@ -922,7 +949,8 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     }
 
     private float clearCascadeHeight() {
-        return Math.max(cardH, (pocketMouthLeftY() + 6.0f) - listY);
+        float pocketClearBottom = Math.min(pocketMouthLeftY() + 6.0f, searchY - (compact ? 2.5f : 4.0f));
+        return Math.max(cardH, pocketClearBottom - listY);
     }
 
     private int cascadeEntryCount(List<Object> entries) {
@@ -957,17 +985,32 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             maxDetailScroll = 0.0f;
             detailTargetScroll = 0.0f;
             detailScroll = 0.0f;
+            tagChipRects = List.of();
             return;
         }
-        int heroBlockSpan = heroH + (compact ? 7 : 11);
-        int sectionGap = compact ? 11 : 16;
-        int cursor = heroBlockSpan;
         int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
+        boolean showSectionTags = count > 1;
+        if (showSectionTags) {
+            int[] rawLabelW = new int[count];
+            for (int i = 0; i < count; i++) {
+                rawLabelW[i] = this.font.width(detailTabs.get(i).shortBookmarkTitle());
+            }
+            tagChipRects = solveSectionTagStrip(contentX, contentW, rawLabelW, compact);
+        } else {
+            tagChipRects = List.of();
+        }
+
+        int heroBlockSpan = showSectionTags
+                ? (tagBarLocalY + tagBarH + (compact ? 9 : 13))
+                : (heroTopH + (compact ? 8 : 12));
+        int sectionGap = compact ? 13 : 19;
+        int stickyOffset = showSectionTags ? (tagBarH + (compact ? 6 : 9)) : 4;
+        int cursor = heroBlockSpan;
         for (int i = 0; i < count; i++) {
             RoleArchiveTabs.Tab tab = detailTabs.get(i);
             tab.layout(this.font, contentW);
             tabOffsetY[i] = cursor;
-            sectionAnchorY[i] = (i == 0) ? 0 : Math.max(0, cursor - 4);
+            sectionAnchorY[i] = (i == 0) ? 0 : Math.max(0, cursor - stickyOffset);
             cursor += tab.contentHeight() + (i + 1 < count ? sectionGap : 0);
         }
         endMarkLocalY = cursor + (compact ? 8 : 12);
@@ -975,10 +1018,27 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         maxDetailScroll = Math.max(0.0f, unifiedContentHeight - contentH);
         detailTargetScroll = Mth.clamp(detailTargetScroll, 0.0f, maxDetailScroll);
         detailScroll = Mth.clamp(detailScroll, 0.0f, maxDetailScroll);
+    }
 
-        int bCount = Math.max(1, count);
-        int availBh = Math.max(48, sheetH - (compact ? 24 : 38) - (bCount - 1) * bookmarkGap);
-        bookmarkH = Mth.clamp(availBh / bCount, compact ? 13 : 16, compact ? 18 : 22);
+    private void snapshotPreviousDossier() {
+        if (displayedDetailEntry == null || detailTabs.isEmpty()) {
+            clearPreviousDossierSnapshot();
+            return;
+        }
+        previousDetailEntry = displayedDetailEntry;
+        previousDetailTabs.clear();
+        previousDetailTabs.addAll(detailTabs);
+        System.arraycopy(tabOffsetY, 0, previousTabOffsetY, 0, MAX_BOOKMARKS);
+        previousEndMarkLocalY = endMarkLocalY;
+        previousDetailScroll = detailScroll;
+        previousActiveTabIndex = activeTabIndex;
+        hadPreviousDossier = true;
+    }
+
+    private void clearPreviousDossierSnapshot() {
+        previousDetailEntry = null;
+        previousDetailTabs.clear();
+        hadPreviousDossier = false;
     }
 
     private void selectEntry(@Nullable Object next, boolean playSound, boolean pushHistory) {
@@ -997,18 +1057,12 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
         List<Object> entries = catalog.filteredEntries();
         int nextSelIdx = normalized != null ? entries.indexOf(normalized) : -1;
-        if (normalized != null && nextSelIdx >= 0 && animated() && openedAtMs >= 0L) {
-            int stride = Math.max(1, cardH + cardGap);
-            pullOriginSlot = nextSelIdx;
-            pullOriginX = ticketLeft(nextSelIdx) + 6.0f;
-            pullOriginY = Mth.clamp(listY + nextSelIdx * stride - listScroll,
-                    listY - cardH * 0.15f, pocketMouthLeftY() - cardH * 0.35f);
-            pullOriginAngle = ticketAngle(nextSelIdx);
-            hadPreviousDossier = displayedDetailEntry != null;
-            unfoldAtMs = now;
+        if (normalized != null && animated() && openedAtMs >= 0L) {
+            snapshotPreviousDossier();
+            roleSwitchAtMs = now;
         } else {
-            unfoldAtMs = -1L;
-            pullOriginSlot = -1;
+            roleSwitchAtMs = -1L;
+            clearPreviousDossierSnapshot();
         }
 
         selectedEntry = normalized;
@@ -1038,16 +1092,8 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private void rebuildTabs(int desiredTab, boolean playSound) {
         Object detailTarget = selectedEntry != null ? selectedEntry : displayedDetailEntry;
         detailTabs.clear();
-        shopTabIndex = -1;
         if (detailTarget != null) {
             detailTabs.addAll(RoleArchiveTabs.buildFor(detailTarget, this::navigateCrossLink));
-            String shopTitle = Component.translatable("screen.roleintroduce.detail.shop").getString();
-            for (int i = 0; i < detailTabs.size(); i++) {
-                if (shopTitle.equals(detailTabs.get(i).title().getString())) {
-                    shopTabIndex = i;
-                    break;
-                }
-            }
         }
         activeTabIndex = detailTabs.isEmpty() ? 0 : Mth.clamp(desiredTab, 0, Math.min(MAX_BOOKMARKS, detailTabs.size()) - 1);
         Arrays.fill(bookmarkActiveAnim, 0.0f);
@@ -1061,21 +1107,24 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 : 0.0f;
         detailScroll = targetY;
         detailTargetScroll = targetY;
-        anchorJumpLockUntilMs = -1L;
+        jumpingToAnchor = false;
         if (playSound) ArchiveSounds.tab();
     }
 
-    /** 点击右侧立体索引书签或快捷键跳转至长卷对应章节锚点。 */
+    /** 点击右侧立体索引书签或快捷键跳转至长卷对应章节锚点（基于收敛阈值解锁 Scroll-Spy，杜绝长距回跳）。 */
     private void jumpToSection(int next, boolean playSound) {
         int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
         if (next < 0 || next >= count) return;
         enterDetailStage();
         activeTabIndex = next;
         detailTargetScroll = Mth.clamp(sectionAnchorY[next], 0.0f, maxDetailScroll);
-        if (!animated()) {
+        if (!animated() || hasAnchorJumpConverged(detailScroll, detailTargetScroll)) {
             detailScroll = detailTargetScroll;
+            jumpingToAnchor = false;
+        } else {
+            jumpingToAnchor = true;
+            anchorJumpSafetyUntilMs = Util.getMillis() + ANCHOR_JUMP_SAFETY_MS;
         }
-        anchorJumpLockUntilMs = Util.getMillis() + 380L;
         if (playSound) ArchiveSounds.tab();
     }
 
@@ -1090,13 +1139,19 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         RoleArchiveCatalog.HistoryStep step = catalog.popHistory();
         if (step == null) return;
         enterDetailStage();
+        if (animated() && openedAtMs >= 0L) {
+            snapshotPreviousDossier();
+            roleSwitchAtMs = Util.getMillis();
+        } else {
+            roleSwitchAtMs = -1L;
+            clearPreviousDossierSnapshot();
+        }
         selectedEntry = catalog.normalizeEntry(step.entry());
         if (selectedEntry != null) {
             displayedDetailEntry = selectedEntry;
         }
         long now = Util.getMillis();
         selectedAtMs = now;
-        unfoldAtMs = -1L;
         edgeFx.onEntryChanged(selectedEntry, now);
         rebuildTabs(step.tabIndex(), false);
         scrollSelectedIntoView(false);
@@ -1149,11 +1204,15 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     }
 
     private void toggleLightweightMode() {
-        boolean next = !ClientVisualPreferences.isLightweightInventory();
-        ClientVisualPreferences.setLightweightInventory(next);
+        boolean next = !ClientVisualPreferences.isLightweightRoleArchive();
+        ClientVisualPreferences.setLightweightRoleArchive(next);
         lightweight = next;
         refreshHeaderButtonWidths();
         ArchiveSounds.toggle();
+    }
+
+    private int peekHotzoneRightScreenX() {
+        return solvePeekHotzoneRightX(peekLipW, colGap);
     }
 
     // ==================== 渲染管线 ====================
@@ -1161,7 +1220,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         long now = Util.getMillis();
-        lightweight = ClientVisualPreferences.isLightweightInventory();
+        lightweight = ClientVisualPreferences.isLightweightRoleArchive();
         motionScale = lightweight ? 0.0f : (this.minecraft != null
                 ? this.minecraft.options.screenEffectScale().get().floatValue() : 1.0f);
         boolean anim = animated();
@@ -1192,15 +1251,16 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
         Object accentTarget = selectedEntry != null ? selectedEntry : displayedDetailEntry;
         currentAccent = DecoArt.mix(currentAccent, RoleArchiveCatalog.accentColor(accentTarget), Math.min(1.0f, dt * 12.0f));
+        int detailFluoRgb = DecoArt.computeFluorescentPalette(accentTarget).neonRgb();
+        ArchiveMaterial.setRenderContext(detailFluoRgb, 0.0f, 0.0f);
         int targetCount = catalog.filteredEntries().size();
         displayCount = (displayCount < 0.0f || !anim) ? targetCount : DecoArt.approach(displayCount, targetCount, dt, 15.0f);
-        filterAnim = anim ? DecoArt.approach(filterAnim, filterOpen ? 1.0f : 0.0f, dt, 16.0f) : (filterOpen ? 1.0f : 0.0f);
 
-        boolean live = interactive();
+        boolean live = interactive() && !suppressHoverForShowcase;
         int hmx = live ? mouseX : -10000;
         int hmy = live ? mouseY : -10000;
 
-        // ---- 2D 虚拟桌面镜头平移与左缘 70ms 防抖悬停窥视控制 ----
+        // ---- 2D 虚拟桌面镜头平移与左缘 160ms 防抖悬停窥视控制 ----
         updateCameraEdgePeek(now, live, mouseX, mouseY);
         float targetPanX = (!hasEnteredDetailStage || edgePeekActive || selectedEntry == null) ? 0.0f : detailStagePanX;
         cameraPanX = anim ? approachPrecise(cameraPanX, targetPanX, dt, CAMERA_PAN_RATE) : targetPanX;
@@ -1209,75 +1269,77 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         stepScrolls(now, dt);
         ArchiveHardware3D.updateCursor(hmx, hmy);
 
-        // ---- 1) 远景：四角压暗的美国胡桃木桌面 + 3D 台灯实时方向与 70% 宽幅聚光场求值 ----
-        this.renderBackground(g, mouseX, mouseY, delta);
-        backdrop.renderDesk(g, this.width, this.height, hmx, hmy, dt, openProgress, overlay, anim);
-        edgeFx.renderUnderlay(g, this.width, this.height, now, timeSec, overlay, lightweight);
+        // 单帧 3D 深度区间分配
+        ArchiveHardware3D.beginFrame3D();
+        try {
+            // ---- 1) 远景：四角压暗的美国胡桃木桌面 + 3D 台灯实时方向与 70% 宽幅聚光场 / 关灯列车车窗动态月光场求值 ----
+            this.renderBackground(g, mouseX, mouseY, delta);
+            backdrop.renderDesk(g, this.width, this.height, hmx, hmy, dt, timeSec, openProgress, overlay, anim, lightweight);
+            edgeFx.renderUnderlay(g, this.width, this.height, now, timeSec, overlay, lightweight);
 
-        // ---- 2) 中景：虚拟桌面镜头平移台账层 + 程序化 3D 黄铜五金 + 锁定顺序车票堆 + 一体化连续长卷 ----
-        if (overlay > 0.01f) {
-            int liftY = Math.round((1.0f - overlay) * 6.0f);
-            int adjMy = hmy - liftY;
+            // ---- 2) 中景：虚拟桌面镜头平移台账层 + 做旧锈蚀金属五金 + 纯颜色淡入淡出车票堆 + 内廓真裁切连续长卷 ----
+            if (overlay > 0.01f) {
+                int liftY = Math.round((1.0f - overlay) * 6.0f);
+                int adjMy = hmy - liftY;
 
-            // 顶栏与底栏锚定在屏幕空间，确保关闭/F6简洁切换/返回按钮始终可点
-            pushFloatOffset(g, 0.0f, liftY);
-            try {
-                renderHeader(g, hmx, adjMy, dt, overlay);
-            } finally {
-                popFloatOffset(g, 0.0f, liftY);
+                int worldMx = live ? Math.round(mouseX + cameraPanX) : -10000;
+                float panRatio = detailStagePanX > 1.0f ? Mth.clamp(cameraPanX / detailStagePanX, 0.0f, 1.0f) : 0.0f;
+                float unlatchProgress = 1.0f - panRatio;
+
+                boolean frozenSwitch = frozenUnfoldProgressForShowcase >= 0.0f && selectedEntry != null;
+                long sinceSwitch = roleSwitchAtMs < 0L ? 10_000L : Math.max(0L, now - roleSwitchAtMs);
+                boolean switching = frozenSwitch || (anim && sinceSwitch < ROLE_SWITCH_MS && selectedEntry != null);
+                if (!switching && hadPreviousDossier) {
+                    clearPreviousDossierSnapshot();
+                }
+                float rawSwitch01 = frozenSwitch
+                        ? frozenUnfoldProgressForShowcase
+                        : (switching ? (sinceSwitch / (float) ROLE_SWITCH_MS) : 1.0f);
+
+                long sinceClampClick = clampClickAtMs < 0L ? 10_000L : Math.max(0L, now - clampClickAtMs);
+                float clampCycle01 = switching
+                        ? rawSwitch01
+                        : ((anim && sinceClampClick < CLAMP_CLICK_MS) ? (sinceClampClick / (float) CLAMP_CLICK_MS) : 1.0f);
+
+                pushFloatOffset(g, -cameraPanX, liftY);
+                try {
+                    float binderX = stageX;
+                    float binderW = (stageX + stageW) - binderX;
+                    float spineX = detailX - colGap * 0.5f;
+                    DecoArt.drawOpenLedger(g, binderX, panelY, binderW, panelH, spineX, overlay, lightweight);
+
+                    renderFilterColumn(g, worldMx, adjMy, dt, unlatchProgress, overlay);
+
+                    renderRosterColumn(g, worldMx, adjMy, delta, now, dt, overlay);
+
+                    renderDetailColumn(g, worldMx, adjMy, now, dt, overlay, rawSwitch01, clampCycle01);
+                } finally {
+                    popFloatOffset(g, -cameraPanX, liftY);
+                }
+
+                // ---- 2.4) 光路门控空气悬浮微尘丁达尔层（开灯态）与前方列车车窗月光空气薄雾（关灯态） ----
+                backdrop.renderAtmosphericDust(g, this.width, this.height, dt, timeSec, overlay, lightweight);
+                backdrop.renderNocturnalWindowAirShaft(g, this.width, this.height, overlay, lightweight);
+
+                // ---- 2.5) 前景：悬挑 3D 旋压拉丝黄铜阅读台灯 ----
+                backdrop.renderLampForeground(g, this.width, this.height, hmx, hmy, overlay);
+
+                // ---- 2.6) 屏幕空间顶栏与底栏 HUD ----
+                ArchiveHardware3D.clearDepthBarrier();
+                pushFloatOffset(g, 0.0f, liftY);
+                try {
+                    renderHeader(g, hmx, adjMy, dt, overlay);
+                    renderFooter(g, overlay);
+                } finally {
+                    popFloatOffset(g, 0.0f, liftY);
+                }
+
+                if (live) {
+                    renderScreenTooltips(g, mouseX, mouseY, liftY);
+                }
             }
-
-            // 桌面台账层统一执行 g.pose().translate(-cameraPanX, liftY, 0)，鼠标统一加回 cameraPanX 转换至桌面空间
-            int worldMx = live ? Math.round(mouseX + cameraPanX) : -10000;
-            float panRatio = detailStagePanX > 1.0f ? Mth.clamp(cameraPanX / detailStagePanX, 0.0f, 1.0f) : 0.0f;
-            float unlatchProgress = 1.0f - panRatio;
-
-            long sinceUnfold = unfoldAtMs < 0L ? 10_000L : Math.max(0L, now - unfoldAtMs);
-            boolean unfolding = anim && sinceUnfold < DOSSIER_UNFOLD_MS && selectedEntry != null;
-            float rawUnfold01 = unfolding ? (sinceUnfold / (float) DOSSIER_UNFOLD_MS) : 1.0f;
-            UnfoldPose unfoldPose = unfolding
-                    ? solveUnfoldPose(rawUnfold01, pullOriginX, pullOriginY, pullOriginAngle,
-                    ticketWidth() * 0.96f, cardH * 0.94f, rosterX + rosterW,
-                    sheetX, sheetY, sheetW, sheetH)
-                    : null;
-
-            pushFloatOffset(g, -cameraPanX, liftY);
-            try {
-                float binderX = stageX + tabProtrude;
-                float binderW = (stageX + stageW) - binderX;
-                float spineX = detailX - colGap * 0.5f;
-                DecoArt.drawOpenLedger(g, binderX, panelY, binderW, panelH, spineX, overlay, lightweight);
-
-                renderFilterColumn(g, worldMx, adjMy, delta, dt, unlatchProgress, overlay);
-
-                renderRosterColumn(g, worldMx, adjMy, now, dt, overlay, unfoldPose);
-
-                renderDetailColumn(g, worldMx, adjMy, now, dt, overlay, rawUnfold01, unfoldPose);
-            } finally {
-                popFloatOffset(g, -cameraPanX, liftY);
-            }
-
-            pushFloatOffset(g, 0.0f, liftY);
-            try {
-                renderFooter(g, overlay);
-            } finally {
-                popFloatOffset(g, 0.0f, liftY);
-            }
-
-            // ---- 2.4) 光路门控空气悬浮微尘丁达尔层（严格位于卷宗之上、3D 台灯前景之下，非 lightweight 启用） ----
-            backdrop.renderAtmosphericDust(g, this.width, this.height, dt, timeSec, overlay, lightweight);
-
-            // ---- 2.5) 前景：带轻微鼠标反向视差与双层桌面接触半影的悬挑 3D 旋压拉丝黄铜阅读台灯 ----
-            backdrop.renderLampForeground(g, this.width, this.height, hmx, hmy, overlay);
-
-            if (live) {
-                renderScreenTooltips(g, mouseX, mouseY, liftY, now);
-            }
-        }
-
-        // ---- 3) 标签多选台账弹窗 ----
-        if (filterAnim > 0.01f && overlay > 0.01f) {
-            renderFilterModal(g, mouseX, mouseY, delta, dt, overlay);
+        } finally {
+            ArchiveHardware3D.endFrame3D();
         }
     }
 
@@ -1286,10 +1348,11 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             edgeHoverSinceMs = -1L;
             return;
         }
+        int peekMaxX = peekHotzoneRightScreenX();
         if (!edgePeekActive) {
             boolean onLamp = backdrop.lamp().hitTest(screenMx, screenMy, this.width, this.height);
             boolean inLeftPeekBand = !onLamp
-                    && screenMx >= 0 && screenMx <= peekLipW + 16
+                    && screenMx >= 0 && screenMx <= peekMaxX
                     && screenMy >= panelY && screenMy < panelY + panelH;
             if (inLeftPeekBand) {
                 if (edgeHoverSinceMs < 0L) {
@@ -1306,7 +1369,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             boolean searching = searchBox != null && searchBox.isFocused();
             if (!searching && !draggingCatSb) {
                 float worldMx = screenMx + cameraPanX;
-                float returnThresholdX = rosterX + Math.min(54.0f, rosterW * 0.36f);
+                float returnThresholdX = rosterX + Math.min(48.0f, rosterW * 0.34f);
                 if (worldMx > returnThresholdX) {
                     edgePeekActive = false;
                     edgeHoverSinceMs = -1L;
@@ -1315,26 +1378,36 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         }
     }
 
-    private void renderScreenTooltips(GuiGraphics g, int screenMx, int screenMy, int liftY, long now) {
-        if (hoveredBookmarkIdx >= 0 && hoveredBookmarkIdx < detailTabs.size()) {
-            g.renderTooltip(this.font, detailTabs.get(hoveredBookmarkIdx).title(), screenMx, screenMy);
+    private void renderScreenTooltips(GuiGraphics g, int screenMx, int screenMy, int liftY) {
+        if (backdrop.lamp().hitTest(screenMx, screenMy, this.width, this.height)) {
             return;
         }
-        boolean onPeekClasp = hasEnteredDetailStage && !edgePeekActive
-                && cameraPanX > detailStagePanX * 0.5f
-                && screenMx >= 0 && screenMx <= peekLipW + 16
-                && screenMy >= panelY + liftY && screenMy < panelY + panelH + liftY
+        if (hoveredBookmarkIdx >= 0 && hoveredBookmarkIdx < detailTabs.size()) {
+            RoleArchiveTabs.Tab hovTab = detailTabs.get(hoveredBookmarkIdx);
+            if (!hovTab.title().getString().equals(hovTab.shortBookmarkTitle().getString())) {
+                g.renderTooltip(this.font, hovTab.title(), screenMx, screenMy);
+            }
+            return;
+        }
+        int claspCenterY = panelY + liftY + panelH / 2;
+        boolean cameraSettledOnDetail = Math.abs(cameraPanX - detailStagePanX) <= 1.5f;
+        boolean onPeekClasp = hasEnteredDetailStage && !edgePeekActive && cameraSettledOnDetail
+                && screenMx >= 0 && screenMx <= peekHotzoneRightScreenX()
+                && Math.abs(screenMy - claspCenterY) <= 24
                 && !backdrop.lamp().hitTest(screenMx, screenMy, this.width, this.height);
         if (onPeekClasp) {
             g.renderTooltip(this.font,
-                    Component.translatable("screen.habitrain_core.role_archive.col_filters"),
+                    Component.translatable("screen.habitrain_core.role_archive.col_categories"),
                     screenMx, screenMy);
             return;
         }
         if (selectedEntry != null && !detailTabs.isEmpty()) {
             int screenContentX = Math.round(contentX - cameraPanX);
             int screenContentY = contentY + liftY;
-            if (inRect(screenMx, screenMy, screenContentX, screenContentY, contentW, contentH)) {
+            boolean stickyTags = detailTabs.size() > 1 && (contentY - Math.round(detailScroll) + tagBarLocalY) < contentY;
+            int safeTopY = stickyTags ? (screenContentY + tagBarH + 3) : screenContentY;
+            int safeH = Math.max(8, (screenContentY + contentH) - safeTopY);
+            if (inRect(screenMx, screenMy, screenContentX, safeTopY, contentW, safeH)) {
                 int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
                 for (int i = 0; i < count; i++) {
                     RoleArchiveTabs.Viewport vp = new RoleArchiveTabs.Viewport(
@@ -1352,6 +1425,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             catScroll = catTargetScroll;
             listScroll = listTargetScroll;
             detailScroll = detailTargetScroll;
+            jumpingToAnchor = false;
         } else {
             catScroll = DecoArt.approach(catScroll, catTargetScroll, dt, 18.0f);
             if (Math.abs(catTargetScroll - catScroll) < 0.25f) catScroll = catTargetScroll;
@@ -1360,8 +1434,13 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             detailScroll = DecoArt.approach(detailScroll, detailTargetScroll, dt, 16.5f);
             if (Math.abs(detailTargetScroll - detailScroll) < 0.25f) detailScroll = detailTargetScroll;
         }
-        // 滚轮浏览长卷时实时 Scroll-Spy 自动同步右侧书签高亮
-        if (!detailTabs.isEmpty() && now >= anchorJumpLockUntilMs) {
+        if (jumpingToAnchor) {
+            if (hasAnchorJumpConverged(detailScroll, detailTargetScroll) || now >= anchorJumpSafetyUntilMs) {
+                detailScroll = detailTargetScroll;
+                jumpingToAnchor = false;
+            }
+        }
+        if (!detailTabs.isEmpty() && !jumpingToAnchor) {
             activeTabIndex = resolveScrollSpySection(
                     detailScroll, maxDetailScroll, contentH, sectionAnchorY, Math.min(detailTabs.size(), MAX_BOOKMARKS));
         }
@@ -1372,12 +1451,14 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         g.pose().translate(ox, oy, 0.0f);
         offX += ox;
         offY += oy;
+        ArchiveMaterial.setRenderContext(ArchiveMaterial.detailFluorescentRgb(), offX, offY);
     }
 
     private void popFloatOffset(GuiGraphics g, float ox, float oy) {
         g.pose().popPose();
         offX -= ox;
         offY -= oy;
+        ArchiveMaterial.setRenderContext(ArchiveMaterial.detailFluorescentRgb(), offX, offY);
     }
 
     private void scissor(GuiGraphics g, int x0, int y0, int x1, int y1) {
@@ -1404,16 +1485,17 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         return Math.abs(target - next) < 0.0008f ? target : next;
     }
 
-    // ==================== 顶栏：黄铜铭牌抬头（完美避让左上角旋压黄铜台灯） ====================
+    // ==================== 顶栏：黄铜铭牌抬头（完美避让左上角旋压黄铜台灯，位于最顶层 HUD） ====================
 
     private void renderHeader(GuiGraphics g, int mx, int my, float dt, float alpha) {
         if (alpha <= 0.01f) return;
         refreshHeaderButtonWidths();
 
-        float lampSafeLeft = ArchiveLamp.baseOuterRightScreenX(this.width, this.height) + 20.0f;
-        float rightControlsLeft = (catalog.hasHistory() ? backX : perfX) - 10.0f;
-        float cx = Math.max(lampSafeLeft + 60.0f, (lampSafeLeft + rightControlsLeft) * 0.5f);
-        if (Math.abs(cx - this.width * 0.5f) < 42.0f) {
+        float lampSafeLeft = ArchiveLamp.baseOuterRightScreenX(this.width, this.height) + (compact ? 10.0f : 20.0f);
+        float rightControlsLeft = (catalog.hasHistory() ? backX : perfX) - (compact ? 6.0f : 10.0f);
+        float cx = Math.max(lampSafeLeft + (compact ? 42.0f : 60.0f), (lampSafeLeft + rightControlsLeft) * 0.5f);
+        if (Math.abs(cx - this.width * 0.5f) < (compact ? 26.0f : 42.0f)
+                && this.width * 0.5f + 46.0f < rightControlsLeft) {
             cx = this.width * 0.5f;
         }
         float midY = headerY + headerH * 0.5f;
@@ -1423,28 +1505,43 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         float titleW = this.font.width(titleText) * scale;
         float ty = headerY + (compact ? (headerH - 8) / 2.0f : 1.0f);
 
-        GuiGeo wings = GuiGeo.begin(g);
-        RailArt.drawTitleWings(wings, cx, ty + 4.0f * scale, titleW * 0.5f + 8.0f,
-                compact ? 24.0f : 46.0f, RailArt.BRASS, 0.88f * alpha);
-        wings.end();
+        float dark = ArchiveMaterial.lampDarkness();
+        float hudLum = 1.0f - 0.48f * dark;
+        int titleCol = DecoArt.mix(RailArt.CHAMPAGNE, 0xFF9EB4D2, dark * 0.72f);
+        int brassCol = DecoArt.mix(RailArt.BRASS, 0xFF6B82A4, dark * 0.76f);
+        int subCol = DecoArt.mix(0xFFD6B472, 0xFF7B90B0, dark * 0.75f);
 
-        TransitionFx.drawTracked(g, this.font, titleText, cx, ty, scale, 1.2f,
-                DecoArt.a(RailArt.CHAMPAGNE, alpha), 1.0f, 0.0f);
+        float maxWingHalf = Math.max(0.0f, Math.min(cx - lampSafeLeft, rightControlsLeft - cx) - titleW * 0.5f - 8.0f);
+        float wingSpan = Math.min(compact ? 20.0f : 46.0f, maxWingHalf);
+        if (wingSpan >= 6.0f) {
+            GuiGeo wings = GuiGeo.begin(g);
+            RailArt.drawTitleWings(wings, cx, ty + 4.0f * scale, titleW * 0.5f + 8.0f,
+                    wingSpan, brassCol, 0.88f * alpha * hudLum);
+            wings.end();
+        }
+
+        if (cx + titleW * 0.5f <= rightControlsLeft + 2.0f) {
+            TransitionFx.drawTracked(g, this.font, titleText, cx, ty, scale, 1.2f,
+                    DecoArt.a(titleCol, alpha * (1.0f - 0.34f * dark)), 1.0f, 0.0f);
+        }
 
         if (!compact) {
-            float ss = TicketArt.crispAscii(0.5f);
+            float ss = DecoArt.oswaldScale(0.64f);
             Component subComp = DecoArt.oswald(MANIFEST_SUBTITLE);
             float sw = this.font.width(subComp) * ss;
-            DecoArt.scaled(g, this.font, subComp, cx - sw * 0.5f, headerY + 14.5f, ss,
-                    DecoArt.a(0xFFD6B472, 0.90f * alpha), true);
+            if (cx + sw * 0.5f < rightControlsLeft - 4.0f) {
+                DecoArt.scaled(g, this.font, subComp, cx - sw * 0.5f, headerY + 14.2f, ss,
+                        DecoArt.a(subCol, 0.90f * alpha * hudLum), true);
+            }
         }
 
         // 名册计数徽标始终让出左上角 3D 黄铜台灯安全净空
         float emblemX = Math.max(lampSafeLeft + 4.0f, stageX);
-        if (emblemX + 76.0f < cx - titleW * 0.5f - (compact ? 28.0f : 54.0f)) {
+        if (emblemX + 76.0f < cx - titleW * 0.5f - (wingSpan + 10.0f)) {
+            int emblemHi = DecoArt.mix(DecoArt.BRASS_HI, 0xFF9EB4D2, dark * 0.74f);
             GuiGeo leftGeo = GuiGeo.begin(g);
-            leftGeo.ring(emblemX, midY, 2.8f, 3.8f, DecoArt.a(DecoArt.BRASS_BRIGHT, 0.86f * alpha));
-            leftGeo.diamond(emblemX, midY, 1.8f, 1.8f, DecoArt.a(DecoArt.BRASS_HI, alpha));
+            leftGeo.ring(emblemX, midY, 2.8f, 3.8f, DecoArt.a(brassCol, 0.86f * alpha * hudLum));
+            leftGeo.diamond(emblemX, midY, 1.8f, 1.8f, DecoArt.a(emblemHi, alpha * hudLum));
             leftGeo.end();
 
             float ns = compact ? 1.0f : TicketArt.crisp(1.1f);
@@ -1453,12 +1550,12 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             float numX = emblemX + 8.0f;
             float numW = this.font.width(numComp) * ns;
             float numY = headerY + (headerH - 8.0f * ns) / 2.0f;
-            DecoArt.scaled(g, this.font, numComp, numX, numY, ns, DecoArt.a(DecoArt.BRASS_HI, alpha), true);
+            DecoArt.scaled(g, this.font, numComp, numX, numY, ns, DecoArt.a(emblemHi, alpha * hudLum), true);
 
-            float tiny = TicketArt.crispAscii(0.5f);
-            Component totalComp = DecoArt.oswald("/ " + catalog.totalVisibleInAllCategories() + "  " + catalog.mode().name());
-            DecoArt.scaled(g, this.font, totalComp, numX + numW + 4.5f, midY - 2.0f, tiny,
-                    DecoArt.a(DecoArt.INK_BRIGHT, 0.90f * alpha), true);
+            float tiny = DecoArt.oswaldScale(0.64f);
+            Component totalComp = DecoArt.oswald("/ " + catalog.totalVisibleInAllCategories());
+            DecoArt.scaled(g, this.font, totalComp, numX + numW + 4.5f, midY - 2.6f, tiny,
+                    DecoArt.a(DecoArt.mix(DecoArt.INK_BRIGHT, 0xFF8DA2C0, dark * 0.75f), 0.90f * alpha * hudLum), true);
         }
 
         boolean hasBack = catalog.hasHistory();
@@ -1491,24 +1588,24 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         xGeo.end();
     }
 
-    // ==================== 左栏（固定宽幅桌面筛选护封与三阶黄铜搭扣窥视带） ====================
+    // ==================== 左栏（纯净阵营分类列表：无左探书签、无上半部搜索框与模式选择） ====================
 
-    private void renderFilterColumn(GuiGraphics g, int mx, int my, float delta, float dt,
+    private void renderFilterColumn(GuiGraphics g, int mx, int my, float dt,
                                     float unlatchProgress, float alpha) {
         if (alpha <= 0.01f) return;
         boolean live = interactive();
+        int peekAllowance = Math.min(2, Math.max(0, colGap - 3));
 
         boolean hovClasp = live && (
                 (collapseBtnW > 0 && inRect(mx, my, collapseBtnX, collapseBtnY, collapseBtnW, collapseBtnH))
-                        || inRect(mx, my, pocketX + pocketW - 8, panelY + panelH / 2 - 22, 24, 44)
-                        || (hasEnteredDetailStage && !edgePeekActive && mx >= pocketX + pocketW - peekLipW - 4
-                        && mx <= pocketX + pocketW + 14 && my >= panelY && my < panelY + panelH));
+                        || inRect(mx, my, pocketX + pocketW - 8, panelY + panelH / 2 - 22, 10 + peekAllowance, 44)
+                        || (hasEnteredDetailStage && !edgePeekActive && mx >= pocketX + pocketW - peekLipW - 2
+                        && mx <= pocketX + pocketW + peekAllowance && my >= panelY && my < panelY + panelH));
         collapseBtnHover = smooth(collapseBtnHover, hovClasp ? 1.0f : 0.0f, dt, 18.0f);
 
         DecoArt.drawLeatherSpinePocket(g, pocketX, panelY + 4, pocketW, panelH - 8,
                 unlatchProgress, collapseBtnHover, alpha);
 
-        // 右滑进入详情态时，在左缘露出的筛选护封边角绘制烫金压线与筛选状态火漆章提示
         float peekHintAlpha = alpha * Mth.clamp(1.0f - unlatchProgress * 1.4f, 0.0f, 1.0f);
         if (peekHintAlpha > 0.02f) {
             float rimX = pocketX + pocketW - peekLipW * 0.5f + 1.5f;
@@ -1524,14 +1621,19 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         }
 
         int pPad = compact ? 5 : 8;
-        float headTextY = collapseBtnY + (collapseBtnH - 8) / 2.0f;
+        GuiGeo headRule = GuiGeo.begin(g);
+        DecoArt.softOrnateRule(headRule, pocketX + pPad, pocketX + pocketW - pPad,
+                panelY + pad + colHeadH + 1.2f, DecoArt.BRASS_MID, DecoArt.BRASS_HI, 0.76f * alpha, true);
+        headRule.end();
+
+        float headTextY = panelY + pad + (colHeadH - 8) / 2.0f + 1.0f;
         boolean canReset = catalog.hasActiveFilters();
-        int titleX = pocketX + pPad + (compact ? 6 : 12);
+        int titleX = pocketX + pPad + 2;
         int rightBound = canReset ? resetX - 3 : (collapseBtnW > 0 ? collapseBtnX - 3 : pocketX + pocketW - pPad);
         int headMaxW = Math.max(18, rightBound - titleX);
         Component colTitle = TicketArt.fit(this.font,
-                Component.translatable("screen.habitrain_core.role_archive.col_filters"), headMaxW);
-        DecoArt.text(g, this.font, colTitle, titleX, headTextY + 1.0f,
+                Component.translatable("screen.habitrain_core.role_archive.col_categories"), headMaxW);
+        DecoArt.text(g, this.font, colTitle, titleX, headTextY,
                 DecoArt.a(DecoArt.BRASS_HI, alpha), false);
 
         resetHover = smooth(resetHover, live && canReset && inRect(mx, my, resetX, resetY, resetW, resetH) ? 1.0f : 0.0f, dt, 18.0f);
@@ -1554,99 +1656,15 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             cGeo.end();
         }
 
-        boolean focused = searchBox != null && searchBox.isFocused();
-        boolean emptySearch = catalog.filteredEntries().isEmpty() && !catalog.searchQuery().isEmpty();
-        searchFocusAnim = smooth(searchFocusAnim, focused ? 1.0f : 0.0f, dt, 16.0f);
-
-        GuiGeo sGeo = GuiGeo.begin(g);
-        int rim = emptySearch ? DecoArt.POSTMARK_RED
-                : DecoArt.mix(DecoArt.BRASS_DARK, DecoArt.BRASS_HI, 0.38f + 0.62f * searchFocusAnim);
-        DecoArt.softChamferBox(sGeo, searchX, searchY, searchW, searchH, 2.4f,
-                DecoArt.a(0xFF0B1424, 0.92f * alpha),
-                DecoArt.a(0xFF080F1C, 0.94f * alpha),
-                DecoArt.a(rim, 0.92f * alpha), alpha);
-        float gx = searchX + 6.5f;
-        float gy = searchY + searchH * 0.5f - 0.5f;
-        int gcol = DecoArt.a(focused ? DecoArt.BRASS_HI : DecoArt.BRASS_MID, 0.92f * alpha);
-        sGeo.ring(gx, gy, 2.0f, 2.9f, gcol);
-        sGeo.line(gx + 2.0f, gy + 2.0f, gx + 4.3f, gy + 4.3f, 0.95f, gcol);
-
-        if (!catalog.searchQuery().isEmpty()) {
-            boolean hc = live && inRect(mx, my, clearX, clearY, clearSize, clearSize);
-            float ccx = clearX + clearSize * 0.5f;
-            float ccy = clearY + clearSize * 0.5f;
-            int cc = DecoArt.a(hc ? 0xFFFF9A8E : DecoArt.INK_MUTED, alpha);
-            sGeo.line(ccx - 2.2f, ccy - 2.2f, ccx + 2.2f, ccy + 2.2f, 1.0f, cc);
-            sGeo.line(ccx - 2.2f, ccy + 2.2f, ccx + 2.2f, ccy - 2.2f, 1.0f, cc);
-        }
-        sGeo.end();
-
-        if (searchBox != null && searchBox.visible && alpha > 0.45f) {
-            searchBox.render(g, mx, my, delta);
-        }
-
-        renderModeMatrix(g, mx, my, dt, alpha);
-
-        Component catHeader = Component.translatable("screen.habitrain_core.role_archive.col_categories");
-        DecoArt.text(g, this.font, catHeader, pocketX + pPad + 1, catSubLabelY,
-                DecoArt.a(DecoArt.INK_MUTED, 0.94f * alpha), false);
-        int chW = this.font.width(catHeader);
-        GuiGeo div = GuiGeo.begin(g);
-        DecoArt.softOrnateRule(div, pocketX + pPad + chW + 5.0f, pocketX + pocketW - pPad,
-                catSubLabelY + 4.2f, DecoArt.BRASS_MID, DecoArt.BRASS_HI, 0.72f * alpha, false);
-        div.end();
-
         renderCategoryBookmarks(g, mx, my, dt, alpha);
-    }
 
-    private void renderModeMatrix(GuiGraphics g, int mx, int my, float dt, float alpha) {
-        List<RoleArchiveCatalog.FilterMode> visible = new ArrayList<>();
-        for (RoleArchiveCatalog.FilterMode m : RoleArchiveCatalog.FilterMode.values()) {
-            if (m == RoleArchiveCatalog.FilterMode.CURRENT && !RoleArchiveCatalog.canUseCurrentMode(this.minecraft)) {
-                continue;
-            }
-            visible.add(m);
-        }
-        Arrays.fill(modeRectW, 0);
-        Arrays.fill(modeRectH, 0);
-        if (visible.isEmpty()) return;
-
-        int gapX = 3;
-        int gapY = Math.max(2, modeAreaH - modeRowH * 2);
-        int halfW = (modeAreaW - gapX) / 2;
-
-        for (int idx = 0; idx < visible.size(); idx++) {
-            RoleArchiveCatalog.FilterMode m = visible.get(idx);
-            int ord = m.ordinal();
-            int row = idx / 2;
-            int col = idx % 2;
-            boolean singleInRow = (row == 1 && visible.size() == 3) || visible.size() == 1;
-            int rx = singleInRow ? modeAreaX : (col == 0 ? modeAreaX : modeAreaX + halfW + gapX);
-            int rw = singleInRow ? modeAreaW : (col == 0 ? halfW : modeAreaW - halfW - gapX);
-            int ry = modeAreaY + row * (modeRowH + gapY);
-            modeRectX[ord] = rx;
-            modeRectY[ord] = ry;
-            modeRectW[ord] = rw;
-            modeRectH[ord] = modeRowH;
-        }
-
-        boolean live = interactive();
-        for (RoleArchiveCatalog.FilterMode m : visible) {
-            int ord = m.ordinal();
-            int rx = modeRectX[ord];
-            int ry = modeRectY[ord];
-            int rw = modeRectW[ord];
-            int rh = modeRectH[ord];
-            boolean act = catalog.mode() == m;
-            boolean hov = live && inRect(mx, my, rx, ry, rw, rh);
-            modeHover[ord] = smooth(modeHover[ord], hov && !act ? 1.0f : 0.0f, dt, 18.0f);
-
-            Component label = Component.translatable(m.labelKey);
-            if (m == RoleArchiveCatalog.FilterMode.FILTER && !catalog.filterFlags().isEmpty()) {
-                label = Component.literal(label.getString() + " \u00B7 " + catalog.filterFlags().size());
-            }
-            DecoArt.drawBrassPlateButton(g, this.font, rx, ry, rw, rh,
-                    label, act ? 1.0f : modeHover[ord], m.color, alpha, act);
+        float dark = ArchiveMaterial.lampDarkness();
+        if (dark > 0.005f) {
+            GuiGeo leftNight = GuiGeo.begin(g);
+            leftNight.rectV(pocketX + 0.5f, panelY + 4.5f, pocketX + pocketW + 2.5f, panelY + panelH - 4.5f,
+                    DecoArt.a(0xFF040711, 0.30f * dark * alpha),
+                    DecoArt.a(0xFF03050C, 0.38f * dark * alpha));
+            leftNight.end();
         }
     }
 
@@ -1656,15 +1674,15 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         int stride = catRowH + catGap;
         int active = catalog.categoryIndex();
         boolean live = interactive();
-        float countScale = TicketArt.crispAscii(0.6f);
+        float countScale = DecoArt.oswaldScale(0.66f);
 
-        scissor(g, catListX - 10, catListY - 3, catListX + catListW + 2, catListY + catListH + 3);
+        scissor(g, catListX, catListY - 2, catListX + catListW + 2, catListY + catListH + 2);
         try {
             for (int i = 0; i < n; i++) {
                 float ry = catListY + i * stride - catScroll;
                 if (ry + catRowH < catListY - 2 || ry > catListY + catListH + 2) continue;
                 boolean act = i == active;
-                boolean hov = live && mx >= catListX - 6 && mx < catListX + catListW
+                boolean hov = live && mx >= catListX && mx < catListX + catListW
                         && my >= Math.max(catListY, ry) && my < Math.min(catListY + catListH, ry + catRowH);
                 catHover[i] = smooth(catHover[i], hov && !act ? 1.0f : 0.0f, dt, 18.0f);
                 RoleArchiveCatalog.Category cat = cats.get(i);
@@ -1673,7 +1691,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                         pocketX, i, act, catHover[i], cat.accentColor(), alpha);
             }
 
-            float iconCx = pocketX + (compact ? 12.0f : 15.0f);
+            float iconCx = pocketX + (compact ? 12.5f : 15.5f);
             GuiGeo glyphGeo = GuiGeo.begin(g);
             for (int i = 0; i < n; i++) {
                 float ry = catListY + i * stride - catScroll;
@@ -1706,7 +1724,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 int count = catalog.countForCategory(cat);
                 Component countComp = DecoArt.oswald(String.valueOf(count));
                 float countW = this.font.width(countComp) * countScale;
-                float countX = catListX + catListW - 7.5f - countW;
+                float countX = catListX + catListW - 10.5f - countW;
                 int availW = Math.max(16, Math.round(countX) - textLeft - 3);
 
                 Component label = TicketArt.fit(this.font, Component.translatable(cat.labelKey()), availW);
@@ -1716,7 +1734,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 DecoArt.text(g, this.font, label, textLeft, ty, DecoArt.a(labelCol, alpha), false);
 
                 int countCol = count == 0 ? DecoArt.INK_FAINT : (act ? DecoArt.BRASS_HI : DecoArt.INK_MUTED);
-                DecoArt.scaled(g, this.font, countComp, countX, ty + 1.0f, countScale, DecoArt.a(countCol, alpha), false);
+                DecoArt.scaled(g, this.font, countComp, countX, ty + 0.8f, countScale, DecoArt.a(countCol, alpha), false);
             }
         } finally {
             endScissor(g);
@@ -1727,16 +1745,19 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 mx, my, draggingCatSb, alpha, false);
     }
 
-    // ==================== 中栏：锁定顺序的错落打孔锯齿车票堆 + 原位烫金高亮右探 6px + 阶段一原位抽纸动效 ====================
+    // ==================== 中栏：原位纯颜色淡入淡出车票瀑布 + 底部空白皮袋区的唯一搜索框 ====================
 
-    private void renderRosterColumn(GuiGraphics g, int mx, int my, long now,
-                                    float dt, float alpha, @Nullable UnfoldPose unfoldPose) {
+    private void renderRosterColumn(GuiGraphics g, int mx, int my, float delta, long now,
+                                    float dt, float alpha) {
         if (alpha <= 0.01f) return;
         boolean live = interactive();
 
+        float dark = ArchiveMaterial.lampDarkness();
+        int ruleMid = DecoArt.mix(DecoArt.BRASS_MID, 0xFF42628A, dark * 0.78f);
+        int ruleHi = DecoArt.mix(DecoArt.BRASS_HI, 0xFF9AC2EC, dark * 0.72f);
         GuiGeo headGeo = GuiGeo.begin(g);
         DecoArt.softOrnateRule(headGeo, rosterX + pad, rosterX + rosterW - pad,
-                panelY + pad + colHeadH + 1.2f, DecoArt.BRASS_MID, DecoArt.BRASS_HI, 0.76f * alpha, true);
+                panelY + pad + colHeadH + 1.2f, ruleMid, ruleHi, (0.76f - 0.16f * dark) * alpha, true);
         headGeo.end();
 
         int countNum = Math.max(0, Math.round(displayCount));
@@ -1752,9 +1773,9 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 : Component.translatable(catalog.currentCategory().labelKey());
         int headMaxW = Math.max(18, badgeX - 4 - (rosterX + pad + 2));
         DecoArt.text(g, this.font, TicketArt.fit(this.font, rosterHeading, headMaxW),
-                rosterX + pad + 2, headTextY, DecoArt.a(DecoArt.BRASS_HI, alpha), false);
+                rosterX + pad + 2, headTextY, DecoArt.a(ruleHi, alpha), false);
         DecoArt.text(g, this.font, countLabel, badgeX + 4, headTextY,
-                DecoArt.a(DecoArt.INK_SOFT, 0.92f * alpha), false);
+                DecoArt.a(DecoArt.mix(DecoArt.INK_SOFT, 0xFF8AA4C6, dark * 0.75f), (0.92f - 0.16f * dark) * alpha), false);
 
         List<Object> entries = catalog.filteredEntries();
         int stride = Math.max(1, cardH + cardGap);
@@ -1770,14 +1791,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         int hoveredEntry = live ? rosterTicketAt(mx, my) : -1;
         float w = ticketWidth();
 
-        float selectedDrawX = 0.0f;
-        float selectedDrawY = 0.0f;
-        float selectedDrawAngle = 0.0f;
-        float selectedHover = 0.0f;
-        float selectedIntro = 1.0f;
-        boolean selectedVisibleInCascade = false;
-
-        int scTop = Math.max(0, listY - 8);
+        int scTop = listScissorTop;
         int scBot = Math.max(scTop + 8, Math.round(pocketBotY - 5.0f));
         scissor(g, rosterX, scTop, rosterX + rosterW - SCROLL_W + 4, scBot);
         try {
@@ -1789,12 +1803,11 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                         listX + 4.5f, listY + stride * 2.15f - bgParallax * 0.7f, w, cardH, 4.9f, alpha * 0.93f);
             }
 
-            // 所有条目固定保持在原槽位 s，位置、conductorTicketOffsetPx 与 conductorTicketAngleDeg 绝对稳定不乱跳
             for (int s = first; s <= last; s++) {
                 if (s < 0 || s >= entries.size()) continue;
                 Object entry = entries.get(s);
                 float y = listY + s * stride - listScroll;
-                if (y > pocketBotY || y + cardH < listY - 8.0f) continue;
+                if (y > pocketBotY || y + cardH < scTop - 4.0f) continue;
 
                 boolean selected = (s == selIdx);
                 boolean hov = (s == hoveredEntry) && !selected;
@@ -1803,17 +1816,17 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 cardHover.put(entry, hv);
 
                 float selAnim = cardSelectAnim.getOrDefault(entry, selected ? 1.0f : 0.0f);
-                selAnim = smooth(selAnim, selected ? 1.0f : 0.0f, dt, 16.0f);
+                selAnim = smooth(selAnim, selected ? 1.0f : 0.0f, dt, 11.5f);
                 cardSelectAnim.put(entry, selAnim);
 
                 float in = cardIntro(sinceChange, s - first);
-                // 选中车票在原槽位切换为 TICKET_GOLD_SELECTED 并平滑向右微探 6px，倾角保持原槽位不变
-                float x = ticketLeft(s) + 6.0f * selAnim + hv * 2.0f - (1.0f - in) * 4.0f;
-                float drawY = y - hv * 1.6f;
+                // 零选中抽动位移：车票原位静止，仅由 selAnim 驱动金色票面与油墨柔和淡入淡出
+                float x = ticketLeft(s) + hv * 1.4f - (1.0f - in) * 3.0f;
+                float drawY = y - hv * 1.2f;
                 float angle = ticketAngle(s);
 
                 drawTicketStackShadow(g, x, drawY, w, cardH, angle,
-                        (0.24f + 0.14f * selAnim + 0.08f * hv) * alpha * in);
+                        (0.24f + 0.12f * selAnim + 0.08f * hv) * alpha * in);
 
                 g.pose().pushPose();
                 try {
@@ -1821,69 +1834,23 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                     g.pose().mulPose(Axis.ZP.rotationDegrees(angle));
                     g.pose().translate(-x - w * 0.5f, -drawY - cardH * 0.5f, 0.0f);
                     DecoArt.drawRosterTicket(g, this.font, entry, s, x, drawY,
-                            w, cardH, selected, Math.max(hv, selAnim * 0.35f), 0.0f, alpha * in, lightweight);
+                            w, cardH, selAnim, hv, 0.0f, alpha * in, lightweight, true);
                 } finally {
                     g.pose().popPose();
-                }
-
-                if (selected) {
-                    selectedDrawX = x;
-                    selectedDrawY = drawY;
-                    selectedDrawAngle = angle;
-                    selectedHover = Math.max(hv, selAnim * 0.35f);
-                    selectedIntro = in;
-                    selectedVisibleInCascade = true;
                 }
             }
         } finally {
             endScissor(g);
         }
 
-        // 阶段一 (t in [0.0, 0.38])：从原位选中车票正下方沿 +X 方向水平抽出折叠态棉浆纸页（越过车票列右缘 ~34px，倾角摆正至 0 度）
-        if (unfoldPose != null && unfoldPose.underSelectedTicket()) {
-            g.pose().pushPose();
-            try {
-                float cx = unfoldPose.x() + unfoldPose.w() * 0.5f;
-                float cy = unfoldPose.y() + unfoldPose.h() * 0.5f;
-                g.pose().translate(cx, cy, 0.0f);
-                g.pose().mulPose(Axis.ZP.rotationDegrees(unfoldPose.angleDeg()));
-                g.pose().translate(-cx, -cy, 0.0f);
-                DecoArt.drawUnfoldingDossierSheet(g,
-                        unfoldPose.x(), unfoldPose.y(), unfoldPose.w(), unfoldPose.h(),
-                        unfoldPose.foldCrease(), unfoldPose.contactShadow(), alpha);
-            } finally {
-                g.pose().popPose();
-            }
-
-            // 在抽出的折叠棉浆纸左端上方重绘原位烫金选中车票，形成「纸页真实从该车票下方水平抽出」的物理遮挡层级
-            if (selectedVisibleInCascade && selIdx >= 0 && selIdx < entries.size()) {
-                scissor(g, rosterX, scTop, rosterX + rosterW + 8, scBot);
-                try {
-                    drawTicketStackShadow(g, selectedDrawX, selectedDrawY, w, cardH, selectedDrawAngle,
-                            0.38f * alpha * selectedIntro);
-                    g.pose().pushPose();
-                    try {
-                        g.pose().translate(selectedDrawX + w * 0.5f, selectedDrawY + cardH * 0.5f, 0.0f);
-                        g.pose().mulPose(Axis.ZP.rotationDegrees(selectedDrawAngle));
-                        g.pose().translate(-selectedDrawX - w * 0.5f, -selectedDrawY - cardH * 0.5f, 0.0f);
-                        DecoArt.drawRosterTicket(g, this.font, entries.get(selIdx), selIdx,
-                                selectedDrawX, selectedDrawY, w, cardH, true, selectedHover,
-                                0.0f, alpha * selectedIntro, lightweight);
-                    } finally {
-                        g.pose().popPose();
-                    }
-                } finally {
-                    endScissor(g);
-                }
-            }
-        }
-
-        // 底部 45 度阶梯车缝线摩洛哥皮革插兜压覆在车票瀑布下沿
         DecoArt.drawTicketPocketLip(g, pocketX0, pocketBotY, pocketDrawW, pocketLipH, alpha);
+
+        // 职业列表底部空白皮革插袋区的唯一搜索框（在筛选态与详情态下全程可见、即点即搜）
+        renderRosterBottomSearchBox(g, mx, my, delta, dt, alpha);
 
         if (entries.isEmpty()) {
             int cx = listX + listW / 2;
-            int cy = listY + listH / 2 - 20;
+            int cy = listY + listH / 2 - 18;
             DecoArt.centered(g, this.font, Component.translatable("screen.noellesroles.search.empty"),
                     cx, cy + 4, DecoArt.a(0xFFFFA598, alpha), false);
             DecoArt.centered(g, this.font, Component.translatable("screen.noellesroles.search.empty.2"),
@@ -1903,6 +1870,44 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         int totalH = Math.max(1, computeListScrollTotalHeight());
         renderScrollbar(g, listSbX, listY, computeListScrollbarHeight(), listScroll, maxListScroll, totalH,
                 mx, my, draggingListSb, alpha, false);
+    }
+
+    private void renderRosterBottomSearchBox(GuiGraphics g, int mx, int my, float delta, float dt, float alpha) {
+        boolean live = interactive();
+        boolean focused = searchBox != null && searchBox.isFocused();
+        boolean hovered = live && inRect(mx, my, searchX, searchY, searchW, searchH);
+        boolean emptySearch = catalog.filteredEntries().isEmpty() && !catalog.searchQuery().isEmpty();
+        searchFocusAnim = smooth(searchFocusAnim, focused ? 1.0f : (hovered ? 0.35f : 0.0f), dt, 16.0f);
+
+        float dark = ArchiveMaterial.lampDarkness();
+        GuiGeo sGeo = GuiGeo.begin(g);
+        int baseRim = DecoArt.mix(DecoArt.BRASS_DARK, DecoArt.BRASS_HI, 0.38f + 0.62f * searchFocusAnim);
+        int nightRim = DecoArt.mix(0xFF2B466B, 0xFF56C8F5, 0.25f + 0.75f * searchFocusAnim);
+        int rim = emptySearch ? DecoArt.POSTMARK_RED : DecoArt.mix(baseRim, nightRim, dark * 0.85f);
+        DecoArt.softChamferBox(sGeo, searchX, searchY, searchW, searchH, 2.4f,
+                DecoArt.a(DecoArt.mix(0xFF0A1322, 0xFF060B16, dark), 0.94f * alpha),
+                DecoArt.a(DecoArt.mix(0xFF070D19, 0xFF04070F, dark), 0.96f * alpha),
+                DecoArt.a(rim, 0.94f * alpha), alpha);
+        float gx = searchX + 6.5f;
+        float gy = searchY + searchH * 0.5f - 0.5f;
+        int gcol = DecoArt.a(DecoArt.mix(focused ? DecoArt.BRASS_HI : DecoArt.BRASS_MID,
+                focused ? 0xFF7AE8FF : 0xFF6080A8, dark * 0.85f), 0.92f * alpha);
+        sGeo.ring(gx, gy, 2.0f, 2.9f, gcol);
+        sGeo.line(gx + 2.0f, gy + 2.0f, gx + 4.3f, gy + 4.3f, 0.95f, gcol);
+
+        if (!catalog.searchQuery().isEmpty()) {
+            boolean hc = live && inRect(mx, my, clearX, clearY, clearSize, clearSize);
+            float ccx = clearX + clearSize * 0.5f;
+            float ccy = clearY + clearSize * 0.5f;
+            int cc = DecoArt.a(hc ? 0xFFFF9A8E : DecoArt.INK_MUTED, alpha);
+            sGeo.line(ccx - 2.2f, ccy - 2.2f, ccx + 2.2f, ccy + 2.2f, 1.0f, cc);
+            sGeo.line(ccx - 2.2f, ccy + 2.2f, ccx + 2.2f, ccy - 2.2f, 1.0f, cc);
+        }
+        sGeo.end();
+
+        if (searchBox != null && searchBox.visible && alpha > 0.45f) {
+            searchBox.render(g, mx, my, delta);
+        }
     }
 
     private void drawTuckedCollectorStub(GuiGraphics g, ArchiveMaterial stock, int variant,
@@ -1941,12 +1946,12 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     }
 
     private float ticketWidth() {
-        return Math.max(36.0f, listW - (compact ? 6.0f : 9.0f));
+        return Math.max(36.0f, listW - (compact ? 5.0f : 8.0f));
     }
 
     private float ticketLeft(int slot) {
-        float maxShift = compact ? 2.0f : 4.0f;
-        float centerBase = listX + (listW - ticketWidth()) * 0.5f - 2.0f;
+        float maxShift = compact ? 1.8f : 3.6f;
+        float centerBase = listX + (listW - ticketWidth()) * 0.5f - 1.5f;
         return centerBase + conductorTicketOffsetPx(slot, maxShift);
     }
 
@@ -1966,19 +1971,17 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private int rosterTicketAt(double mx, double my) {
         List<Object> entries = catalog.filteredEntries();
         if (entries.isEmpty()) return -1;
-        if (mx < rosterX || mx >= listX + listW + 9 || my < listY - 4 || my >= pocketBottomY() + 2) return -1;
-        if (my >= pocketLipContourY(mx)) {
+        if (mx < rosterX || mx >= listX + listW + 4 || my < listScissorTop || my >= pocketBottomY() + 2) return -1;
+        if (my >= Math.min(pocketLipContourY(mx), searchY - 2.0)) {
             return -1;
         }
 
-        int selIdx = selectedEntry != null ? entries.indexOf(selectedEntry) : -1;
         float w = ticketWidth();
         int cascadeCount = entries.size();
         int stride = Math.max(1, cardH + cardGap);
         int row = (int) ((my - listY + listScroll) / stride);
         for (int s = Math.min(row + 2, cascadeCount - 1); s >= Math.max(0, row - 2); s--) {
-            float selShift = (s == selIdx) ? 6.0f : 0.0f;
-            double dx = mx - (ticketLeft(s) + selShift) - w * 0.5;
+            double dx = mx - ticketLeft(s) - w * 0.5;
             double dy = my - (listY + s * stride - listScroll) - cardH * 0.5;
             double rad = Math.toRadians(ticketAngle(s));
             double u = dx * Math.cos(rad) + dy * Math.sin(rad);
@@ -1990,184 +1993,347 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         return -1;
     }
 
-    // ==================== 右栏：右侧立体索引书签 + 两段式展开棉浆长卷 + 一体化连续滚动卷宗页面 ====================
+    // ==================== 右栏：静止棉浆底纸 + 纯文本柔和淡入淡出 + 名字下方章节标签栏 + 边缘装饰真裁切 + 做旧锈蚀卡钳 ====================
 
-    private int hitTestRightBookmark(int mx, int my) {
+    private int currentTagBarDrawY() {
+        int naturalY = contentY - Math.round(detailScroll) + tagBarLocalY;
+        return Math.max(contentY, naturalY);
+    }
+
+    private int hitTestSectionJumpTag(int mx, int my) {
         int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
-        if (count == 0) return -1;
-        int rightEdge = sheetX + sheetW;
-        if (mx < rightEdge - 3 || mx > rightEdge + bookmarkBaseW + 10) return -1;
-        int stride = bookmarkH + bookmarkGap;
-        int relY = my - bookmarkStartY;
-        if (relY < 0) return -1;
-        int idx = relY / stride;
-        if (idx >= 0 && idx < count && (relY % stride) <= bookmarkH) {
-            float extra = (idx == activeTabIndex) ? (compact ? 4.0f : 6.0f) : 0.0f;
-            if (mx <= rightEdge + bookmarkBaseW + extra + 3.0f) {
-                return idx;
+        if (count <= 1 || tagChipRects.isEmpty()) return -1;
+        int drawY = currentTagBarDrawY();
+        if (my < drawY - 1 || my >= drawY + tagBarH + 1) return -1;
+        int safeCount = Math.min(count, tagChipRects.size());
+        for (int i = 0; i < safeCount; i++) {
+            TagChipRect r = tagChipRects.get(i);
+            if (mx >= r.x() && mx < r.x() + r.w()) {
+                return i;
             }
         }
         return -1;
     }
 
-    private void renderRightEdgeBookmarks(GuiGraphics g, int mx, int my, float dt, float alpha) {
-        int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
-        hoveredBookmarkIdx = -1;
-        if (count <= 0 || alpha <= 0.01f) return;
+    private void renderSectionJumpTagStrip(GuiGraphics g, List<RoleArchiveTabs.Tab> tabs, List<TagChipRect> rects,
+                                           int activeIdx, int drawY, boolean stickyDocked,
+                                           int mx, int my, float dt, float alpha, boolean interactiveTags) {
+        int count = Math.min(Math.min(tabs.size(), MAX_BOOKMARKS), rects.size());
+        if (interactiveTags) {
+            hoveredBookmarkIdx = -1;
+        }
+        if (count <= 1 || alpha <= 0.01f) return;
 
-        boolean live = interactive();
-        hoveredBookmarkIdx = live ? hitTestRightBookmark(mx, my) : -1;
-        int stride = bookmarkH + bookmarkGap;
-        float sheetRightX = sheetX + sheetW;
+        if (stickyDocked) {
+            // 正文已在标签底线下方精确剪裁，此处不叠任何异色平涂色块，仅在吸顶标签底线投下一缕极轻柔的纸层微影
+            GuiGeo veil = GuiGeo.begin(g);
+            veil.rectV(contentX - 1.0f, drawY + tagBarH + 2.4f, contentX + contentW + 1.0f, drawY + tagBarH + 6.2f,
+                    DecoArt.a(0xFF3A2814, 0.11f * alpha), DecoArt.a(0xFF3A2814, 0.0f));
+            veil.end();
+        }
+
+        GuiGeo baseRule = GuiGeo.begin(g);
+        DecoArt.taperedHorizQuad(baseRule, contentX, contentX + contentW,
+                drawY + tagBarH + 2.2f, 0.34f, DecoArt.paperRuleCol(), 0.70f * alpha);
+        baseRule.end();
+
+        int hovIdx = (interactiveTags && interactive()) ? hitTestSectionJumpTag(mx, my) : -1;
+        if (interactiveTags) {
+            hoveredBookmarkIdx = hovIdx;
+        }
 
         for (int i = 0; i < count; i++) {
-            boolean act = (i == activeTabIndex);
-            boolean hov = (i == hoveredBookmarkIdx) && !act;
-            bookmarkHover[i] = smooth(bookmarkHover[i], hov ? 1.0f : 0.0f, dt, 18.0f);
-            bookmarkActiveAnim[i] = smooth(bookmarkActiveAnim[i], act ? 1.0f : 0.0f, dt, 15.0f);
-
-            RoleArchiveTabs.Tab tab = detailTabs.get(i);
-            float by = bookmarkStartY + i * stride;
-            DecoArt.drawRightSectionBookmark(g, this.font, i, sheetRightX, by,
-                    bookmarkBaseW, bookmarkH, tab.title(), tab.accentColor(),
-                    bookmarkActiveAnim[i], bookmarkHover[i], alpha, compact);
+            boolean act = (i == activeIdx);
+            boolean hov = (i == hovIdx) && !act;
+            float actAnim;
+            float hovAnim;
+            if (interactiveTags) {
+                bookmarkHover[i] = smooth(bookmarkHover[i], hov ? 1.0f : 0.0f, dt, 18.0f);
+                bookmarkActiveAnim[i] = smooth(bookmarkActiveAnim[i], act ? 1.0f : 0.0f, dt, 15.0f);
+                actAnim = bookmarkActiveAnim[i];
+                hovAnim = bookmarkHover[i];
+            } else {
+                actAnim = act ? 1.0f : 0.0f;
+                hovAnim = 0.0f;
+            }
+            TagChipRect r = rects.get(i);
+            RoleArchiveTabs.Tab tab = tabs.get(i);
+            DecoArt.drawSectionJumpTag(g, this.font, r.x(), drawY, r.w(), tagBarH,
+                    tab.shortBookmarkTitle(), tab.accentColor(), actAnim, hovAnim, alpha, compact);
         }
     }
 
     private void renderDetailColumn(GuiGraphics g, int mx, int my, long now, float dt,
-                                    float alpha, float rawUnfold01, @Nullable UnfoldPose unfoldPose) {
+                                    float alpha, float rawSwitch01, float clampCycle01) {
         if (alpha <= 0.01f) return;
         Object detailTarget = selectedEntry != null ? selectedEntry : displayedDetailEntry;
 
-        // 1) 卷宗纸右侧边缘向外探出的纵向阶梯立体索引书签列（必须在主纸面之前绘制，使书签根部自然压入棉浆纸页右缘之下！）
-        if (detailTarget != null) {
-            float bmAlpha = (unfoldPose == null)
-                    ? alpha
-                    : alpha * (hadPreviousDossier ? 1.0f : Mth.clamp((rawUnfold01 - 0.35f) / 0.65f, 0.0f, 1.0f));
-            renderRightEdgeBookmarks(g, mx, my, dt, bmAlpha);
+        // 1) 静止沉稳的棉浆卷宗底纸（开灯受黄铜台灯照耀，关灯受前方行进列车车窗动态偏移月光与窗棂明暗投影照亮）
+        DecoArt.drawDossierStackedSheet(g, sheetX, sheetY, sheetW, sheetH, alpha);
+
+        int outerClipX0 = sheetX + 3;
+        int outerClipY0 = sheetY + 4;
+        int outerClipX1 = sheetX + sheetW - 3;
+        int outerClipY1 = sheetY + sheetH - 4;
+
+        boolean hasOutgoing = hadPreviousDossier && previousDetailEntry != null && !previousDetailTabs.isEmpty();
+        boolean showOutgoing = isShowingOutgoingRoleDuringFade(rawSwitch01, hasOutgoing);
+        float textFadeAlpha;
+        if (rawSwitch01 < 1.0f) {
+            textFadeAlpha = computeRoleTextFadeAlpha(rawSwitch01, hasOutgoing);
+        } else if (clampCycle01 < 1.0f) {
+            // 主动点击卡钳：打开 -> 文本轻柔明暗切换呼吸 -> 合上咬紧
+            textFadeAlpha = 1.0f - 0.55f * Mth.sin(DecoArt.clamp01(clampCycle01) * Mth.PI);
         } else {
+            textFadeAlpha = 1.0f;
+        }
+
+        // 1.5) 关灯态专属底层阵营图标水印与双目荧光（严格绘制于棉浆底纸之上、一切正文与装裱卡之下；开灯态 fluo == 0 完全跳过）
+        float fluo = ArchiveMaterial.fluorescenceStrength();
+        Object watermarkTarget = showOutgoing ? previousDetailEntry : detailTarget;
+        if (fluo > 0.004f && watermarkTarget != null) {
+            ArchiveMaterial.setRenderContext(DecoArt.computeFluorescentPalette(watermarkTarget).neonRgb(), offX, offY);
+            scissor(g, outerClipX0, outerClipY0, outerClipX1, outerClipY1);
+            try {
+                DecoArt.drawNocturnalFactionWatermark(g, watermarkTarget,
+                        sheetX, sheetY, sheetW, sheetH, contentX, contentW,
+                        fluo, alpha * textFadeAlpha, lightweight);
+            } finally {
+                endScissor(g);
+            }
+        }
+
+        if (showOutgoing) {
             hoveredBookmarkIdx = -1;
-        }
-
-        // 2) 棉浆卷宗纸与两段式展开铺平动效
-        if (unfoldPose != null) {
-            if (hadPreviousDossier) {
-                // 底层保留被动垫底旧档案纸，承接上方飞入展开的新卷宗长纸
-                DecoArt.drawDossierStackedSheet(g, sheetX, sheetY, sheetW, sheetH, alpha * 0.72f);
-            }
-            if (!unfoldPose.underSelectedTicket()) {
-                // 阶段二 (t in (0.38, 1.0])：移向主卷宗定位区并水平/垂直同步展开至 sheetW x sheetH，折痕阴影随展开归零
-                DecoArt.drawUnfoldingDossierSheet(g,
-                        unfoldPose.x(), unfoldPose.y(), unfoldPose.w(), unfoldPose.h(),
-                        unfoldPose.foldCrease(), unfoldPose.contactShadow(), alpha);
-                if (detailTarget != null && unfoldPose.contentAlpha() > 0.02f) {
-                    int clipX0 = Math.round(unfoldPose.x() + 5.0f);
-                    int clipY0 = Math.round(unfoldPose.y() + 6.0f);
-                    int clipX1 = Math.round(unfoldPose.x() + unfoldPose.w() - 5.0f);
-                    int clipY1 = Math.round(unfoldPose.y() + unfoldPose.h() - 6.0f);
-                    if (clipX1 > clipX0 + 12 && clipY1 > clipY0 + 12) {
-                        renderUnifiedContinuousScroll(g, detailTarget, mx, my, now, dt,
-                                alpha * unfoldPose.contentAlpha(), clipX0, clipY0, clipX1, clipY1);
-                    }
-                }
-            }
+            renderPreviousDossierSnapshot(g, previousDetailEntry, alpha * textFadeAlpha,
+                    outerClipX0, outerClipY0, outerClipX1, outerClipY1);
+        } else if (detailTarget == null) {
+            hoveredBookmarkIdx = -1;
+            Component emptyMsg = Component.translatable("screen.habitrain_core.role_archive.empty_dossier");
+            DecoArt.drawAngledStatusStamp(g, this.font, sheetX + sheetW * 0.5f, sheetY + sheetH * 0.48f,
+                    emptyMsg, "NO DOSSIER RECORD", -8.0f, 1.0f, DecoArt.POSTMARK_RED, alpha * 0.85f, 17,
+                    compact ? 0.80f : 1.0f);
         } else {
-            DecoArt.drawDossierStackedSheet(g, sheetX, sheetY, sheetW, sheetH, alpha);
-            if (detailTarget == null) {
-                Component emptyMsg = Component.translatable("screen.habitrain_core.role_archive.empty_dossier");
-                DecoArt.drawAngledStatusStamp(g, this.font, sheetX + sheetW * 0.5f, sheetY + sheetH * 0.48f,
-                        emptyMsg, "NO DOSSIER RECORD", -8.0f, 1.0f, DecoArt.POSTMARK_RED, alpha * 0.85f, 17);
-            } else {
-                renderUnifiedContinuousScroll(g, detailTarget, mx, my, now, dt, alpha,
-                        sheetX + 6, contentY, sheetX + sheetW - 6, contentY + contentH);
-            }
+            renderUnifiedContinuousScroll(g, detailTarget, mx, my, now, dt, alpha * textFadeAlpha,
+                    outerClipX0, outerClipY0, outerClipX1, outerClipY1);
         }
 
-        // 3) 顶部正中央程序化 3D 可动五阶梯放射折扇铸造黄铜大夹扣（与 360ms 抽纸展开同步张开下颌并咬合新纸页上沿）
-        float clampW = Mth.clamp(sheetW * 0.34f, 74.0f, 138.0f);
+        // 2) 非矩形边缘装饰真裁切遮罩（连同 3D 药水标本深度一并阻断并沿四角圆弧花饰及菱形内凹龛位精确裁切，不再叠加压黑正文的遮罩幕）
+        ArchiveHardware3D.clearDepthBarrier();
+        float dark = ArchiveMaterial.lampDarkness();
+        DecoArt.drawDossierFrameClipMask(g, sheetX, sheetY, sheetW, sheetH, alpha);
+        if (fluo > 0.004f && watermarkTarget != null) {
+            renderNocturnalDossierFrameGlints(g, fluo, alpha);
+        }
+
+        if (detailTarget != null && !showOutgoing) {
+            int sbTop = contentY + 4;
+            int sbH = Math.max(24, contentH - 8);
+            renderScrollbar(g, detailSbX, sbTop, sbH, detailScroll, maxDetailScroll,
+                    Math.max(1, unifiedContentHeight), mx, my, draggingDetailSb, alpha * (1.0f - 0.14f * dark), true);
+        }
+
+        // 3) 顶部正中央程序化 3D 做旧锈蚀金属卡钳（打开 -> 页面文本切换 -> 闭合咬紧）
+        float clampW = solveClipboardClampWidth(sheetW, sheetY, headerY + headerH, compact);
         float clampCx = sheetX + sheetW * 0.5f;
+        int clampHitTop = Math.max(headerY + headerH + 1, Math.round(ArchiveHardware3D.clipboardClampTopY(sheetY, clampW)));
         boolean hovClamp = interactive() && inRect(mx, my,
-                Math.round(clampCx - clampW * 0.52f), sheetY - 18, Math.round(clampW * 1.04f), 32);
+                Math.round(clampCx - clampW * 0.52f), clampHitTop,
+                Math.round(clampW * 1.04f), Math.max(12, sheetY + 14 - clampHitTop));
         clampHover = smooth(clampHover, hovClamp ? 1.0f : 0.0f, dt, 16.0f);
-        DecoArt.drawBrassClipboardClamp(g, clampCx, sheetY, clampW, rawUnfold01, clampHover, alpha);
+        DecoArt.drawBrassClipboardClamp(g, clampCx, sheetY, clampW, clampCycle01, clampHover, alpha);
+    }
+
+    /**
+     * Whisper-faint UV security-ink phosphor glints seated inside the 4 Cove-Fillet corner medallions and 3 midpoint
+     * diamond alcoves of {@code dossierTripleFrame} strictly when the reading lamp is OFF.
+     */
+    private void renderNocturnalDossierFrameGlints(GuiGraphics g, float fluo, float alpha) {
+        int fluoRgb = ArchiveMaterial.detailFluorescentRgb();
+        float faceW = sheetW + 1.4f;
+        float faceH = sheetH + 1.4f;
+        float cx = sheetX + sheetW * 0.5f;
+        float cy = sheetY + sheetH * 0.5f;
+        float hx = Math.max(8.0f, faceW * 0.5f - 5.2f);
+        float hy = Math.max(8.0f, faceH * 0.5f - 5.2f);
+        float rCove = Mth.clamp(Math.min(faceW, faceH) * 0.060f, 6.8f, 12.8f);
+        float cornerDx = hx - rCove * 0.34f;
+        float cornerDy = hy - rCove * 0.34f;
+        int cornerA = Math.min(255, Math.round(22.0f * fluo * alpha));
+        int alcoveA = Math.min(255, Math.round(18.0f * fluo * alpha));
+
+        GuiGeo glow = GuiGeo.glow(g);
+        glow.softGlow(cx - cornerDx, cy - cornerDy, 4.6f, 4.6f, fluoRgb, cornerA);
+        glow.softGlow(cx + cornerDx, cy - cornerDy, 4.6f, 4.6f, fluoRgb, cornerA);
+        glow.softGlow(cx - cornerDx, cy + cornerDy, 4.6f, 4.6f, fluoRgb, cornerA);
+        glow.softGlow(cx + cornerDx, cy + cornerDy, 4.6f, 4.6f, fluoRgb, cornerA);
+        glow.softGlow(cx - hx, cy, 4.0f, 4.0f, fluoRgb, alcoveA);
+        glow.softGlow(cx + hx, cy, 4.0f, 4.0f, fluoRgb, alcoveA);
+        glow.softGlow(cx, cy + hy, 4.0f, 4.0f, fluoRgb, alcoveA);
+        glow.end();
+    }
+
+    private void renderPreviousDossierSnapshot(GuiGraphics g, Object oldTarget, float alpha,
+                                               int clipX0, int clipY0, int clipX1, int clipY1) {
+        if (alpha <= 0.02f || previousDetailTabs.isEmpty()) return;
+        int baseY = contentY - Math.round(previousDetailScroll);
+        int count = Math.min(previousDetailTabs.size(), MAX_BOOKMARKS);
+        List<TagChipRect> oldTagRects = List.of();
+        if (count > 1) {
+            int[] rawW = new int[count];
+            for (int i = 0; i < count; i++) {
+                rawW[i] = this.font.width(previousDetailTabs.get(i).shortBookmarkTitle());
+            }
+            oldTagRects = solveSectionTagStrip(contentX, contentW, rawW, compact);
+        }
+        int naturalTagY = baseY + tagBarLocalY;
+        boolean sticky = count > 1 && naturalTagY < contentY;
+        int drawTagY = sticky ? contentY : naturalTagY;
+        int heroClipY0 = Math.max(clipY0, contentY - 2);
+        int heroClipY1 = count > 1 ? Math.min(clipY1, drawTagY - 1) : clipY1;
+        if (heroClipY1 > heroClipY0 && baseY + heroTopH + 6 >= heroClipY0 && baseY - 4 <= heroClipY1) {
+            scissor(g, clipX0, heroClipY0, clipX1, heroClipY1);
+            try {
+                renderHeroInScroll(g, oldTarget, contentX, baseY, -10000, -10000, openedAtMs + 5000L, 0.016f, alpha, false);
+                if (count <= 1) {
+                    GuiGeo divGeo = GuiGeo.begin(g);
+                    DecoArt.taperedHorizQuad(divGeo, contentX, contentX + contentW,
+                            baseY + heroTopH + (compact ? 3.5f : 5.5f), 0.34f, DecoArt.PAPER_RULE, 0.68f * alpha);
+                    divGeo.end();
+                }
+            } finally {
+                endScissor(g);
+            }
+        }
+        int bodyClipY0 = count > 1 ? Math.max(clipY0, Math.round(drawTagY + tagBarH + 2.6f)) : clipY0;
+        if (clipY1 > bodyClipY0) {
+            scissor(g, clipX0, bodyClipY0, clipX1, clipY1);
+            try {
+                for (int i = 0; i < count; i++) {
+                    RoleArchiveTabs.Tab tab = previousDetailTabs.get(i);
+                    tab.layout(this.font, contentW);
+                    int sectionTop = baseY + previousTabOffsetY[i];
+                    int sectionBot = sectionTop + tab.contentHeight();
+                    if (sectionBot < bodyClipY0 - 8 || sectionTop > clipY1 + 8) continue;
+                    RoleArchiveTabs.Viewport vp = new RoleArchiveTabs.Viewport(
+                            contentX, contentY, contentW, contentH, previousDetailScroll - previousTabOffsetY[i]);
+                    RoleArchiveTabs.Ctx ctx = new RoleArchiveTabs.Ctx(
+                            g, this.font, this.minecraft, vp, -10000, -10000, alpha, 100000.0f, true, false);
+                    tab.render(ctx);
+                }
+                int endDrawY = baseY + previousEndMarkLocalY;
+                if (endDrawY >= bodyClipY0 - 4 && endDrawY <= clipY1 + 6) {
+                    GuiGeo endGeo = GuiGeo.begin(g);
+                    DecoArt.endMark(endGeo, contentX + contentW * 0.5f, endDrawY,
+                            RoleArchiveCatalog.waxColorOnPaper(oldTarget), 0.75f * alpha);
+                    endGeo.end();
+                }
+            } finally {
+                endScissor(g);
+            }
+        }
+        if (count > 1) {
+            ArchiveHardware3D.clearDepthBarrier();
+            scissor(g, clipX0, Math.max(clipY0, contentY - 2), clipX1, clipY1);
+            try {
+                renderSectionJumpTagStrip(g, previousDetailTabs, oldTagRects, previousActiveTabIndex,
+                        drawTagY, sticky, -10000, -10000, 0.016f, alpha, false);
+            } finally {
+                endScissor(g);
+            }
+        }
     }
 
     private void renderUnifiedContinuousScroll(GuiGraphics g, Object detailTarget,
                                                int mx, int my, long now, float dt, float alpha,
                                                int clipX0, int clipY0, int clipX1, int clipY1) {
         recomputeDetailScrollBounds();
+        if (alpha <= 0.015f) {
+            hoveredBookmarkIdx = -1;
+            return;
+        }
         int baseY = contentY - Math.round(detailScroll);
         boolean live = interactive();
+        int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
 
-        scissor(g, clipX0, clipY0, clipX1, clipY1);
-        try {
-            // 1) 长卷顶部：邮票肖像、干墨铁路邮戳与乘员卷宗抬头（与下方正文共享同一张连续滚动棉浆纸）
-            if (baseY + heroH + 8 >= clipY0 && baseY - 4 <= clipY1) {
-                renderHeroInScroll(g, detailTarget, contentX, baseY, mx, my, now, dt, alpha);
-                float divY = baseY + heroH + (compact ? 3.0f : 5.0f);
-                GuiGeo divGeo = GuiGeo.begin(g);
-                DecoArt.softOrnateRule(divGeo, contentX + 2.0f, contentX + contentW - 2.0f, divY,
-                        DecoArt.PAPER_RULE, RoleArchiveCatalog.waxColorOnPaper(detailTarget), 0.78f * alpha, true);
-                divGeo.end();
-            } else {
-                shopChipW = 0;
-                shopChipH = 0;
-            }
+        int naturalTagY = baseY + tagBarLocalY;
+        boolean sticky = count > 1 && naturalTagY < contentY;
+        int drawTagY = sticky ? contentY : naturalTagY;
 
-            // 2) 长卷连续章节流：简介 -> 故事 -> 设定 -> 详细介绍 -> 专属商店 -> 初始物品（-> 关联内容 / Role v2 扩展页）
-            int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
-            float revealMs = animated() ? (now - tabSwitchedAtMs) : 100000.0f;
-            for (int i = 0; i < count; i++) {
-                RoleArchiveTabs.Tab tab = detailTabs.get(i);
-                int sectionTop = baseY + tabOffsetY[i];
-                int sectionBot = sectionTop + tab.contentHeight();
-                if (sectionBot < clipY0 - 8 || sectionTop > clipY1 + 8) continue;
-
-                if (i > 0) {
-                    float breathY = sectionTop - (compact ? 5.5f : 8.0f);
-                    GuiGeo sepGeo = GuiGeo.begin(g);
-                    DecoArt.taperedHorizQuad(sepGeo,
-                            contentX + contentW * 0.16f, contentX + contentW * 0.84f,
-                            breathY, 0.30f, DecoArt.PAPER_RULE, 0.36f * alpha);
-                    sepGeo.end();
+        // 1) 长卷顶部抬头区（严格裁切于吸顶标签栏上界之上，下滚时自然隐入内框上沿，绝不透出至吸顶标签背后）
+        int heroClipY0 = Math.max(clipY0, contentY - 2);
+        int heroClipY1 = count > 1 ? Math.min(clipY1, drawTagY - 1) : clipY1;
+        if (heroClipY1 > heroClipY0 && baseY + heroTopH + 6 >= heroClipY0 && baseY - 4 <= heroClipY1) {
+            scissor(g, clipX0, heroClipY0, clipX1, heroClipY1);
+            try {
+                renderHeroInScroll(g, detailTarget, contentX, baseY, mx, my, now, dt, alpha, true);
+                if (count <= 1) {
+                    GuiGeo divGeo = GuiGeo.begin(g);
+                    DecoArt.taperedHorizQuad(divGeo, contentX, contentX + contentW,
+                            baseY + heroTopH + (compact ? 3.5f : 5.5f), 0.34f, DecoArt.PAPER_RULE, 0.72f * alpha);
+                    divGeo.end();
                 }
-
-                RoleArchiveTabs.Viewport vp = new RoleArchiveTabs.Viewport(
-                        contentX, contentY, contentW, contentH, detailScroll - tabOffsetY[i]);
-                RoleArchiveTabs.Ctx ctx = new RoleArchiveTabs.Ctx(
-                        g, this.font, this.minecraft, vp, mx, my, alpha, revealMs, !animated(), live);
-                tab.render(ctx);
+            } finally {
+                endScissor(g);
             }
-
-            // 3) 整张连续长卷最底部的唯一收束终止印记
-            int endDrawY = baseY + endMarkLocalY;
-            if (endDrawY >= clipY0 - 6 && endDrawY <= clipY1 + 6) {
-                GuiGeo endGeo = GuiGeo.begin(g);
-                DecoArt.endMark(endGeo, contentX + contentW * 0.5f, endDrawY,
-                        RoleArchiveCatalog.waxColorOnPaper(detailTarget), 0.86f * alpha);
-                endGeo.end();
-            }
-
-            // 底部纸色柔和渐隐提示下方仍有可滚动章节
-            if (detailScroll < maxDetailScroll - 1.5f) {
-                GuiGeo fade = GuiGeo.begin(g);
-                fade.rectV(contentX - 2, contentY + contentH - 7, contentX + contentW + 2, contentY + contentH,
-                        DecoArt.a(0xFFE3D7BE, 0.0f), DecoArt.a(0xFFE0D3B8, 0.92f * alpha));
-                fade.end();
-            }
-        } finally {
-            endScissor(g);
         }
 
-        renderScrollbar(g, detailSbX, contentY, contentH, detailScroll, maxDetailScroll,
-                Math.max(1, unifiedContentHeight), mx, my, draggingDetailSb, alpha, true);
+        // 2) 长卷连续章节正文流（顶界精确锁在章节标签栏分割线下方，底界与左右边交由 DOSSIER_FRAME_CLIP_MASK 非矩形真裁切）
+        int bodyClipY0 = count > 1 ? Math.max(clipY0, Math.round(drawTagY + tagBarH + 2.6f)) : clipY0;
+        if (clipY1 > bodyClipY0) {
+            scissor(g, clipX0, bodyClipY0, clipX1, clipY1);
+            try {
+                for (int i = 0; i < count; i++) {
+                    RoleArchiveTabs.Tab tab = detailTabs.get(i);
+                    int sectionTop = baseY + tabOffsetY[i];
+                    int sectionBot = sectionTop + tab.contentHeight();
+                    if (sectionBot < bodyClipY0 - 8 || sectionTop > clipY1 + 8) continue;
+
+                    RoleArchiveTabs.Viewport vp = new RoleArchiveTabs.Viewport(
+                            contentX, contentY, contentW, contentH, detailScroll - tabOffsetY[i]);
+                    RoleArchiveTabs.Ctx ctx = new RoleArchiveTabs.Ctx(
+                            g, this.font, this.minecraft, vp, mx, my, alpha, 100000.0f, !animated(), live);
+                    tab.render(ctx);
+                }
+
+                int endDrawY = baseY + endMarkLocalY;
+                if (endDrawY >= bodyClipY0 - 4 && endDrawY <= clipY1 + 6) {
+                    float endFluo = ArchiveMaterial.fluorescenceStrength();
+                    if (endFluo > 0.004f) {
+                        GuiGeo endGlow = GuiGeo.glow(g);
+                        endGlow.softGlow(contentX + contentW * 0.5f, endDrawY, 7.0f, 4.5f,
+                                ArchiveMaterial.detailFluorescentRgb(),
+                                Math.min(255, Math.round(24.0f * endFluo * alpha)));
+                        endGlow.end();
+                    }
+                    GuiGeo endGeo = GuiGeo.begin(g);
+                    DecoArt.endMark(endGeo, contentX + contentW * 0.5f, endDrawY,
+                            RoleArchiveCatalog.waxColorOnPaper(detailTarget), 0.86f * alpha);
+                    endGeo.end();
+                }
+            } finally {
+                endScissor(g);
+            }
+        }
+
+        // 3) 名字与阵营下方的章节跳转标签栏（直接悬浮于台灯动态受光的原生棉浆底纸之上，零异色遮挡块！）
+        if (count > 1) {
+            ArchiveHardware3D.clearDepthBarrier();
+            scissor(g, clipX0, Math.max(clipY0, contentY - 2), clipX1, clipY1);
+            try {
+                renderSectionJumpTagStrip(g, detailTabs, tagChipRects, activeTabIndex,
+                        drawTagY, sticky, mx, my, dt, alpha, true);
+            } finally {
+                endScissor(g);
+            }
+        } else {
+            hoveredBookmarkIdx = -1;
+        }
     }
 
     private void renderHeroInScroll(GuiGraphics g, Object target, int hx, int hy,
-                                    int mx, int my, long now, float dt, float alpha) {
-        shopChipW = 0;
-        shopChipH = 0;
-        boolean anim = animated();
+                                    int mx, int my, long now, float dt, float alpha, boolean bindInteractiveChips) {
+        boolean anim = animated() && bindInteractiveChips;
         long sinceSel = selectedAtMs < 0L ? 10_000L : Math.max(0L, now - selectedAtMs);
         float slam = anim ? DecoArt.window(sinceSel, 35L, STAMP_SLAM_MS) : 1.0f;
 
@@ -2175,124 +2341,193 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         int wax = RoleArchiveCatalog.waxColorOnPaper(target);
         int seed = RoleArchiveCatalog.entrySeed(target);
 
-        // 1) 右上角做旧干墨朱红双圈菱星波浪铁路邮戳
-        float postR = Math.min(compact ? 13.0f : 18.5f, Math.max(0, (heroW - heroH * 0.88f - 85.0f) / 4.3f));
-        float postCx = hx + heroW - postR - (compact ? 3.0f : 6.0f);
-        float postCy = hy + postR + (compact ? 1.5f : 2.5f);
-        DecoArt.drawCircularPostmark(g, postCx, postCy, postR, slam, alpha, seed);
+        // 1) 右上角克制干墨铁路邮戳（严格锁在 hx + heroW 安全右界之内，绝不触碰右侧滚动条或边缘装饰框线）
+        boolean suppressPostmark = disabled && (compact || heroW < 250);
+        float postR = suppressPostmark
+                ? 0.0f
+                : Math.min(compact ? 9.5f : 14.0f, Math.max(0.0f, (heroW - heroTopH * 0.88f - 104.0f) / 5.0f));
+        float postCx = hx + heroW - postR * 1.14f - (compact ? 2.0f : 3.5f);
+        float postCy = hy + postR * 1.05f + (compact ? 1.0f : 1.5f);
+        if (postR >= 6.0f) {
+            DecoArt.drawCircularPostmark(g, postCx, postCy, postR, slam, alpha * 0.80f, seed);
+        }
 
-        // 2) 左侧齿孔邮票角色肖像框 + 程序化 3D 标志性道具 + 右下角 3D 浮雕阵营火漆印章
-        float stampH = heroH - 4.0f;
+        // 2) 左侧齿孔邮票肖像框 + 程序化 3D 标志性道具 + 右下角阵营火漆章（严控高度留出火漆章底界 5px+ 净空，绝不触碰下方标签栏！）
+        float stampH = heroTopH - (compact ? 10.0f : 13.0f);
         float stampW = Math.round(stampH * 0.88f);
-        float stampX = hx + 2.0f;
-        float stampY = hy + (heroH - stampH) * 0.5f;
-        boolean inViewport = my >= contentY && my < contentY + contentH;
-        boolean hovStamp = interactive() && inViewport && inRect(mx, my,
+        float stampX = hx + 1.0f;
+        float stampY = hy + 1.0f;
+        boolean inViewport = bindInteractiveChips && my >= contentY && my < contentY + contentH;
+        boolean hovStamp = bindInteractiveChips && interactive() && inViewport && inRect(mx, my,
                 Math.round(stampX), Math.round(stampY), Math.round(stampW), Math.round(stampH));
-        stampHover = smooth(stampHover, hovStamp ? 1.0f : 0.0f, dt, 16.0f);
-        float stampReveal01 = anim ? DecoArt.window(sinceSel, 0L, 320L) : 1.0f;
+        if (bindInteractiveChips) {
+            stampHover = smooth(stampHover, hovStamp ? 1.0f : 0.0f, dt, 16.0f);
+        }
         DecoArt.drawRolePostageStamp(g, this.font, target, stampX, stampY, stampW, stampH,
-                stampHover, stampReveal01, alpha, lightweight);
+                bindInteractiveChips ? stampHover : 0.0f, 1.0f, alpha, lightweight || !bindInteractiveChips);
 
-        // 3) 中部深棕钢笔油墨乘员卷宗抬头
-        float tx = stampX + stampW + (compact ? 9.0f : 14.0f);
-        float rightEdge = hx + heroW - 4.0f;
-        float postLeftEdge = postR < 6.0f ? rightEdge : postCx - postR * 3.1f;
-        float titleRightBound = Math.max(tx + 44.0f, postLeftEdge - 6.0f);
+        // 3) 邮票右侧三层式排版：编号眉题 -> 醒目角色大标题（+ 右上角克制斜章） -> 阵营徽章与随机性同基线元数据行
+        float tx = stampX + stampW + (compact ? 9.0f : 14.5f);
+        float rightEdge = hx + heroW - 2.0f;
+        float postLeftEdge = postR < 6.0f ? rightEdge : DecoArt.circularPostmarkLeftExtent(postCx, postR);
+        float metaRowTopY = hy + heroTopH - (compact ? 14.5f : 18.0f);
 
+        boolean rnd = !(target instanceof SRERole roleForRnd) || roleForRnd.canBeRandomedDefination();
+        boolean wantStatusStamp = disabled || (!rnd && !compact && heroW >= 255);
+        Component statusMain = disabled
+                ? Component.translatable("screen.habitrain_core.role_archive.stamp_suspended")
+                : Component.translatable("screen.habitrain_core.role_archive.stamp_restricted");
+        String statusSub = disabled ? "SUSPENDED" : "SPECIAL DUTY";
+        float statusRot = disabled ? (compact ? -6.0f : -7.5f) : -5.5f;
+        float statusScale = compact ? 0.66f : (heroW < 280 ? 0.78f : 0.88f);
+        float[] stampEnv = null;
+        float statusCx = 0.0f;
+        float statusCy = 0.0f;
+
+        if (wantStatusStamp) {
+            float maxUpperSpanH = Math.max(12.0f, (metaRowTopY - 2.0f) - (hy + 1.0f));
+            stampEnv = DecoArt.angledStatusStampEnvelope(this.font, statusMain, statusSub, statusRot, statusScale);
+            if (stampEnv[1] > maxUpperSpanH) {
+                statusScale = Math.max(0.62f, statusScale * (maxUpperSpanH / stampEnv[1]));
+                stampEnv = DecoArt.angledStatusStampEnvelope(this.font, statusMain, statusSub, statusRot, statusScale);
+            }
+            float rightAnchor = (postR >= 6.0f ? postLeftEdge - 5.0f : rightEdge - 2.0f);
+            statusCx = rightAnchor - stampEnv[0] * 0.5f;
+            float minLeftForTitle = tx + (compact ? 44.0f : 68.0f) + stampEnv[0] * 0.5f;
+            if (!disabled && statusCx < minLeftForTitle) {
+                wantStatusStamp = false;
+                stampEnv = null;
+            } else if (statusCx < minLeftForTitle) {
+                statusScale = 0.62f;
+                statusRot = -5.0f;
+                stampEnv = DecoArt.angledStatusStampEnvelope(this.font, statusMain, null, statusRot, statusScale);
+                statusCx = Math.max(tx + 36.0f + stampEnv[0] * 0.5f, rightAnchor - stampEnv[0] * 0.5f);
+            }
+            if (wantStatusStamp && stampEnv != null) {
+                float idealCy = hy + (metaRowTopY - hy) * 0.52f;
+                float minCy = hy + 1.0f + stampEnv[1] * 0.5f;
+                float maxCy = metaRowTopY - 1.8f - stampEnv[1] * 0.5f;
+                statusCy = maxCy >= minCy ? Mth.clamp(idealCy, minCy, maxCy) : (minCy + maxCy) * 0.5f;
+            }
+        }
+
+        float titleRightBound = wantStatusStamp && stampEnv != null
+                ? Math.max(tx + 36.0f, statusCx - stampEnv[0] * 0.5f - 5.0f)
+                : Math.max(tx + 44.0f, postLeftEdge - 5.0f);
+        float codeRightBound = Math.max(titleRightBound, postLeftEdge - 5.0f);
+
+        // Tier 1: 档案序列号与注册 ID 眉题
         String id = RoleArchiveCatalog.safeIdentifierString(target);
         String serialLine = "DOSSIER " + RoleArchiveCatalog.serialCode(id)
                 + "  \u00B7  " + RoleArchiveCatalog.factionEnglishCode(target)
                 + (compact ? "" : "  \u00B7  " + id);
-        float codeScale = TicketArt.crispAscii(0.52f);
-        Component codeComp = TicketArt.fit(this.font, DecoArt.oswald(serialLine), (titleRightBound - tx) / codeScale);
-        DecoArt.scaled(g, this.font, codeComp, tx, hy + (compact ? 2.5f : 4.0f), codeScale,
-                DecoArt.a(DecoArt.PAPER_INK_MUTED, alpha), false);
+        float codeScale = DecoArt.oswaldScale(0.65f);
+        Component codeComp = TicketArt.fit(this.font, DecoArt.oswald(serialLine),
+                Math.max(24.0f, (codeRightBound - tx) / codeScale));
+        DecoArt.scaled(g, this.font, codeComp, tx, hy + (compact ? 1.5f : 2.5f), codeScale,
+                DecoArt.a(DecoArt.paperInkMuted(), 0.92f * alpha), false);
 
+        // Tier 2: 醒目角色主标题
         Component rawName = RoleUtils.getRoleOrModifierOrItemName(target);
         Component cleanName = Component.literal(rawName.getString()).withStyle(ChatFormatting.BOLD);
-        float availTitleW = Math.max(40.0f, titleRightBound - tx);
-        float nameScale = 1.0f;
+        float availTitleW = Math.max(32.0f, titleRightBound - tx);
+        float nameScale = compact ? TicketArt.crisp(1.08f) : 1.0f;
         if (!compact) {
-            float big = TicketArt.crisp(1.75f);
-            float mid = TicketArt.crisp(1.40f);
+            float big = TicketArt.crisp(1.72f);
+            float mid = TicketArt.crisp(1.38f);
             if (this.font.width(cleanName) * big <= availTitleW) nameScale = big;
             else if (this.font.width(cleanName) * mid <= availTitleW) nameScale = mid;
+        } else if (this.font.width(cleanName) * nameScale > availTitleW) {
+            nameScale = Math.max(0.80f, TicketArt.crisp(availTitleW / Math.max(1, this.font.width(cleanName))));
         }
-        float nameY = compact ? hy + 11.5f : hy + 14.0f + (1.75f - Math.min(1.75f, nameScale)) * 3.0f;
-        Component fittedName = nameScale > 1.0f ? cleanName : TicketArt.fit(this.font, cleanName, availTitleW);
+        float nameY = compact ? hy + 13.0f : hy + 15.8f + (1.72f - Math.min(1.72f, nameScale)) * 3.0f;
+        Component fittedName = this.font.width(cleanName) * nameScale <= availTitleW + 0.5f
+                ? cleanName
+                : TicketArt.fit(this.font, cleanName, availTitleW / nameScale);
         DecoArt.scaled(g, this.font, fittedName, tx, nameY, nameScale,
-                DecoArt.a(DecoArt.PAPER_INK_TITLE, alpha), false);
-        float drawnNameEnd = tx + this.font.width(fittedName) * nameScale;
+                DecoArt.a(DecoArt.paperInkTitle(), alpha), false);
 
-        // 4) 名称下方有始有终的柔和古董装饰分割线 + 台账印签行
-        float ruleY = hy + heroH - (compact ? 13.5f : 16.5f);
-        GuiGeo ruleGeo = GuiGeo.begin(g);
-        DecoArt.softOrnateRule(ruleGeo, tx, rightEdge - 2.0f, ruleY,
-                DecoArt.PAPER_RULE, wax, 0.80f * alpha, false);
-        ruleGeo.end();
-
+        // Tier 3: 纯净阵营徽签 + 随机池属性同基线排版（彻底删除多余叠线与「不可随机」后方丑陋的按钮！）
         Component factionComp = RoleArchiveCatalog.factionLabel(target);
         String factionPlain = factionComp.getString().isEmpty()
                 ? RoleUtils.getRoleOrModifierOrItemTypeName(target).getString()
                 : factionComp.getString();
-        float metaY = ruleY + (compact ? 2.5f : 3.8f);
-        float metaScale = TicketArt.crisp(0.82f);
-        float cursorX = tx;
+        float metaScale = compact ? TicketArt.crisp(0.76f) : TicketArt.crisp(0.84f);
+        float badgeH = compact ? 11.0f : 13.0f;
+        float badgeY = metaRowTopY;
 
-        Component facTag = Component.literal("\u25C6 " + factionPlain).withStyle(ChatFormatting.BOLD);
-        DecoArt.scaled(g, this.font, facTag, cursorX, metaY, metaScale, DecoArt.a(wax, alpha), false);
-        cursorX += this.font.width(facTag) * metaScale + 9.0f;
-
-        if (target instanceof SRERole role) {
-            boolean rnd = role.canBeRandomedDefination();
-            Component rndText = Component.translatable(rnd
+        Component rndText = null;
+        float rndW = 0.0f;
+        if (target instanceof SRERole) {
+            rndText = Component.translatable(rnd
                     ? "screen.habitrain_core.role_archive.stub_random_yes"
                     : "screen.habitrain_core.role_archive.stub_random_no");
-            DecoArt.scaled(g, this.font, rndText, cursorX, metaY, metaScale,
-                    DecoArt.a(rnd ? DecoArt.PAPER_INK_SEPIA : DecoArt.STAMP_STEEL, alpha), false);
-            cursorX += this.font.width(rndText) * metaScale + 9.0f;
+            rndW = this.font.width(rndText) * metaScale;
+        }
 
-            int shopCount = LimitedInventoryScreen.getRoleShopEntries(role).size();
-            if (shopCount > 0 && shopTabIndex >= 0) {
-                Component shopLabel = Component.translatable("screen.habitrain_core.role_archive.stub_shop", shopCount);
-                int swChip = Math.round(this.font.width(shopLabel) * metaScale) + 12;
-                int chipH = compact ? 10 : 12;
-                int chipDrawY = Math.round(metaY - 1.5f);
-                if (cursorX + swChip <= rightEdge) {
-                    int chipDrawX = Math.round(cursorX);
-                    boolean hovShop = interactive() && inViewport && inRect(mx, my, chipDrawX, chipDrawY, swChip, chipH);
-                    shopChipHover = smooth(shopChipHover, hovShop ? 1.0f : 0.0f, dt, 18.0f);
-                    shopChipLocalX = chipDrawX;
-                    shopChipLocalY = chipDrawY - (contentY - Math.round(detailScroll));
-                    shopChipW = swChip;
-                    shopChipH = chipH;
+        float totalAvailMetaW = Math.max(44.0f, rightEdge - tx);
+        float dotSpan = rndText != null ? (compact ? 10.0f : 14.0f) : 0.0f;
+        float maxBadgeW = Math.max(compact ? 36.0f : 56.0f, totalAvailMetaW - (rndW + dotSpan));
+        float badgePadL = compact ? 8.5f : 10.5f;
+        float badgePadR = compact ? 4.5f : 6.0f;
+        Component boldFac = Component.literal(factionPlain).withStyle(ChatFormatting.BOLD);
+        Component fittedFac = TicketArt.fit(this.font, boldFac, Math.max(18.0f, (maxBadgeW - badgePadL - badgePadR) / metaScale));
+        float badgeW = Math.min(maxBadgeW, badgePadL + this.font.width(fittedFac) * metaScale + badgePadR);
 
-                    ArchiveMaterial.lit(g, ArchiveMaterial.ITEM_CARD_DECO, chipDrawX - 0.8f, chipDrawY - 0.6f,
-                            swChip + 1.8f, chipH + 1.6f, 0.25f, shopChipHover * 0.45f, alpha);
-                    DecoArt.scaled(g, this.font, shopLabel, chipDrawX + 6.0f, metaY, metaScale,
-                            DecoArt.a(DecoArt.PAPER_INK_TITLE, alpha), false);
-                }
-            }
+        float dark = ArchiveMaterial.lampDarkness();
+        float fluo = ArchiveMaterial.fluorescenceStrength();
+        int fluoRgb = ArchiveMaterial.detailFluorescentRgb();
+        int badgeTop = DecoArt.mix(DecoArt.PAPER_CREAM, wax, 0.13f);
+        int badgeBot = DecoArt.mix(DecoArt.PAPER_BOT, wax, 0.16f);
+        int badgeStroke = DecoArt.mix(DecoArt.PAPER_RULE, wax, 0.55f);
+        int badgePipCol = wax;
+        int facTextCol = wax;
+        if (dark > 0.004f) {
+            badgeTop = DecoArt.mix(badgeTop, 0xFF131D30, dark * 0.86f);
+            badgeBot = DecoArt.mix(badgeBot, 0xFF0D1524, dark * 0.88f);
+            badgeStroke = DecoArt.mix(badgeStroke, DecoArt.mix(0xFF3E567C, fluoRgb, 0.55f), dark * 0.85f);
+            badgePipCol = DecoArt.mix(wax, fluoRgb, fluo * 0.80f);
+            facTextCol = DecoArt.mix(wax, DecoArt.mix(0xFFEAF2FC, fluoRgb, 0.42f), dark * 0.92f);
+        }
 
-            float maxStampRight = postLeftEdge - 36.0f;
-            float minStampLeft = drawnNameEnd + 36.0f;
-            float stampCx = Math.min(Math.max(minStampLeft, maxStampRight), rightEdge - 52.0f);
-            float stampCy = hy + (compact ? 21.0f : 23.0f);
-            if (disabled) {
-                DecoArt.drawAngledStatusStamp(g, this.font, stampCx, stampCy,
-                        Component.translatable("screen.habitrain_core.role_archive.stamp_suspended"),
-                        "SUSPENDED", -9.5f, slam, DecoArt.POSTMARK_RED, alpha, seed);
-            } else if (!rnd && !compact && maxStampRight >= minStampLeft - 6.0f) {
-                DecoArt.drawAngledStatusStamp(g, this.font, stampCx, stampCy,
-                        Component.translatable("screen.habitrain_core.role_archive.stamp_restricted"),
-                        "SPECIAL DUTY", -6.5f, slam, DecoArt.STAMP_STEEL, alpha * 0.90f, seed + 7);
-            }
-        } else if (disabled) {
-            float stampCx = Math.min(Math.max(drawnNameEnd + 46.0f, postLeftEdge - 28.0f), rightEdge - 46.0f);
-            DecoArt.drawAngledStatusStamp(g, this.font, stampCx, hy + (compact ? 22.0f : 24.0f),
-                    Component.translatable("screen.habitrain_core.role_archive.stamp_suspended"),
-                    "SUSPENDED", -9.5f, slam, DecoArt.POSTMARK_RED, alpha, seed);
+        float badgePipX = tx + (compact ? 4.5f : 5.5f);
+        float badgePipY = badgeY + badgeH * 0.5f;
+        GuiGeo metaGeo = GuiGeo.begin(g);
+        DecoArt.softChamferBox(metaGeo, tx, badgeY, badgeW, badgeH, 2.0f,
+                DecoArt.a(badgeTop, 0.90f * alpha),
+                DecoArt.a(badgeBot, 0.90f * alpha),
+                DecoArt.a(badgeStroke, 0.78f * alpha), alpha);
+        metaGeo.diamond(badgePipX, badgePipY, 1.55f, 1.55f, DecoArt.a(badgePipCol, 0.95f * alpha));
+
+        float textY = badgeY + (badgeH - 8.0f * metaScale) * 0.5f + 0.2f;
+        if (rndText != null) {
+            float sepX = tx + badgeW + dotSpan * 0.5f;
+            metaGeo.disc(sepX, badgeY + badgeH * 0.5f, 0.85f, DecoArt.a(DecoArt.paperRuleCol(), 0.72f * alpha));
+        }
+        metaGeo.end();
+        if (fluo > 0.004f) {
+            GuiGeo metaGlow = GuiGeo.glow(g);
+            metaGlow.softGlow(badgePipX, badgePipY, 4.6f, 4.6f, fluoRgb,
+                    Math.min(255, Math.round(38.0f * fluo * alpha)));
+            metaGlow.softGlow(tx + badgeW * 0.5f, badgePipY, badgeW * 0.52f, badgeH * 0.65f, fluoRgb,
+                    Math.min(255, Math.round(16.0f * fluo * alpha)));
+            metaGlow.end();
+        }
+
+        DecoArt.scaled(g, this.font, fittedFac, tx + badgePadL, textY, metaScale,
+                DecoArt.a(facTextCol, alpha), dark > 0.45f);
+        if (rndText != null) {
+            int rndCol = rnd ? DecoArt.paperInkSepia() : DecoArt.mix(DecoArt.STAMP_STEEL, 0xFF19355A, dark * 0.65f);
+            DecoArt.scaled(g, this.font, rndText, tx + badgeW + dotSpan, textY, metaScale,
+                    DecoArt.a(rndCol, 0.95f * alpha), false);
+        }
+
+        if (wantStatusStamp && stampEnv != null) {
+            int stampColor = disabled ? DecoArt.POSTMARK_RED : DecoArt.STAMP_STEEL;
+            float stampAlpha = disabled ? alpha * 0.92f : alpha * 0.84f;
+            DecoArt.drawAngledStatusStamp(g, this.font, statusCx, statusCy,
+                    statusMain, statusScale >= 0.86f ? statusSub : null,
+                    statusRot, slam, stampColor, stampAlpha, disabled ? seed : seed + 7, statusScale);
         }
     }
 
@@ -2322,231 +2557,20 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
     private void renderFooter(GuiGraphics g, float alpha) {
         if (alpha <= 0.01f) return;
+        float dark = ArchiveMaterial.lampDarkness();
+        float lum = 1.0f - 0.46f * dark;
         Component hint = Component.translatable("screen.habitrain_core.role_archive.footer_hint");
-        Component fitted = TicketArt.fit(this.font, hint, stageW - 36);
+        Component fitted = TicketArt.fit(this.font, hint, Math.max(80, this.width - 28));
         int w = this.font.width(fitted);
         float cx = this.width * 0.5f;
         float y = this.height - footerH + (footerH - 8) / 2.0f;
+        int pipCol = DecoArt.mix(DecoArt.BRASS_BRIGHT, 0xFF6B84A8, dark * 0.78f);
+        int txtCol = DecoArt.mix(DecoArt.INK_BRIGHT, 0xFF96ACC8, dark * 0.76f);
         GuiGeo geo = GuiGeo.begin(g);
-        geo.diamond(cx - w * 0.5f - 7.0f, y + 4.0f, 2.0f, 1.6f, DecoArt.a(DecoArt.BRASS_BRIGHT, 0.84f * alpha));
-        geo.diamond(cx + w * 0.5f + 7.0f, y + 4.0f, 2.0f, 1.6f, DecoArt.a(DecoArt.BRASS_BRIGHT, 0.84f * alpha));
+        geo.diamond(cx - w * 0.5f - 7.0f, y + 4.0f, 2.0f, 1.6f, DecoArt.a(pipCol, 0.84f * alpha * lum));
+        geo.diamond(cx + w * 0.5f + 7.0f, y + 4.0f, 2.0f, 1.6f, DecoArt.a(pipCol, 0.84f * alpha * lum));
         geo.end();
-        DecoArt.centered(g, this.font, fitted, cx, y, DecoArt.a(DecoArt.INK_BRIGHT, 0.88f * alpha), true);
-    }
-
-    // ==================== 多标签筛选台账弹窗 ====================
-
-    private void openFilterModal() {
-        allFlagOptions.clear();
-        allFlagOptions.put("inner.enable", Component.translatable("screen.roleintroduce.flag.inner.enable"));
-        allFlagOptions.put("inner.disable", Component.translatable("screen.roleintroduce.flag.inner.disable"));
-        for (String flag : FlagUtils.getAllFlagsSorted()) {
-            allFlagOptions.put(flag, FlagUtils.getFlagName(flag));
-        }
-        draftFlags.clear();
-        draftFlags.addAll(catalog.filterFlags());
-        filterOpen = true;
-        filterScroll = 0.0f;
-        Arrays.fill(fBtnHover, 0.0f);
-        if (searchBox != null) searchBox.setFocused(false);
-        if (filterSearchBox != null) {
-            filterSearchBox.setValue("");
-            filterSearchBox.visible = true;
-            filterSearchBox.active = true;
-            filterSearchBox.setFocused(true);
-            setFocused(filterSearchBox);
-        }
-        refreshVisibleFlagKeys();
-        ArchiveSounds.toggle();
-    }
-
-    private void closeFilterModal() {
-        filterOpen = false;
-        if (filterSearchBox != null) {
-            filterSearchBox.visible = false;
-            filterSearchBox.active = false;
-            filterSearchBox.setFocused(false);
-        }
-        ArchiveSounds.category();
-    }
-
-    private void applyFilterDraft() {
-        catalog.setFilterFlags(draftFlags);
-        catalog.setMode(draftFlags.isEmpty() ? RoleArchiveCatalog.FilterMode.ALL : RoleArchiveCatalog.FilterMode.FILTER);
-        filterOpen = false;
-        if (filterSearchBox != null) {
-            filterSearchBox.visible = false;
-            filterSearchBox.active = false;
-            filterSearchBox.setFocused(false);
-        }
-        enterDetailStage();
-        applyListChange(true);
-        ArchiveSounds.apply();
-    }
-
-    private void refreshVisibleFlagKeys() {
-        visibleFlagKeys.clear();
-        String q = filterSearchBox != null ? filterSearchBox.getValue() : "";
-        for (Map.Entry<String, Component> e : allFlagOptions.entrySet()) {
-            if (RoleArchiveCatalog.matchesSearch(q, e.getValue().getString(), e.getKey(), PinYinUtils::contains)) {
-                visibleFlagKeys.add(e.getKey());
-            }
-        }
-        filterMaxScroll = Math.max(0.0f, visibleFlagKeys.size() * F_ROW_STRIDE - fListH);
-        filterScroll = Mth.clamp(filterScroll, 0.0f, filterMaxScroll);
-    }
-
-    private void renderFilterModal(GuiGraphics g, int mouseX, int mouseY, float delta, float dt, float overlay) {
-        float p = DecoArt.easeOutCubic(filterAnim) * overlay;
-        int oy = Math.round((1.0f - DecoArt.easeOutCubic(filterAnim)) * 10.0f);
-        boolean live = filterOpen && closingAtMs < 0L;
-        int mx = live ? mouseX : -10000;
-        int my = live ? mouseY - oy : -10000;
-
-        g.pose().pushPose();
-        g.pose().translate(0.0f, 0.0f, 300.0f);
-        try {
-            GuiGeo dim = GuiGeo.begin(g);
-            dim.rect(0, 0, this.width, this.height, DecoArt.a(0xFF060403, 0.72f * p));
-            dim.end();
-
-            pushFloatOffset(g, 0.0f, oy);
-            try {
-                DecoArt.drawOpenLedger(g, fModalX - 5, fModalY - 5, fModalW + 10, fModalH + 10, -100, p, lightweight);
-                DecoArt.drawDossierStackedSheet(g, fModalX + 3, fModalY + 3, fModalW - 8, fModalH - 8, p);
-
-                GuiGeo geo = GuiGeo.begin(g);
-                DecoArt.softOrnateRule(geo, fModalX + 14, fModalX + fModalW - 14, fModalY + 29.0f,
-                        DecoArt.PAPER_RULE, DecoArt.POSTMARK_RED, 0.82f * p, true);
-                DecoArt.softChamferBox(geo, fSearchX, fSearchY, fSearchW, fSearchH, 2.4f,
-                        DecoArt.a(DecoArt.PAPER_CARD_TOP, p),
-                        DecoArt.a(DecoArt.PAPER_CARD_BOT, p),
-                        DecoArt.a(DecoArt.PAPER_RULE, 0.86f * p), p);
-                float gx = fSearchX + 6.5f;
-                float gy = fSearchY + fSearchH * 0.5f - 0.5f;
-                geo.ring(gx, gy, 2.0f, 2.9f, DecoArt.a(DecoArt.PAPER_INK_SEPIA, p));
-                geo.line(gx + 2.0f, gy + 2.0f, gx + 4.3f, gy + 4.3f, 0.95f, DecoArt.a(DecoArt.PAPER_INK_SEPIA, p));
-                geo.end();
-
-                Component title = Component.translatable("screen.filter_selection.title").copy().withStyle(ChatFormatting.BOLD);
-                DecoArt.text(g, this.font, title, fModalX + 15.0f, fModalY + 13.0f,
-                        DecoArt.a(DecoArt.PAPER_INK_TITLE, p), false);
-                Component sel = Component.translatable("screen.habitrain_core.role_archive.filter_selected", draftFlags.size());
-                DecoArt.text(g, this.font, sel, fModalX + fModalW - 15.0f - this.font.width(sel), fModalY + 13.0f,
-                        DecoArt.a(DecoArt.POSTMARK_RED, p), false);
-
-                if (filterSearchBox != null && p > 0.45f) {
-                    filterSearchBox.render(g, mx, my, delta);
-                }
-
-                scissor(g, fListX, fListY, fListX + fListW, fListY + fListH);
-                try {
-                    GuiGeo rows = GuiGeo.begin(g);
-                    for (int i = 0; i < visibleFlagKeys.size(); i++) {
-                        int ry = fListY + i * F_ROW_STRIDE - Math.round(filterScroll);
-                        if (ry + F_ROW_H < fListY || ry > fListY + fListH) continue;
-                        boolean checked = draftFlags.contains(visibleFlagKeys.get(i));
-                        boolean hover = inRect(mx, my, fListX, Math.max(fListY, ry), fListW - 8,
-                                Math.min(fListY + fListH, ry + F_ROW_H) - Math.max(fListY, ry));
-                        int bg = checked ? 0xFFE6D2A8 : (hover ? DecoArt.PAPER_CARD_TOP : DecoArt.PAPER_TINT);
-                        int border = checked ? DecoArt.POSTMARK_RED : DecoArt.PAPER_RULE;
-                        DecoArt.softChamferBox(rows, fListX + 1, ry, fListW - 10, F_ROW_H, 2.2f,
-                                DecoArt.a(bg, (checked ? 0.92f : 0.65f) * p),
-                                DecoArt.a(bg, (checked ? 0.88f : 0.58f) * p),
-                                DecoArt.a(border, (checked ? 0.90f : 0.62f) * p), p);
-                        float dx = fListX + 10.5f;
-                        float dy = ry + F_ROW_H * 0.5f;
-                        DecoArt.softChamferBox(rows, dx - 3.2f, dy - 3.2f, 6.4f, 6.4f, 1.3f,
-                                0, 0, DecoArt.a(checked ? DecoArt.POSTMARK_RED : DecoArt.PAPER_INK_SEPIA, p), p);
-                        if (checked) {
-                            rows.diamond(dx, dy, 2.2f, 2.2f, DecoArt.a(DecoArt.POSTMARK_RED, p));
-                        }
-                    }
-                    rows.end();
-
-                    for (int i = 0; i < visibleFlagKeys.size(); i++) {
-                        int ry = fListY + i * F_ROW_STRIDE - Math.round(filterScroll);
-                        if (ry + F_ROW_H < fListY || ry > fListY + fListH) continue;
-                        String key = visibleFlagKeys.get(i);
-                        boolean checked = draftFlags.contains(key);
-                        Component raw = allFlagOptions.getOrDefault(key, Component.literal(key));
-                        Component label = RoleArchiveTabs.editorialInk(raw,
-                                checked ? DecoArt.PAPER_INK_TITLE : DecoArt.PAPER_INK_BODY);
-                        DecoArt.text(g, this.font, TicketArt.fit(this.font, label, fListW - 34),
-                                fListX + 19, ry + 5, DecoArt.a(DecoArt.PAPER_INK_TITLE, p), false);
-                    }
-                } finally {
-                    endScissor(g);
-                }
-
-                renderScrollbar(g, fListX + fListW - SCROLL_W - 2, fListY, fListH, filterScroll, filterMaxScroll,
-                        Math.max(1, visibleFlagKeys.size() * F_ROW_STRIDE), live ? mouseX : -10000, my, false, p, true);
-
-                int[] bx = {fBtnAllX, fBtnClearX, fBtnCancelX, fBtnApplyX};
-                Component[] labels = {
-                        Component.translatable("screen.filter_selection.select_all"),
-                        Component.translatable("screen.filter_selection.deselect_all"),
-                        Component.translatable("gui.cancel"),
-                        Component.translatable("gui.done")
-                };
-                for (int i = 0; i < 4; i++) {
-                    fBtnHover[i] = smooth(fBtnHover[i], inRect(mx, my, bx[i], fBtnY, fBtnW, fBtnH) ? 1.0f : 0.0f, dt, 18.0f);
-                    DecoArt.drawBrassPlateButton(g, this.font, bx[i], fBtnY, fBtnW, fBtnH,
-                            labels[i], fBtnHover[i], DecoArt.BRASS_BRIGHT, p, i == 3);
-                }
-            } finally {
-                popFloatOffset(g, 0.0f, oy);
-            }
-        } finally {
-            g.pose().popPose();
-        }
-    }
-
-    private boolean handleFilterClick(double mx, double my, int button) {
-        if (button != 0) return true;
-        int x = (int) mx;
-        int y = (int) my;
-        if (!inRect(x, y, fModalX, fModalY, fModalW, fModalH)) {
-            closeFilterModal();
-            return true;
-        }
-        if (inRect(x, y, fSearchX, fSearchY, fSearchW, fSearchH)) {
-            if (filterSearchBox != null) {
-                filterSearchBox.setFocused(true);
-                setFocused(filterSearchBox);
-                filterSearchBox.mouseClicked(mx, my, button);
-            }
-            return true;
-        }
-        if (inRect(x, y, fBtnAllX, fBtnY, fBtnW, fBtnH)) {
-            draftFlags.addAll(visibleFlagKeys);
-            ArchiveSounds.toggle();
-            return true;
-        }
-        if (inRect(x, y, fBtnClearX, fBtnY, fBtnW, fBtnH)) {
-            draftFlags.clear();
-            ArchiveSounds.toggle();
-            return true;
-        }
-        if (inRect(x, y, fBtnCancelX, fBtnY, fBtnW, fBtnH)) {
-            closeFilterModal();
-            return true;
-        }
-        if (inRect(x, y, fBtnApplyX, fBtnY, fBtnW, fBtnH)) {
-            applyFilterDraft();
-            return true;
-        }
-        if (inRect(x, y, fListX, fListY, fListW - 8, fListH)) {
-            int relY = y - fListY + Math.round(filterScroll);
-            int idx = relY / F_ROW_STRIDE;
-            if (relY >= 0 && idx < visibleFlagKeys.size() && (relY % F_ROW_STRIDE) < F_ROW_H) {
-                String key = visibleFlagKeys.get(idx);
-                if (!draftFlags.remove(key)) draftFlags.add(key);
-                ArchiveSounds.toggle();
-                return true;
-            }
-        }
-        return true;
+        DecoArt.centered(g, this.font, fitted, cx, y, DecoArt.a(txtCol, 0.88f * alpha * lum), true);
     }
 
     // ==================== 交互输入 ====================
@@ -2554,12 +2578,11 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
         if (closingAtMs >= 0L) return true;
-        if (filterOpen) return handleFilterClick(mx, my, button);
         if (button != 0) return super.mouseClicked(mx, my, button);
         int sx = (int) mx;
         int sy = (int) my;
 
-        // 1) 屏幕空间控件：顶栏按钮与前景 3D 黄铜阅读台灯底座开关
+        // 1) 屏幕空间控件：顶栏按钮（与最顶层 HUD 渲染顺序完全一致）与前景 3D 黄铜阅读台灯开关
         if (inRect(sx, sy, closeX, btnY, closeW, btnH)) {
             beginClose();
             return true;
@@ -2576,9 +2599,9 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             return true;
         }
 
-        // 屏幕左缘露出的筛选护封边角 / 三阶黄铜搭扣点击直接唤出左拉窥视
+        // 屏幕左缘露出的筛选护封边角点击直接唤出左拉窥视（严格在 peekHotzoneRightScreenX 内，绝不误吞中栏车票）
         if (hasEnteredDetailStage && !edgePeekActive && cameraPanX > detailStagePanX * 0.45f
-                && sx >= 0 && sx <= peekLipW + 16 && sy >= panelY && sy < panelY + panelH) {
+                && sx >= 0 && sx <= peekHotzoneRightScreenX() && sy >= panelY && sy < panelY + panelH) {
             edgePeekActive = true;
             edgeHoverSinceMs = -1L;
             ArchiveSounds.category();
@@ -2591,9 +2614,29 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         int y = sy;
         boolean leftColumnOpen = cameraPanX < Math.max(24.0f, detailStagePanX * 0.55f);
 
+        // 职业列表底部的唯一搜索框（在所有机位下均可直接点击输入与清空）
+        if (!catalog.searchQuery().isEmpty() && inRect(x, y, clearX, clearY, clearSize, clearSize)) {
+            if (searchBox != null) searchBox.setValue("");
+            ArchiveSounds.toggle();
+            return true;
+        }
+        if (inRect(x, y, searchX, searchY, searchW, searchH)) {
+            if (searchBox != null) {
+                searchBox.setFocused(true);
+                setFocused(searchBox);
+                searchBox.mouseClicked(worldMx, my, button);
+            }
+            return true;
+        } else if (searchBox != null && searchBox.isFocused()) {
+            searchBox.setFocused(false);
+            if (getFocused() == searchBox) {
+                setFocused(null);
+            }
+        }
+
         if (leftColumnOpen) {
             if ((collapseBtnW > 0 && inRect(x, y, collapseBtnX, collapseBtnY, collapseBtnW, collapseBtnH))
-                    || inRect(x, y, pocketX + pocketW - 6, panelY + panelH / 2 - 20, 22, 40)) {
+                    || inRect(x, y, pocketX + pocketW - 6, panelY + panelH / 2 - 20, 12, 40)) {
                 if (selectedEntry != null) {
                     enterDetailStage();
                     ArchiveSounds.category();
@@ -2605,30 +2648,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 enterDetailStage();
                 return true;
             }
-            if (!catalog.searchQuery().isEmpty() && inRect(x, y, clearX, clearY, clearSize, clearSize)) {
-                if (searchBox != null) searchBox.setValue("");
-                ArchiveSounds.toggle();
-                return true;
-            }
-            if (inRect(x, y, searchX, searchY, searchW, searchH)) {
-                if (searchBox != null) {
-                    searchBox.setFocused(true);
-                    setFocused(searchBox);
-                    searchBox.mouseClicked(worldMx, my, button);
-                }
-                return true;
-            } else if (searchBox != null) {
-                searchBox.setFocused(false);
-            }
-
-            for (RoleArchiveCatalog.FilterMode m : RoleArchiveCatalog.FilterMode.values()) {
-                int ord = m.ordinal();
-                if (modeRectW[ord] > 0 && inRect(x, y, modeRectX[ord], modeRectY[ord], modeRectW[ord], modeRectH[ord])) {
-                    setMode(m);
-                    return true;
-                }
-            }
-            if (inRect(x, y, catListX - 8, catListY, catListW + 8, catListH)) {
+            if (inRect(x, y, catListX, catListY, catListW, catListH)) {
                 float relY = (float) my - catListY + catScroll;
                 int stride = catRowH + catGap;
                 int idx = (int) (relY / stride);
@@ -2643,8 +2663,6 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 dragStartScroll = catTargetScroll;
                 return true;
             }
-        } else if (searchBox != null) {
-            searchBox.setFocused(false);
         }
 
         if (catalog.filteredEntries().isEmpty() && catalog.hasActiveFilters()
@@ -2668,35 +2686,41 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         }
 
         if (selectedEntry != null) {
-            int bmIdx = hitTestRightBookmark(x, y);
-            if (bmIdx >= 0) {
-                jumpToSection(bmIdx, true);
-                return true;
-            }
-
-            float clampW = Mth.clamp(sheetW * 0.34f, 74.0f, 138.0f);
+            float clampW = solveClipboardClampWidth(sheetW, sheetY, headerY + headerH, compact);
             float clampCx = sheetX + sheetW * 0.5f;
-            if (inRect(x, y, Math.round(clampCx - clampW * 0.52f), sheetY - 18, Math.round(clampW * 1.04f), 32)) {
+            int clampHitTop = Math.max(headerY + headerH + 1, Math.round(ArchiveHardware3D.clipboardClampTopY(sheetY, clampW)));
+            if (inRect(x, y, Math.round(clampCx - clampW * 0.52f), clampHitTop,
+                    Math.round(clampW * 1.04f), Math.max(12, sheetY + 14 - clampHitTop))) {
                 enterDetailStage();
-                selectedAtMs = Util.getMillis();
+                long now = Util.getMillis();
+                clampClickAtMs = now;
+                selectedAtMs = now;
+                if (detailTargetScroll > 1.0f) {
+                    jumpToSection(0, false);
+                }
                 backdrop.triggerCarriageShimmer();
                 ArchiveSounds.tab();
                 return true;
             }
 
-            if (maxDetailScroll > 0.5f && inRect(x, y, detailSbX - 2, contentY, SCROLL_W + 4, contentH)) {
+            if (maxDetailScroll > 0.5f && inRect(x, y, detailSbX - 2, contentY + 4, SCROLL_W + 4, Math.max(24, contentH - 8))) {
                 draggingDetailSb = true;
                 dragStartY = my;
                 dragStartScroll = detailTargetScroll;
-                anchorJumpLockUntilMs = -1L;
+                jumpingToAnchor = false;
+                return true;
+            }
+
+            // 名字下方的章节跳转标签点击（含下滚吸顶态优先命中）
+            int tagIdx = hitTestSectionJumpTag(x, y);
+            if (tagIdx >= 0) {
+                jumpToSection(tagIdx, true);
                 return true;
             }
 
             if (inRect(x, y, contentX, contentY, contentW, contentH)) {
-                int shopScreenY = contentY - Math.round(detailScroll) + shopChipLocalY;
-                if (shopChipW > 0 && shopTabIndex >= 0
-                        && inRect(x, y, shopChipLocalX, shopScreenY, shopChipW, shopChipH)) {
-                    jumpToSection(shopTabIndex, true);
+                boolean stickyTags = detailTabs.size() > 1 && (contentY - Math.round(detailScroll) + tagBarLocalY) < contentY;
+                if (stickyTags && y < contentY + tagBarH + 3) {
                     return true;
                 }
                 int count = Math.min(detailTabs.size(), MAX_BOOKMARKS);
@@ -2734,11 +2758,12 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         }
         if (draggingDetailSb && maxDetailScroll > 0.5f && !detailTabs.isEmpty()) {
             int totalH = Math.max(1, unifiedContentHeight);
-            float thumbH = Math.max(SCROLL_MIN_THUMB, contentH * Math.min(1.0f, contentH / (float) totalH));
-            float track = Math.max(1.0f, contentH - thumbH);
+            int sbH = Math.max(24, contentH - 8);
+            float thumbH = Math.max(SCROLL_MIN_THUMB, sbH * Math.min(1.0f, sbH / (float) totalH));
+            float track = Math.max(1.0f, sbH - thumbH);
             detailTargetScroll = Mth.clamp(dragStartScroll + (float) ((my - dragStartY) / track * maxDetailScroll), 0.0f, maxDetailScroll);
             detailScroll = detailTargetScroll;
-            anchorJumpLockUntilMs = -1L;
+            jumpingToAnchor = false;
             activeTabIndex = resolveScrollSpySection(
                     detailScroll, maxDetailScroll, contentH, sectionAnchorY, Math.min(detailTabs.size(), MAX_BOOKMARKS));
             return true;
@@ -2757,15 +2782,11 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     @Override
     public boolean mouseScrolled(double mx, double my, double scrollX, double scrollY) {
         if (closingAtMs >= 0L) return true;
-        if (filterOpen) {
-            filterScroll = Mth.clamp(filterScroll - (float) scrollY * 26.0f, 0.0f, filterMaxScroll);
-            return true;
-        }
         int wx = (int) Math.round(mx + cameraPanX);
         int wy = (int) my;
         boolean leftColumnOpen = cameraPanX < Math.max(24.0f, detailStagePanX * 0.55f);
 
-        if (leftColumnOpen && inRect(wx, wy, filterX - 10, panelY, filterW + 12, panelH)) {
+        if (leftColumnOpen && inRect(wx, wy, filterX - 4, panelY, filterW + 6, panelH)) {
             if (maxCatScroll > 0.5f) {
                 catTargetScroll = Mth.clamp(catTargetScroll - (float) scrollY * (catRowH + catGap) * 1.2f, 0.0f, maxCatScroll);
             } else {
@@ -2779,14 +2800,8 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             listTargetScroll = Mth.clamp(listTargetScroll - (float) scrollY * (cardH + cardGap) * 1.15f, 0.0f, maxListScroll);
             return true;
         }
-        if (selectedEntry != null && !detailTabs.isEmpty()
-                && inRect(wx, wy, sheetX + sheetW - 2, panelY, bookmarkOutW + 12, panelH)) {
-            int next = Mth.clamp(activeTabIndex + (scrollY < 0 ? 1 : -1), 0, Math.min(MAX_BOOKMARKS, detailTabs.size()) - 1);
-            jumpToSection(next, true);
-            return true;
-        }
-        if (selectedEntry != null && inRect(wx, wy, detailX, panelY, detailW + bookmarkOutW, panelH)) {
-            anchorJumpLockUntilMs = -1L;
+        if (selectedEntry != null && inRect(wx, wy, detailX, panelY, detailW, panelH)) {
+            jumpingToAnchor = false;
             detailTargetScroll = Mth.clamp(detailTargetScroll - (float) scrollY * 36.0f, 0.0f, maxDetailScroll);
             activeTabIndex = resolveScrollSpySection(
                     detailTargetScroll, maxDetailScroll, contentH, sectionAnchorY, Math.min(detailTabs.size(), MAX_BOOKMARKS));
@@ -2802,19 +2817,8 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             return true;
         }
         if (closingAtMs >= 0L) return true;
-        if (filterOpen) {
-            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
-                applyFilterDraft();
-                return true;
-            }
-            if (filterSearchBox != null) filterSearchBox.keyPressed(keyCode, scanCode, modifiers);
-            return true;
-        }
         boolean searchFocused = searchBox != null && searchBox.isFocused();
         if ((keyCode == GLFW.GLFW_KEY_F && hasControlDown()) || (keyCode == GLFW.GLFW_KEY_SLASH && !searchFocused)) {
-            if (hasEnteredDetailStage) {
-                edgePeekActive = true;
-            }
             if (searchBox != null) {
                 searchBox.visible = true;
                 searchBox.active = true;
@@ -2868,9 +2872,6 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     @Override
     public boolean charTyped(char codePoint, int modifiers) {
         if (closingAtMs >= 0L) return true;
-        if (filterOpen) {
-            return filterSearchBox != null && filterSearchBox.charTyped(codePoint, modifiers);
-        }
         if (searchBox != null && searchBox.isFocused() && searchBox.charTyped(codePoint, modifiers)) {
             return true;
         }

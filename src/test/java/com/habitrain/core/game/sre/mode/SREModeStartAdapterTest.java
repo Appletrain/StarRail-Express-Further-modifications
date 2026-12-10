@@ -30,4 +30,26 @@ class SREModeStartAdapterTest {
         assertTrue(SREModeStartAdapter.startedFrom(false, true, false));
         assertFalse(SREModeStartAdapter.startedFrom(false, false, false));
     }
+
+    @Test
+    void resolvesAllSixBridgedSreModesAgainstUpstreamRegistry() {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        for (String shortId : java.util.List.of(
+                com.habitrain.core.api.GameModeIds.ROLE_ROTATION,
+                com.habitrain.core.api.GameModeIds.TNT_TAG,
+                com.habitrain.core.api.GameModeIds.EVIL_WAR,
+                com.habitrain.core.api.GameModeIds.SUPER_LOOSE_END,
+                com.habitrain.core.api.GameModeIds.GAMBLER,
+                com.habitrain.core.api.GameModeIds.ROLE_PICK)) {
+            SREBridgedGameMode bridged = new SREBridgedGameMode(
+                    shortId,
+                    shortId,
+                    net.minecraft.resources.ResourceLocation.parse(shortId),
+                    java.util.List.of(com.habitrain.core.api.TaskCategory.ALL));
+            var nativeMode = SREModeStartAdapter.resolveNativeMode(bridged);
+            org.junit.jupiter.api.Assertions.assertNotNull(nativeMode, "Expected upstream SREGameMode for " + shortId);
+            org.junit.jupiter.api.Assertions.assertEquals(shortId, nativeMode.identifier.toString());
+        }
+    }
 }

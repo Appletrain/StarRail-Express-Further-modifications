@@ -8,6 +8,7 @@ import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.game.sre.environment.EnvironmentController;
 import com.habitrain.core.game.sre.rest.EliminatedRestAreaService;
 import com.habitrain.core.game.sre.match.MvpScoreTracker;
+import com.habitrain.core.game.sre.mode.SREBridgedGameMode;
 import com.habitrain.core.game.sre.mode.SREGameStateProvider;
 import com.habitrain.core.game.sre.mode.SREMurderMode;
 import com.habitrain.core.task.BackpackQuestState;
@@ -52,10 +53,6 @@ public class HabiTrainCore implements ModInitializer {
     // ===== 任务 ID 常量（全限定字符串，供 mixin/追踪器按 getFullId() 匹配） =====
     public static final String TASK_EAT = MOD_ID + ":eat";
     public static final String TASK_DRINK = MOD_ID + ":drink";
-    /** @deprecated Use {@link #TASK_EAT}; retained for downstream source compatibility. */
-    @Deprecated public static final String TASK_BLACKOUT_EAT = TASK_EAT;
-    /** @deprecated Use {@link #TASK_DRINK}; retained for downstream source compatibility. */
-    @Deprecated public static final String TASK_BLACKOUT_DRINK = TASK_DRINK;
 
     @Override
     public void onInitialize() {
@@ -76,11 +73,10 @@ public class HabiTrainCore implements ModInitializer {
         // 角色扩展 v2 配置（独立版本化文件 config/habitrain_role_v2.json，服务端权威）
         com.habitrain.core.role.config.RoleExtensionConfigService.INSTANCE.load();
         com.habitrain.core.game.sre.mode.KnifeDurabilityToggleService.register();
-        // 2. 注册内置 GameMode（SRE 模式）
-        //    构造 SRE 模式时会通过 SREGameModeBase 的静态初始化注册原版任务
+        // 2. 注册内置 GameMode（SRE 经典谋杀 + 6 个恢复的附属模式桥接代理，须在 SERVER_STARTED freeze 前）
+        //    构造 SREMurderMode 时会通过 SREGameModeBase 的单次初始化注册原版任务镜像与语音事件
         GameModeRegistry.register(MOD_ID, "sre:murder", new SREMurderMode());
-        // 扫描 SRE 原版模式，注册轻量代理进 GameModeRegistry（须在 SERVER_STARTED freeze 前）。
-        // 这样 SRE/Wathe 新版本新增的模式会自动出现在注册表、/habi_api list 与模式投票中。
+        SREBridgedGameMode.registerRestoredModes(MOD_ID);
         // 投稿职业注册进 TMMRoles（须在对局开始前）
         // 角色扩展平台（v2 ADD）必须先于 HabiRoles.init()：迁移角色 crime_scapegoat
         // 由 CoreRoleExtensionProvider 经 role_extensions entrypoint 注册，并回填

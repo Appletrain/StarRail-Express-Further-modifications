@@ -36,10 +36,6 @@ class MatchApiMappingTest {
 
     @Test
     void winFactionRulesMatchLotteryBuckets() {
-        assertEquals(MatchWinFaction.KILLER, MatchWinFaction.fromBlackoutName("BAD", false));
-        assertEquals(MatchWinFaction.KILLER, MatchWinFaction.fromBlackoutName("SIN_KILLER_SHARE", true));
-        assertEquals(MatchWinFaction.NEUTRAL, MatchWinFaction.fromBlackoutName("SIN_KILLER_SHARE", false));
-        assertEquals(MatchWinFaction.PASSENGER, MatchWinFaction.fromBlackoutName("GOOD", true));
         assertEquals(MatchWinFaction.NEUTRAL, MatchWinFaction.fromRoleFlags(
                 true, false, false, false, false, false, false, false));
         assertEquals(MatchWinFaction.KILLER, MatchWinFaction.fromRoleFlags(
@@ -54,7 +50,7 @@ class MatchApiMappingTest {
         Set<UUID> source = new java.util.HashSet<>();
         source.add(a);
         MatchSettlement settlement = new MatchSettlement(
-                "habitrain:blackout",
+                "sre:role_rotation",
                 MatchWinKind.KILLER,
                 "minecraft:overworld|1|2",
                 source,
@@ -63,6 +59,6 @@ class MatchApiMappingTest {
         source.clear();
         assertEquals(Set.of(a), settlement.participants());
         assertEquals(MatchWinFaction.KILLER, settlement.factionOf(a));
-        assertEquals("habitrain:blackout", settlement.modeId());
+        assertEquals("sre:role_rotation", settlement.modeId());
     }
 }

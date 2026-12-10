@@ -52,11 +52,6 @@ public class TaskDefinition {
      */
     private final boolean poolEligible;
     private final List<String> tags;
-    /**
-     * 旧扩展元数据，仅为兼容保留；<b>Core 不再消费此值，设置它不产生任何运行时效果</b>
-     *（审核 B12）。
-     */
-    private final TimeImpact timeImpact;
 
     // 回调函数
     private final BiConsumer<Player, TaskInstance> onAssignHandler;
@@ -75,26 +70,6 @@ public class TaskDefinition {
     @FunctionalInterface
     public interface ProgressUpdateHandler {
         void onProgressUpdate(Player player, TaskInstance task, int oldProgress);
-    }
-
-    /**
-     * 旧模式的时间影响声明，仅为已有扩展源码兼容保留。
-     *  axis: 影响哪个时间轴
-     *  deltaSeconds: 增减秒数（正=增加停电时间，负=减少）
-     *
-     * 当前 Core 不消费此声明，不改变权重或计时。
-     */
-    public record TimeImpact(TimeAxis axis, int deltaSeconds) {
-        public enum TimeAxis {
-            /** 增加/减少 停电倒计时或维护时间（delayMaintenanceOrCountdown / reduceMaintenanceOrCountdown） */
-            MAINTENANCE_OR_COUNTDOWN,
-            /** 增加/减少 对局总时间（addTime / reduceTime） */
-            TOTAL_TIME,
-            /** 触发恢复供电（restorePower，从停电拉回维护期） */
-            RESTORE_POWER,
-            /** 触发瞬时停电惩罚（triggerTransientBlackout） */
-            TRANSIENT
-        }
     }
 
     private TaskDefinition(Builder builder) {
@@ -116,7 +91,6 @@ public class TaskDefinition {
         this.shareProgress = builder.shareProgress;
         this.poolEligible = builder.poolEligible;
         this.tags = List.copyOf(builder.tags);
-        this.timeImpact = builder.timeImpact;
         this.onAssignHandler = builder.onAssignHandler;
         this.onCompleteHandler = builder.onCompleteHandler;
         this.onRemoveHandler = builder.onRemoveHandler;
@@ -170,13 +144,6 @@ public class TaskDefinition {
     /** @see #poolEligible 字段说明；false = 只登记、不派发。 */
     public boolean isPoolEligible() { return poolEligible; }
     public List<String> getTags() { return Collections.unmodifiableList(tags); }
-    /**
-     * 旧扩展元数据（可能为 {@code null}），不再影响 Core 任务权重或计时。
-     *
-     * @deprecated 仅为源码兼容保留，该值不产生运行时效果。
-     */
-    @Deprecated(forRemoval = true, since = "2.0.11")
-    public @org.jetbrains.annotations.Nullable TimeImpact getTimeImpact() { return timeImpact; }
 
     // --- Callback dispatch ---
     public void onAssign(Player player, TaskInstance instance) {
@@ -245,7 +212,6 @@ public class TaskDefinition {
         private boolean shareProgress = false;
         private boolean poolEligible = true;
         private List<String> tags = List.of();
-        private TimeImpact timeImpact = null;
 
         private BiConsumer<Player, TaskInstance> onAssignHandler;
         private BiConsumer<Player, TaskInstance> onCompleteHandler;
@@ -324,18 +290,6 @@ public class TaskDefinition {
                 }
                 this.tags = List.copyOf(list);
             }
-            return this;
-        }
-        /**
-         * 兼容旧扩展的时间影响元数据。
-         *
-         * <p><b>本方法不产生任何运行时效果</b>（审核 B12）：Core 已不再消费该值。
-         *
-         * @deprecated 仅为已有扩展源码兼容保留，不产生运行时效果。
-         */
-        @Deprecated(forRemoval = true, since = "2.0.11")
-        public Builder timeImpact(TimeImpact.TimeAxis axis, int deltaSeconds) {
-            this.timeImpact = new TimeImpact(axis, deltaSeconds);
             return this;
         }
 

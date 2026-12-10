@@ -112,11 +112,28 @@ public final class SREModeStartAdapter {
 
     /** Resolves the registered mode and the upstream target before changing maps. */
     public static boolean isModeAvailable(String fullId) {
-        return GameModeRegistry.get(fullId) != null;
+        GameMode registered = GameModeRegistry.get(fullId);
+        if (registered == null) {
+            return false;
+        }
+        if (registered instanceof SREMurderMode || registered instanceof SREBridgedGameMode) {
+            return resolveNativeMode(registered) != null;
+        }
+        return true;
+    }
+
+    static @org.jetbrains.annotations.Nullable io.wifi.starrailexpress.api.GameMode resolveNativeMode(GameMode mode) {
+        if (mode instanceof SREMurderMode) {
+            return SREGameModes.MURDER;
+        }
+        if (mode instanceof SREBridgedGameMode bridged) {
+            return SREGameModes.GAME_MODES.get(bridged.getSreIdentifier());
+        }
+        return null;
     }
 
     public static boolean requestNativeStart(GameMode mode, ServerLevel level, boolean fromVote) {
-        var nativeMode = mode instanceof SREMurderMode ? SREGameModes.MURDER : null;
+        var nativeMode = resolveNativeMode(mode);
         if (nativeMode == null) {
             return false;
         }

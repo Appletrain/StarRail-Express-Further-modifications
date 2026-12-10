@@ -15,13 +15,27 @@ out vec2 texCoord0;
 out vec4 vertexColor;
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
 flat out int vMatType;
 out float vCavityAo;
 
 void main() {
     vec4 wp = PartMat * vec4(Position, 1.0);
     vWorldPos = wp.xyz;
-    vec3 tn = mat3(PartMat) * Normal;
+    vLocalPos = Position;
+    vLocalNormal = dot(Normal, Normal) > 0.000001 ? normalize(Normal) : vec3(0.0, 0.0, 1.0);
+    // Extract orthonormal rotation/reflection columns so non-uniform GUI widget scaling (drawW x drawH x 1)
+    // never squashes 3D bevel & cylinder Z-normals into flat plastic planes.
+    vec3 c0 = PartMat[0].xyz;
+    vec3 c1 = PartMat[1].xyz;
+    vec3 c2 = PartMat[2].xyz;
+    mat3 rotMat = mat3(
+            c0 / max(length(c0), 0.00001),
+            c1 / max(length(c1), 0.00001),
+            c2 / max(length(c2), 0.00001)
+    );
+    vec3 tn = rotMat * Normal;
     vWorldNormal = dot(tn, tn) > 0.000001 ? normalize(tn) : vec3(0.0, 0.0, 1.0);
     vMatType = UV2.x;
     vCavityAo = clamp(float(UV2.y) / 255.0, 0.0, 1.0);

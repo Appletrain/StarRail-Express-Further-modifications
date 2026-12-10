@@ -1,6 +1,5 @@
 package com.habitrain.core.client.gui;
 
-import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
@@ -18,16 +17,6 @@ import org.lwjgl.opengl.GL11;
 
 /**
  * Articulated 4-part procedural 3D Orient spun-brass reading lamp in a 1600x900 desk coordinate space.
- *
- * <p>Parts are built as true 3D meshes ({@link DefaultVertexFormat#BLOCK}) and animated on the GPU via
- * per-part 3D transformation matrices ({@code PartMat}):</p>
- * <ol>
- *   <li>{@code baseMesh}: concentric turned brass foot, recessed patina moat, torus bead, switch escutcheon &amp; pedestal;</li>
- *   <li>{@code switchMesh}: depressible domed brass push-button plunger on the lower-right base apron;</li>
- *   <li>{@code stemMesh}: turned vertical column, machined V-grooves, gooseneck arm &amp; spherical swivel joint;</li>
- *   <li>{@code shadeMesh}: tilted double-walled spun-brass bell dome, 3D rolled toroidal rim, warm gilded inner reflector
- *       and glowing incandescent tungsten bulb.</li>
- * </ol>
  */
 final class ArchiveLamp implements AutoCloseable {
     private static final int SIDES = 88;
@@ -35,6 +24,10 @@ final class ArchiveLamp implements AutoCloseable {
     private static final float VIEW_COS = (float) Math.sqrt(1.0 - VIEW_SIN * VIEW_SIN);
 
     static final float LAMP_SCALE = 0.85f;
+    static final float COMPACT_LAMP_SCALE_MUL = 0.58f;
+    private static final float COMPACT_DESK_SHIFT_X = -22.0f;
+    private static final float COMPACT_DESK_SHIFT_Y = -24.0f;
+
     private static final float BASE_DESK_X = 8.0f;
     private static final float BASE_DESK_Y = 46.0f;
     private static final float SWITCH_RAD = 66.0f;
@@ -63,8 +56,9 @@ final class ArchiveLamp implements AutoCloseable {
     static final int MAT_INNER_REFLECTOR = 2;
     static final int MAT_TUNGSTEN_BULB = 3;
     static final int MAT_SHADOW = 4;
+    static final int MAT_WEATHERED_CLAMP = 5;
+    static final int MAT_WEATHERED_CLAMP_BACK = 6;
 
-    // Stepped concentric turned brass base with deep patinated lathe moats & crisp torus beads (radius, height)
     private static final float[] BASE_PROFILE = {
             0, 0, 114, 0, 119, 3.5f, 121, 9.0f, 119.5f, 15.5f, 116, 20.0f, 111.5f, 21.5f,
             107, 17.5f, 103, 10.0f, 98.5f, 8.5f, 94, 11.5f, 90.5f, 19.5f, 87, 25.5f,
@@ -73,36 +67,30 @@ final class ArchiveLamp implements AutoCloseable {
             30.5f, 53.5f, 29, 57.5f, 24.5f, 60.5f, 20.5f, 62.0f, 0, 62.0f
     };
 
-    // Fixed bevelled switch collar mounted on the base deck
     private static final float[] ESCUTCHEON_PROFILE = {
             0, 0, 15.0f, 0, 15.8f, 3.0f, 14.0f, 6.8f, 11.2f, 7.8f, 8.8f, 5.2f, 0, 5.2f
     };
 
-    // Articulated depressible brass switch plunger
     private static final float[] PLUNGER_PROFILE = {
             0, 0, 8.4f, 0, 8.6f, 7.2f, 7.8f, 10.8f, 5.8f, 13.4f, 3.0f, 14.8f, 0, 15.2f
     };
 
-    // Turned vertical pedestal stem up to the gooseneck & swivel ball
     private static final float[] STEM_PROFILE = {
             0, 58, 20, 58, 22, 61, 21, 65, 17, 68, 15, 72, 17, 76, 14.5f, 80,
             11.5f, 85, 11.0f, 102, 13.5f, 108, 15.5f, 113, 13.5f, 118, 0, 120
     };
 
-    // Outer spun-brass bell lampshade (s = axial distance from crown along shade axis, r = radius)
     private static final float[] SHADE_OUTER = {
             0, 0, 14, 1.4f, 26, 5.2f, 36, 11.5f, 42, 18.0f, 41, 21.5f, 44, 25.5f,
             54, 36.0f, 67, 52.0f, 81, 70.0f, 94, 87.0f, 103, 100.0f,
             108.5f, 107.5f, 111.5f, 111.5f, 112.0f, 114.5f, 109.5f, 116.8f, 105.5f, 116.0f
     };
 
-    // Inner warm gilded reflector cavity curling inside from the rolled lip back toward the socket
     private static final float[] SHADE_INNER = {
             105.5f, 116.0f, 102.5f, 113.0f, 96.0f, 103.0f, 85.0f, 87.0f,
             71.0f, 68.0f, 57.0f, 50.0f, 42.0f, 33.0f, 28.0f, 22.0f, 0, 20.0f
     };
 
-    // Incandescent glass bulb inside the bell cavity
     private static final float[] BULB_PROFILE = {
             0, 20.0f, 11.0f, 21.0f, 14.0f, 29.0f, 21.0f, 41.0f,
             24.0f, 51.0f, 21.5f, 60.0f, 14.5f, 67.5f, 6.5f, 71.5f, 0, 72.5f
@@ -116,9 +104,9 @@ final class ArchiveLamp implements AutoCloseable {
     private final Matrix4f deskViewMat = new Matrix4f();
     private final Matrix4f partMat = new Matrix4f();
 
-    // Live procedural animation state
-    private boolean highBeamMode = false;
-    private float switchPress = 0.0f;
+    private boolean lampOn = true;
+    private float lampPower = 1.0f;
+    private float switchPress = 0.32f;
     private float switchImpulse = 0.0f;
     private float shadeSpringAngle = 0.0f;
     private float shadeSpringVel = 0.0f;
@@ -132,14 +120,13 @@ final class ArchiveLamp implements AutoCloseable {
     private float beamDirY = 0.480f;
     private float beamDirZ = REST_ELEV_Z;
     private boolean beamInitialized = false;
-    private float filamentLevel = 1.0f;
+    private float filamentLevel = 1.06f;
     private float surgePulse = 0.0f;
     private float lastLampScreenX = 82.0f;
     private float lastLampScreenY = 44.0f;
     private float lastLampScreenZ = 105.0f;
 
     ArchiveLamp() {
-        // Orthogonal right-handed rotation mapping desk 3D (lx, ly, lh) -> screen-aligned 3D (X, Y, Z_out)
         deskViewMat.identity();
         deskViewMat.m11(VIEW_SIN);
         deskViewMat.m12(VIEW_COS);
@@ -147,42 +134,81 @@ final class ArchiveLamp implements AutoCloseable {
         deskViewMat.m22(VIEW_SIN);
     }
 
-    /** Pure deterministic incandescent thermal ignition curve (for animation & headless unit tests). */
-    static float computeFilamentIgnition(float openProgress, boolean highBeam, float surge01) {
-        float p = Mth.clamp(openProgress, 0.0f, 1.0f);
-        // Tungsten wire heats rapidly with a gentle thermal bloom before settling
-        float warm = p * p * (3.0f - 2.0f * p);
-        float bloom = (float) Math.sin(p * Math.PI) * 0.07f;
-        float base = 0.22f + 0.78f * warm + bloom;
-        if (highBeam) base *= 1.22f;
-        return Mth.clamp(base + surge01 * 0.12f, 0.15f, 1.38f);
+    static boolean isCompactViewport(int screenW, int screenH) {
+        return screenH <= 275 || screenW <= 470;
     }
 
-    /** Triggered when opening the dossier screen so the switch & shade perform a subtle physical settle. */
+    static float effectiveLampScale(int screenW, int screenH) {
+        return isCompactViewport(screenW, screenH) ? LAMP_SCALE * COMPACT_LAMP_SCALE_MUL : LAMP_SCALE;
+    }
+
+    private static float deskShiftX(int screenW, int screenH) {
+        return isCompactViewport(screenW, screenH) ? COMPACT_DESK_SHIFT_X : 0.0f;
+    }
+
+    private static float deskShiftY(int screenW, int screenH) {
+        return isCompactViewport(screenW, screenH) ? COMPACT_DESK_SHIFT_Y : 0.0f;
+    }
+
+    /** Pure deterministic incandescent thermal ignition curve (for animation & headless unit tests). */
+    static float computeFilamentIgnition(float openProgress, boolean lampOn, float surge01) {
+        return computeFilamentIgnition(openProgress, lampOn ? 1.0f : 0.0f, surge01);
+    }
+
+    static float computeFilamentIgnition(float openProgress, float power01, float surge01) {
+        float pwr = Mth.clamp(power01, 0.0f, 1.0f);
+        if (pwr <= 1e-4f) {
+            return 0.0f;
+        }
+        float p = Mth.clamp(openProgress, 0.0f, 1.0f);
+        float warm = p * p * (3.0f - 2.0f * p);
+        float bloom = (float) Math.sin(p * Math.PI) * 0.07f;
+        float base = (0.22f + 0.84f * warm + bloom) + Mth.clamp(surge01, 0.0f, 1.0f) * 0.12f;
+        float thermal = pwr * (0.35f + 0.65f * pwr);
+        return Mth.clamp(base * thermal, 0.0f, 1.32f);
+    }
+
+    /** Pure deterministic nocturnal compartment darkness [0 = lamp ON, 1 = lamp OFF]. */
+    static float computeDarknessFactor(float power01) {
+        return 1.0f - Mth.clamp(power01, 0.0f, 1.0f);
+    }
+
+    /**
+     * Pure deterministic UV-phosphorescent glow gate for role roster item backdrops:
+     * strictly {@code 0.0f} when the reading lamp is ON (including during initial screen opening),
+     * awakening smoothly to {@code 1.0f} only when the lamp is switched OFF.
+     */
+    static float computeFluorescenceStrength(float power01) {
+        float dark = computeDarknessFactor(power01);
+        float gate = smoothstep(0.14f, 0.96f, dark);
+        if (gate <= 0.0f) return 0.0f;
+        return gate * (0.36f + 0.64f * gate);
+    }
+
     void onScreenOpened(boolean animated) {
+        // Always enter the screen in the Lamp-ON state by default
+        lampOn = true;
+        lampPower = 1.0f;
+        surgePulse = 0.0f;
         if (animated) {
             switchImpulse = 1.0f;
+            switchPress = 0.32f;
             shadeSpringAngle = -0.055f;
             shadeSpringVel = 0.22f;
         } else {
             switchImpulse = 0.0f;
-            switchPress = 0.0f;
+            switchPress = 0.32f;
             shadeSpringAngle = 0.0f;
             shadeSpringVel = 0.0f;
         }
     }
 
-    /** Triggered when switching roles/categories for a subtle 280ms sleeper-carriage dynamo shimmer. */
     void triggerCarriageShimmer() {
+        if (!lampOn) return;
         surgePulse = 1.0f;
         shadeSpringVel += 0.09f;
     }
 
-    /**
-     * Sluggish 3rd-order S-curve tracker (1st-order target pre-filter feeding an overdamped
-     * 2nd-order angular spring). Produces smooth ease-in acceleration from rest, languid mid-turn
-     * glide, and zero-overshoot ease-out settle, while naturally rejecting brief cursor flicks.
-     */
     static final class CurvedHeadAxis {
         float filtered;
         float pos;
@@ -219,7 +245,6 @@ final class ArchiveLamp implements AutoCloseable {
         }
     }
 
-    /** Soft S-curve mapping in [-1, 1]: low sensitivity near resting center, smooth rolloff into angular stops. */
     static float applySoftResponseCurve(float signedUnit, float linearFloor) {
         float clamped = Mth.clamp(signedUnit, -1.0f, 1.0f);
         float mag = Math.abs(clamped);
@@ -228,12 +253,6 @@ final class ArchiveLamp implements AutoCloseable {
         return clamped < 0.0f ? -shaped : shaped;
     }
 
-    /**
-     * Pure deterministic, tightly clamped 3D unit target direction for the lamp ball-joint head.
-     * Uses screen-normalized offsets around the reading center passed through a soft S-curve so the
-     * lamp only subtly turns its head ([23 deg, 39 deg] azimuth, [-0.41, -0.32] elevation Z) without
-     * locking onto the pointer or whipping near the top-left base.
-     */
     static Vector3f solveTargetBeamDir(float pivotX, float pivotY, float mouseX, float mouseY, int screenW, int screenH) {
         float safeW = Math.max(160.0f, screenW);
         float safeH = Math.max(120.0f, screenH);
@@ -243,14 +262,12 @@ final class ArchiveLamp implements AutoCloseable {
         float nx = Mth.clamp((tx / safeW - 0.54f) / 0.54f, -1.0f, 1.0f);
         float ny = Mth.clamp((ty / safeH - 0.50f) / 0.50f, -1.0f, 1.0f);
 
-        // Gentle lateral bias perpendicular to the resting ~31 deg reading beam
         float lateral = Mth.clamp((-0.56f * nx + 0.82f * ny) * 0.78f, -1.0f, 1.0f);
         float curvedLateral = applySoftResponseCurve(lateral, 0.22f);
         float clampedAz = Mth.clamp(
                 REST_AZIMUTH_RAD + curvedLateral * MAX_AZIMUTH_SWING_RAD,
                 MIN_AZIMUTH_RAD, MAX_AZIMUTH_RAD);
 
-        // Subtle elevation nod along the reading diagonal
         float along = Mth.clamp((0.62f * nx + 0.52f * ny) * 0.85f, -1.0f, 1.0f);
         float curvedAlong = applySoftResponseCurve(along, 0.28f);
         float elevZ = Mth.clamp(
@@ -261,10 +278,6 @@ final class ArchiveLamp implements AutoCloseable {
         return new Vector3f(Mth.cos(clampedAz) * horiz, Mth.sin(clampedAz) * horiz, elevZ).normalize();
     }
 
-    /**
-     * Pure deterministic evaluation of the softly scattered, wide-feathered incandescent reading light
-     * + broad ambient diffuse pool (synchronized with {@code archive_material.fsh} and {@code archive_item.fsh}).
-     */
     static float evalBeamField(float px, float py, float lampX, float lampY,
                                float dirX, float dirY, int screenW, int screenH) {
         float sw = Math.max(160.0f, screenW);
@@ -290,15 +303,168 @@ final class ArchiveLamp implements AutoCloseable {
         return Mth.clamp(cone * spotFalloff * 0.48f + diffusePool * 0.40f, 0.0f, 0.86f);
     }
 
-    /**
-     * Pure deterministic light-gating curve for atmospheric Tyndall dust motes:
-     * {@code pow(beamField, 1.55) * smoothstep(0.08, 0.28, beamField)}.
-     */
     static float computeDustLightGate(float beamField) {
         float b = Mth.clamp(beamField, 0.0f, 1.0f);
         float gate = smoothstep(0.08f, 0.28f, b);
         if (gate <= 0.0f) return 0.0f;
         return (float) Math.pow(b, 1.55) * gate;
+    }
+
+    static final float TRAIN_LIGHT_PERIOD_SEC = 4.4f;
+    static final float STATIC_LIGHTWEIGHT_PHASE = 0.38f;
+    static final float WALL_PIVOT_AX = 0.04f;
+    static final float WALL_BASE_DEPTH = 1.32f;
+    static final float WALL_DEPTH_SLOPE = 0.96f;
+    static final float PERSP_BASE = 0.80f;
+    static final float PERSP_SLOPE = 0.44f;
+    static final float WIN_HALF_W = 0.282f;
+    static final float WIN_HALF_H = 0.442f;
+    static final float JAMB_THICKNESS = 0.145f;
+
+    /**
+     * Aspect-aware longitudinal spacing between consecutive exterior trackside lamps in normalized track space,
+     * mathematically guaranteeing that an outgoing window reflection completely exits the left viewport border
+     * before the next incoming window reflection crosses the right viewport border ({@code <= 1} window on screen),
+     * while keeping their wide atmospheric scatter halos overlapping smoothly across the handoff interval.
+     */
+    static float computeTrainLampPitch(int screenW, int screenH) {
+        float sw = Math.max(160.0f, screenW);
+        float sh = Math.max(120.0f, screenH);
+        float halfAspect = Math.max(0.90f, 0.5f * (sw / sh));
+        return (2.0f * halfAspect + 0.70f) / WALL_BASE_DEPTH;
+    }
+
+    /**
+     * Pure deterministic unidirectional right-to-left train-window passing-light state
+     * {@code [cyclePhase, bogieVerticalSway, lampPitch]}.
+     */
+    static float[] computeTrainMoonlightState(float timeSec, boolean lightweight) {
+        return computeTrainMoonlightState(timeSec, 640, 360, lightweight);
+    }
+
+    static float[] computeTrainMoonlightState(float timeSec, int screenW, int screenH, boolean lightweight) {
+        float pitch = computeTrainLampPitch(screenW, screenH);
+        if (lightweight) {
+            return new float[]{STATIC_LIGHTWEIGHT_PHASE, 0.0f, pitch};
+        }
+        float t = Math.max(0.0f, timeSec);
+        float rawPhase = (t / TRAIN_LIGHT_PERIOD_SEC) % 1.0f;
+        if (rawPhase < 0.0f) {
+            rawPhase += 1.0f;
+        }
+        float bogieVerticalSway = 0.0042f * Mth.sin(t * 4.2f) * (0.5f + 0.5f * Mth.cos(t * 1.45f));
+        return new float[]{rawPhase, bogieVerticalSway, pitch};
+    }
+
+    /**
+     * Pure deterministic CPU mirror of {@code archive_material.fsh#evalTrainWindowMoonlight} returning direct window-pane
+     * light intensity {@code [0.0 .. 1.15]} at {@code (screenX, screenY)}.
+     */
+    static float evalTrainWindowMoonlight(float screenX, float screenY, int screenW, int screenH,
+                                          float cyclePhase, float bogieVerticalSway, float lampPitch) {
+        return evalTrainWindowMoonlightFull(
+                screenX, screenY, screenW, screenH, cyclePhase, bogieVerticalSway, lampPitch)[0];
+    }
+
+    /**
+     * Full 3-channel CPU mirror of {@code archive_material.fsh#evalTrainWindowMoonlight} returning
+     * {@code [directWindowPaneLight, ambientHandoffScatter, dominantRayShear]} at {@code (screenX, screenY)}.
+     */
+    static float[] evalTrainWindowMoonlightFull(float screenX, float screenY, int screenW, int screenH,
+                                                float cyclePhase, float bogieVerticalSway, float lampPitch) {
+        float sw = Math.max(160.0f, screenW);
+        float sh = Math.max(120.0f, screenH);
+        float ny = screenY / sh;
+        float ax = (screenX - sw * 0.5f) / sh;
+
+        float pitch = (lampPitch > 0.5f) ? lampPitch : computeTrainLampPitch(screenW, screenH);
+        float phase = cyclePhase - (float) Math.floor(cyclePhase);
+
+        float clampedNy = Mth.clamp(ny, -0.15f, 1.25f);
+        float depthFromWall = WALL_BASE_DEPTH + WALL_DEPTH_SLOPE * clampedNy;
+        float perspScale = PERSP_BASE + PERSP_SLOPE * clampedNy;
+        float clampedNy01 = Mth.clamp(ny, 0.0f, 1.0f);
+        float distAtten = 1.08f - 0.17f * clampedNy01;
+
+        float directPane = 0.0f;
+        float scatterGlow = 0.0f;
+        float weightedShear = 0.0f;
+        float shearWeightSum = 0.0f;
+
+        for (int k = -1; k <= 1; k++) {
+            float s = (phase - 0.5f + k) * pitch;
+            float absS = Math.abs(s);
+            float supportEnv = 1.0f - smoothstep(0.58f * pitch, 1.40f * pitch, absS);
+            if (supportEnv <= 0.0005f) {
+                continue;
+            }
+
+            float rayCenterAx = WALL_PIVOT_AX - s * depthFromWall;
+            float wlx = (ax - rayCenterAx) / perspScale;
+
+            float s2 = Math.min(s * s, 2.4f);
+            float wyCenter = 0.472f + 0.040f * s2 + bogieVerticalSway;
+            float wyScale = 0.765f + 0.052f * s2;
+            float wly = (ny - wyCenter) / wyScale;
+
+            float cornerR = (wly < 0.0f) ? 0.104f : 0.034f;
+            float dOuter = sdfBox2D(wlx, wly, WIN_HALF_W, WIN_HALF_H, cornerR);
+
+            float jambShift = Mth.clamp(s * JAMB_THICKNESS, -0.215f, 0.215f);
+            float dInner = sdfBox2D(wlx - jambShift, wly - 0.012f * s2, WIN_HALF_W, WIN_HALF_H, cornerR);
+            float dFrame = Math.max(dOuter, dInner);
+
+            float invDist = 1.0f / (float) Math.pow(1.0 + 0.38 * s2, 0.82);
+            float lampPower = invDist * supportEnv;
+
+            float nearHalo = (1.0f - smoothstep(-0.04f, 0.68f, dFrame)) * lampPower;
+            float dxNorm = (ax - rayCenterAx) / (1.08f * perspScale);
+            float dyNorm = (ny - 0.48f) / 0.84f;
+            float wideWash = (float) Math.exp(-(dxNorm * dxNorm + 0.36f * dyNorm * dyNorm)) * 0.54f * lampPower;
+            float lampScatter = Mth.clamp(Math.max(nearHalo * 0.92f, wideWash + nearHalo * 0.28f), 0.0f, 1.0f);
+            scatterGlow = Mth.clamp(scatterGlow + lampScatter - scatterGlow * lampScatter * 0.32f, 0.0f, 1.0f);
+
+            float penOut = (0.016f + 0.013f * clampedNy01) * (1.0f + 0.25f * s2);
+            float penIn = 0.014f + 0.008f * clampedNy01;
+            float outerMask = 1.0f - smoothstep(-penIn, penOut, dFrame);
+
+            float localWeight = lampScatter + outerMask * 1.6f + 0.001f * supportEnv;
+            weightedShear += (-s) * localWeight;
+            shearWeightSum += localWeight;
+
+            if (outerMask > 0.001f) {
+                float sashShift = jambShift * 0.52f;
+                float mullionBlur = 0.011f + 0.006f * clampedNy01 + 0.003f * absS;
+                float vMullion = smoothstep(0.010f, 0.010f + mullionBlur, Math.abs(wlx - sashShift));
+                float hTransom = smoothstep(0.009f, 0.009f + mullionBlur * 0.92f, Math.abs(wly + 0.145f - 0.006f * s2));
+                float rimD = (dFrame + 0.022f) / 0.016f;
+                float bevelGlint = 1.0f + 0.08f * Math.min(absS, 1.2f) * (float) Math.exp(-rimD * rimD);
+
+                float pane = outerMask * vMullion * hTransom * bevelGlint * distAtten * lampPower;
+                directPane = Math.max(directPane, pane);
+            }
+        }
+
+        float domShear = (shearWeightSum > 0.0001f) ? (weightedShear / shearWeightSum) : 0.0f;
+        return new float[]{
+                Mth.clamp(directPane, 0.0f, 1.15f),
+                Mth.clamp(scatterGlow, 0.0f, 1.0f),
+                Mth.clamp(domShear, -1.35f, 1.35f)
+        };
+    }
+
+    static float smoothstepPublic(float edge0, float edge1, float x) {
+        return smoothstep(edge0, edge1, x);
+    }
+
+    private static float sdfBox2D(float px, float py, float hx, float hy, float r) {
+        float qx = Math.abs(px) - hx + r;
+        float qy = Math.abs(py) - hy + r;
+        float outX = Math.max(qx, 0.0f);
+        float outY = Math.max(qy, 0.0f);
+        float outside = Mth.sqrt(outX * outX + outY * outY);
+        float inside = Math.min(Math.max(qx, qy), 0.0f);
+        return outside + inside - r;
     }
 
     private static float smoothstep(float edge0, float edge1, float x) {
@@ -309,14 +475,17 @@ final class ArchiveLamp implements AutoCloseable {
     /** Screen-space X of the lamp's turned-brass base rightmost rim (for non-overlap clearance verification). */
     static float baseOuterRightScreenX(int screenW, int screenH) {
         float scale = RoleArchiveBackdrop.photoScale(screenW, screenH);
-        return (BASE_DESK_X + BASE_OUTER_RADIUS) * LAMP_SCALE * scale;
+        float effLamp = effectiveLampScale(screenW, screenH);
+        return (BASE_DESK_X + deskShiftX(screenW, screenH) + BASE_OUTER_RADIUS) * effLamp * scale;
     }
 
     /** Screen-space Y of the lamp's turned-brass base bottommost rim. */
     static float baseOuterBottomScreenY(int screenW, int screenH) {
         float scale = RoleArchiveBackdrop.photoScale(screenW, screenH);
-        float cyDesign = (BASE_DESK_Y * VIEW_SIN - 6.0f * VIEW_COS) * LAMP_SCALE;
-        float ryDesign = BASE_OUTER_RADIUS * VIEW_SIN * LAMP_SCALE;
+        float effLamp = effectiveLampScale(screenW, screenH);
+        float deskY = BASE_DESK_Y + deskShiftY(screenW, screenH);
+        float cyDesign = (deskY * VIEW_SIN - 6.0f * VIEW_COS) * effLamp;
+        float ryDesign = BASE_OUTER_RADIUS * VIEW_SIN * effLamp;
         return (cyDesign + ryDesign) * scale;
     }
 
@@ -324,9 +493,9 @@ final class ArchiveLamp implements AutoCloseable {
     boolean hitTest(double mx, double my, int screenW, int screenH) {
         float scale = RoleArchiveBackdrop.photoScale(screenW, screenH);
         if (scale <= 0.01f) return false;
-        float effScale = scale * LAMP_SCALE;
-        double cx = BASE_DESK_X * effScale + fgShiftPxX;
-        double cy = (BASE_DESK_Y * VIEW_SIN - 8.0f * VIEW_COS) * effScale + fgShiftPxY;
+        float effScale = scale * effectiveLampScale(screenW, screenH);
+        double cx = (BASE_DESK_X + deskShiftX(screenW, screenH)) * effScale + fgShiftPxX;
+        double cy = ((BASE_DESK_Y + deskShiftY(screenW, screenH)) * VIEW_SIN - 8.0f * VIEW_COS) * effScale + fgShiftPxY;
         double rx = 124.0 * effScale;
         double ry = 104.0 * effScale;
         double dx = mx - cx;
@@ -334,18 +503,47 @@ final class ArchiveLamp implements AutoCloseable {
         return (dx * dx) / Math.max(1.0, rx * rx) + (dy * dy) / Math.max(1.0, ry * ry) <= 1.0;
     }
 
-    /** Handles an interactive click on the brass desk lamp (depresses switch plunger & toggles reading beam). */
     boolean onMouseClicked(double mx, double my, int screenW, int screenH) {
         if (!hitTest(mx, my, screenW, screenH)) return false;
-        highBeamMode = !highBeamMode;
+        lampOn = !lampOn;
+        if (!lampOn) {
+            surgePulse = 0.0f;
+        }
         switchImpulse = 1.0f;
-        shadeSpringVel += highBeamMode ? 0.34f : -0.28f;
+        shadeSpringVel += lampOn ? 0.34f : -0.28f;
         ArchiveSounds.toggle();
         return true;
     }
 
-    boolean isHighBeamMode() {
-        return highBeamMode;
+    void setLampOn(boolean on, boolean immediate) {
+        this.lampOn = on;
+        if (!on) {
+            this.surgePulse = 0.0f;
+        }
+        if (immediate) {
+            this.lampPower = on ? 1.0f : 0.0f;
+            this.switchImpulse = 0.0f;
+            this.switchPress = on ? 0.32f : 0.0f;
+            this.filamentLevel = on ? 1.06f : 0.0f;
+        } else {
+            this.switchImpulse = 1.0f;
+        }
+    }
+
+    boolean isLampOn() {
+        return lampOn;
+    }
+
+    float lampPower() {
+        return lampPower;
+    }
+
+    float darknessFactor() {
+        return computeDarknessFactor(lampPower);
+    }
+
+    float fluorescenceStrength() {
+        return computeFluorescenceStrength(lampPower);
     }
 
     float lampScreenX() {
@@ -365,7 +563,7 @@ final class ArchiveLamp implements AutoCloseable {
     }
 
     float lampWarmth() {
-        return highBeamMode ? 1.05f : 0.98f;
+        return Mth.lerp(lampPower, 0.84f, 1.02f);
     }
 
     float beamDirX() {
@@ -382,16 +580,22 @@ final class ArchiveLamp implements AutoCloseable {
 
     void step(int screenW, int screenH, int mouseX, int mouseY, float dt,
               float openProgress, boolean animated) {
+        step(screenW, screenH, mouseX, mouseY, dt, 0.0f, openProgress, animated);
+    }
+
+    void step(int screenW, int screenH, int mouseX, int mouseY, float dt, float timeSec,
+              float openProgress, boolean animated) {
         float scale = RoleArchiveBackdrop.photoScale(screenW, screenH);
-        Vector3f pivotGui = computePivotGui(scale);
+        Vector3f pivotGui = computePivotGui(screenW, screenH, scale);
         Vector3f targetDir = solveTargetBeamDir(pivotGui.x, pivotGui.y, mouseX, mouseY, screenW, screenH);
 
         float targetAz = Mth.clamp((float) Mth.atan2(targetDir.y, targetDir.x), MIN_AZIMUTH_RAD, MAX_AZIMUTH_RAD);
         float targetElev = Mth.clamp(targetDir.z, MIN_ELEV_Z, MAX_ELEV_Z);
 
         if (!animated) {
+            lampPower = lampOn ? 1.0f : 0.0f;
             switchImpulse = 0.0f;
-            switchPress = highBeamMode ? 0.32f : 0.0f;
+            switchPress = lampOn ? 0.32f : 0.0f;
             shadeSpringAngle = 0.0f;
             shadeSpringVel = 0.0f;
             surgePulse = 0.0f;
@@ -402,23 +606,28 @@ final class ArchiveLamp implements AutoCloseable {
             azAxis.reset(targetAz);
             elevAxis.reset(targetElev);
             beamInitialized = true;
-            filamentLevel = highBeamMode ? 1.22f : 1.0f;
+            filamentLevel = lampOn ? 1.06f : 0.0f;
         } else {
             float clampedDt = Mth.clamp(dt, 0.001f, 0.05f);
+            float targetPower = lampOn ? 1.0f : 0.0f;
+            lampPower = DecoArt.approach(lampPower, targetPower, clampedDt, lampOn ? 15.5f : 12.5f);
+            if (Math.abs(targetPower - lampPower) < 0.004f) {
+                lampPower = targetPower;
+            }
+
             switchImpulse = Math.max(0.0f, switchImpulse - clampedDt * 5.2f);
-            float targetPress = (highBeamMode ? 0.32f : 0.0f) + (float) Math.sin(switchImpulse * Math.PI) * 0.68f;
+            float targetPress = (lampOn ? 0.32f : 0.0f) + (float) Math.sin(switchImpulse * Math.PI) * 0.68f;
             switchPress = DecoArt.approach(switchPress, targetPress, clampedDt, 26.0f);
 
-            // Critically damped spring for the articulated brass bell shade
             float stiffness = 78.0f;
             float damping = 12.5f;
             float accel = -stiffness * shadeSpringAngle - damping * shadeSpringVel;
             shadeSpringVel += accel * clampedDt;
             shadeSpringAngle = Mth.clamp(shadeSpringAngle + shadeSpringVel * clampedDt, -0.14f, 0.14f);
 
-            surgePulse = Math.max(0.0f, surgePulse - clampedDt * 3.6f);
+            surgePulse = lampOn ? Math.max(0.0f, surgePulse - clampedDt * 3.6f) : 0.0f;
             float surgeWave = (float) Math.sin(surgePulse * Math.PI);
-            filamentLevel = computeFilamentIgnition(openProgress, highBeamMode, surgeWave);
+            filamentLevel = computeFilamentIgnition(openProgress, lampPower, surgeWave);
 
             float safeMx = mouseX < -999 ? screenW * 0.5f : mouseX;
             float safeMy = mouseY < -999 ? screenH * 0.5f : mouseY;
@@ -426,16 +635,15 @@ final class ArchiveLamp implements AutoCloseable {
             float ny = screenH > 0 ? Mth.clamp((safeMy / (float) screenH) * 2.0f - 1.0f, -1.0f, 1.0f) : 0.0f;
             parallaxX = DecoArt.approach(parallaxX, nx, clampedDt, 2.6f);
             parallaxY = DecoArt.approach(parallaxY, ny, clampedDt, 2.6f);
-            // Subtle, unhurried foreground reverse parallax
-            fgShiftPxX = -parallaxX * 2.2f;
-            fgShiftPxY = -parallaxY * 1.8f;
+            float parMul = isCompactViewport(screenW, screenH) ? 0.45f : 1.0f;
+            fgShiftPxX = -parallaxX * 2.2f * parMul;
+            fgShiftPxY = -parallaxY * 1.8f * parMul;
 
             if (!beamInitialized) {
                 azAxis.reset(targetAz);
                 elevAxis.reset(targetElev);
                 beamInitialized = true;
             } else {
-                // Sluggish 3rd-order S-curve tracking for heavy brass ball-joint inertia
                 azAxis.step(targetAz, clampedDt);
                 elevAxis.step(targetElev, clampedDt);
             }
@@ -448,8 +656,7 @@ final class ArchiveLamp implements AutoCloseable {
         beamDirY = Mth.sin(curAz) * curHoriz;
         beamDirZ = curElev;
 
-        // Compute exact live 3D bulb mouth position & 2D desk beam axis in screen GUI coordinates
-        Vector3f mouth = computeShadeMouthGui(scale);
+        Vector3f mouth = computeShadeMouthGui(screenW, screenH, scale);
         lastLampScreenX = mouth.x;
         lastLampScreenY = mouth.y;
         lastLampScreenZ = mouth.z;
@@ -458,50 +665,54 @@ final class ArchiveLamp implements AutoCloseable {
         float normBx = b2dLen > 1e-4f ? (beamDirX / b2dLen) : 0.84f;
         float normBy = b2dLen > 1e-4f ? (beamDirY / b2dLen) : 0.54f;
         float safeScale = Math.max(0.05f, scale);
-        float baseCenterDesignX = BASE_DESK_X * LAMP_SCALE + fgShiftPxX / safeScale;
-        float baseCenterDesignY = (BASE_DESK_Y * VIEW_SIN - 6.0f * VIEW_COS) * LAMP_SCALE + fgShiftPxY / safeScale;
+        float effLamp = effectiveLampScale(screenW, screenH);
+        float baseCenterDesignX = (BASE_DESK_X + deskShiftX(screenW, screenH)) * effLamp + fgShiftPxX / safeScale;
+        float baseCenterDesignY = ((BASE_DESK_Y + deskShiftY(screenW, screenH)) * VIEW_SIN - 6.0f * VIEW_COS) * effLamp
+                + fgShiftPxY / safeScale;
+        float[] moonWin = computeTrainMoonlightState(
+                timeSec, screenW, screenH, !animated || ArchiveMaterial.isLightweightMode());
         ArchiveMaterial.updateLampState(
                 lastLampScreenX, lastLampScreenY, filamentLevel, lampWarmth(),
-                normBx, normBy, baseCenterDesignX, baseCenterDesignY);
+                normBx, normBy, baseCenterDesignX, baseCenterDesignY,
+                darknessFactor(), fluorescenceStrength(),
+                moonWin[0], moonWin[1], moonWin[2]);
     }
 
-    private Vector3f computePivotGui(float scale) {
-        Matrix4f m = buildDeskRootMatrix(scale, new Matrix4f());
+    private Vector3f computePivotGui(int screenW, int screenH, float scale) {
+        Matrix4f m = buildDeskRootMatrix(screenW, screenH, scale, new Matrix4f());
         Vector3f v = new Vector3f(PIVOT_X, PIVOT_Y, PIVOT_H);
         m.transformPosition(v);
         return v;
     }
 
-    private Vector3f computeShadeMouthGui(float scale) {
-        Matrix4f m = buildShadeMatrix(scale, new Matrix4f());
+    private Vector3f computeShadeMouthGui(int screenW, int screenH, float scale) {
+        Matrix4f m = buildShadeMatrix(screenW, screenH, scale, new Matrix4f());
         Vector3f v = new Vector3f(0.0f, 0.0f, -96.0f);
         m.transformPosition(v);
         return v;
     }
 
-    private Matrix4f buildDeskRootMatrix(float scale, Matrix4f dest) {
-        float eff = scale * LAMP_SCALE;
+    private Matrix4f buildDeskRootMatrix(int screenW, int screenH, float scale, Matrix4f dest) {
+        float eff = scale * effectiveLampScale(screenW, screenH);
         return dest.identity()
                 .translate(fgShiftPxX, fgShiftPxY, 0.0f)
                 .scale(eff, eff, eff)
-                .mul(deskViewMat);
+                .mul(deskViewMat)
+                .translate(deskShiftX(screenW, screenH), deskShiftY(screenW, screenH), 0.0f);
     }
 
-    private Matrix4f buildShadeMatrix(float scale, Matrix4f dest) {
-        Vector3f pivotGui = computePivotGui(scale);
-        float eff = scale * LAMP_SCALE;
+    private Matrix4f buildShadeMatrix(int screenW, int screenH, float scale, Matrix4f dest) {
+        Vector3f pivotGui = computePivotGui(screenW, screenH, scale);
+        float eff = scale * effectiveLampScale(screenW, screenH);
 
-        // Forward direction (+X/+Y toward mouse, -Z into desk) with subtle damped shade spring oscillation
         float fx = beamDirX;
         float fy = beamDirY + shadeSpringAngle * 0.35f;
         float fz = beamDirZ - shadeSpringAngle * 0.45f;
         float fLen = Math.max(1e-4f, Mth.sqrt(fx * fx + fy * fy + fz * fz));
-        // Shade mesh flares along local -Z, so local +Z aligns with B = -F
         float bx = -fx / fLen;
         float by = -fy / fLen;
         float bz = -fz / fLen;
 
-        // World up-out reference vector keeps the bell dome upright without roll twist or gimbal flip
         float uxRef = 0.0f, uyRef = -0.32f, uzRef = 0.947f;
         float rx = uyRef * bz - uzRef * by;
         float ry = uzRef * bx - uxRef * bz;
@@ -532,11 +743,10 @@ final class ArchiveLamp implements AutoCloseable {
         boolean hovered = hitTest(mouseX, mouseY, screenW, screenH);
         float hoverBoost = hovered ? 0.35f : 0.0f;
 
-        // 1) Dual-layer foreground contact umbra & directional penumbra under base + mouse-aligned incandescent bloom
         if (alpha > 0.02f) {
-            float eff = scale * LAMP_SCALE;
-            float bcx = BASE_DESK_X * eff + fgShiftPxX;
-            float bcy = (BASE_DESK_Y * VIEW_SIN - 4.0f * VIEW_COS) * eff + fgShiftPxY;
+            float eff = scale * effectiveLampScale(screenW, screenH);
+            float bcx = (BASE_DESK_X + deskShiftX(screenW, screenH)) * eff + fgShiftPxX;
+            float bcy = ((BASE_DESK_Y + deskShiftY(screenW, screenH)) * VIEW_SIN - 4.0f * VIEW_COS) * eff + fgShiftPxY;
             GuiGeo baseSh = GuiGeo.begin(g);
             baseSh.disc(bcx + 3.0f * eff, bcy + 4.5f * eff, 126.0f * eff, 99.0f * eff,
                     DecoArt.a(0xFF030100, 0.52f * alpha), DecoArt.a(0xFF030100, 0.0f));
@@ -558,45 +768,53 @@ final class ArchiveLamp implements AutoCloseable {
             glow.end();
         }
 
-        // 2) Hardware depth-tested 3D articulated brass lamp rendering
+        boolean managed = ArchiveHardware3D.isFrameDepthManaged();
         g.flush();
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
         RenderSystem.depthMask(true);
-        RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        if (!managed) {
+            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        }
         RenderSystem.disableCull();
         try {
             Matrix4f mv = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(g.pose().last().pose());
             Matrix4f proj = RenderSystem.getProjectionMatrix();
 
+            float depthBase = managed ? ArchiveHardware3D.allocateDepthBand(180.0f) : 170.0f;
             shader.safeGetUniform("LampLight").set(lastLampScreenX, lastLampScreenY, lastLampScreenZ, filamentLevel);
             shader.safeGetUniform("ViewState").set((float) mouseX, (float) mouseY, lampWarmth(), hoverBoost);
-            shader.safeGetUniform("DepthBase").set(170.0f);
+            shader.safeGetUniform("DepthBase").set(depthBase);
             shader.safeGetUniform("Opacity").set(alpha);
+            float dark = darknessFactor();
+            if (dark > 0.001f) {
+                float[] moon = ArchiveMaterial.evalMoonlightFullScreen(lastLampScreenX, lastLampScreenY);
+                shader.safeGetUniform("NightMoon").set(moon[0], moon[1], moon[2], dark);
+            } else {
+                shader.safeGetUniform("NightMoon").set(0.0f, 0.0f, 0.0f, 0.0f);
+            }
 
-            // Part 1: Stepped concentric brass base + escutcheon
-            buildDeskRootMatrix(scale, partMat);
+            buildDeskRootMatrix(screenW, screenH, scale, partMat);
             drawPart(baseMesh, mv, proj, shader, partMat);
 
-            // Part 2: Articulated push-button switch plunger on the lower-right base deck
             float swX = BASE_DESK_X + SWITCH_RAD * Mth.cos(SWITCH_ANG);
             float swY = BASE_DESK_Y + SWITCH_RAD * Mth.sin(SWITCH_ANG);
             float swH = 22.0f - switchPress * 5.4f;
-            buildDeskRootMatrix(scale, partMat).translate(swX, swY, swH);
+            buildDeskRootMatrix(screenW, screenH, scale, partMat).translate(swX, swY, swH);
             drawPart(switchMesh, mv, proj, shader, partMat);
 
-            // Part 3: Turned vertical brass column & gooseneck arm
-            buildDeskRootMatrix(scale, partMat);
+            buildDeskRootMatrix(screenW, screenH, scale, partMat);
             drawPart(stemMesh, mv, proj, shader, partMat);
 
-            // Part 4: Articulated tilted spun-brass bell shade, rolled bead lip, inner reflector & tungsten bulb
-            buildShadeMatrix(scale, partMat);
+            buildShadeMatrix(screenW, screenH, scale, partMat);
             drawPart(shadeMesh, mv, proj, shader, partMat);
         } finally {
             VertexBuffer.unbind();
-            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            if (!managed) {
+                RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            }
             RenderSystem.disableDepthTest();
             RenderSystem.enableCull();
             RenderSystem.defaultBlendFunc();
@@ -646,7 +864,6 @@ final class ArchiveLamp implements AutoCloseable {
         return uploadMesh(estQuads, buf -> {
             emitLatheZ(buf, STEM_PROFILE, BASE_DESK_X, BASE_DESK_Y, 0.0f, 1.0f,
                     MAT_SPUN_BRASS, 0.82f, 0.22f, 0.80f);
-            // Curved brass gooseneck tube sweeping from top of column to shade swivel ball-joint
             Vector3f p0 = new Vector3f(BASE_DESK_X, BASE_DESK_Y, 116.0f);
             Vector3f p1 = new Vector3f((BASE_DESK_X + PIVOT_X) * 0.5f - 2.0f, (BASE_DESK_Y + PIVOT_Y) * 0.5f + 2.0f, PIVOT_H + 5.0f);
             Vector3f p2 = new Vector3f(PIVOT_X, PIVOT_Y, PIVOT_H);
@@ -658,7 +875,6 @@ final class ArchiveLamp implements AutoCloseable {
     private static VertexBuffer buildBellShadeAndBulb() {
         int estQuads = ((SHADE_OUTER.length / 2) + (SHADE_INNER.length / 2) + (BULB_PROFILE.length / 2) + 8) * SIDES;
         return uploadMesh(estQuads, buf -> {
-            // Shade local coordinates: crown at (0,0,0), flaring along -Z (so positive tilt aims down-right toward desk)
             emitLatheAlongNegZ(buf, SHADE_OUTER, 1.0f, MAT_SPUN_BRASS, 0.90f, 0.18f, 0.92f);
             emitLatheAlongNegZ(buf, SHADE_INNER, -1.0f, MAT_INNER_REFLECTOR, 0.70f, 0.10f, 0.40f);
             emitLatheAlongNegZ(buf, BULB_PROFILE, 1.0f, MAT_TUNGSTEN_BULB, 1.0f, 0.0f, 0.0f);
@@ -696,7 +912,6 @@ final class ArchiveLamp implements AutoCloseable {
         }
     }
 
-    /** Emits a surface of revolution around +Z (desk elevation axis). */
     private static void emitLatheZ(BufferBuilder buf, float[] profile, float cx, float cy, float cz,
                                    float normalSign, int matType, float polish, float patina, float brush) {
         int rings = profile.length / 2;
@@ -719,7 +934,6 @@ final class ArchiveLamp implements AutoCloseable {
             nrs[i] = nr / nl;
             nhs[i] = nh / nl;
 
-            // Recessed moat grooves & concave steps receive natural cavity AO
             float prevR = profile[p0 * 2];
             float curR = profile[i * 2];
             float nextR = profile[p1 * 2];
@@ -756,7 +970,6 @@ final class ArchiveLamp implements AutoCloseable {
         }
     }
 
-    /** Emits a surface of revolution where profile pairs are (radius, axialDistAlongNegZ). */
     private static void emitLatheAlongNegZ(BufferBuilder buf, float[] profile, float normalSign,
                                            int matType, float polish, float patina, float brush) {
         float[] flipped = new float[profile.length];
@@ -764,7 +977,6 @@ final class ArchiveLamp implements AutoCloseable {
             flipped[i] = profile[i];
             flipped[i + 1] = -profile[i + 1];
         }
-        // Because axial height decreases (0 -> -126), flip normalSign so outward stays outward
         emitLatheZ(buf, flipped, 0.0f, 0.0f, 0.0f, -normalSign, matType, polish, patina, brush);
     }
 
@@ -909,4 +1121,3 @@ final class ArchiveLamp implements AutoCloseable {
         }
     }
 }
-

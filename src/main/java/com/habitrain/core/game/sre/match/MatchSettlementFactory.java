@@ -292,7 +292,7 @@ public final class MatchSettlementFactory {
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to inspect gameMode single-winner flags", e);
         }
-        return GameModeIds.LOOSE_ENDS.equals(modeId);
+        return GameModeIds.LOOSE_ENDS.equals(modeId) || GameModeIds.SUPER_LOOSE_END.equals(modeId);
     }
 
     private static boolean playerMatchesWinStatus(
@@ -364,9 +364,12 @@ public final class MatchSettlementFactory {
                 break;
             case LOOSE_END:
                 try {
-                    boolean looseEndsMode = GameModeIds.LOOSE_ENDS.equals(modeId);
+                    boolean looseEndsMode = GameModeIds.LOOSE_ENDS.equals(modeId)
+                            || GameModeIds.SUPER_LOOSE_END.equals(modeId);
                     if (looseEndsMode) {
                         isWinner = game != null && uuid.equals(game.getLooseEndWinner());
+                    } else if (game != null && game.getLooseEndWinner() != null) {
+                        isWinner = uuid.equals(game.getLooseEndWinner());
                     } else {
                         isWinner = TMMRoles.LOOSE_END.identifier().equals(roleId);
                     }

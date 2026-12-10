@@ -18,7 +18,9 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import org.agmas.noellesroles.utils.FlagUtils;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.entity.player.Player;
@@ -34,7 +36,6 @@ import org.agmas.noellesroles.Noellesroles;
 import org.agmas.noellesroles.component.DeathPenaltyComponent;
 import org.agmas.noellesroles.init.RoleInitialItems;
 import org.agmas.noellesroles.init.RoleShopHandler;
-import org.agmas.noellesroles.role.ModMeetingRoles;
 import org.agmas.noellesroles.utils.RoleUtils;
 import org.jetbrains.annotations.Nullable;
 
@@ -391,10 +392,7 @@ public final class RoleArchiveCatalog {
 
     private boolean shouldHideOrphanRole(@Nullable Minecraft mc, @Nullable SRERole role) {
         if (role == null) return true;
-        boolean orphan = RoleUtils.compareRole(role, ModMeetingRoles.MISSIONARY)
-                || RoleUtils.compareRole(role, SpecialGameModeRoles.CUSTOM_PENDING)
-                || RoleUtils.compareRole(role, SpecialGameModeRoles.SEEKER)
-                || RoleUtils.compareRole(role, SpecialGameModeRoles.DIRT);
+        boolean orphan = RoleUtils.compareRole(role, SpecialGameModeRoles.CUSTOM_PENDING);
         if (!orphan) return false;
         if (pinnedVisibleRole != null && RoleUtils.compareRole(role, pinnedVisibleRole)) {
             return false;
@@ -900,5 +898,46 @@ public final class RoleArchiveCatalog {
 
     public static int entrySeed(@Nullable Object entry) {
         return safeIdentifierString(entry).hashCode() * 31 + 17;
+    }
+
+    public static boolean isUntranslatedInternalFlag(@Nullable String flag, @Nullable String resolvedText) {
+        if (flag == null || flag.isBlank()) return true;
+        if (!flag.startsWith("inner.")) return false;
+        if (resolvedText == null || resolvedText.isBlank()) return true;
+        String t = resolvedText.trim();
+        String upper = t.toUpperCase(Locale.ROOT);
+        String rawFallback = flag.toUpperCase(Locale.ROOT).replace('_', ' ');
+        return upper.startsWith("INNER.")
+                || upper.equals(rawFallback)
+                || t.startsWith("screen.roleintroduce.flag.")
+                || t.contains("inner.");
+    }
+
+    /**
+     * 解析用户界面展示用的角色/修饰符标签名称：为缺失上游翻译的内部标签（如 {@code inner.role_self_select.disabled}）
+     * 提供规范本地化文案，并自动过滤仍裸露英文路径的未知 {@code inner.*} 引擎内部标记。
+     */
+    public static @Nullable Component resolveDisplayFlagName(@Nullable String flag) {
+        if (flag == null || flag.isBlank()) return null;
+        if ("inner.role_self_select.disabled".equals(flag)) {
+            return Component.translatable("screen.habitrain_core.role_archive.flag_self_select_disabled");
+        }
+        if ("inner.role_self_select.enabled".equals(flag)) {
+            return Component.translatable("screen.habitrain_core.role_archive.flag_self_select_enabled");
+        }
+        String key = "screen.roleintroduce.flag." + flag;
+        try {
+            Language lang = Language.getInstance();
+            if (lang != null && lang.has(key)) {
+                return Component.translatable(key);
+            }
+        } catch (Throwable ignored) {
+        }
+        Component fallback = FlagUtils.getFlagName(flag);
+        String text = fallback != null ? fallback.getString() : "";
+        if (isUntranslatedInternalFlag(flag, text)) {
+            return null;
+        }
+        return fallback;
     }
 }

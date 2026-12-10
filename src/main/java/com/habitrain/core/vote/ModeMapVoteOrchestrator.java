@@ -466,12 +466,8 @@ public final class ModeMapVoteOrchestrator {
         if (modeId == null || modeId.isBlank()) {
             return false;
         }
-        if (com.habitrain.core.api.GameModeIds.MURDER.equals(modeId)
-                || com.habitrain.core.api.GameModeIds.REGISTRY_MURDER.equals(modeId)
-                || isRepairModeId(modeId)) {
-            return true;
-        }
-        return false;
+        return com.habitrain.core.api.GameModeIds.isNativeSreMode(modeId)
+                || isRepairModeId(modeId);
     }
 
     /** Load map then start mode; shared by map vote result and DIRECT_PICK. */

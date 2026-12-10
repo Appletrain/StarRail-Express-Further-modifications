@@ -5,9 +5,10 @@
 uniform int Shape;
 uniform int Variant;
 uniform vec4 Bounds;
-uniform vec4 Scene;      // (screenW, screenH, lightStrength, hoverBoost)
+uniform vec4 Scene;      // (screenW, screenH, lightStrength, hoverBoost / foldRatio on Shape 20)
 uniform vec4 LampState;  // (lampX, lampY, filamentIntensity, warmth)
 uniform vec4 BeamDir;    // (beamDirX, beamDirY, baseDesignX, baseDesignY)
+uniform vec4 NightWindow;// (nightDarkness, cyclePhase, bogieVerticalSway, lampPitch)
 
 in vec2 texCoord0;
 in vec2 deskPosition;
@@ -99,8 +100,8 @@ float decoTicketFrame(vec2 p, vec2 size, float inset, bool withRays) {
     return res;
 }
 
-// Topologically closed continuous 2D SDF triple Art Deco dossier border with Cove Fillets & smooth midpoint indents.
-float dossierTripleFrame(vec2 p, vec2 size, float inset) {
+// Closed continuous 2D SDF of the dossier's Cove-Fillet corners & midpoint 45-deg diamond alcoves (negative = interior).
+float dossierTripleFrameBaseSdf(vec2 p, vec2 size, float inset) {
     vec2 q = p - size * 0.5;
     vec2 h = max(vec2(8.0), size * 0.5 - vec2(inset));
     float rCove = clamp(min(size.x, size.y) * 0.060, 6.8, 12.8);
@@ -108,21 +109,35 @@ float dossierTripleFrame(vec2 p, vec2 size, float inset) {
     vec2 aq = abs(q);
     float dCorner = length(aq - h);
 
-    // Bottom center inward rounded 45-deg alcove (top border stays clean for 3D brass clipboard clamp)
     vec2 bOff = vec2(q.x, q.y - h.y);
     vec2 bRot = vec2(bOff.x + bOff.y, bOff.x - bOff.y) * 0.70710678;
     float dBotIndent = box(bRot, vec2(peakR), 1.35);
 
-    // Left & right midpoint inward rounded 45-deg alcoves
     vec2 sOff = vec2(aq.x - h.x, q.y);
     vec2 sRot = vec2(sOff.x + sOff.y, sOff.x - sOff.y) * 0.70710678;
     float dSideIndent = box(sRot, vec2(peakR * 0.90), 1.35);
 
-    // Single closed continuous distance field -> all 3 parallel level-set contours bend seamlessly with zero breaks
     float dBase = box(q, h, 0.95);
     dBase = smax(dBase, rCove - dCorner, 0.65);
     dBase = smax(dBase, -dBotIndent, 0.65);
     dBase = smax(dBase, -dSideIndent, 0.65);
+    return dBase;
+}
+
+// Topologically closed continuous 2D SDF triple Art Deco dossier border with Cove Fillets & smooth midpoint indents.
+float dossierTripleFrame(vec2 p, vec2 size, float inset) {
+    vec2 q = p - size * 0.5;
+    vec2 h = max(vec2(8.0), size * 0.5 - vec2(inset));
+    float rCove = clamp(min(size.x, size.y) * 0.060, 6.8, 12.8);
+    float peakR = clamp(min(size.x, size.y) * 0.042, 4.8, 9.0);
+    vec2 aq = abs(q);
+
+    vec2 bOff = vec2(q.x, q.y - h.y);
+    vec2 bRot = vec2(bOff.x + bOff.y, bOff.x - bOff.y) * 0.70710678;
+    vec2 sOff = vec2(aq.x - h.x, q.y);
+    vec2 sRot = vec2(sOff.x + sOff.y, sOff.x - sOff.y) * 0.70710678;
+
+    float dBase = dossierTripleFrameBaseSdf(p, size, inset);
 
     float lines = max(softStroke(dBase, 0.23),
                   max(softStroke(dBase + 1.62, 0.18) * 0.86,
@@ -172,36 +187,150 @@ float evalLampBeamField(vec2 screenPos, vec2 lampOrigin, vec2 beamDir, vec2 scre
     return clamp(cone * spotFalloff * 0.48 + diffusePool * 0.40, 0.0, 0.86);
 }
 
-vec3 walnutDesk(vec2 designPos, vec2 lampDesign, float lampCone, float filament, float warmth) {
-    // Horizontal American walnut planks with cathedral heartwood grain and fine dark pores
-    float bend = 18.0 * noise(designPos * vec2(0.0018, 0.0075))
-               + 5.4 * noise(designPos * vec2(0.0065, 0.028));
-    float grainY = designPos.y + bend + 1.4 * sin(designPos.x * 0.006 + designPos.y * 0.017);
-    float cathedral = noise(vec2(designPos.x * 0.0026, grainY * 0.044));
-    float latewood = smoothstep(0.42, 0.85, noise(vec2(designPos.x * 0.011, grainY * 0.26)));
-    float fiber = noise(vec2(designPos.x * 0.055, grainY * 0.92));
-    float pores = smoothstep(0.64, 0.91, noise(vec2(designPos.x * 0.19, grainY * 1.45)));
+// Single Pullman sleeper-carriage window passing-light field projected in 3D onto the horizontal desk & open dossier.
+// Exterior trackside lamps sweep unidirectionally right-to-left across a 3-lamp periodic lattice k in {-1, 0, +1},
+// guaranteeing <= 1 window reflection on screen at all times while relaying outgoing left afterglow into incoming right pre-glow.
+// Returns vec3(directWindowPaneLight, ambientHandoffScatter, dominantRayShear). Strictly bypassed when NightWindow.x == 0 (Lamp ON).
+vec3 evalTrainWindowMoonlight(vec2 screenPos, vec2 screenSize, vec4 nightWin, bool fastMode) {
+    float sw = max(160.0, screenSize.x);
+    float sh = max(120.0, screenSize.y);
+    float ny = screenPos.y / sh;
+    float ax = (screenPos.x - sw * 0.5) / sh;
 
+    float halfAspect = max(0.90, 0.5 * (sw / sh));
+    float pitch = (nightWin.w > 0.5) ? nightWin.w : ((2.0 * halfAspect + 0.70) / 1.32);
+    float phase = fract(nightWin.y);
+    float bogieY = nightWin.z;
+
+    float clampedNy = clamp(ny, -0.15, 1.25);
+    float depthFromWall = 1.32 + 0.96 * clampedNy;
+    float perspScale = 0.80 + 0.44 * clampedNy;
+    float distAtten = 1.08 - 0.17 * clamp(ny, 0.0, 1.0);
+
+    float directPane = 0.0;
+    float scatterGlow = 0.0;
+    float weightedShear = 0.0;
+    float shearWeightSum = 0.0;
+
+    for (int k = -1; k <= 1; k++) {
+        float s = (phase - 0.5 + float(k)) * pitch;
+        float absS = abs(s);
+        float supportEnv = 1.0 - smoothstep(0.58 * pitch, 1.40 * pitch, absS);
+        if (supportEnv <= 0.0005) {
+            continue;
+        }
+
+        // 3D ray intersection from passing exterior lamp through single carriage window onto horizontal desk
+        float rayCenterAx = 0.04 - s * depthFromWall;
+        float wlx = (ax - rayCenterAx) / perspScale;
+
+        // 3D hyperbolic elevation arc: steepest depression angle at closest pass (s = 0), stretching gently at grazing |s|
+        float s2 = min(s * s, 2.4);
+        float wyCenter = 0.472 + 0.040 * s2 + bogieY;
+        float wyScale = 0.765 + 0.052 * s2;
+        float wly = (ny - wyCenter) / wyScale;
+
+        vec2 wOuter = vec2(wlx, wly);
+        float cornerR = (wly < 0.0) ? 0.104 : 0.034;
+        float dOuter = box(wOuter, vec2(0.282, 0.442), cornerR);
+
+        // 3D thick carriage-wall window reveal CSG occlusion (foreshortens clear aperture on the grazing jamb side)
+        float jambShift = clamp(s * 0.145, -0.215, 0.215);
+        vec2 wInner = wOuter - vec2(jambShift, 0.012 * s2);
+        float dInner = box(wInner, vec2(0.282, 0.442), cornerR);
+        float dFrame = max(dOuter, dInner);
+
+        // 3D inverse-distance & oblique incidence photometric attenuation
+        float invDist = 1.0 / pow(1.0 + 0.38 * s2, 0.82);
+        float lampPower = invDist * supportEnv;
+
+        // Wide 3D window-jamb bounce & atmospheric handoff wash (relays outgoing left tail into incoming right pre-glow)
+        float nearHalo = (1.0 - smoothstep(-0.04, 0.68, dFrame)) * lampPower;
+        float dxNorm = (ax - rayCenterAx) / (1.08 * perspScale);
+        float dyNorm = (ny - 0.48) / 0.84;
+        float wideWash = exp(-(dxNorm * dxNorm + 0.36 * dyNorm * dyNorm)) * 0.54 * lampPower;
+        float lampScatter = clamp(max(nearHalo * 0.92, wideWash + nearHalo * 0.28), 0.0, 1.0);
+        scatterGlow = clamp(scatterGlow + lampScatter - scatterGlow * lampScatter * 0.32, 0.0, 1.0);
+
+        // Depth- & obliquity-dependent 3D area-light penumbra
+        float penOut = (0.016 + 0.013 * clamp(ny, 0.0, 1.0)) * (1.0 + 0.25 * s2);
+        float penIn = 0.014 + 0.008 * clamp(ny, 0.0, 1.0);
+        float outerMask = 1.0 - smoothstep(-penIn, penOut, dFrame);
+
+        float localWeight = lampScatter + outerMask * 1.6 + 0.001 * supportEnv;
+        weightedShear += (-s) * localWeight;
+        shearWeightSum += localWeight;
+
+        if (outerMask > 0.001) {
+            // Recessed wooden window sash midway inside the 3D wall reveal casts parallax-shifted mullion & transom shadows
+            float sashShift = jambShift * 0.52;
+            float mullionBlur = 0.011 + 0.006 * clamp(ny, 0.0, 1.0) + 0.003 * absS;
+            float vMullion = smoothstep(0.010, 0.010 + mullionBlur, abs(wlx - sashShift));
+            float hTransom = smoothstep(0.009, 0.009 + mullionBlur * 0.92, abs(wly + 0.145 - 0.006 * s2));
+
+            // Beveled Pullman carriage glass refraction catchlight along the grazing reveal rim
+            float bevelGlint = 1.0 + 0.08 * min(absS, 1.2) * exp(-pow((dFrame + 0.022) / 0.016, 2.0));
+            float glassCaustic = fastMode ? 1.0
+                    : (0.95 + 0.075 * noise((wOuter - vec2(sashShift, 0.0)) * vec2(13.0, 8.5) + vec2(s * 1.8, 0.0)));
+
+            float pane = outerMask * vMullion * hTransom * bevelGlint * glassCaustic * distAtten * lampPower;
+            directPane = max(directPane, pane);
+        }
+    }
+
+    float domShear = (shearWeightSum > 0.0001) ? (weightedShear / shearWeightSum) : 0.0;
+    return vec3(clamp(directPane, 0.0, 1.15), clamp(scatterGlow, 0.0, 1.0), clamp(domShear, -1.35, 1.35));
+}
+
+vec3 walnutDesk(vec2 designPos, vec2 lampDesign, float lampCone, float filament, float warmth, vec3 moon, float nightDark, bool fastMode) {
     vec3 darkWalnut = vec3(0.145, 0.076, 0.044);
     vec3 warmHeart = vec3(0.355, 0.196, 0.114);
-    vec3 wood = mix(darkWalnut, warmHeart, cathedral);
-    wood = mix(wood, wood * vec3(0.66, 0.60, 0.56), latewood * 0.62);
-    wood += (fiber - 0.5) * vec3(0.055, 0.038, 0.024);
-    wood -= pores * vec3(0.045, 0.030, 0.020);
+    vec3 wood;
+    float cathedral = 0.48;
+    float fiber = 0.50;
+    if (fastMode) {
+        wood = mix(darkWalnut, warmHeart, 0.44);
+    } else {
+        // Horizontal American walnut planks with cathedral heartwood grain and fine dark pores
+        float bend = 18.0 * noise(designPos * vec2(0.0018, 0.0075))
+                   + 5.4 * noise(designPos * vec2(0.0065, 0.028));
+        float grainY = designPos.y + bend + 1.4 * sin(designPos.x * 0.006 + designPos.y * 0.017);
+        cathedral = noise(vec2(designPos.x * 0.0026, grainY * 0.044));
+        float latewood = smoothstep(0.42, 0.85, noise(vec2(designPos.x * 0.011, grainY * 0.26)));
+        fiber = noise(vec2(designPos.x * 0.055, grainY * 0.92));
+        float pores = smoothstep(0.64, 0.91, noise(vec2(designPos.x * 0.19, grainY * 1.45)));
+
+        wood = mix(darkWalnut, warmHeart, cathedral);
+        wood = mix(wood, wood * vec3(0.66, 0.60, 0.56), latewood * 0.62);
+        wood += (fiber - 0.5) * vec3(0.055, 0.038, 0.024);
+        wood -= pores * vec3(0.045, 0.030, 0.020);
+    }
 
     // Subtle plank seam line near bottom/top edges
     float plankSeam = exp(-abs(mod(designPos.y + 42.0, 290.0) - 145.0) * 1.6);
     wood *= 1.0 - 0.16 * plankSeam;
 
     // Softly scattered incandescent reading-lamp illumination & gentle satin varnish wood sheen
+    float lampOn = smoothstep(0.0, 0.88, filament);
     float directPool = pow(lampCone, 1.25) * filament;
     float widePool = pow(lampCone, 0.62) * filament;
     vec3 warmBeam = vec3(0.30, 0.20, 0.10) * warmth;
     float varnish = pow(lampCone, 1.85) * (0.68 + 0.50 * fiber) * filament;
 
-    vec3 litWood = wood * (0.29 + 0.74 * widePool)
+    vec3 nocturnalWoodAmb = vec3(0.036, 0.048, 0.084);
+    vec3 litWood = wood * (mix(nocturnalWoodAmb, vec3(0.29), lampOn) + 0.74 * widePool)
                  + warmBeam * directPool * (0.76 + 0.24 * cathedral)
                  + vec3(0.15, 0.10, 0.05) * varnish;
+    if (nightDark > 0.0001) {
+        vec3 moonShadowWood = wood * (vec3(0.052, 0.072, 0.124) + vec3(0.118, 0.156, 0.242) * moon.y)
+                            + vec3(0.015, 0.023, 0.040) * pow(moon.y, 1.30);
+        float rayAlign = clamp(1.0 - 0.16 * abs((designPos.x / 1600.0 - 0.5) - moon.z * 0.32), 0.76, 1.14);
+        float moonSheen = pow(clamp(moon.x, 0.0, 1.0), 1.40) * (0.65 + 0.48 * fiber) * rayAlign;
+        vec3 moonPaneWood = wood * vec3(0.41, 0.50, 0.69)
+                          + vec3(0.074, 0.106, 0.168) * moonSheen * (0.78 + 0.22 * cathedral);
+        vec3 moonWood = mix(moonShadowWood, moonPaneWood, clamp(moon.x, 0.0, 1.0));
+        litWood = mix(litWood, moonWood, nightDark);
+    }
 
     // Double-layer elliptical contact umbra + directional penumbra directly beneath the 3D brass lamp base
     vec2 baseCenter = BeamDir.zw;
@@ -212,25 +341,32 @@ vec3 walnutDesk(vec2 designPos, vec2 lampDesign, float lampCone, float filament,
     float basePenumbra = 1.0 - smoothstep(0.68, 1.28, length(penDelta));
     litWood *= clamp(1.0 - 0.66 * baseContact - 0.29 * basePenumbra, 0.08, 1.0);
 
-    // Far-plane 4-corner walnut-desk vignette reinforcing 3-layer spatial depth
+    // Far-plane 4-corner walnut-desk vignette reinforcing 3-layer spatial depth (deepened in dark mode)
     vec2 normUv = clamp(designPos / vec2(1600.0, 900.0), 0.0, 1.0);
     vec2 cornerVec = (normUv - vec2(0.50, 0.50)) * vec2(2.06, 2.04);
     float fourCornerDark = smoothstep(0.66, 1.48, length(cornerVec));
     float farEdgeDark = smoothstep(0.30, 1.22, length((normUv - vec2(0.16, 0.16)) * vec2(1.04, 0.96)));
-    litWood *= 1.0 - 0.30 * fourCornerDark - 0.20 * farEdgeDark;
+    litWood *= 1.0 - mix(0.46, 0.30, lampOn) * fourCornerDark - mix(0.28, 0.20, lampOn) * farEdgeDark;
     return litWood;
 }
 
-vec3 flatBrassFallback(vec2 p, float height, float lamp) {
+vec3 flatBrassFallback(vec2 p, float height, float lamp, float lampOn, vec3 moon, float nightDark, bool fastMode) {
     vec3 n = normalize(vec3(-dFdx(height) / max(fwidth(p.x), 0.08), dFdy(height) / max(fwidth(p.y), 0.08), 1.0));
-    float tarnish = noise(p * 0.07) * 0.62 + noise(p * 0.44) * 0.38;
-    float scratches = noise(p * vec2(0.46, 4.7));
+    float tarnish = fastMode ? 0.52 : (noise(p * 0.07) * 0.62 + noise(p * 0.44) * 0.38);
+    float scratches = fastMode ? 0.50 : noise(p * vec2(0.46, 4.7));
     vec3 base = mix(vec3(0.39, 0.28, 0.14), vec3(0.68, 0.52, 0.28), tarnish);
     vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
     float shine = exp(-2.2 * pow((r.x + 0.34) / 0.72, 2.0) - 2.4 * pow((r.y + 0.68) / 0.58, 2.0));
-    float diffuse = 0.55 + 0.52 * max(dot(n, normalize(vec3(-0.48, -0.70, 0.78))), 0.0);
-    return base * diffuse + shine * vec3(0.74, 0.60, 0.34) * (0.45 + 0.55 * lamp)
-            + (scratches - 0.5) * 0.045 + Scene.w * 0.11;
+    float diffuse = (0.55 + 0.52 * max(dot(n, normalize(vec3(-0.48, -0.70, 0.78))), 0.0)) * mix(0.18, 1.0, lampOn);
+    vec3 res = base * diffuse + shine * vec3(0.74, 0.60, 0.34) * (mix(0.08, 0.45, lampOn) + 0.55 * lamp)
+            + (scratches - 0.5) * 0.045 * mix(0.25, 1.0, lampOn) + Scene.w * 0.11;
+    if (nightDark > 0.0001) {
+        vec3 moonL = normalize(vec3(moon.z * 0.65, -0.58, 0.72));
+        float moonEnergy = (0.28 * moon.y + 0.92 * clamp(moon.x, 0.0, 1.0)) * nightDark;
+        float moonSpec = pow(max(dot(n, normalize(moonL + vec3(0.0, 0.0, 1.0))), 0.0), 18.0);
+        res += (base * max(dot(n, moonL), 0.0) * 0.52 + vec3(0.62, 0.74, 0.96) * moonSpec * 0.58) * moonEnergy;
+    }
+    return res;
 }
 
 void main() {
@@ -240,19 +376,23 @@ void main() {
     vec2 c = p - size * 0.5;
     vec2 screen = deskPosition;
     float scale = max(0.05, min(Scene.x / 1600.0, Scene.y / 900.0));
+    bool fastMode = (Variant & 65536) != 0;
 
     // Unified physical lamp vector & 70%-screen-coverage directional spotlight cone from the live 3D brass desk lamp
     vec2 lampOrigin = LampState.xy;
-    float filament = max(0.15, LampState.z);
+    float filament = max(0.0, LampState.z);
+    float lampOn = smoothstep(0.0, 0.88, filament);
     float warmth = clamp(LampState.w, 0.6, 1.4);
     vec2 beamDir = length(BeamDir.xy) > 0.01 ? normalize(BeamDir.xy) : vec2(0.84, 0.54);
     float lamp = evalLampBeamField(screen, lampOrigin, beamDir, Scene.xy);
     vec2 lightDir2D = length(screen - lampOrigin) > 0.5 ? normalize(lampOrigin - screen) : -beamDir;
+    float nightDark = clamp(NightWindow.x, 0.0, 1.0);
+    vec3 moon = (nightDark > 0.0001) ? evalTrainWindowMoonlight(screen, Scene.xy, NightWindow, fastMode) : vec3(0.0);
 
     if (Shape == 0) {
         vec2 designPos = screen / scale;
         vec2 lampDesign = lampOrigin / scale;
-        vec3 wood = walnutDesk(designPos, lampDesign, lamp, filament, warmth);
+        vec3 wood = walnutDesk(designPos, lampDesign, lamp, filament, warmth, moon, nightDark, fastMode);
         fragColor = vec4(wood, vertexColor.a);
         return;
     }
@@ -267,16 +407,26 @@ void main() {
 
     if (Shape == 1 || Shape == 2 || Shape == 7 || Shape == 13 || Shape == 18) {
         // Bump-lit Midnight Navy Morocco Calfskin & Woven Grosgrain Bookcloth
-        vec2 hide = p + 1.5 * vec2(noise(p * 0.52), noise(p * 0.61 + 19.0));
-        float p0 = 0.54 * noise(hide * vec2(1.45, 2.75)) + 0.29 * noise(hide * 0.85) + 0.17 * noise(p * 4.2);
-        float px = 0.54 * noise((hide + vec2(0.45, 0.0)) * vec2(1.45, 2.75)) + 0.29 * noise((hide + vec2(0.45, 0.0)) * 0.85);
-        float py = 0.54 * noise((hide + vec2(0.0, 0.45)) * vec2(1.45, 2.75)) + 0.29 * noise((hide + vec2(0.0, 0.45)) * 0.85);
-        vec2 pebbleGrad = vec2(p0 - px, p0 - py) * 3.4;
-        float bump = clamp(dot(pebbleGrad, lightDir2D), -0.35, 0.45);
+        float p0 = 0.48;
+        float bump = 0.0;
+        if (!fastMode) {
+            vec2 hide = p + 1.5 * vec2(noise(p * 0.52), noise(p * 0.61 + 19.0));
+            p0 = 0.54 * noise(hide * vec2(1.45, 2.75)) + 0.29 * noise(hide * 0.85) + 0.17 * noise(p * 4.2);
+            float px = 0.54 * noise((hide + vec2(0.45, 0.0)) * vec2(1.45, 2.75)) + 0.29 * noise((hide + vec2(0.45, 0.0)) * 0.85);
+            float py = 0.54 * noise((hide + vec2(0.0, 0.45)) * vec2(1.45, 2.75)) + 0.29 * noise((hide + vec2(0.0, 0.45)) * 0.85);
+            vec2 pebbleGrad = vec2(p0 - px, p0 - py) * 3.4;
+            vec2 effLight2D = (nightDark > 0.0001)
+                    ? normalize(mix(lightDir2D, normalize(vec2(moon.z * 0.75, -1.0)), nightDark))
+                    : lightDir2D;
+            bump = clamp(dot(pebbleGrad, effLight2D), -0.35, 0.45);
+        }
 
         color = mix(vec3(0.068, 0.102, 0.164), vec3(0.168, 0.226, 0.318), p0);
-        color += bump * vec3(0.055, 0.062, 0.072) * (0.45 + 0.75 * lamp * filament);
+        color += bump * vec3(0.055, 0.062, 0.072) * (mix(0.14, 0.45, lampOn) + 0.75 * lamp * filament + (0.54 * moon.x + 0.22 * moon.y) * nightDark);
         color += pow(lamp, 1.5) * filament * vec3(0.072, 0.054, 0.032) * (0.6 + 0.6 * p0);
+        if (nightDark > 0.0001) {
+            color += (pow(clamp(moon.x, 0.0, 1.0), 1.35) + 0.28 * pow(moon.y, 1.30)) * nightDark * vec3(0.045, 0.062, 0.095) * (0.6 + 0.5 * p0);
+        }
 
         if (Shape == 2) {
             // 3D Cylindrical central leather spine + raised horizontal hubs + twin vertical stitch rows + gutter AO
@@ -290,13 +440,21 @@ void main() {
                               * (stroke(abs(uv.x - 0.24) * size.x, 0.26) + stroke(abs(uv.x - 0.76) * size.x, 0.26));
             color = mix(color, vec3(0.58, 0.45, 0.27), clamp(spineStitch, 0.0, 1.0) * 0.78);
             float edgeFade = smoothstep(0.0, 0.12, uv.x) * smoothstep(1.0, 0.88, uv.x);
-            fragColor = vec4(color * mix(vec3(0.62, 0.61, 0.64), vec3(1.14, 1.06, 0.96), lamp * filament),
+            vec3 spineAmb = mix(vec3(0.12, 0.15, 0.23), vec3(0.62, 0.61, 0.64), lampOn);
+            vec3 spineLit = mix(spineAmb, vec3(1.14, 1.06, 0.96), clamp(lamp * filament, 0.0, 1.0));
+            if (nightDark > 0.0001) {
+                float cylTurn = clamp(1.0 + (uv.x - 0.5) * moon.z * 0.34, 0.78, 1.24);
+                vec3 spineShadowMoon = vec3(0.22, 0.28, 0.42) + vec3(0.10, 0.13, 0.20) * moon.y;
+                vec3 spineMoon = mix(spineShadowMoon, vec3(0.86, 0.96, 1.16), clamp(moon.x, 0.0, 1.0)) * cylTurn;
+                spineLit = mix(spineLit, spineMoon, nightDark);
+            }
+            fragColor = vec4(color * spineLit,
                              vertexColor.a * (0.55 + 0.45 * edgeFade));
             return;
         } else if (Shape == 13) {
             // Active category Royal Navy ribbed grosgrain swallowtail silk ribbon bookmark
             d = max(d, abs(c.y) * -0.68 + size.y * 0.34 - p.x);
-            float ribs = 0.84 + 0.22 * sin(p.x * 5.2);
+            float ribs = fastMode ? 0.92 : (0.84 + 0.22 * sin(p.x * 5.2));
             float satinFold = exp(-pow(c.y / max(size.y * 0.28, 1.0), 2.0)) * 0.18;
             color = (vec3(0.115, 0.185, 0.315) * ribs + vec3(0.08, 0.11, 0.17) * satinFold);
             float ribEdge = stroke(abs(c.y) - size.y * 0.36, 0.28) * step(size.y * 0.34, p.x + abs(c.y) * 0.68);
@@ -322,7 +480,7 @@ void main() {
         } else if (Shape == 7) {
             // Left vertical ribbed grosgrain spine band + 24K gold-foiled Art Deco Greek-key Morocco leather flap
             if (uv.x < 0.40) {
-                float rib = 0.80 + 0.16 * sin(p.y * 5.8) + 0.05 * cos(p.x * 4.0);
+                float rib = fastMode ? 0.88 : (0.80 + 0.16 * sin(p.y * 5.8) + 0.05 * cos(p.x * 4.0));
                 color = vec3(0.088, 0.138, 0.232) * rib + lamp * vec3(0.05, 0.04, 0.025);
                 float seam = exp(-pow((uv.x - 0.40) * size.x, 2.0) * 0.9);
                 color *= 1.0 - 0.45 * seam;
@@ -373,11 +531,11 @@ void main() {
             ink = stroke(d + 1.55, 0.29);
         }
         relief += min(max(-d, 0.0), 1.4) * 1.25;
-        color = flatBrassFallback(p, relief, lamp * filament);
+        color = flatBrassFallback(p, relief, lamp * filament, lampOn, moon, nightDark, fastMode);
         if (Shape == 26 || Shape == 28) {
             // Enamel midnight-navy center inset with cast brass bevel rim
             float innerPlate = box(c, size * 0.5 - 2.6, 0.9);
-            vec3 enamel = mix(vec3(0.085, 0.135, 0.225), vec3(0.145, 0.215, 0.335), Scene.w);
+            vec3 enamel = mix(vec3(0.085, 0.135, 0.225), vec3(0.145, 0.215, 0.335), Scene.w) * mix(0.28, 1.0, lampOn);
             color = mix(color, enamel, aa(innerPlate) * 0.86);
         }
         color *= 1.0 - ink * 0.46;
@@ -393,13 +551,23 @@ void main() {
         rings = max(rings, stroke(crossLine, 0.24) * step(diamond, r * 0.60));
         float wave = stroke(mod(q.y + sin(q.x * 0.18) * 1.65 + 1.9, 3.8) - 1.9, 0.33);
         rings = max(rings, wave * step(q.x, -r * 0.72) * step(abs(q.y), r * 0.46));
-        float drySkip = smoothstep(0.20, 0.62, noise(p * 2.6) * 0.7 + noise(p * 8.5) * 0.3);
-        fragColor = vec4(0.58, 0.165, 0.135, vertexColor.a * rings * (0.45 + 0.52 * drySkip));
+        float drySkip = fastMode ? 0.80 : smoothstep(0.20, 0.62, noise(p * 2.6) * 0.7 + noise(p * 8.5) * 0.3);
+        vec3 postInk = vec3(0.58, 0.165, 0.135) * mix(vec3(0.16, 0.19, 0.28), vec3(1.0), lampOn);
+        if (nightDark > 0.0001) {
+            vec3 moonPostInk = vec3(0.58, 0.165, 0.135) * mix(vec3(0.46, 0.52, 0.68), vec3(0.96, 1.02, 1.12), clamp(moon.x, 0.0, 1.0));
+            postInk = mix(postInk, moonPostInk, nightDark);
+        }
+        fragColor = vec4(postInk, vertexColor.a * rings * (0.45 + 0.52 * drySkip));
         return;
     } else if (Shape == 29) {
         float boundary = box(c, size * 0.5 - 0.8, 1.0);
-        float dry = 0.52 + 0.48 * smoothstep(0.22, 0.68, noise(p * 2.2));
-        fragColor = vec4(vertexColor.rgb,
+        float dry = fastMode ? 0.86 : (0.52 + 0.48 * smoothstep(0.22, 0.68, noise(p * 2.2)));
+        vec3 stampInk = vertexColor.rgb * mix(vec3(0.24, 0.28, 0.38), vec3(1.0), max(lampOn, clamp(Scene.w, 0.0, 1.0)));
+        if (nightDark > 0.0001) {
+            vec3 moonStampInk = vertexColor.rgb * mix(vec3(0.50, 0.56, 0.72), vec3(0.98, 1.03, 1.12), clamp(moon.x, 0.0, 1.0));
+            stampInk = mix(stampInk, moonStampInk, nightDark);
+        }
+        fragColor = vec4(stampInk,
                          vertexColor.a * max(stroke(boundary, 0.46), stroke(boundary + 1.65, 0.24)) * dry);
         return;
     } else if (Shape == 22) {
@@ -410,10 +578,15 @@ void main() {
         float normR = length(c) / max(radius, 0.001);
         float rimBead = exp(-pow((normR - 0.82) * 5.8, 2.0));
         vec2 waxGrad = normR > 0.01 ? normalize(c) * ((normR - 0.82) * rimBead * 3.2 - 0.35) : vec2(0.0);
-        float waxSpec = pow(max(dot(normalize(vec3(-waxGrad, 1.0)), normalize(vec3(-0.52, -0.62, 0.58))), 0.0), 22.0);
+        vec3 waxLightDir = (nightDark > 0.0001)
+                ? normalize(mix(vec3(-0.52, -0.62, 0.58), vec3(moon.z * 0.68, -0.58, 0.62), nightDark))
+                : normalize(vec3(-0.52, -0.62, 0.58));
+        float waxSpec = pow(max(dot(normalize(vec3(-waxGrad, 1.0)), waxLightDir), 0.0), 22.0);
         float innerRing = stroke(length(c) - radius * 0.67, 0.32);
         float shade = 0.66 + 0.28 * rimBead - 0.18 * uv.y + 0.12 * innerRing;
-        color = vec3(shade) + vec3(0.45, 0.40, 0.34) * waxSpec * (0.5 + 0.5 * lamp);
+        float waxSpecEnergy = mix(0.5 + 0.5 * lamp, 0.26 + 0.80 * clamp(moon.x, 0.0, 1.0) + 0.28 * moon.y, nightDark);
+        vec3 waxSpecTint = mix(vec3(0.45, 0.40, 0.34), vec3(0.44, 0.54, 0.74), nightDark);
+        color = vec3(shade) + waxSpecTint * waxSpec * waxSpecEnergy;
     } else {
         bool ticket = Shape >= 14 && Shape <= 17;
         vec3 stock = vec3(0.935, 0.888, 0.792);
@@ -442,20 +615,20 @@ void main() {
             float toothY = 1.25 - edgeY + 0.46 * cos(p.x * 2.85);
             d = max(d, max(size.y * 0.118 - sideBite, max(toothX, toothY)));
 
-            // 70% vertical tear perforation line + top/bottom semi-circular tear notches
-            float stubX = size.x * 0.70;
+            // 78% vertical tear perforation line + top/bottom semi-circular tear notches (frees main title area)
+            float stubX = size.x * 0.78;
             float tearNotch = length(vec2(p.x - stubX, edgeY));
             d = max(d, size.y * 0.078 - tearNotch);
             float perf = length(vec2(p.x - stubX, mod(p.y, 2.5) - 1.25)) - 0.46;
             d = max(d, -perf);
 
-            // Real pierced circular conductor punch hole (reveals leather/tickets underneath!)
+            // Real pierced circular conductor punch hole strictly inside the right stub area (never pierces 3D item!)
             int holeMode = Variant & 3;
-            vec2 holeCenter = (holeMode == 0) ? vec2(size.x * 0.81, size.y * 0.25)
-                            : (holeMode == 1) ? vec2(size.x * 0.78, size.y * 0.30)
-                            : (holeMode == 2) ? vec2(size.x * 0.17, size.y * 0.24)
-                                              : vec2(size.x * 0.84, size.y * 0.72);
-            float holeR = clamp(size.y * 0.056, 1.6, 2.8);
+            vec2 holeCenter = (holeMode == 0) ? vec2(size.x * 0.88, size.y * 0.22)
+                            : (holeMode == 1) ? vec2(size.x * 0.86, size.y * 0.24)
+                            : (holeMode == 2) ? vec2(size.x * 0.88, size.y * 0.56)
+                                              : vec2(size.x * 0.86, size.y * 0.58);
+            float holeR = clamp(size.y * 0.052, 1.4, 2.5);
             float holeDist = length(p - holeCenter) - holeR;
             d = max(d, -holeDist);
 
@@ -463,7 +636,7 @@ void main() {
             vec2 stubSize = vec2(size.x - stubX, size.y);
             ink = (p.x < stubX)
                     ? decoTicketFrame(p, mainSize, 3.0, true)
-                    : decoTicketFrame(p - vec2(stubX, 0.0), stubSize, 2.7, false);
+                    : decoTicketFrame(p - vec2(stubX, 0.0), stubSize, 2.5, false);
             if (p.x < stubX) {
                 ink = max(ink, cartouche(p, mainSize, 4.7));
             }
@@ -476,8 +649,9 @@ void main() {
             d = max(d, max(tooth, toothV));
             ink = stroke(d + 2.3, 0.28);
         } else if (Shape == 25) {
-            // 4-segment perforated & deckle-worn Art Deco supply coupon strip
-            float segW = size.x * 0.25;
+            // 4-segment (or 2-segment compact) perforated & deckle-worn Art Deco supply coupon strip
+            float cols = ((Variant & 255) == 2) ? 2.0 : 4.0;
+            float segW = size.x / cols;
             float localX = mod(p.x, segW);
             float seamX = min(localX, segW - localX);
             float edgeY = min(p.y, size.y - p.y);
@@ -486,15 +660,17 @@ void main() {
             float midNotch = 1.55 - length(vec2(localX - segW * 0.5, edgeY));
             float sideScallop = 1.25 - min(p.x, size.x - p.x) + 0.45 * cos(p.y * 2.6);
             d = max(d, max(max(cornerNotch, midNotch), sideScallop));
-            // Vertical perforation pinholes between the 4 coupon stubs
+            // Vertical perforation pinholes between the coupon stubs
             if (p.x > segW * 0.5 && p.x < size.x - segW * 0.5) {
                 float seamDist = abs(mod(p.x + segW * 0.5, segW) - segW * 0.5);
                 float pin = length(vec2(seamDist, mod(p.y, 2.3) - 1.15)) - 0.42;
                 d = max(d, -pin);
-                // Organic subtle deckle tear fissure at stub seam 3 (echoing reference right-bottom torn stub)
-                float tearSeam = abs(p.x - segW * 3.0 + (noise(vec2(p.y * 0.32, 4.1)) - 0.5) * 2.8);
-                if (p.y < size.y * 0.36 || p.y > size.y * 0.68) {
-                    d = max(d, 0.55 - tearSeam);
+                if (cols > 2.5 && !fastMode) {
+                    // Organic subtle deckle tear fissure at stub seam 3
+                    float tearSeam = abs(p.x - segW * 3.0 + (noise(vec2(p.y * 0.32, 4.1)) - 0.5) * 2.8);
+                    if (p.y < size.y * 0.36 || p.y > size.y * 0.68) {
+                        d = max(d, 0.55 - tearSeam);
+                    }
                 }
             }
             ink = decoTicketFrame(vec2(localX, p.y), vec2(segW, size.y), 2.35, false);
@@ -508,20 +684,69 @@ void main() {
             float botRightBevel = exp(-max(min(size.x - 1.6 - p.x, size.y - 1.6 - p.y), 0.0) * 1.35);
             stock += vec3(0.048, 0.044, 0.036) * topLeftBevel - vec3(0.065, 0.058, 0.048) * botRightBevel;
         } else {
-            // Shape 20: Three stacked cotton-rag dossier sheets with worn deckle nicks & triple Greek-key frame
-            float deckle = (noise(p * 0.22) - 0.5) * 0.42;
-            float face = box(c, size * 0.5 - 3.3, 0.65) + deckle * 0.45;
-            vec2 cMid = mat2(0.9997, -0.022, 0.022, 0.9997) * (c - vec2(-0.8, 0.85));
-            vec2 cBack = mat2(0.9994, 0.034, -0.034, 0.9994) * (c - vec2(1.25, 1.75));
-            float middle = box(cMid, size * 0.5 - 2.2, 0.65);
-            float back = box(cBack, size * 0.5 - 1.6, 0.65);
-            d = min(face, min(middle, back));
-            if (face <= 0.0) {
-                vec2 faceP = p - vec2(3.3);
-                vec2 faceSize = size - vec2(6.6);
+            // Shape 20: Dossier sheet; Shape 30: Shaped Dossier Decorative Border Clip Cap (prevents content overlap/clipping bleed)
+            bool borderClipCap = (Shape == 30);
+            float foldT = borderClipCap ? 0.0 : clamp(Scene.w, 0.0, 1.0);
+            float stackSpread = borderClipCap ? 0.0 : (1.0 - smoothstep(0.04, 0.42, foldT));
+            float faceMargin = mix(3.3, 1.5, foldT);
+            float deckle = fastMode ? 0.0 : (noise(p * 0.22) - 0.5) * 0.42 * (1.0 - 0.65 * foldT);
+            float face = box(c, size * 0.5 - faceMargin, 0.65) + deckle * 0.45;
+            float middle = 999.0;
+            float back = 999.0;
+            if (stackSpread > 0.01) {
+                float a1 = 0.022 * stackSpread;
+                float a2 = 0.034 * stackSpread;
+                float c1 = cos(a1), s1 = sin(a1);
+                float c2 = cos(a2), s2 = sin(a2);
+                vec2 cMid = mat2(c1, -s1, s1, c1) * (c - vec2(-0.8, 0.85) * stackSpread);
+                vec2 cBack = mat2(c2, s2, -s2, c2) * (c - vec2(1.25, 1.75) * stackSpread);
+                middle = box(cMid, size * 0.5 - mix(faceMargin, 2.2, stackSpread), 0.65);
+                back = box(cBack, size * 0.5 - mix(faceMargin, 1.6, stackSpread), 0.65);
+                d = min(face, min(middle, back));
+            } else {
+                d = face;
+            }
+            vec2 faceP = p - vec2(faceMargin);
+            vec2 faceSize = size - vec2(faceMargin * 2.0);
+            if (borderClipCap) {
+                float dFrame = dossierTripleFrameBaseSdf(faceP, faceSize, 5.2);
+                float capMask = aa(face) * smoothstep(-6.8, -4.1, dFrame);
+                if (capMask <= 0.003) {
+                    discard;
+                }
                 ink = dossierTripleFrame(faceP, faceSize, 5.2);
-                // Subtle book-spine gutter shadow along the left margin of the right dossier page
                 float spineGutter = exp(-max(0.0, faceP.x) * 0.075) * 0.065;
+                stock -= vec3(spineGutter, spineGutter * 0.95, spineGutter * 0.85);
+                float pulpCap = 0.0;
+                if (!fastMode) {
+                    float seedOff = float(Variant & 31) * 7.13;
+                    pulpCap = (noise(p * 4.2 + seedOff) - 0.5) * 0.042
+                            + (noise(p * 0.24 + seedOff) - 0.5) * 0.030
+                            + (noise(p * 0.055 + seedOff) - 0.5) * 0.036;
+                }
+                float edgeAgeCap = exp(-max(0.0, -face) * 0.52);
+                vec3 agedCap = stock + pulpCap - edgeAgeCap * vec3(0.088, 0.092, 0.092);
+                vec3 capCol = mix(agedCap, rule, clamp(ink, 0.0, 1.0) * 0.88);
+                vec3 darkAmbCap = mix(vec3(0.105, 0.130, 0.198), vec3(0.66, 0.64, 0.67), lampOn);
+                vec3 warmLitCap = vec3(1.07, 1.01, 0.94) * mix(0.90, 1.03, warmth);
+                vec3 lightCap = mix(darkAmbCap, warmLitCap, smoothstep(0.04, 0.92, pow(lamp, 0.72)) * clamp(filament, 0.0, 1.35));
+                float capLightWeight = mix(1.0, clamp(Scene.z * 1.15, 0.0, 1.0), lampOn);
+                vec3 capFactor = mix(vec3(1.0), lightCap, capLightWeight);
+                if (nightDark > 0.0001) {
+                    vec3 moonShadowCap = vec3(0.45, 0.54, 0.70) + vec3(0.13, 0.16, 0.22) * moon.y;
+                    vec3 moonPaneCap = vec3(0.99, 1.08, 1.24);
+                    vec3 moonCapFactor = mix(moonShadowCap, moonPaneCap, clamp(moon.x, 0.0, 1.0));
+                    capFactor = mix(capFactor, moonCapFactor, nightDark);
+                }
+                capCol *= capFactor;
+                fragColor = vec4(capCol * vertexColor.rgb, capMask * vertexColor.a);
+                return;
+            }
+            if (face <= 0.0) {
+                float frameReveal = 1.0 - smoothstep(0.32, 0.72, foldT);
+                ink = frameReveal > 0.01 ? dossierTripleFrame(faceP, faceSize, 5.2) * frameReveal : 0.0;
+                // Subtle book-spine gutter shadow along the left margin of the right dossier page
+                float spineGutter = exp(-max(0.0, faceP.x) * 0.075) * 0.065 * (1.0 - foldT);
                 stock -= vec3(spineGutter, spineGutter * 0.95, spineGutter * 0.85);
             } else {
                 stock *= (middle <= 0.0) ? 0.87 : 0.75;
@@ -530,15 +755,18 @@ void main() {
         }
 
         // Cotton-rag paper fibers, subtle tea-stain foxing patches & aged burnt-umber edge patina
-        float seedOff = float(Variant & 31) * 7.13;
-        float pulp = (noise(p * 4.2 + seedOff) - 0.5) * 0.042
-                   + (noise(p * 0.24 + seedOff) - 0.5) * 0.030
-                   + (noise(p * 0.055 + seedOff) - 0.5) * 0.036;
-        if (ticket) {
-            float crease = abs(p.y - size.y * 0.58 - p.x * 0.045 - 1.8 * noise(p * 0.08 + seedOff));
-            pulp -= 0.032 * exp(-crease * 0.75);
-            float stain = smoothstep(0.66, 0.86, noise(p * 0.065 + vec2(seedOff, 3.4)));
-            pulp -= stain * (Shape == 16 ? 0.025 : 0.048);
+        float pulp = 0.0;
+        if (!fastMode) {
+            float seedOff = float(Variant & 31) * 7.13;
+            pulp = (noise(p * 4.2 + seedOff) - 0.5) * 0.042
+                 + (noise(p * 0.24 + seedOff) - 0.5) * 0.030
+                 + (noise(p * 0.055 + seedOff) - 0.5) * 0.036;
+            if (ticket) {
+                float crease = abs(p.y - size.y * 0.58 - p.x * 0.045 - 1.8 * noise(p * 0.08 + seedOff));
+                pulp -= 0.032 * exp(-crease * 0.75);
+                float stain = smoothstep(0.66, 0.86, noise(p * 0.065 + vec2(seedOff, 3.4)));
+                pulp -= stain * (Shape == 16 ? 0.025 : 0.048);
+            }
         }
         float edgeAge = exp(-max(0.0, -d) * 0.52);
         vec3 agedStock = stock + pulp - edgeAge * (Shape == 16 ? vec3(0.05, 0.04, 0.04) : vec3(0.088, 0.092, 0.092));
@@ -547,7 +775,9 @@ void main() {
             // Metallic gold-foil gleam on Pullman burgundy tickets under the top-left lamp
             color += vec3(0.18, 0.13, 0.05) * ink * lamp * filament;
         }
-        color += Scene.w * vec3(0.045, 0.038, 0.024);
+        if (Shape != 20) {
+            color += Scene.w * mix(vec3(0.032, 0.044, 0.068), vec3(0.045, 0.038, 0.024), lampOn);
+        }
     }
 
     float cover = aa(d);
@@ -556,14 +786,40 @@ void main() {
     float shadow = (customShadow >= 0.0) ? customShadow : exp(-max(d, 0.0) * shadowFalloff) * shadowStrength;
     float opacity = cover + (1.0 - cover) * shadow;
 
-    // Softly scattered incandescent reading-lamp illumination across the desk & dossier
-    vec3 darkAmbient = vec3(0.66, 0.64, 0.67);
+    // Softly scattered incandescent reading-lamp illumination across the desk & dossier (plunges into deep nocturnal shadow when off)
+    vec3 nocturnalOffAmb = (Shape == 16)
+            ? vec3(0.145, 0.155, 0.235)
+            : ((Shape >= 14 && Shape <= 17) ? vec3(0.092, 0.118, 0.185) : vec3(0.105, 0.130, 0.198));
+    vec3 darkAmbient = mix(nocturnalOffAmb, vec3(0.66, 0.64, 0.67), lampOn);
     vec3 warmLit = vec3(1.07, 1.01, 0.94) * mix(0.90, 1.03, warmth);
-    vec3 lighting = mix(darkAmbient, warmLit, smoothstep(0.04, 0.92, pow(lamp, 0.72)) * clamp(filament, 0.2, 1.35));
-    color *= mix(vec3(1.0), lighting, clamp(Scene.z * 1.15, 0.0, 1.0));
+    vec3 lighting = mix(darkAmbient, warmLit, smoothstep(0.04, 0.92, pow(lamp, 0.72)) * clamp(filament, 0.0, 1.35));
+    float sceneLightWeight = mix(1.0, clamp(Scene.z * 1.15, 0.0, 1.0), lampOn);
+    vec3 finalLightFactor = mix(vec3(1.0), lighting, sceneLightWeight);
+    if (nightDark > 0.0001) {
+        bool dossierPaperSurface = (Shape == 20 || Shape == 23 || Shape == 24 || Shape == 25);
+        bool rosterTicketSurface = (Shape >= 14 && Shape <= 17);
+        vec3 moonShadow;
+        vec3 moonPane;
+        if (dossierPaperSurface) {
+            // High-contrast Pullman carriage window projection on dossier paper + directional handoff pre-glow/afterglow
+            moonShadow = vec3(0.45, 0.54, 0.70) + vec3(0.13, 0.16, 0.22) * moon.y;
+            moonPane = vec3(0.99, 1.08, 1.24);
+        } else if (rosterTicketSurface) {
+            moonShadow = ((Shape == 16) ? vec3(0.21, 0.23, 0.34) : vec3(0.14, 0.18, 0.28)) + vec3(0.05, 0.07, 0.11) * moon.y;
+            moonPane = (Shape == 16) ? vec3(0.46, 0.52, 0.70) : vec3(0.32, 0.39, 0.54);
+        } else if (Shape == 22) {
+            moonShadow = vec3(0.36, 0.43, 0.58) + vec3(0.10, 0.13, 0.18) * moon.y;
+            moonPane = vec3(0.86, 0.95, 1.10);
+        } else {
+            moonShadow = vec3(0.21, 0.27, 0.39) + vec3(0.08, 0.11, 0.17) * moon.y;
+            moonPane = vec3(0.68, 0.78, 0.98);
+        }
+        vec3 moonFactor = mix(moonShadow, moonPane, clamp(moon.x, 0.0, 1.0));
+        finalLightFactor = mix(finalLightFactor, moonFactor, nightDark);
+    }
+    color *= finalLightFactor;
 
     vec3 shadowTint = vec3(0.052, 0.034, 0.020);
     vec3 rgb = mix(shadowTint, color, cover / max(opacity, 0.0001));
     fragColor = vec4(rgb * vertexColor.rgb, opacity * vertexColor.a);
 }
-

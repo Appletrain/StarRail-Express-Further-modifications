@@ -42,7 +42,7 @@ public final class MatchSettlement {
                 : Collections.unmodifiableMap(new LinkedHashMap<>(factions));
     }
 
-    /** Canonical short mode id ({@code habitrain:blackout} / {@code sre:murder} / {@code sre:repair}). */
+    /** Canonical short mode id (e.g. {@code sre:murder} / {@code sre:role_rotation}). */
     public String modeId() {
         return modeId;
     }

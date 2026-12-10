@@ -4,6 +4,7 @@ import com.habitrain.core.client.cache.ActiveTaskCache;
 import com.habitrain.core.client.cache.ClientMapIntroCache;
 import com.habitrain.core.client.gui.MapVotePreviewCache;
 import com.habitrain.core.client.gui.OptionVoteState;
+import com.habitrain.core.client.gui.PassengerManifestController;
 import com.habitrain.core.client.gui.VoteLaunchSession;
 import com.habitrain.core.client.gui.menu.ConfigUpdateContext;
 import com.habitrain.core.client.menu.MenuAccessGuard;
@@ -42,6 +43,7 @@ public class ClientLifecycleHandler {
             com.habitrain.core.client.title.HabiTunnelAtlas.getInstance().shutdown();
             com.habitrain.core.client.title.HabiKineticAtlas.getInstance().shutdown();
             com.habitrain.core.client.gui.GuiGeo.closeSharedBuffer();
+            PassengerManifestController.shutdown();
             MapVotePreviewCache.shutdown();
             com.habitrain.core.client.gui.menu.MapVotePreviewFilePicker.shutdown();
             com.habitrain.core.scene.client.SceneRenderRuntime.getInstance().reset();
@@ -135,9 +137,10 @@ public class ClientLifecycleHandler {
             });
         });
 
-        // 监听 SRE 游戏开始事件 → 刷新游戏运行缓存 + 交还开局转场（游戏进入 ACTIVE）
+        // 监听 SRE 游戏开始事件 → 刷新游戏运行缓存 + 交还开局转场（游戏进入 ACTIVE）+ 重置上一局乘员舱单会话
         OnGameStartedClient.EVENT.register(() -> {
             Minecraft.getInstance().execute(() -> {
+                PassengerManifestController.reset();
                 // 正式状态必须接管渲染，不能继续被设置页 preview 覆盖。
                 com.habitrain.core.scene.client.SceneRenderRuntime.getInstance().stopPreview();
                 com.habitrain.core.scene.client.SceneViewDistanceWarningController.getInstance().onRoundStarted();
@@ -169,6 +172,7 @@ public class ClientLifecycleHandler {
         RepairModeClientState.reset();
         if (ClientSessionResetPolicy.clearConnectionState(matchFinished)) {
             MenuAccessGuard.reset();
+            PassengerManifestController.reset();
         }
         OptionVoteState.clear();
         VoteLaunchSession.clear();

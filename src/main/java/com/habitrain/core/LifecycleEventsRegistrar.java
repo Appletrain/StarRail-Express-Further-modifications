@@ -131,15 +131,6 @@ public final class LifecycleEventsRegistrar {
                 com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
                 LOGGER.debug("initial lobby env apply skipped", t);
             }
-
-            // Crash/restart: SRE may persist ACTIVE/STARTING blackout while core
-            // BlackoutMode rounds are empty. Stop the stuck SRE game so votes work.
-            try {
-                stopStuckBlackoutSreRounds(server);
-            } catch (Throwable t) {
-                com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
-                LOGGER.error("[Lifecycle] stuck-blackout scan failed", t);
-            }
         });
         // 服务器关闭时清理各服务的 per-level 静态状态。
         // 单机模式下集成服务器停止后客户端 JVM 仍存活，static 字段不会重置，
@@ -533,50 +524,6 @@ public final class LifecycleEventsRegistrar {
             }
         } catch (Exception e) {
             LOGGER.warn("ActiveTask resync on JOIN failed for {}", player.getUUID(), e);
-        }
-    }
-
-    /**
-     * After a crash, SRE NBT can restore blackout ACTIVE/STARTING with no core round.
-     * Do not reconstruct timers; stop SRE so votes are unblocked.
-     */
-    private static void stopStuckBlackoutSreRounds(net.minecraft.server.MinecraftServer server) {
-        if (server == null) return;
-        for (ServerLevel level : server.getAllLevels()) {
-            try {
-                stopStuckBlackoutSreRound(level);
-            } catch (Throwable t) {
-                com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
-                LOGGER.error("[Lifecycle] stuck-blackout scan failed for {}",
-                        level.dimension().location(), t);
-            }
-        }
-    }
-
-    private static void stopStuckBlackoutSreRound(ServerLevel level) {
-        if (level == null) return;
-        var gw = io.wifi.starrailexpress.cca.SREGameWorldComponent.KEY.get(level);
-        if (gw == null) return;
-        var status = gw.getGameStatus();
-        if (status != io.wifi.starrailexpress.cca.SREGameWorldComponent.GameStatus.ACTIVE
-                && status != io.wifi.starrailexpress.cca.SREGameWorldComponent.GameStatus.STARTING) {
-            return;
-        }
-        var sreMode = gw.gameMode;
-        if (sreMode == null
-                || !net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("sre", "blackout").equals(sreMode.identifier)) {
-            return;
-        }
-
-        LOGGER.warn("[Lifecycle] Retired SRE blackout mode is {} in {}; stopping it to unblock votes",
-                status, level.dimension().location());
-        try {
-            io.wifi.starrailexpress.game.GameUtils.stopGame(level);
-        } catch (Throwable t) {
-            com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
-            LOGGER.error("[Lifecycle] GameUtils.stopGame failed for stuck blackout in {}; forcing INACTIVE",
-                    level.dimension().location(), t);
-            gw.setGameStatus(io.wifi.starrailexpress.cca.SREGameWorldComponent.GameStatus.INACTIVE);
         }
     }
 

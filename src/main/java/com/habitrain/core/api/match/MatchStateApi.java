@@ -37,7 +37,7 @@ public final class MatchStateApi {
      * 因此不要把它当锁定判据；判定大厅请用 {@link #phase}。</p>
      *
      * <p>取值优先级：{@link GameModeRegistry#getActiveForLevel} → SRE {@code identifier}，
-     * 并把 {@code sre:blackout} 映射为 {@link GameModeIds#BLACKOUT}。</p>
+     * 并经 {@link GameModeIds#canonical(String)} 归一。</p>
      */
     public static String modeId(@Nullable ServerLevel level) {
         return CoreSpi.matchModeId(level);

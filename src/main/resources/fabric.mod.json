@@ -14,6 +14,7 @@
     "icon": "assets/habitrain_core/icon.png",
     "environment": "*",
     "entrypoints": {
+        "mixinsquared": ["com.habitrain.core.mixin.HabiUpstreamUiMixinCanceller"],
         "main": ["com.habitrain.core.HabiTrainCore"],
         "client": ["com.habitrain.core.client.HabiTrainCoreClient"],
         "modmenu": ["com.habitrain.core.client.gui.ModMenuIntegration"],

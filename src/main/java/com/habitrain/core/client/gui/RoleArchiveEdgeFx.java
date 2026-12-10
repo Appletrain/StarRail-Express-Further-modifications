@@ -121,10 +121,11 @@ final class RoleArchiveEdgeFx {
             return;
         }
         float t = elapsed / (float) TRANSIENT_LAMP_MS;
-        float bump = Mth.sin(t * Mth.PI) * (1.0f - t * 0.45f);
+        float litKeep = 1.0f - ArchiveMaterial.lampDarkness();
+        float bump = Mth.sin(t * Mth.PI) * (1.0f - t * 0.45f) * litKeep;
         if (bump <= 0.01f) return;
 
-        // 仅在翻阅切换的 280ms 瞬态内产生一次柔和的车厢台灯暖光折返
+        // 仅在开灯翻阅切换的 280ms 瞬态内产生一次柔和的车厢台灯暖光折返（关灯态保持幽暗静默）
         GuiGeo glow = GuiGeo.glow(g);
         int tint = DecoArt.mix(RailArt.LAMP, currentPrimary, 0.32f);
         glow.softGlow(w * 0.14f, h * 0.12f, w * 0.45f, h * 0.45f,

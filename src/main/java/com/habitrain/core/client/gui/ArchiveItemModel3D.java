@@ -31,10 +31,13 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,12 +46,6 @@ import java.util.Optional;
 
 /**
  * Procedural 3D Relief &amp; Articulated Mechanism Renderer for Dossier Item Artifacts.
- *
- * <p>Converts 2D pixel-art item sprites (Revolver, Skeleton Key, Apothecary Vial, Pocket Watch, Knives,
- * Lockpicks, and any addon mod item) into cached 3D sculptural relief {@link VertexBuffer} models with
- * smooth cushion curvature normals, 45-degree chamfered 3D side walls, per-texel PBR material classification
- * (Orient Brass, Blued Gunmetal Steel, Crystal Glass/Liquid, Walnut Wood/Cork), directional desk-lamp
- * projected shadows, 3D hover/reveal inspection kinematics, and live articulated 3D clock hands / compass needles.</p>
  */
 final class ArchiveItemModel3D {
 
@@ -103,8 +100,12 @@ final class ArchiveItemModel3D {
     };
 
     private static @Nullable VertexBuffer watchHandMesh;
+    private static @Nullable VertexBuffer compassNeedleMesh;
     private static final Matrix4f ScratchMV = new Matrix4f();
     private static final Matrix4f ScratchPart = new Matrix4f();
+    private static final Matrix4f ScratchInvPose = new Matrix4f();
+    private static final Vector4f ScratchVec4 = new Vector4f();
+    private static final Vector3f ScratchDir = new Vector3f();
 
     private ArchiveItemModel3D() {
     }
@@ -118,13 +119,29 @@ final class ArchiveItemModel3D {
             watchHandMesh.close();
             watchHandMesh = null;
         }
+        if (compassNeedleMesh != null) {
+            compassNeedleMesh.close();
+            compassNeedleMesh = null;
+        }
     }
 
     /**
-     * Pure deterministic PBR material classifier for an item texel (exposed package-private for headless unit tests).
+     * Pure deterministic inverse-pose transformation mapping screen-space lamp position and 2D beam axis
+     * into the current GUI pose local space (including tilted tickets under {@code rotateZ(angle)}).
      *
-     * @return one of {@link #MAT_MATTE}, {@link #MAT_BRASS}, {@link #MAT_STEEL}, {@link #MAT_GLASS}, {@link #MAT_WOOD}
+     * @return {@code [localLampX, localLampY, localLampZ, localBeamX, localBeamY]}
      */
+    static float[] transformLampToLocal(Matrix4f poseMat, float lampX, float lampY, float lampZ,
+                                        float beamX, float beamY) {
+        Matrix4f inv = new Matrix4f(poseMat).invert();
+        Vector4f lp = inv.transform(new Vector4f(lampX, lampY, lampZ, 1.0f));
+        Vector3f bd = inv.transformDirection(new Vector3f(beamX, beamY, 0.0f));
+        float len2 = bd.x * bd.x + bd.y * bd.y;
+        float bx = len2 > 1e-6f ? bd.x / Mth.sqrt(len2) : 0.84f;
+        float by = len2 > 1e-6f ? bd.y / Mth.sqrt(len2) : 0.54f;
+        return new float[]{lp.x, lp.y, lp.z, bx, by};
+    }
+
     static int classifyTexelMaterial(String itemPath, int r, int g, int b, int a) {
         String p = itemPath == null ? "" : itemPath.toLowerCase(Locale.ROOT);
         float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f;
@@ -151,21 +168,19 @@ final class ArchiveItemModel3D {
                 || p.contains("gun") || p.contains("rifle") || p.contains("sniper") || p.contains("knife")
                 || p.contains("dagger") || p.contains("sword") || p.contains("blade") || p.contains("crowbar")
                 || p.contains("lockpick") || p.contains("iron") || p.contains("chain") || p.contains("shears")
-                || p.contains("grenade") || p.contains("scope") || p.contains("compass");
+                || p.contains("grenade") || p.contains("scope") || p.contains("compass")
+                || p.contains("defibrillator") || p.contains("pacemaker");
 
-        // Semi-transparent pixels or glass bottle body
         if (a < 242) {
             return MAT_GLASS;
         }
         if (isVialItem) {
-            // Cork stopper at top of bottle is warm brown; bottle wall & liquid are crystal glass
             if (hue >= 16.0f && hue <= 44.0f && sat >= 0.34f && max < 0.76f) {
                 return MAT_WOOD;
             }
             return MAT_GLASS;
         }
         if (isBrassItem) {
-            // White watch dial stays crisp ivory matte while golden/bronze bezel & bow become Orient Brass
             if (sat < 0.14f && max > 0.78f) {
                 return MAT_MATTE;
             }
@@ -174,21 +189,17 @@ final class ArchiveItemModel3D {
             }
         }
         if (isWeaponOrTool) {
-            // Warm brown firearm grips & wooden handles -> oiled walnut wood
             if (hue >= 12.0f && hue <= 42.0f && sat >= 0.32f && max < 0.75f) {
                 return MAT_WOOD;
             }
-            // Gold trim on weapons -> brass
             if (hue >= 34.0f && hue <= 60.0f && sat >= 0.42f && max > 0.45f) {
                 return MAT_BRASS;
             }
-            // Low-saturation charcoal, silver, or blue-grey -> blued gunmetal / forged steel
             if (sat <= 0.32f || (hue >= 190.0f && hue <= 245.0f && sat <= 0.48f)) {
                 return MAT_STEEL;
             }
         }
 
-        // General color-driven fallback for arbitrary addon mod items
         if (hue >= 35.0f && hue <= 58.0f && sat >= 0.42f && max >= 0.42f) {
             return MAT_BRASS;
         }
@@ -217,14 +228,18 @@ final class ArchiveItemModel3D {
         return Mechanism.NONE;
     }
 
-    /**
-     * Renders an {@link ItemStack} as an animated 3D procedural specimen with projected desk-lamp shadow
-     * and PBR metallic/glass/wood shading. Automatically falls back to vanilla rendering if shaders are unavailable.
-     */
     static void renderItemSpecimen(GuiGraphics g, @Nullable Font font, @Nullable ItemStack stack,
                                    float cx, float cy, float boxSize,
                                    float hover, float reveal01, float alpha,
                                    boolean showDecorations, boolean lightweight) {
+        renderItemSpecimen(g, font, stack, cx, cy, boxSize, hover, reveal01, alpha, showDecorations, lightweight, 0, 0.0f);
+    }
+
+    static void renderItemSpecimen(GuiGraphics g, @Nullable Font font, @Nullable ItemStack stack,
+                                   float cx, float cy, float boxSize,
+                                   float hover, float reveal01, float alpha,
+                                   boolean showDecorations, boolean lightweight,
+                                   int fluoRgb, float fluoStrength) {
         if (stack == null || stack.isEmpty() || alpha <= 0.05f || boxSize <= 4.0f) return;
         ShaderInstance shader = TicketShaders.archiveItem();
         Minecraft mc = Minecraft.getInstance();
@@ -248,13 +263,10 @@ final class ArchiveItemModel3D {
         float rev = Mth.clamp(reveal01, 0.0f, 1.0f);
         float hv = lightweight ? 0.0f : Mth.clamp(hover, 0.0f, 1.0f);
 
-        // Procedural 3D pose kinematics:
-        // 1) Reveal settle: drops smoothly onto the card in 3D Z as its shadow tightens underneath
         float settleLift = (1.0f - rev) * 5.5f;
         float hoverLift = hv * 3.8f;
         float totalLiftZ = settleLift + hoverLift;
 
-        // 2) Hover 3D turntable inspection tilt + gentle mechanism motion
         float yawRad = (1.0f - rev) * 0.22f + hv * (0.24f + 0.09f * Mth.sin(timeSec * 2.8f));
         float pitchRad = -(1.0f - rev) * 0.16f - hv * (0.17f - 0.05f * Mth.cos(timeSec * 2.3f));
         float rollRad = 0.0f;
@@ -263,6 +275,7 @@ final class ArchiveItemModel3D {
         }
         float scale = boxSize * (1.0f + 0.065f * hv);
 
+        boolean managed = ArchiveHardware3D.isFrameDepthManaged();
         g.flush();
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
@@ -271,27 +284,46 @@ final class ArchiveItemModel3D {
 
         try {
             Matrix4f poseMat = g.pose().last().pose();
-            float poseTx = poseMat.m30();
-            float poseTy = poseMat.m31();
+            ScratchInvPose.set(poseMat).invert();
             ScratchMV.set(RenderSystem.getModelViewMatrix()).mul(poseMat);
             Matrix4f proj = RenderSystem.getProjectionMatrix();
+
+            ScratchVec4.set(ArchiveMaterial.lampX(), ArchiveMaterial.lampY(), 110.0f, 1.0f).mul(ScratchInvPose);
+            ScratchDir.set(ArchiveMaterial.beamDirX(), ArchiveMaterial.beamDirY(), 0.0f).mulDirection(ScratchInvPose);
+            float dirLen2 = ScratchDir.x * ScratchDir.x + ScratchDir.y * ScratchDir.y;
+            float localBeamX = dirLen2 > 1e-6f ? ScratchDir.x / Mth.sqrt(dirLen2) : ArchiveMaterial.beamDirX();
+            float localBeamY = dirLen2 > 1e-6f ? ScratchDir.y / Mth.sqrt(dirLen2) : ArchiveMaterial.beamDirY();
 
             ScratchPart.identity()
                     .translate(cx, cy - hv * 0.8f, totalLiftZ)
                     .rotateZ(rollRad)
                     .rotateY(yawRad)
                     .rotateX(pitchRad)
-                    .scale(scale, scale, scale * 0.30f);
+                    .scale(scale, scale, scale * 0.28f);
 
+            float depthBase = managed ? ArchiveHardware3D.allocateDepthBand(48.0f) : 158.0f;
             shader.safeGetUniform("LampLight").set(
-                    ArchiveMaterial.lampX() - poseTx, ArchiveMaterial.lampY() - poseTy,
-                    110.0f, ArchiveMaterial.lampIntensity());
+                    ScratchVec4.x, ScratchVec4.y, ScratchVec4.z, ArchiveMaterial.lampIntensity());
             shader.safeGetUniform("ItemAnim").set(timeSec, hv, alpha, ArchiveMaterial.lampWarmth());
             shader.safeGetUniform("BeamDir").set(
-                    ArchiveMaterial.beamDirX(), ArchiveMaterial.beamDirY(),
+                    localBeamX, localBeamY,
                     (float) ArchiveMaterial.screenW(), (float) ArchiveMaterial.screenH());
+            float clampedFluo = Mth.clamp(fluoStrength, 0.0f, 1.25f);
+            float fr = clampedFluo > 0.001f ? ((fluoRgb >>> 16) & 0xFF) / 255.0f : 0.0f;
+            float fg = clampedFluo > 0.001f ? ((fluoRgb >>> 8) & 0xFF) / 255.0f : 0.0f;
+            float fb = clampedFluo > 0.001f ? (fluoRgb & 0xFF) / 255.0f : 0.0f;
+            shader.safeGetUniform("FluoGlow").set(fr, fg, fb, clampedFluo);
+            float dark = ArchiveMaterial.lampDarkness();
+            if (dark > 0.001f) {
+                ScratchVec4.set(cx, cy, 0.0f, 1.0f).mul(poseMat);
+                float[] moon = ArchiveMaterial.evalMoonlightFullScreen(ScratchVec4.x, ScratchVec4.y);
+                ScratchDir.set(moon[2] * 0.65f, -0.56f, 0.0f).mulDirection(ScratchInvPose);
+                shader.safeGetUniform("NightMoon").set(moon[0], moon[1], ScratchDir.x, dark);
+            } else {
+                shader.safeGetUniform("NightMoon").set(0.0f, 0.0f, 0.0f, 0.0f);
+            }
             shader.safeGetUniform("UseTex").set(mesh.usesBlockAtlas ? 1 : 0);
-            shader.safeGetUniform("DepthBase").set(158.0f);
+            shader.safeGetUniform("DepthBase").set(depthBase);
             shader.safeGetUniform("PartMat").set(ScratchPart);
 
             // Pass 0: Directional 3D silhouette shadow cast onto the paper plaque / ticket
@@ -304,7 +336,9 @@ final class ArchiveItemModel3D {
             RenderSystem.enableDepthTest();
             RenderSystem.depthFunc(GL11.GL_LEQUAL);
             RenderSystem.depthMask(true);
-            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            if (!managed) {
+                RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            }
             shader.safeGetUniform("PassMode").set(1);
             mesh.vbo.bind();
             mesh.vbo.drawWithShader(ScratchMV, proj, shader);
@@ -316,7 +350,9 @@ final class ArchiveItemModel3D {
             }
         } finally {
             VertexBuffer.unbind();
-            RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            if (!managed) {
+                RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+            }
             RenderSystem.disableDepthTest();
             RenderSystem.enableCull();
             RenderSystem.defaultBlendFunc();
@@ -340,35 +376,35 @@ final class ArchiveItemModel3D {
                                                       float cx, float cy, float liftZ,
                                                       float rollRad, float yawRad, float pitchRad,
                                                       float scale, float timeSec, boolean lightweight) {
-        if (watchHandMesh == null) {
-            watchHandMesh = buildWatchHandMesh();
-        }
         shader.safeGetUniform("UseTex").set(0);
 
         if (mech == Mechanism.POCKET_WATCH) {
-            // Discrete mechanical escapement tick (4 Hz railway chronometer beat) for second hand + smooth minute/hour
+            if (watchHandMesh == null) {
+                watchHandMesh = buildWatchHandMesh();
+            }
             float tickSec = lightweight ? 10.0f : (float) Math.floor(timeSec * 4.0f) / 4.0f;
             float secAng = (tickSec % 60.0f) / 60.0f * Mth.TWO_PI;
             float minAng = ((timeSec / 12.0f) % 60.0f) / 60.0f * Mth.TWO_PI + 1.05f;
             float hourAng = ((timeSec / 144.0f) % 12.0f) / 12.0f * Mth.TWO_PI - 0.88f;
 
-            // Dial center on standard clock/pocket-watch sprite sits slightly below geometric center (y = +0.06)
-            emitHandTransform(proj, shader, cx, cy, liftZ, rollRad, yawRad, pitchRad, scale,
-                    0.0f, 0.05f, hourAng, 0.16f, 0.032f);
-            emitHandTransform(proj, shader, cx, cy, liftZ, rollRad, yawRad, pitchRad, scale,
-                    0.0f, 0.05f, minAng, 0.23f, 0.025f);
-            emitHandTransform(proj, shader, cx, cy, liftZ, rollRad, yawRad, pitchRad, scale,
-                    0.0f, 0.05f, secAng, 0.24f, 0.016f);
+            emitHandTransform(watchHandMesh, proj, shader, cx, cy, liftZ, rollRad, yawRad, pitchRad, scale,
+                    0.0f, 0.05f, hourAng, 0.15f, 0.030f);
+            emitHandTransform(watchHandMesh, proj, shader, cx, cy, liftZ, rollRad, yawRad, pitchRad, scale,
+                    0.0f, 0.05f, minAng, 0.21f, 0.024f);
+            emitHandTransform(watchHandMesh, proj, shader, cx, cy, liftZ, rollRad, yawRad, pitchRad, scale,
+                    0.0f, 0.05f, secAng, 0.22f, 0.015f);
         } else {
-            // Damped magnetic compass needle oscillation
-            float needleAng = lightweight ? -0.45f
-                    : -0.45f + 0.18f * Mth.sin(timeSec * 2.4f) + 0.07f * Mth.cos(timeSec * 4.1f);
-            emitHandTransform(proj, shader, cx, cy, liftZ, rollRad, yawRad, pitchRad, scale,
-                    0.0f, 0.02f, needleAng, 0.24f, 0.034f);
+            if (compassNeedleMesh == null) {
+                compassNeedleMesh = buildCompassNeedleMesh();
+            }
+            float needleAng = lightweight ? -0.42f
+                    : -0.42f + 0.17f * Mth.sin(timeSec * 2.4f) + 0.06f * Mth.cos(timeSec * 4.1f);
+            emitHandTransform(compassNeedleMesh, proj, shader, cx, cy, liftZ, rollRad, yawRad, pitchRad, scale,
+                    0.0f, 0.015f, needleAng, 0.23f, 0.038f);
         }
     }
 
-    private static void emitHandTransform(Matrix4f proj, ShaderInstance shader,
+    private static void emitHandTransform(VertexBuffer handVbo, Matrix4f proj, ShaderInstance shader,
                                           float cx, float cy, float liftZ,
                                           float rollRad, float yawRad, float pitchRad, float scale,
                                           float offX, float offY, float handAngle, float len, float wid) {
@@ -377,13 +413,13 @@ final class ArchiveItemModel3D {
                 .rotateZ(rollRad)
                 .rotateY(yawRad)
                 .rotateX(pitchRad)
-                .scale(scale, scale, scale * 0.30f)
-                .translate(offX, offY, 0.56f)
+                .scale(scale, scale, scale * 0.28f)
+                .translate(offX, offY, 0.42f)
                 .rotateZ(handAngle)
                 .scale(wid, len, 1.0f);
         shader.safeGetUniform("PartMat").set(ScratchPart);
-        watchHandMesh.bind();
-        watchHandMesh.drawWithShader(ScratchMV, proj, shader);
+        handVbo.bind();
+        handVbo.drawWithShader(ScratchMV, proj, shader);
     }
 
     private static VertexBuffer buildWatchHandMesh() {
@@ -393,11 +429,49 @@ final class ArchiveItemModel3D {
         VertexBuffer gpu = new VertexBuffer(VertexBuffer.Usage.STATIC);
         try (ByteBufferBuilder bytes = new ByteBufferBuilder(byteCap)) {
             BufferBuilder buf = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
-            // Tapered 3D brass pointer hand pointing toward -Y (12 o'clock) from pivot (0,0)
-            putItemV(buf, -0.5f, 0.14f, 0.18f, 52, 36, 18, 255, 0.5f, 0.5f, packedMat, rough, -0.5f, 0.0f, 0.86f);
-            putItemV(buf, 0.5f, 0.14f, 0.18f, 52, 36, 18, 255, 0.5f, 0.5f, packedMat, rough, 0.5f, 0.0f, 0.86f);
-            putItemV(buf, 0.22f, -1.0f, 0.24f, 224, 178, 92, 255, 0.5f, 0.5f, packedMat, rough, 0.3f, -0.2f, 0.92f);
-            putItemV(buf, -0.22f, -1.0f, 0.24f, 224, 178, 92, 255, 0.5f, 0.5f, packedMat, rough, -0.3f, -0.2f, 0.92f);
+            putItemV(buf, -0.5f, 0.14f, 0.14f, 64, 46, 24, 255, 0.5f, 0.5f, packedMat, rough, -0.5f, 0.0f, 0.86f);
+            putItemV(buf, 0.5f, 0.14f, 0.14f, 64, 46, 24, 255, 0.5f, 0.5f, packedMat, rough, 0.5f, 0.0f, 0.86f);
+            putItemV(buf, 0.22f, -1.0f, 0.20f, 232, 186, 98, 255, 0.5f, 0.5f, packedMat, rough, 0.3f, -0.2f, 0.92f);
+            putItemV(buf, -0.22f, -1.0f, 0.20f, 232, 186, 98, 255, 0.5f, 0.5f, packedMat, rough, -0.3f, -0.2f, 0.92f);
+            try (MeshData data = buf.buildOrThrow()) {
+                gpu.bind();
+                gpu.upload(data);
+            }
+            return gpu;
+        } catch (RuntimeException | Error e) {
+            gpu.close();
+            throw e;
+        } finally {
+            VertexBuffer.unbind();
+        }
+    }
+
+    /** Two-tone 3D magnetic diamond compass needle: vermilion-enamel north tip (-Y) + counterweighted brass south tail (+Y). */
+    private static VertexBuffer buildCompassNeedleMesh() {
+        int packedRed = (60 << 4) | MAT_MATTE;
+        int packedBrass = (242 << 4) | MAT_BRASS;
+        int byteCap = 12 * 4 * DefaultVertexFormat.BLOCK.getVertexSize();
+        VertexBuffer gpu = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        try (ByteBufferBuilder bytes = new ByteBufferBuilder(byteCap)) {
+            BufferBuilder buf = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+            // North pointer (-Y): crisp vermilion red diamond spear
+            putItemV(buf, -0.55f, 0.0f, 0.16f, 212, 46, 36, 255, 0.5f, 0.5f, packedRed, 65, -0.45f, 0.0f, 0.89f);
+            putItemV(buf, 0.55f, 0.0f, 0.16f, 212, 46, 36, 255, 0.5f, 0.5f, packedRed, 65, 0.45f, 0.0f, 0.89f);
+            putItemV(buf, 0.16f, -1.0f, 0.22f, 242, 74, 58, 255, 0.5f, 0.5f, packedRed, 65, 0.25f, -0.2f, 0.95f);
+            putItemV(buf, -0.16f, -1.0f, 0.22f, 242, 74, 58, 255, 0.5f, 0.5f, packedRed, 65, -0.25f, -0.2f, 0.95f);
+
+            // South tail (+Y): polished Orient brass counterweight
+            putItemV(buf, -0.50f, 0.0f, 0.15f, 218, 174, 86, 255, 0.5f, 0.5f, packedBrass, 46, -0.45f, 0.0f, 0.89f);
+            putItemV(buf, -0.18f, 0.72f, 0.18f, 184, 142, 66, 255, 0.5f, 0.5f, packedBrass, 46, -0.25f, 0.2f, 0.95f);
+            putItemV(buf, 0.18f, 0.72f, 0.18f, 184, 142, 66, 255, 0.5f, 0.5f, packedBrass, 46, 0.25f, 0.2f, 0.95f);
+            putItemV(buf, 0.50f, 0.0f, 0.15f, 218, 174, 86, 255, 0.5f, 0.5f, packedBrass, 46, 0.45f, 0.0f, 0.89f);
+
+            // Central brass pivot jewel cap
+            putItemV(buf, -0.42f, -0.14f, 0.24f, 246, 214, 134, 255, 0.5f, 0.5f, packedBrass, 32, 0.0f, 0.0f, 1.0f);
+            putItemV(buf, 0.42f, -0.14f, 0.24f, 246, 214, 134, 255, 0.5f, 0.5f, packedBrass, 32, 0.0f, 0.0f, 1.0f);
+            putItemV(buf, 0.42f, 0.14f, 0.24f, 246, 214, 134, 255, 0.5f, 0.5f, packedBrass, 32, 0.0f, 0.0f, 1.0f);
+            putItemV(buf, -0.42f, 0.14f, 0.24f, 246, 214, 134, 255, 0.5f, 0.5f, packedBrass, 32, 0.0f, 0.0f, 1.0f);
+
             try (MeshData data = buf.buildOrThrow()) {
                 gpu.bind();
                 gpu.upload(data);
@@ -426,8 +500,6 @@ final class ArchiveItemModel3D {
             g.pose().popPose();
         }
     }
-
-    // ==================== Mesh Resolution & Sprite -> 3D Sculptural Relief Builder ====================
 
     private static int resolveItemTint(ItemStack stack, int tintIndex) {
         if (tintIndex < 0) return 0xFFFFFFFF;
@@ -472,7 +544,7 @@ final class ArchiveItemModel3D {
             }
 
             if (!model.isGui3d()) {
-                int[][] argbGrid = extractCompositedSpriteGrid(mc, stack, model);
+                int[][] argbGrid = extractCompositedSpriteGrid(mc, stack, model, mech);
                 if (argbGrid != null) {
                     VertexBuffer reliefVbo = buildSculpturalReliefVbo(argbGrid, itemPath);
                     if (reliefVbo != null) {
@@ -481,7 +553,6 @@ final class ArchiveItemModel3D {
                 }
             }
 
-            // 3D Block / 3D Weapon BakedModel path: extract 3D BakedQuads directly on BLOCK_ATLAS
             VertexBuffer baked3DVbo = buildFrom3DBakedModel(mc, stack, model, itemPath);
             if (baked3DVbo != null) {
                 return new CachedItemMesh(baked3DVbo, true, mech);
@@ -491,7 +562,8 @@ final class ArchiveItemModel3D {
         return new CachedItemMesh(null, false, Mechanism.NONE);
     }
 
-    private static int @Nullable [][] extractCompositedSpriteGrid(Minecraft mc, ItemStack stack, BakedModel model) {
+    private static int @Nullable [][] extractCompositedSpriteGrid(Minecraft mc, ItemStack stack,
+                                                                  BakedModel model, Mechanism mech) {
         RandomSource rng = RandomSource.create(42L);
         List<BakedQuad> southQuads = new ArrayList<>();
         List<BakedQuad> dirSouth = model.getQuads(null, Direction.SOUTH, rng);
@@ -547,7 +619,6 @@ final class ArchiveItemModel3D {
                 int srcW = img.getWidth();
                 int srcH = img.getHeight();
                 if (srcW <= 0 || srcH <= 0) continue;
-                // Animated strip PNGs store square frames vertically
                 if (srcH > srcW && srcH % srcW == 0) {
                     srcH = srcW;
                 }
@@ -589,17 +660,93 @@ final class ArchiveItemModel3D {
             } catch (Throwable ignored) {
             }
         }
-        if (canvas != null && Math.max(gridW, gridH) <= 24) {
-            return upscale2xChamfer(canvas);
+        if (canvas != null) {
+            if (mech == Mechanism.COMPASS || mech == Mechanism.POCKET_WATCH) {
+                scrubDialStaticHands(canvas, mech);
+            }
+            if (Math.max(gridW, gridH) <= 24) {
+                return upscale2xChamfer(canvas);
+            }
         }
         return canvas;
     }
 
     /**
-     * Edge-preserving 2x diagonal chamfer upscaler (EPX + 45-degree silhouette bridging) so 16x16 pixel-art
-     * keys, revolver barrels, knife blades, and glass vials sculpt into smooth 45-degree 3D bevelled metalwork
-     * without jagged staircase teeth while keeping straight horizontal/vertical edges razor-sharp.
+     * Scrubs painted static sprite dial hands/needles inside the central dial disc of {@code COMPASS} and
+     * {@code POCKET_WATCH} textures using radial median dial-background sampling, preventing double-needle clash
+     * when the live 3D articulated mechanism hands are rendered on top.
      */
+    static void scrubDialStaticHands(int[][] grid, Mechanism mech) {
+        if (grid == null || grid.length < 8 || grid[0].length < 8) return;
+        int h = grid.length;
+        int w = grid[0].length;
+        float cx = 0.50f;
+        float cy = (mech == Mechanism.POCKET_WATCH) ? 0.54f : 0.515f;
+        float maxR = (mech == Mechanism.POCKET_WATCH) ? 0.235f : 0.285f;
+
+        int[] rs = new int[h * w];
+        int[] gs = new int[h * w];
+        int[] bs = new int[h * w];
+        int count = 0;
+
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h - cy;
+            for (int x = 0; x < w; x++) {
+                float nx = (x + 0.5f) / w - cx;
+                float rDist = Mth.sqrt(nx * nx + ny * ny);
+                if (rDist > maxR || rDist < 0.04f) continue;
+                int argb = grid[y][x];
+                int a = (argb >>> 24) & 0xFF;
+                if (a <= 40) continue;
+                int r = (argb >>> 16) & 0xFF;
+                int g = (argb >>> 8) & 0xFF;
+                int b = argb & 0xFF;
+                // Exclude bright red compass needle pixels and ultra-dark 1px hand strokes from background median
+                boolean redNeedle = (r > g + 24 && r > b + 24);
+                int lum = (r * 77 + g * 150 + b * 29) >> 8;
+                if (redNeedle || lum < 36) continue;
+                rs[count] = r;
+                gs[count] = g;
+                bs[count] = b;
+                count++;
+            }
+        }
+        if (count < 3) return;
+        Arrays.sort(rs, 0, count);
+        Arrays.sort(gs, 0, count);
+        Arrays.sort(bs, 0, count);
+        int medR = rs[count / 2];
+        int medG = gs[count / 2];
+        int medB = bs[count / 2];
+        int medLum = (medR * 77 + medG * 150 + medB * 29) >> 8;
+
+        for (int y = 0; y < h; y++) {
+            float ny = (y + 0.5f) / h - cy;
+            for (int x = 0; x < w; x++) {
+                float nx = (x + 0.5f) / w - cx;
+                float rDist = Mth.sqrt(nx * nx + ny * ny);
+                if (rDist > maxR) continue;
+                int argb = grid[y][x];
+                int a = (argb >>> 24) & 0xFF;
+                if (a <= 40) continue;
+                int r = (argb >>> 16) & 0xFF;
+                int g = (argb >>> 8) & 0xFF;
+                int b = argb & 0xFF;
+                int lum = (r * 77 + g * 150 + b * 29) >> 8;
+                boolean redNeedle = (r > g + 22 && r > b + 22);
+                boolean darkHand = (medLum - lum) > 34;
+                boolean centerPivot = rDist <= 0.10f && Math.abs(lum - medLum) > 20;
+                if (redNeedle || darkHand || centerPivot) {
+                    float shade = 1.0f - 0.08f * (rDist / maxR);
+                    int nr = Mth.clamp(Math.round(medR * shade), 0, 255);
+                    int ng = Mth.clamp(Math.round(medG * shade), 0, 255);
+                    int nb = Mth.clamp(Math.round(medB * shade), 0, 255);
+                    grid[y][x] = (a << 24) | (nr << 16) | (ng << 8) | nb;
+                }
+            }
+        }
+    }
+
     private static int[][] upscale2xChamfer(int[][] src) {
         int h = src.length;
         int w = src[0].length;
@@ -625,7 +772,6 @@ final class ArchiveItemModel3D {
                     if (texelSimilar(d, c) && !texelSimilar(d, a) && !texelSimilar(c, b)) p2 = avgArgb(p, avgArgb(d, c));
                     if (texelSimilar(c, b) && !texelSimilar(d, c) && !texelSimilar(a, b)) p3 = avgArgb(p, avgArgb(c, b));
                 } else {
-                    // Bridge 45-degree diagonal silhouette steps across transparent inner corners
                     if (opD && opA && !opB && !opC) p0 = avgArgb(d, a);
                     if (opA && opB && !opD && !opC) p1 = avgArgb(a, b);
                     if (opD && opC && !opA && !opB) p2 = avgArgb(d, c);
@@ -660,6 +806,26 @@ final class ArchiveItemModel3D {
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
+    private static int brightestInteriorNeighbor(int[][] grid, boolean[][] solid, int x, int y, int w, int h) {
+        int best = grid[y][x];
+        int bestLum = (((best >>> 16) & 0xFF) * 77 + ((best >>> 8) & 0xFF) * 150 + (best & 0xFF) * 29) >> 8;
+        for (int dy = -2; dy <= 2; dy++) {
+            int ny = y + dy;
+            if (ny < 0 || ny >= h) continue;
+            for (int dx = -2; dx <= 2; dx++) {
+                int nx = x + dx;
+                if (nx < 0 || nx >= w || !solid[ny][nx]) continue;
+                int cand = grid[ny][nx];
+                int lum = (((cand >>> 16) & 0xFF) * 77 + ((cand >>> 8) & 0xFF) * 150 + (cand & 0xFF) * 29) >> 8;
+                if (lum > bestLum) {
+                    bestLum = lum;
+                    best = cand;
+                }
+            }
+        }
+        return best;
+    }
+
     private static @Nullable VertexBuffer buildSculpturalReliefVbo(int[][] grid, String itemPath) {
         int h = grid.length;
         int w = grid[0].length;
@@ -679,7 +845,6 @@ final class ArchiveItemModel3D {
         }
         if (opaqueCount == 0) return null;
 
-        // 2-pass Euclidean-approximating chamfer distance transform from silhouette boundary & internal cutouts
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 if (!solid[y][x]) continue;
@@ -709,7 +874,7 @@ final class ArchiveItemModel3D {
             }
         }
 
-        // Smooth 3D cushion heightfield Z(x, y) combining spherical medial dome + local luminance emboss
+        // Refined thin medallion relief Z(x, y) + backZ = -0.04f (eliminates thick black rubber side walls)
         float domeSpan = Math.max(2.2f, Math.min(maxDist, w * 0.28f));
         float[][] rawZ = new float[h][w];
         for (int y = 0; y < h; y++) {
@@ -722,11 +887,10 @@ final class ArchiveItemModel3D {
                 float lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255.0f;
                 float u = Mth.clamp(dist[y][x] / domeSpan, 0.0f, 1.0f);
                 float dome = Mth.sqrt(Math.max(0.0f, 1.0f - (1.0f - u) * (1.0f - u)));
-                rawZ[y][x] = 0.16f + 0.34f * dome + 0.09f * lum;
+                rawZ[y][x] = 0.06f + 0.22f * dome + 0.07f * lum;
             }
         }
 
-        // Corner-averaged vertex heightfield (h+1) x (w+1) so adjacent texel quads join into a continuous 3D surface!
         float[][] cornerZ = new float[h + 1][w + 1];
         for (int cy = 0; cy <= h; cy++) {
             for (int cx = 0; cx <= w; cx++) {
@@ -741,13 +905,13 @@ final class ArchiveItemModel3D {
                         }
                     }
                 }
-                cornerZ[cy][cx] = cnt == 4 ? (sum * 0.25f) : (cnt > 0 ? (sum / cnt) * 0.62f : 0.08f);
+                cornerZ[cy][cx] = cnt == 4 ? (sum * 0.25f) : (cnt > 0 ? (sum / cnt) * 0.62f : 0.03f);
             }
         }
 
         float invW = 1.0f / w;
         float invH = 1.0f / h;
-        float backZ = -0.18f;
+        float backZ = -0.04f;
 
         int estQuads = opaqueCount * 3 + 32;
         VertexBuffer gpu = new VertexBuffer(VertexBuffer.Usage.STATIC);
@@ -768,6 +932,24 @@ final class ArchiveItemModel3D {
                     int r = (argb >>> 16) & 0xFF;
                     int g = (argb >>> 8) & 0xFF;
                     int b = argb & 0xFF;
+
+                    int lum8 = (r * 77 + g * 150 + b * 29) >> 8;
+                    int sr = Math.max(44, Math.round(r * 0.88f));
+                    int sg = Math.max(44, Math.round(g * 0.87f));
+                    int sb = Math.max(48, Math.round(b * 0.86f));
+                    if (dist[y][x] <= 1.8f && lum8 < 68) {
+                        // Blend dark 1px pixel-art outlines with adjacent interior material so chamfers gleam cleanly
+                        int inner = brightestInteriorNeighbor(grid, solid, x, y, w, h);
+                        int ir = (inner >>> 16) & 0xFF;
+                        int ig = (inner >>> 8) & 0xFF;
+                        int ib = inner & 0xFF;
+                        r = Mth.clamp(Math.round(r * 0.62f + ir * 0.38f) + 12, 0, 255);
+                        g = Mth.clamp(Math.round(g * 0.62f + ig * 0.38f) + 12, 0, 255);
+                        b = Mth.clamp(Math.round(b * 0.62f + ib * 0.38f) + 14, 0, 255);
+                        sr = Mth.clamp(Math.round(r * 0.45f + ir * 0.50f) + 22, 48, 255);
+                        sg = Mth.clamp(Math.round(g * 0.45f + ig * 0.50f) + 22, 48, 255);
+                        sb = Mth.clamp(Math.round(b * 0.45f + ib * 0.50f) + 24, 52, 255);
+                    }
 
                     int matKind = classifyTexelMaterial(itemPath, r, g, b, a);
                     int metal8 = switch (matKind) {
@@ -791,7 +973,6 @@ final class ArchiveItemModel3D {
                     float z11 = cornerZ[y + 1][x + 1];
                     float z01 = cornerZ[y + 1][x];
 
-                    // Smooth 3D surface normal from local heightfield slope
                     float dzdx = ((z10 + z11) - (z00 + z01)) * 0.5f / invW;
                     float dzdy = ((z01 + z11) - (z00 + z10)) * 0.5f / invH;
                     float nx = -dzdx * 0.36f;
@@ -802,40 +983,34 @@ final class ArchiveItemModel3D {
                     ny /= nl;
                     nz /= nl;
 
-                    // Front 3D sculpted relief quad
                     putItemV(buf, x0, y0, z00, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, nx, ny, nz);
                     putItemV(buf, x0, y1, z01, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, nx, ny, nz);
                     putItemV(buf, x1, y1, z11, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, nx, ny, nz);
                     putItemV(buf, x1, y0, z10, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, nx, ny, nz);
 
-                    // 3D Chamfered Perimeter & Internal Cutout Side-Walls
-                    int sr = Math.max(0, Math.round(r * 0.76f));
-                    int sg = Math.max(0, Math.round(g * 0.75f));
-                    int sb = Math.max(0, Math.round(b * 0.74f));
-
                     if (x == 0 || !solid[y][x - 1]) {
-                        putItemV(buf, x0, y0, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, -0.86f, 0.0f, 0.51f);
-                        putItemV(buf, x0, y1, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, -0.86f, 0.0f, 0.51f);
-                        putItemV(buf, x0, y1, z01, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, -0.86f, 0.0f, 0.51f);
-                        putItemV(buf, x0, y0, z00, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, -0.86f, 0.0f, 0.51f);
+                        putItemV(buf, x0, y0, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, -0.78f, 0.0f, 0.62f);
+                        putItemV(buf, x0, y1, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, -0.78f, 0.0f, 0.62f);
+                        putItemV(buf, x0, y1, z01, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, -0.78f, 0.0f, 0.62f);
+                        putItemV(buf, x0, y0, z00, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, -0.78f, 0.0f, 0.62f);
                     }
                     if (x == w - 1 || !solid[y][x + 1]) {
-                        putItemV(buf, x1, y0, z10, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.86f, 0.0f, 0.51f);
-                        putItemV(buf, x1, y1, z11, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.86f, 0.0f, 0.51f);
-                        putItemV(buf, x1, y1, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.86f, 0.0f, 0.51f);
-                        putItemV(buf, x1, y0, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.86f, 0.0f, 0.51f);
+                        putItemV(buf, x1, y0, z10, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.78f, 0.0f, 0.62f);
+                        putItemV(buf, x1, y1, z11, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.78f, 0.0f, 0.62f);
+                        putItemV(buf, x1, y1, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.78f, 0.0f, 0.62f);
+                        putItemV(buf, x1, y0, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.78f, 0.0f, 0.62f);
                     }
                     if (y == 0 || !solid[y - 1][x]) {
-                        putItemV(buf, x0, y0, z00, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, -0.86f, 0.51f);
-                        putItemV(buf, x1, y0, z10, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, -0.86f, 0.51f);
-                        putItemV(buf, x1, y0, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, -0.86f, 0.51f);
-                        putItemV(buf, x0, y0, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, -0.86f, 0.51f);
+                        putItemV(buf, x0, y0, z00, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, -0.78f, 0.62f);
+                        putItemV(buf, x1, y0, z10, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, -0.78f, 0.62f);
+                        putItemV(buf, x1, y0, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, -0.78f, 0.62f);
+                        putItemV(buf, x0, y0, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, -0.78f, 0.62f);
                     }
                     if (y == h - 1 || !solid[y + 1][x]) {
-                        putItemV(buf, x0, y1, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, 0.86f, 0.51f);
-                        putItemV(buf, x1, y1, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, 0.86f, 0.51f);
-                        putItemV(buf, x1, y1, z11, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, 0.86f, 0.51f);
-                        putItemV(buf, x0, y1, z01, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, 0.86f, 0.51f);
+                        putItemV(buf, x0, y1, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, 0.78f, 0.62f);
+                        putItemV(buf, x1, y1, backZ, sr, sg, sb, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, 0.78f, 0.62f);
+                        putItemV(buf, x1, y1, z11, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, 0.78f, 0.62f);
+                        putItemV(buf, x0, y1, z01, r, g, b, a, 0.5f, 0.5f, packedUv2X, rough8, 0.0f, 0.78f, 0.62f);
                     }
                 }
             }
@@ -869,7 +1044,6 @@ final class ArchiveItemModel3D {
         if (unc != null) allQuads.addAll(unc);
         if (allQuads.isEmpty()) return null;
 
-        // Standard isometric GUI orientation for 3D block/item models (+X right, +Y down, +Z out)
         Matrix4f iso = new Matrix4f()
                 .scale(1.0f, -1.0f, 1.0f)
                 .rotateX((float) Math.toRadians(30.0))
@@ -886,8 +1060,8 @@ final class ArchiveItemModel3D {
         int byteCap = Math.max(1024, allQuads.size() * 4 * DefaultVertexFormat.BLOCK.getVertexSize());
         try (ByteBufferBuilder bytes = new ByteBufferBuilder(byteCap)) {
             BufferBuilder buf = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
-            org.joml.Vector3f pos = new org.joml.Vector3f();
-            org.joml.Vector3f nrm = new org.joml.Vector3f();
+            Vector3f pos = new Vector3f();
+            Vector3f nrm = new Vector3f();
 
             for (BakedQuad quad : allQuads) {
                 if (quad == null) continue;

@@ -38,8 +38,15 @@ class ModeMapVoteOrchestratorTest {
     @Test
     void thirdPartyIdsContainingBuiltinNamesNeverOpenSreLoadingScreen() {
         assertTrue(ModeMapVoteOrchestrator.usesSreLoadCoordinator("habitrain_core:sre:murder"));
+        assertTrue(ModeMapVoteOrchestrator.usesSreLoadCoordinator("habitrain_core:sre:role_rotation"));
+        assertTrue(ModeMapVoteOrchestrator.usesSreLoadCoordinator("habitrain_core:sre:tnt_tag"));
+        assertTrue(ModeMapVoteOrchestrator.usesSreLoadCoordinator("habitrain_core:sre:evil_war"));
+        assertTrue(ModeMapVoteOrchestrator.usesSreLoadCoordinator("habitrain_core:sre:super_loose_end"));
+        assertTrue(ModeMapVoteOrchestrator.usesSreLoadCoordinator("habitrain_core:sre:gambler"));
+        assertTrue(ModeMapVoteOrchestrator.usesSreLoadCoordinator("habitrain_core:sre:role_pick"));
         assertTrue(ModeMapVoteOrchestrator.usesSreLoadCoordinator("sre:repair"));
         assertFalse(ModeMapVoteOrchestrator.usesSreLoadCoordinator("example:sre:murder_preview"));
+        assertFalse(ModeMapVoteOrchestrator.usesSreLoadCoordinator("example:sre:role_rotation_preview"));
         assertFalse(ModeMapVoteOrchestrator.usesSreLoadCoordinator("example:custom_repair_escape_preview"));
         assertFalse(ModeMapVoteOrchestrator.usesSreLoadCoordinator(null));
     }

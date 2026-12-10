@@ -67,12 +67,15 @@ final class RoleArchiveBackdrop implements AutoCloseable {
     }
 
     void renderDesk(GuiGraphics g, int w, int h, int mouseX, int mouseY, float dt,
-                    float openProgress, float alpha, boolean animated) {
+                    float openProgress, float alpha, boolean animated, boolean lightweight) {
+        renderDesk(g, w, h, mouseX, mouseY, dt, 0.0f, openProgress, alpha, animated, lightweight);
+    }
+
+    void renderDesk(GuiGraphics g, int w, int h, int mouseX, int mouseY, float dt, float timeSec,
+                    float openProgress, float alpha, boolean animated, boolean lightweight) {
         if (alpha <= 0.01f) return;
-        ArchiveMaterial.beginFrame(w, h);
-        lamp.step(w, h, mouseX, mouseY, dt, openProgress, animated);
-        RoleArchiveAssets.beginFrameLighting(
-                w, h, lamp.lampScreenX(), lamp.lampScreenY(), lamp.beamDirX(), lamp.beamDirY());
+        ArchiveMaterial.beginFrame(w, h, lightweight);
+        lamp.step(w, h, mouseX, mouseY, dt, timeSec, openProgress, animated);
         ArchiveMaterial.draw(g, ArchiveMaterial.WALNUT_DESK, 0, 0, w, h, alpha);
     }
 
@@ -149,6 +152,72 @@ final class RoleArchiveBackdrop implements AutoCloseable {
     }
 
     /**
+     * Renders a delicate cool-silver 3D volumetric air shaft slanting down from the single upper-front carriage window
+     * strictly when the desk reading lamp is OFF ({@code lampDarkness > 0}). Sweeps unidirectionally right-to-left
+     * across the 3-lamp periodic lattice so the outgoing left beam tail hands off seamlessly to the incoming right beam.
+     */
+    void renderNocturnalWindowAirShaft(GuiGraphics g, int w, int h, float alpha, boolean lightweight) {
+        if (lightweight || alpha <= 0.01f || w <= 16 || h <= 16) return;
+        float dark = ArchiveMaterial.lampDarkness();
+        if (dark <= 0.01f) return;
+
+        float phase = ArchiveMaterial.windowPhase();
+        phase = phase - (float) Math.floor(phase);
+        float pitch = ArchiveMaterial.windowLampPitch();
+        if (pitch <= 0.5f) {
+            pitch = ArchiveLamp.computeTrainLampPitch(w, h);
+        }
+
+        float nyTop = -0.16f;
+        float nyBot = 0.98f;
+        float topY = nyTop * h;
+        float botY = nyBot * h;
+        float depthTop = ArchiveLamp.WALL_BASE_DEPTH + ArchiveLamp.WALL_DEPTH_SLOPE * Mth.clamp(nyTop, -0.15f, 1.25f);
+        float depthBot = ArchiveLamp.WALL_BASE_DEPTH + ArchiveLamp.WALL_DEPTH_SLOPE * Mth.clamp(nyBot, -0.15f, 1.25f);
+        float perspTop = ArchiveLamp.PERSP_BASE + ArchiveLamp.PERSP_SLOPE * Mth.clamp(nyTop, -0.15f, 1.25f);
+        float perspBot = ArchiveLamp.PERSP_BASE + ArchiveLamp.PERSP_SLOPE * Mth.clamp(nyBot, -0.15f, 1.25f);
+
+        GuiGeo glow = GuiGeo.glow(g);
+        for (int k = -1; k <= 1; k++) {
+            float s = (phase - 0.5f + k) * pitch;
+            float absS = Math.abs(s);
+            float supportEnv = 1.0f - ArchiveLamp.smoothstepPublic(0.58f * pitch, 1.38f * pitch, absS);
+            if (supportEnv <= 0.002f) continue;
+
+            float s2 = Math.min(s * s, 2.4f);
+            float lampPower = supportEnv / (float) Math.pow(1.0 + 0.38 * s2, 0.78);
+            if (lampPower <= 0.01f) continue;
+
+            float foreshorten = 1.0f - 0.22f * Math.min(1.15f, absS);
+            float topCenter = w * 0.5f + (ArchiveLamp.WALL_PIVOT_AX - s * depthTop) * h;
+            float botCenter = w * 0.5f + (ArchiveLamp.WALL_PIVOT_AX - s * depthBot) * h;
+            float topHalfW = h * (ArchiveLamp.WIN_HALF_W * perspTop * foreshorten);
+            float botHalfW = h * (ArchiveLamp.WIN_HALF_W * perspBot * foreshorten);
+
+            int cTop = DecoArt.a(0xFFB8D4FF, 0.025f * dark * lampPower * alpha);
+            int cEdgeTop = DecoArt.a(0xFF7EA6E8, 0.0f);
+            int cBot = DecoArt.a(0xFF94B8F0, 0.0065f * dark * lampPower * alpha);
+            int cEdgeBot = DecoArt.a(0xFF7EA6E8, 0.0f);
+
+            // Left feathered volumetric window-pane flank
+            glow.quad(
+                    topCenter - topHalfW, topY, cEdgeTop,
+                    botCenter - botHalfW, botY, cEdgeBot,
+                    botCenter - botHalfW * 0.16f, botY, cBot,
+                    topCenter - topHalfW * 0.16f, topY, cTop
+            );
+            // Right feathered volumetric window-pane flank (split softly around the central window mullion)
+            glow.quad(
+                    topCenter + topHalfW * 0.16f, topY, cTop,
+                    botCenter + botHalfW * 0.16f, botY, cBot,
+                    botCenter + botHalfW, botY, cEdgeBot,
+                    topCenter + topHalfW, topY, cEdgeTop
+            );
+        }
+        glow.end();
+    }
+
+    /**
      * Draws a wide, softly scattered volumetric air veil using a 20-slice angular cosine bell
      * (reaching exact 0 at both side edges) and 3-band radial attenuation to eliminate sharp cone edges.
      */
@@ -218,4 +287,3 @@ final class RoleArchiveBackdrop implements AutoCloseable {
         ArchiveItemModel3D.closeShared();
     }
 }
-

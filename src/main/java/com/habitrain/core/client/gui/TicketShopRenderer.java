@@ -55,6 +55,10 @@ public final class TicketShopRenderer {
         hovered = null;
     }
 
+    public @org.jetbrains.annotations.Nullable TicketShopLayout currentLayout() {
+        return layout;
+    }
+
     public boolean contains(double mouseX, double mouseY) {
         return layout != null && layout.contains(mouseX, mouseY);
     }

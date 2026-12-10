@@ -90,7 +90,7 @@ class ExerciseTaskBlocksTest {
         assertNotNull(at);
         String targetInvoke = (String) annotationValue(at, "target");
         int ordinal = (Integer) annotationValue(at, "ordinal");
-        assertEquals(4, ordinal);
+        assertEquals(3, ordinal);
 
         ClassNode mapScanner = readClass("org/agmas/noellesroles/utils/MapScanner");
         MethodNode classifyState = mapScanner.methods.stream()
