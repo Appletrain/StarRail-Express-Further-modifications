@@ -372,7 +372,7 @@ public final class GreedComponent implements RoleComponent, ServerTickingCompone
             }
         }
         ItemStack pouch = GreedPouchItem.createBoundPouch(sp, roundId);
-        if (!sp.getInventory().add(pouch)) {
+        if (!io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(sp, pouch)) {
             // Prefer keep on player; if full, force into slot 0 and preserve the
             // displaced item by dropping it instead of silently overwriting it.
             ItemStack displaced = sp.getInventory().getItem(0);

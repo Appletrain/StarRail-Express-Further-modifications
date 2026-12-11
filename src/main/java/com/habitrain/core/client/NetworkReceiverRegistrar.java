@@ -154,6 +154,9 @@ public class NetworkReceiverRegistrar {
                 HabiTrainCore.LOGGER.info("收到服务端完整配置同步 ({} 字节)", payload.getConfigJson().length());
                 ConfigManager.getInstance().applySyncFromJson(payload.getConfigJson());
                 InstinctColorHelper.markDirty();
+                if (context.client().screen instanceof io.wifi.starrailexpress.client.gui.screen.MapIntroduceScreen introScreen) {
+                    introScreen.refreshProfiles();
+                }
             });
         });
 
@@ -208,6 +211,9 @@ public class NetworkReceiverRegistrar {
                 executeIfConnected(ctx, () -> {
                     OptionVoteState.applyProfiles(payload);
                     com.habitrain.core.client.cache.ClientMapIntroCache.applyProfiles(payload);
+                    if (ctx.client().screen instanceof io.wifi.starrailexpress.client.gui.screen.MapIntroduceScreen introScreen) {
+                        introScreen.refreshProfiles();
+                    }
                 }));
 
         // 14c) 地图预览上传确认 S2C 接收器（按请求 ID 关联，仅匹配当前连接世代）

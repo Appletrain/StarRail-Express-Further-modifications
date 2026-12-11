@@ -67,7 +67,14 @@ public abstract class DollTailorBackpackMixin extends Screen implements DollTail
         }
         int centerY = InventoryShopLayoutAccess.centerY(this);
         habitrain$patterns().drawPagination(g, this, centerY);
-        if (habitrain$rosterIds.isEmpty()) g.drawCenteredString(Minecraft.getInstance().font,
-                Component.translatable("screen.habitrain_core.doll_tailor.empty"), width / 2, centerY + 80, 0xDABF89);
+        if (habitrain$rosterIds.isEmpty()) {
+            Component emptyHint = Component.translatable("screen.habitrain_core.doll_tailor.empty");
+            if (InventoryShopLayoutAccess.isStripManagedScreen(this)) {
+                InventoryShopLayoutAccess.registerSelectionHint(this, emptyHint, 0xFFDABF89);
+            } else {
+                g.drawCenteredString(Minecraft.getInstance().font,
+                        emptyHint, width / 2, centerY + 80, 0xDABF89);
+            }
+        }
     }
 }

@@ -288,7 +288,7 @@ public final class IdiotService {
         }
         if (!found) {
             ItemStack egg = new ItemStack(IdiotContent.EGG); bind(egg, player);
-            changed |= player.getInventory().add(egg);
+            changed |= io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(player, egg);
         }
         if (changed) { player.getInventory().setChanged(); player.containerMenu.broadcastChanges(); }
     }

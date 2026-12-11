@@ -41,7 +41,7 @@ import java.util.UUID;
  *
  * <p>正中是一张深蓝车票（照片窗里是跟随鼠标的玩家模型、旅客信息、候车路线、本局参与打孔、随身行李
  * 快捷栏；副券上是翻牌时钟、检票戳与条码）。上游的便捷菜单项被做成齿孔邮票，一半插在票的上沿后、
- * 一半插在下沿后：悬停抽出、点击盖邮戳后执行原动作。两侧背景是由飞散线条拼合成型的线框机车与星穹仪。
+ * 一半插在下沿后：悬停抽出、点击盖邮戳后执行原动作。
  * 车票、衬纸与邮票位置不随鼠标移动；只有选中或操作邮票时才给予交互反馈。</p>
  *
  * <p>整页按设计单位（DU）排版，再乘布局缩放 {@code k}；k 取到「k × GUI 缩放」为整数，
@@ -83,8 +83,6 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private static final long NAME_START_MS = 360L;
     private static final long CLOCK_AT_MS = 540L;
     private static final long CHECK_AT_MS = 700L;
-    private static final long WIRE_START_MS = 60L;
-    private static final long WIRE_MS = 1500L;
     private static final long ACTION_DELAY_MS = 200L;
     private static final long REENTRY_MS = 260L;
     private static final long PUNCH_MS = 420L;
@@ -94,9 +92,6 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private static final String MAP_ROTATION_KEY = "screen.limited_inventory.menu.map_rotation";
     private static final String ROLE_ROSTER_KEY = "screen.limited_inventory.menu.roster";
     private static final String PARTICIPATE_HINT_KEY = "screen.limited_inventory.button.participate.hover_text";
-
-    private static final Wire3D.Style LOCO_STYLE = new Wire3D.Style(RailArt.BRASS_LIGHT, 0.5f, 2.4f, 0.1f, 0.72f);
-    private static final Wire3D.Style SKY_STYLE = new Wire3D.Style(0xFFCFE0FF, 0.5f, 2.4f, 0.1f, 0.65f);
 
     private final Minecraft mc = Minecraft.getInstance();
     private final TicketPerformanceButton modeButton;
@@ -108,7 +103,6 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private final TicketClockText clockText = new TicketClockText();
     private final TicketTextCache texts = new TicketTextCache();
     private final GuiGeo.CachedMesh paperMesh = new GuiGeo.CachedMesh();
-    private final GuiGeo.CachedMesh stillWires = new GuiGeo.CachedMesh();
     private final int[][] slotPositions = new int[9][2];
     private final boolean[] slotVisible = new boolean[9];
     private boolean lightweight;
@@ -119,11 +113,6 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private int revealedCharacters = -1;
     private String dateString;
     private Component dateLabel;
-    private final Wire3D.Mesh motion = new Wire3D.Mesh();
-    private final Wire3D.Mesh sky = new Wire3D.Mesh();
-    private final Wire3D.Mesh smoke = new Wire3D.Mesh();
-    private final Wire3D.View view = new Wire3D.View();
-    private final float[] point = new float[3];
     private TicketArt.Shape shape = TicketArt.Shape.of(TICKET_W, TICKET_H, STUB_X / TICKET_W);
     private Button participation;
 
@@ -286,7 +275,6 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     /** May be called repeatedly, including before returning from a child screen. */
     public void releaseResources() {
         paperMesh.close();
-        stillWires.close();
         for (Stamp stamp : stamps) stamp.art.close();
     }
 
@@ -347,7 +335,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
     // ==================== 渲染 ====================
 
-    /** 背景层：背景、线框模型、邮票、车票与槽位框。物品由上游随后画在 {@link #slotPosition} 处。 */
+    /** 背景层：背景、衬纸、邮票、车票与槽位框。物品由上游随后画在 {@link #slotPosition} 处。 */
     public void render(GuiGraphics g, int mouseX, int mouseY) {
         long now = Util.getMillis();
         if (openedAt < 0L) {
@@ -379,7 +367,6 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
         drawBackdrop(g, now);
         if (!lightweight) {
-            drawWireModels(g, now);
             drawBackingSheets(g, now);
         }
         drawStamps(g, font, now);
@@ -564,113 +551,6 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         float fade = Mth.sin(p * Mth.PI);
         geo.line(hx - dx * tail, hy - dy * tail, hx, hy, 0.8f, RailArt.a(0xFFDCE6FF, 0), RailArt.a(0xFFFFFFFF, 0.8f * fade));
         geo.softGlow(hx, hy, 4.0f, 4.0f, 0xFFFFFFFF, Math.round(110 * fade));
-    }
-
-    // ---------- 线框模型 ----------
-
-    private void drawWireModels(GuiGraphics g, long now) {
-        boolean still = motionScale <= 0.01f;
-        float time = (now - openedAt) / 1000.0f * motionScale;
-        float assemble = reentryAt >= 0L || motionScale <= 0.01f ? 1.0f
-                : TransitionFx.clamp01((now - openedAt - WIRE_START_MS) / (float) WIRE_MS);
-        float after = (now - openedAt - WIRE_START_MS - WIRE_MS) / 450.0f;
-        float pulse = !still && reentryAt < 0L && after > 0.0f && after < 1.0f ? Mth.sin(after * Mth.PI) : 0.0f;
-        float hw = width / 2.0f / k;
-        float hh = height / 2.0f / k;
-        float side = Math.max(0.0f, hw - TICKET_W / 2.0f);
-
-        g.pose().pushPose();
-        try {
-        g.pose().translate(centerX, centerY, 0.0f);
-        g.pose().scale(k, k, 1.0f);
-        if (still && stillWires.ready()) {
-            stillWires.draw(g, 1, true);
-            return;
-        }
-        GuiGeo geo = still ? GuiGeo.record() : GuiGeo.glow(g);
-
-        // 右下：原地奔跑的蒸汽机车
-        // 车头朝右前方（远离车票），煤水车尾藏到票后
-        float locoSize = Mth.clamp(side * 0.56f, 40.0f, 100.0f);
-        float locoX = Math.min(TICKET_W / 2.0f + side * 0.52f, hw - locoSize * 0.96f - 8.0f);
-        float locoY = Math.min(64.0f, hh * 0.36f);
-        float yaw = 0.6f + 0.07f * Mth.sin(time * 0.37f);
-        float pitch = -0.3f;
-        view.orient(yaw, pitch, 0.0f)
-                .origin(WireModels.LOCO_CENTER_X, WireModels.LOCO_CENTER_Y, 0.0f)
-                .at(locoX, locoY, locoSize / WireModels.LOCO_RADIUS, WireModels.LOCO_RADIUS * 3.0f,
-                        WireModels.LOCO_RADIUS);
-        float locoAlpha = 0.6f * (1.0f + pulse * 0.6f);
-        Wire3D.draw(geo, WireModels.LOCOMOTIVE, view, LOCO_STYLE, locoAlpha, assemble, 11);
-        float travel = time * 2.4f;
-        motion.clear();
-        WireModels.locomotiveMotion(motion, -travel / 0.82f, travel);
-        Wire3D.draw(geo, motion, view, LOCO_STYLE, locoAlpha * 0.85f, assemble, 23);
-        // 烟圈
-        for (int i = 0; i < 4; i++) {
-            float age = (time * 0.42f + i / 4.0f) % 1.0f;
-            smoke.clear();
-            WireModels.smokeRing(smoke, age, time * 1.3f + i * 2.0f);
-            float a = (float) Math.pow(1.0f - age, 1.4f) * 0.5f * assemble;
-            Wire3D.draw(geo, smoke, view, LOCO_STYLE, a, 1.0f, 31 + i);
-        }
-        // 车头灯与光束
-        float lampVisible = TransitionFx.clamp01((assemble - 0.85f) / 0.15f);
-        if (lampVisible > 0.0f) {
-            view.project(WireModels.LAMP_X + 0.05f, WireModels.LAMP_Y - 0.05f, 0.0f);
-            float lx = view.px;
-            float ly = view.py;
-            view.project(WireModels.LAMP_X + 7.5f, WireModels.LAMP_Y - 1.6f, 0.0f);
-            float fx = view.px;
-            float fy = view.py;
-            float dx = fx - lx;
-            float dy = fy - ly;
-            float len = Mth.sqrt(dx * dx + dy * dy);
-            if (len > 0.5f) {
-                float nx = -dy / len;
-                float ny = dx / len;
-                float spread = len * 0.22f;
-                int bright = RailArt.a(RailArt.LAMP, 0.2f * lampVisible);
-                int clear = RailArt.a(RailArt.LAMP, 0);
-                geo.quad(lx + nx * 0.8f, ly + ny * 0.8f, bright, fx + nx * spread, fy + ny * spread, clear,
-                        fx - nx * spread, fy - ny * spread, clear, lx - nx * 0.8f, ly - ny * 0.8f, bright);
-            }
-            geo.softGlow(lx, ly, 7.0f, 7.0f, RailArt.LAMP, Math.round(150 * lampVisible));
-        }
-
-        // 左上：放大的星穹仪，按画幅限高并为左边缘留出空间
-        float skySize = Math.min(Mth.clamp(side * 0.9f, 60.0f, 132.0f), hh * 0.7f);
-        float skyX = -Math.min(TICKET_W / 2.0f + side * 0.5f, hw - skySize * 0.72f - 8.0f);
-        float skyY = -Math.min(64.0f, hh * 0.36f);
-        float spin = time * 0.35f;
-        view.orient(-0.5f + time * 0.06f, -0.24f, 0.12f)
-                .origin(0.0f, -0.35f, 0.0f)
-                .at(skyX, skyY, skySize / WireModels.ARMILLARY_RADIUS, WireModels.ARMILLARY_RADIUS * 3.4f,
-                        WireModels.ARMILLARY_RADIUS);
-        sky.clear();
-        WireModels.armillary(sky, spin);
-        Wire3D.draw(geo, sky, view, SKY_STYLE, 0.55f * (1.0f + pulse * 0.6f), assemble, 47);
-        if (assemble >= 1.0f) {
-            int[] planets = {RailArt.LAMP, RailArt.RUBY, RailArt.CHAMPAGNE};
-            float[] speeds = {0.9f, 0.52f, 0.27f};
-            for (int i = 0; i < planets.length; i++) {
-                WireModels.eclipticPoint(spin, time * speeds[i] + i * 2.1f, point);
-                view.project(point[0], point[1], point[2]);
-                float light = view.depthLight(view.pz, 0.6f);
-                geo.softGlow(view.px, view.py, 5.0f, 5.0f, planets[i], Math.round(150 * light));
-                geo.disc(view.px, view.py, 1.1f, RailArt.a(planets[i], 0.9f * light));
-            }
-            view.project(0, 0, 0);
-            geo.softGlow(view.px, view.py, 9.0f, 9.0f, RailArt.BRASS_LIGHT,
-                    Math.round(90 + 30 * Mth.sin(time * 2.0f)));
-        }
-        if (still) {
-            stillWires.upload(geo);
-            stillWires.draw(g, 1, true);
-        } else {
-            geo.end();
-        }
-        } finally { g.pose().popPose(); }
     }
 
     // ---------- 邮票 ----------

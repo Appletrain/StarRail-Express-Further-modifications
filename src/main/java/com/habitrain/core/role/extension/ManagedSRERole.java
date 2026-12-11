@@ -156,7 +156,7 @@ public class ManagedSRERole extends NormalRole {
                 throw new IllegalStateException("RoleFactory returned id " + role.identifier()
                         + " but definition requires " + def.key());
             }
-            applyCommonProfiles(role, def);
+            applyCommonProfiles(role, def, true);
             return role;
         }
         return from(def);
@@ -195,12 +195,12 @@ public class ManagedSRERole extends NormalRole {
                 def
         );
 
-        applyCommonProfiles(role, def);
+        applyCommonProfiles(role, def, false);
         return role;
     }
 
     /** Applies the non-inventory, non-shop profiles to any {@code SRERole}. */
-    private static void applyCommonProfiles(SRERole role, RoleDefinition def) {
+    private static void applyCommonProfiles(SRERole role, RoleDefinition def, boolean customFactory) {
         RoleFactionProfile faction = def.faction();
         RoleSpawnProfile spawn = def.spawn();
         RoleCompatibilityProfile compatibility = def.compatibility();
@@ -212,29 +212,31 @@ public class ManagedSRERole extends NormalRole {
         if (compatibility.sparseSlotKey() != null) {
             role.setComponentKey(compatibility.sparseSlotKey());
         }
-        role.setCanSeeCoin(compatibility.canSeeCoin());
+        if (!customFactory || compatibility.canSeeCoinExplicit()) {
+            role.setCanSeeCoin(compatibility.canSeeCoin());
+        }
         if (compatibility.canPickUpRevolverExplicit()) {
             role.setCanPickUpRevolver(compatibility.canPickUpRevolver());
         }
-        role.setCanBeRandomedByOtherRoles(compatibility.canBeRandomed());
-        if (compatibility.otherModeRole()) {
-            role.setOtherModeRole(true);
-        } else {
-            role.setOtherModeRole(false);
+        if (!customFactory || compatibility.canBeRandomedExplicit()) {
+            role.setCanBeRandomedByOtherRoles(compatibility.canBeRandomed());
+        }
+        if (!customFactory || compatibility.otherModeRoleExplicit()) {
+            role.setOtherModeRole(compatibility.otherModeRole());
         }
         if (compatibility.specialMapRole() != null
                 && compatibility.specialMapRole() != io.wifi.starrailexpress.api.SRERole.SpecialMapRoleMap.ALL) {
             role.setSpecialMapRole(compatibility.specialMapRole());
         }
-        if (compatibility.hiddenForRotation()) {
-            role.setHiddenForRoleRotation(true);
-        } else {
-            role.setHiddenForRoleRotation(false);
+        if (!customFactory || compatibility.hiddenForRotationExplicit()) {
+            role.setHiddenForRoleRotation(compatibility.hiddenForRotation());
         }
-        if (!compatibility.canBeSelfSelected()) {
-            role.addFlag(RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
-        } else {
-            role.removeFlag(RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+        if (!customFactory || compatibility.canBeSelfSelectedExplicit()) {
+            if (!compatibility.canBeSelfSelected()) {
+                role.addFlag(RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+            } else {
+                role.removeFlag(RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+            }
         }
         if (compatibility.occupiedRoleCount() != 1) {
             role.setOccupiedRoleCount(compatibility.occupiedRoleCount());

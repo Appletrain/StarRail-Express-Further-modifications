@@ -2,6 +2,8 @@ package com.habitrain.core.client.mixin;
 
 import com.habitrain.core.client.EliminatedRestPromptState;
 import com.habitrain.core.client.gui.AppleInventoryCrewDocket;
+import com.habitrain.core.client.gui.AppleInventoryPlayerStrip;
+import com.habitrain.core.client.gui.InGameInventoryBackdrop;
 import com.habitrain.core.client.gui.TicketInventoryLayer;
 import com.habitrain.core.client.gui.TicketMenuTray;
 import com.habitrain.core.client.gui.TicketPerformanceButton;
@@ -10,6 +12,7 @@ import com.habitrain.core.client.gui.TicketShopRenderer;
 import com.habitrain.core.client.gui.TicketShopStyleButton;
 import com.habitrain.core.client.gui.InventoryShopLayoutAccess;
 import com.habitrain.core.client.config.ClientVisualPreferences;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -18,6 +21,7 @@ import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedHandledScreen;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
 import io.wifi.starrailexpress.util.ShopEntry;
 import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.Button;
@@ -37,11 +41,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.agmas.noellesroles.client.widget.ExecutionerPlayerWidget;
 import org.agmas.noellesroles.client.widget.BodymakerDeathReasonWidget;
+import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -51,7 +58,7 @@ import org.lwjgl.glfw.GLFW;
  * <p>上游的菜单按钮、翻页箭头与参与按钮仍然创建（其它 mixin 依赖它们），只是隐藏起来，
  * 由邮票与票价框代为触发；等待时快捷栏槽位改排到车票的「随身行李」格里。</p>
  */
-@Mixin(LimitedInventoryScreen.class)
+@Mixin(value = LimitedInventoryScreen.class, priority = 1500)
 public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<InventoryMenu>
         implements TicketShopRenderer.ScreenAccess, InventoryShopLayoutAccess {
     @Unique
@@ -101,6 +108,8 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
     @Unique
     private AppleInventoryCrewDocket habitrain$crewDocket;
     @Unique
+    private AppleInventoryPlayerStrip habitrain$playerStrip;
+    @Unique
     private boolean habitrain$shopActive;
     @Unique
     private boolean habitrain$expandedShop;
@@ -114,6 +123,8 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
     private boolean habitrain$directRoleOverflow;
     @Unique
     private boolean habitrain$openedWhileResting;
+    @Unique
+    private long habitrain$inGameBackdropOpenedAtMs = -1L;
 
     protected LimitedInventoryTicketMixin(InventoryMenu handler, Inventory inventory, Component title) {
         super(handler, inventory, title);
@@ -152,7 +163,7 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
 
     @Override
     public int habitrain$inventoryCenterY() {
-        return habitrain$gameView() && habitrain$expandedShop
+        return habitrain$gameView() && (habitrain$expandedShop || habitrain$isPlayerStripActive())
                 ? this.y : (this.height - TicketShopLayout.HOTBAR_HEIGHT) / 2;
     }
 
@@ -161,6 +172,69 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         if (habitrain$roleSelection) return;
         habitrain$roleSelection = true;
         if (!habitrain$initializing && habitrain$shop != null) refreshShopLayout();
+    }
+
+    @Override
+    public boolean habitrain$isPlayerStripActive() {
+        return habitrain$gameRunning()
+                && ClientVisualPreferences.isDecoratedShopEnabled()
+                && (habitrain$ticket == null || habitrain$ticket.usable());
+    }
+
+    @Override
+    public void habitrain$registerSelectionHint(@Nullable Component hint, int accentColor) {
+        if (habitrain$playerStrip == null) {
+            habitrain$playerStrip = new AppleInventoryPlayerStrip();
+        }
+        habitrain$playerStrip.registerHint(hint, accentColor);
+        if (hint != null && !hint.getString().isBlank()) {
+            habitrain$reserveRoleSelection();
+        }
+    }
+
+    @Override
+    public int habitrain$playerStripTop() {
+        if (habitrain$playerStrip != null && habitrain$playerStrip.isVisible()) {
+            return habitrain$playerStrip.topOrNegative();
+        }
+        return this.y + TicketShopLayout.HOTBAR_HEIGHT + TicketShopLayout.HOTBAR_PLAYER_GAP;
+    }
+
+    @Override
+    public int habitrain$playerStripLeft() {
+        if (habitrain$playerStrip != null && habitrain$playerStrip.isVisible()) {
+            return habitrain$playerStrip.leftBoundOrMax();
+        }
+        return Integer.MAX_VALUE;
+    }
+
+    @Unique
+    private float habitrain$trayScale() {
+        return AppleInventoryPlayerStrip.resolveTrayScale(this.width, this.height);
+    }
+
+    @Unique
+    private Set<Object> habitrain$coreExcludedButtons() {
+        Set<Object> set = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (shopWidgets != null) set.addAll(shopWidgets);
+        if (shopPrevPageButton != null) set.add(shopPrevPageButton);
+        if (shopNextPageButton != null) set.add(shopNextPageButton);
+        if (waitingMenuButtons != null) set.addAll(waitingMenuButtons);
+        if (waitingPrevPageButton != null) set.add(waitingPrevPageButton);
+        if (waitingNextPageButton != null) set.add(waitingNextPageButton);
+        if (participationButton != null) set.add(participationButton);
+        if (menuButton != null) set.add(menuButton);
+        if (menuSelections != null) set.addAll(menuSelections);
+        return set;
+    }
+
+    @Unique
+    private void habitrain$onShopStyleToggled() {
+        habitrain$syncTicketState();
+        if (habitrain$gameView()) {
+            this.clearWidgets();
+            this.init();
+        }
     }
 
     @Inject(method = "init", at = @At("HEAD"))
@@ -173,6 +247,13 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         habitrain$expandedShop = false;
         habitrain$directRoleWidgets.clear();
         habitrain$directRoleOverflow = false;
+        if (habitrain$playerStrip == null) {
+            habitrain$playerStrip = new AppleInventoryPlayerStrip();
+        }
+        habitrain$playerStrip.onScreenInit();
+        if (habitrain$shop != null) {
+            habitrain$shop.resetScroll();
+        }
     }
 
     @Inject(method = "init", at = @At("TAIL"))
@@ -188,7 +269,7 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         this.addWidget(habitrain$ticket);
         if (habitrain$tray == null) {
             habitrain$tray = new TicketMenuTray(habitrain$modeButton,
-                    new TicketShopStyleButton(this::habitrain$syncTicketState));
+                    new TicketShopStyleButton(this::habitrain$onShopStyleToggled));
         }
         LimitedInventoryScreen self = (LimitedInventoryScreen) (Object) this;
         habitrain$tray.rebuild(menuSelections, self::toggleViewMenu, () -> this.isMenuOpen);
@@ -196,9 +277,23 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         this.addWidget(habitrain$tray);
         if (habitrain$shop == null) habitrain$shop = new TicketShopRenderer();
         if (habitrain$crewDocket == null) habitrain$crewDocket = new AppleInventoryCrewDocket();
+        if (habitrain$playerStrip == null) habitrain$playerStrip = new AppleInventoryPlayerStrip();
+        habitrain$crewDocket.onScreenInit();
+        if (habitrain$isPlayerStripActive()) {
+            habitrain$playerStrip.commitFrameHint();
+            habitrain$playerStrip.syncAndPrepare(self, habitrain$coreExcludedButtons(),
+                    this.y, habitrain$trayScale(), false, EliminatedRestPromptState.isResting());
+            if (habitrain$playerStrip.hasRoleContent()) {
+                habitrain$roleSelection = true;
+            }
+        }
         habitrain$initializing = false;
         habitrain$syncTicketState();
         refreshShopLayout();
+        if (habitrain$isPlayerStripActive()) {
+            habitrain$playerStrip.syncAndPrepare(self, habitrain$coreExcludedButtons(),
+                    this.y, habitrain$trayScale(), false, EliminatedRestPromptState.isResting());
+        }
         habitrain$hideUpstreamWaitingWidgets();
         habitrain$hideUpstreamGameMenu();
     }
@@ -231,33 +326,112 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         }
     }
 
+    /**
+     * Dims the underlying 3D carriage world and passive HUD by 20% while the in-game inventory is open,
+     * strictly before any {@code @At("HEAD")} role-pagination labels or inventory foreground widgets draw.
+     */
+    @WrapMethod(method = "render")
+    private void habitrain$renderInGameBackdropFirst(GuiGraphics graphics, int mouseX, int mouseY,
+                                                     float delta, Operation<Void> original) {
+        if (habitrain$gameRunning()) {
+            long now = Util.getMillis();
+            if (habitrain$inGameBackdropOpenedAtMs < 0L) {
+                habitrain$inGameBackdropOpenedAtMs = now;
+            }
+            boolean animated = !ClientVisualPreferences.isLightweightInventory()
+                    && this.minecraft != null
+                    && this.minecraft.options != null
+                    && this.minecraft.options.screenEffectScale().get() > 0.01;
+            try {
+                InGameInventoryBackdrop.render(graphics, this.width, this.height,
+                        now - habitrain$inGameBackdropOpenedAtMs, animated);
+            } catch (RuntimeException ignored) {
+                RenderSystem.enableDepthTest();
+            }
+        } else {
+            habitrain$inGameBackdropOpenedAtMs = -1L;
+        }
+        original.call(graphics, mouseX, mouseY, delta);
+    }
+
+    @Override
+    public void renderTransparentBackground(GuiGraphics graphics) {
+        if (!habitrain$gameRunning() && !habitrain$ticketView()) {
+            super.renderTransparentBackground(graphics);
+        }
+    }
+
     @Inject(method = "render", at = @At("HEAD"))
     private void habitrain$prepareFrame(GuiGraphics graphics, int mouseX, int mouseY, float delta, CallbackInfo ci) {
         habitrain$syncTicketState();
-        habitrain$syncDirectRoleWidgets();
+        boolean stripActive = habitrain$isPlayerStripActive();
+        if (!stripActive) {
+            if (habitrain$playerStrip != null) {
+                habitrain$playerStrip.restoreHiddenWidgets(this);
+            }
+            habitrain$syncDirectRoleWidgets();
+        }
         habitrain$hideUpstreamWaitingWidgets();
         habitrain$hideUpstreamGameMenu();
         if (habitrain$gameView()) {
             LimitedInventoryScreen self = (LimitedInventoryScreen) (Object) this;
             boolean trayHover = habitrain$tray.isMouseOver(mouseX, mouseY);
+            boolean docketBlocking = habitrain$crewDocket != null
+                    && habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY);
+            boolean pointerBlocked = trayHover || docketBlocking;
+
+            if (stripActive && habitrain$playerStrip != null) {
+                Set<Object> excluded = habitrain$coreExcludedButtons();
+                float trayScale = habitrain$trayScale();
+                boolean resting = EliminatedRestPromptState.isResting();
+                habitrain$playerStrip.commitFrameHint();
+                boolean roleChanged = habitrain$playerStrip.syncAndPrepare(
+                        self, excluded, this.y, trayScale, pointerBlocked, resting);
+                boolean hasRoleNow = habitrain$playerStrip.hasRoleContent();
+                if (roleChanged || (hasRoleNow != habitrain$roleSelection)) {
+                    habitrain$roleSelection = hasRoleNow;
+                    refreshShopLayout();
+                    habitrain$playerStrip.syncAndPrepare(
+                            self, excluded, this.y, trayScale, pointerBlocked, resting);
+                }
+            }
+
             if (habitrain$crewDocket != null) {
                 habitrain$crewDocket.prepareFrame(self, this.x, this.y,
                         habitrain$expandedShop ? habitrain$shop.currentLayout() : null,
-                        shopWidgets, habitrain$directRoleWidgets.keySet(), trayHover);
+                        shopWidgets,
+                        stripActive ? List.of() : habitrain$directRoleWidgets.keySet(),
+                        trayHover);
+                pointerBlocked = trayHover || habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY);
             }
-            boolean pointerBlocked = trayHover
-                    || (habitrain$crewDocket != null && habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY));
             habitrain$shop.beginFrame(self.getShopEntries(), pointerBlocked);
-        } else if (habitrain$crewDocket != null) {
-            habitrain$crewDocket.setInactive();
+        } else {
+            if (habitrain$crewDocket != null) {
+                habitrain$crewDocket.setInactive();
+            }
+            if (habitrain$playerStrip != null) {
+                if (EliminatedRestPromptState.isResting()) {
+                    habitrain$playerStrip.syncAndPrepare(this, habitrain$coreExcludedButtons(),
+                            this.y, habitrain$trayScale(), true, true);
+                } else {
+                    habitrain$playerStrip.restoreHiddenWidgets(this);
+                }
+            }
         }
     }
 
-    /** True while the Executioner heads this role adds directly are still on the screen. */
+    /** True while any adoptable role target widget is present on the screen. */
     @Unique
     private boolean habitrain$hasDirectRoleWidget() {
+        Set<Object> excluded = habitrain$coreExcludedButtons();
         for (var child : this.children()) {
-            if (child instanceof ExecutionerPlayerWidget || child instanceof BodymakerDeathReasonWidget) return true;
+            if (child instanceof ExecutionerPlayerWidget || child instanceof BodymakerDeathReasonWidget) {
+                return true;
+            }
+            if (child instanceof Button btn && !excluded.contains(btn)
+                    && AppleInventoryPlayerStrip.isAdoptableTargetButton(btn)) {
+                return true;
+            }
         }
         return false;
     }
@@ -270,6 +444,7 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
     @Unique
     private boolean habitrain$roleSelectionVisible() {
         return habitrain$roleSelection
+                || (habitrain$playerStrip != null && habitrain$playerStrip.hasRoleContent())
                 || !habitrain$directRoleWidgets.isEmpty()
                 || habitrain$hasDirectRoleWidget()
                 || InventoryShopLayoutAccess.hasRoleSelection(this);
@@ -314,10 +489,17 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         this.y = (this.height - this.backgroundHeight) / 2;
         habitrain$expandedShop = false;
         if (habitrain$shop != null) habitrain$shop.clearLayout();
+        boolean stripActive = habitrain$isPlayerStripActive();
         if (!habitrain$gameView() || !ClientVisualPreferences.isDecoratedShopEnabled()
-                || habitrain$shop == null || habitrain$directRoleOverflow) return;
+                || habitrain$shop == null || (!stripActive && habitrain$directRoleOverflow)) return;
         boolean roleSelection = habitrain$roleSelectionVisible();
         if (roleSelection) habitrain$roleSelection = true;
+        if (shopWidgets.isEmpty()) {
+            if (stripActive && roleSelection) {
+                this.y = TicketShopLayout.solveHotbarYWithoutShop(this.height, true);
+            }
+            return;
+        }
         var fitted = TicketShopLayout.fit(this.width, this.height, shopWidgets.size(), roleSelection);
         if (fitted.isEmpty()) return;
         TicketShopLayout layout = fitted.get();
@@ -422,6 +604,9 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                 habitrain$hideUpstreamGameMenu();
                 habitrain$shop.renderPanel(graphics);
                 habitrain$tray.renderStrip(graphics, this.x, this.y, mouseX, mouseY);
+                if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null) {
+                    habitrain$playerStrip.renderStrip(graphics, mouseX, mouseY);
+                }
                 if (habitrain$crewDocket != null) {
                     habitrain$crewDocket.renderBackgroundLayer(graphics, mouseX, mouseY, delta);
                 }
@@ -447,6 +632,9 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
             habitrain$ticket.fail(e);
             habitrain$ticket.setShowing(false);
             habitrain$tray.setActive(false);
+            if (habitrain$playerStrip != null) {
+                habitrain$playerStrip.restoreHiddenWidgets(this);
+            }
             updateWaitingMenuVisibility();
             refreshShopLayout();
             return false;
@@ -462,6 +650,9 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
             // The album is in front of role/shop widgets. Its input has the same priority below.
             habitrain$renderSafely(graphics, () -> {
                 habitrain$shop.renderTooltip(graphics, mouseX, mouseY);
+                if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null) {
+                    habitrain$playerStrip.renderOverlay(graphics);
+                }
                 if (habitrain$crewDocket != null) {
                     habitrain$crewDocket.renderOverlayLayer(graphics, mouseX, mouseY, delta);
                 }
@@ -484,6 +675,9 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
             habitrain$ticket.tick();
         } else if (habitrain$gameView()) {
             habitrain$tray.tick();
+            if (habitrain$crewDocket != null) {
+                habitrain$crewDocket.tick((LimitedInventoryScreen) (Object) this);
+            }
         }
     }
 
@@ -513,8 +707,51 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                     && habitrain$crewDocket.mouseClicked((LimitedInventoryScreen) (Object) this, mouseX, mouseY, button)) {
                 return true;
             }
+            if (habitrain$expandedShop && habitrain$shop.shouldConsumeNonViewportClick(mouseX, mouseY, button)) {
+                return true;
+            }
+            if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null
+                    && habitrain$playerStrip.mouseClicked(mouseX, mouseY, button)) {
+                return true;
+            }
         }
         return super.mouseClicked(mouseX, mouseY, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (habitrain$gameView()) {
+            if (habitrain$crewDocket != null
+                    && habitrain$crewDocket.mouseDragged(mouseX, mouseY, button, deltaX, deltaY)) {
+                return true;
+            }
+            if (habitrain$expandedShop && habitrain$shop.mouseDragged(mouseX, mouseY, button)) {
+                return true;
+            }
+            if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null
+                    && habitrain$playerStrip.mouseDragged(mouseX, mouseY, button)) {
+                return true;
+            }
+        }
+        return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (habitrain$gameView()) {
+            if (habitrain$crewDocket != null
+                    && habitrain$crewDocket.mouseReleased(mouseX, mouseY, button)) {
+                return true;
+            }
+            if (habitrain$expandedShop && habitrain$shop.mouseReleased(button)) {
+                return true;
+            }
+            if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null
+                    && habitrain$playerStrip.mouseReleased(button)) {
+                return true;
+            }
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
     }
 
     @Override
@@ -522,6 +759,8 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         // Touchscreen mode must use the relocated ticket's bounds, including its real hotbar slots.
         if (habitrain$ticketView()) return !habitrain$ticket.isMouseOver(mouseX, mouseY);
         if (habitrain$expandedShop && habitrain$shop.contains(mouseX, mouseY)) return false;
+        if (habitrain$gameView() && habitrain$isPlayerStripActive() && habitrain$playerStrip != null
+                && habitrain$playerStrip.contains(mouseX, mouseY)) return false;
         if (habitrain$gameView() && habitrain$tray.isMouseOver(mouseX, mouseY)) return false;
         if (habitrain$gameView() && habitrain$crewDocket != null && habitrain$crewDocket.isMouseOver(mouseX, mouseY)) return false;
         return super.isClickOutsideBounds(mouseX, mouseY, left, top, button);
@@ -534,6 +773,19 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         if (habitrain$gameView() && habitrain$tray.mouseScrolled(mouseX, mouseY, scrollX, scrollY)) return true;
         if (habitrain$gameView() && habitrain$crewDocket != null
                 && habitrain$crewDocket.mouseScrolled(mouseX, mouseY, scrollY)) return true;
+        if (habitrain$gameView()) {
+            // Strict hotzone isolation: wheel inside a scrollable ShopBox only scrolls the shop
+            boolean shopScrollable = habitrain$expandedShop && habitrain$shop.isScrollable();
+            if (shopScrollable && habitrain$shop.contains(mouseX, mouseY)) {
+                return habitrain$shop.mouseScrolled(mouseX, mouseY, scrollY);
+            }
+            if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null) {
+                boolean allowGlobalWheel = !shopScrollable;
+                if (habitrain$playerStrip.mouseScrolled(mouseX, mouseY, scrollX, scrollY, allowGlobalWheel)) {
+                    return true;
+                }
+            }
+        }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
@@ -556,6 +808,11 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                 && habitrain$crewDocket.keyPressed((LimitedInventoryScreen) (Object) this, key, scanCode)) {
             return true;
         }
+        if (habitrain$gameView() && !this.isMenuOpen
+                && habitrain$isPlayerStripActive() && habitrain$playerStrip != null
+                && habitrain$playerStrip.keyPressed(key)) {
+            return true;
+        }
         return super.keyPressed(key, scanCode, modifiers);
     }
 
@@ -572,8 +829,13 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                 habitrain$tray.setActive(false);
                 habitrain$tray.releaseResources();
             }
-            if (habitrain$shop != null) habitrain$shop.beginFrame(List.of(), true);
+            if (habitrain$shop != null) {
+                habitrain$shop.beginFrame(List.of(), true);
+                habitrain$shop.clearLayout();
+            }
             if (habitrain$crewDocket != null) habitrain$crewDocket.onRemoved();
+            if (habitrain$playerStrip != null) habitrain$playerStrip.onRemoved();
+            habitrain$inGameBackdropOpenedAtMs = -1L;
         }
     }
 
@@ -626,7 +888,7 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
             target = "Lio/wifi/starrailexpress/client/gui/screen/ingame/LimitedInventoryScreen;drawMouseoverTooltip(Lnet/minecraft/client/gui/GuiGraphics;II)V"))
     private void habitrain$ticketTooltip(LimitedInventoryScreen self, GuiGraphics graphics, int mouseX, int mouseY,
                                          Operation<Void> original) {
-        if (!habitrain$ticketView() && !habitrain$expandedShop) {
+        if (!habitrain$ticketView() && !habitrain$expandedShop && !habitrain$isPlayerStripActive()) {
             if (habitrain$gameView() && habitrain$tray.isMouseOver(mouseX, mouseY)) return;
             if (habitrain$gameView() && habitrain$crewDocket != null
                     && habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY)) return;

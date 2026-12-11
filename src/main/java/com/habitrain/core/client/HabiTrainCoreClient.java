@@ -116,13 +116,53 @@ public class HabiTrainCoreClient implements ClientModInitializer {
         org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry.register(
                 com.habitrain.core.client.gui.AppleRoleArchiveScreen::new);
         org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry.setSuppressDefaultInventoryIntroOverlay(true);
+        io.wifi.starrailexpress.client.gui.SleeperModalChrome.setLowMotionSupplier(
+                com.habitrain.core.client.config.ClientVisualPreferences::isLightweightInventory);
+        io.wifi.starrailexpress.client.gui.SleeperModalChrome.setLowMotionToggleHandler(() -> {
+            boolean next = !com.habitrain.core.client.config.ClientVisualPreferences.isLightweightInventory();
+            com.habitrain.core.client.config.ClientVisualPreferences.setLightweightInventory(next);
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.getSoundManager() != null) {
+                mc.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
+                        net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value(), 1.48f, 0.20f));
+            }
+        });
         com.habitrain.core.client.gui.PassengerManifestController.init();
+
+        // 航线勘察图鉴（MapIntroduceScreen）零耦合档案提供器与请求桥接
+        io.wifi.starrailexpress.client.gui.screen.MapIntroduceScreen.setSyncRequester(
+                com.habitrain.core.client.cache.ClientMapIntroCache::requestSyncIfNeeded);
+        io.wifi.starrailexpress.client.gui.screen.MapIntroduceScreen.setProfileProvider(mapId -> {
+            String customName = com.habitrain.core.client.cache.ClientMapIntroCache.getCustomDisplayName(mapId);
+            String desc = com.habitrain.core.client.cache.ClientMapIntroCache.getDescription(mapId);
+            java.util.List<String> tags = com.habitrain.core.client.cache.ClientMapIntroCache.getTags(mapId);
+            byte[] previewBytes = com.habitrain.core.client.cache.ClientMapIntroCache.getPreviewBytes(mapId);
+            com.habitrain.core.client.gui.MapVotePreviewCache.Decoded decoded =
+                    com.habitrain.core.client.gui.MapVotePreviewCache.getOrDecode(mapId, previewBytes);
+            io.wifi.starrailexpress.client.gui.screen.MapIntroduceScreen.PreviewTexture previewTex = decoded != null
+                    ? new io.wifi.starrailexpress.client.gui.screen.MapIntroduceScreen.PreviewTexture(
+                            decoded.texture(), decoded.width(), decoded.height())
+                    : null;
+            boolean pending = previewTex == null
+                    && previewBytes != null && previewBytes.length > 0
+                    && com.habitrain.core.client.gui.MapVotePreviewCache.isPending(mapId);
+            return new io.wifi.starrailexpress.client.gui.screen.MapIntroduceScreen.MapProfileData(
+                    (customName == null || customName.isBlank()) ? null : customName,
+                    (desc == null || desc.isBlank()) ? null : desc,
+                    tags != null ? tags : java.util.List.of(),
+                    com.habitrain.core.client.cache.ClientMapIntroCache.getEffectiveMinPlayers(mapId),
+                    com.habitrain.core.client.cache.ClientMapIntroCache.getEffectiveMaxPlayers(mapId),
+                    previewTex,
+                    pending
+            );
+        });
 
         // 生命周期事件处理（JOIN / DISCONNECT / 游戏结束 / 配置保存回调）
         new ClientLifecycleHandler(shaderMonitor);
         com.habitrain.core.scene.client.replay.ReplayAudioSelfTest.initIfRequested();
         com.habitrain.core.client.gui.RoleArchiveScreenshotSelfTest.initIfRequested();
         com.habitrain.core.client.gui.PassengerManifestScreenshotSelfTest.initIfRequested();
+        com.habitrain.core.client.gui.MapIntroduceScreenshotSelfTest.initIfRequested();
 
         // 注：SREClient.cachedHighLightMap 由 InstinctCacheFixMixin 在 <clinit> 统一替换为 ConcurrentHashMap；
         //     字幕报幕客户端接收由 SRE 原生注册（SREClient），

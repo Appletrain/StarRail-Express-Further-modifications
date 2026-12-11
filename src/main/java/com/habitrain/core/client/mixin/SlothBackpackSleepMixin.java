@@ -80,9 +80,14 @@ public abstract class SlothBackpackSleepMixin extends Screen implements SlothSle
         int centerY = InventoryShopLayoutAccess.centerY(this);
         habitrain$sleepPagination().drawPagination(graphics, this, centerY);
         if (habitrain$sleepRosterEmpty) {
-            graphics.drawCenteredString(Minecraft.getInstance().font,
-                    Component.translatable("screen.habitrain_core.sin_sloth.no_targets"),
-                    width / 2, centerY + 80, 0xFFB8AECF);
+            Component emptyHint = Component.translatable("screen.habitrain_core.sin_sloth.no_targets");
+            if (InventoryShopLayoutAccess.isStripManagedScreen(this)) {
+                InventoryShopLayoutAccess.registerSelectionHint(this, emptyHint, 0xFFB8AECF);
+            } else {
+                graphics.drawCenteredString(Minecraft.getInstance().font,
+                        emptyHint,
+                        width / 2, centerY + 80, 0xFFB8AECF);
+            }
         }
     }
 }

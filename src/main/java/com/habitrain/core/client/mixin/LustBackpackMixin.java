@@ -78,6 +78,10 @@ public abstract class LustBackpackMixin extends Screen {
                 ? Component.translatable("message.habitrain_core.sin_lust.no_targets")
                 : ready ? Component.translatable("screen.habitrain_core.sin_lust.choose_hint")
                 : Component.translatable("message.habitrain_core.sin_lust.selection_cooldown", (state.selectionTicksLeft() + 19) / 20);
-        graphics.drawCenteredString(Minecraft.getInstance().font, hint, width / 2, centerY + 58, 0xFFEF9BCC);
+        if (InventoryShopLayoutAccess.isStripManagedScreen(this)) {
+            InventoryShopLayoutAccess.registerSelectionHint(this, hint, 0xFFEF9BCC);
+        } else {
+            graphics.drawCenteredString(Minecraft.getInstance().font, hint, width / 2, centerY + 58, 0xFFEF9BCC);
+        }
     }
 }

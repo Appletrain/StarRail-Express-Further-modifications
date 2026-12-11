@@ -1,6 +1,8 @@
 package com.habitrain.core.game.sre.role.sins;
 
+import com.habitrain.core.api.role.v2.SkillTargetGuardApi;
 import com.habitrain.core.game.sre.rest.EliminatedRestAreaService;
+import io.wifi.starrailexpress.event.AllowPlayerMarked;
 import io.wifi.starrailexpress.game.GameUtils;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,6 +30,7 @@ public final class ServerAimTargeting {
         return level.players().stream()
                 .filter(candidate -> candidate != self)
                 .filter(ServerAimTargeting::isAliveParticipant)
+                .filter(candidate -> isTargetAllowed(self, candidate))
                 .filter(candidate -> candidate.distanceToSqr(self) <= maxDistSqr)
                 .filter(self::hasLineOfSight)
                 .map(candidate -> toHit(candidate, eye, look, end))
@@ -56,6 +59,18 @@ public final class ServerAimTargeting {
             return new Hit(candidate, targetCenter);
         }
         return null;
+    }
+
+    public static boolean isTargetAllowed(ServerPlayer self, ServerPlayer target) {
+        if (self == null || target == null) return false;
+        try {
+            if (SkillTargetGuardApi.isServerTargetBlocked(self, target.getUUID())) {
+                return false;
+            }
+            return AllowPlayerMarked.EVENT.invoker().allowMarked(self, target);
+        } catch (RuntimeException | LinkageError failure) {
+            return true;
+        }
     }
 
     public static boolean isAliveParticipant(ServerPlayer player) {

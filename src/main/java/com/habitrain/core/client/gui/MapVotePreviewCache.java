@@ -160,6 +160,11 @@ public final class MapVotePreviewCache {
         PENDING_CLOSE.add(new PendingClose(decoded, Util.getMillis() + CLOSE_GRACE_MS));
     }
 
+    /** 当前该地图是否正在后台异步解码预览 PNG（必须在渲染线程调用）。 */
+    public static boolean isPending(String mapId) {
+        return mapId != null && !mapId.isBlank() && IN_FLIGHT.containsKey(mapId);
+    }
+
     /** 占位贴图（模组静态资源，不随缓存释放）。 */
     public static ResourceLocation placeholder() {
         return PLACEHOLDER;

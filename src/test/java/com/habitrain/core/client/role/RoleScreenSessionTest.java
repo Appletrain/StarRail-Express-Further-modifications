@@ -46,4 +46,17 @@ class RoleScreenSessionTest {
         assertThrows(IllegalArgumentException.class, () -> new RoleScreenSession(RoleScreenKind.CONFIRM, List.of(option)));
         assertFalse(new RoleScreenSession(RoleScreenKind.LIST, List.of()).canConfirm());
     }
+
+    @Test void roleScreenIntegratesSleeperModalChromeWithoutVanillaStonePaginationInBytecode() throws Exception {
+        try (var in = RoleScreen.class.getClassLoader()
+                .getResourceAsStream("com/habitrain/core/client/role/RoleScreen.class")) {
+            assertNotNull(in, "RoleScreen.class must be present on test classpath");
+            String bytecode = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.ISO_8859_1);
+            assertTrue(bytecode.contains("SleeperModalChrome"), "RoleScreen must render via SleeperModalChrome");
+            assertTrue(bytecode.contains("SleeperModalChrome$SleeperButton"), "RoleScreen must use styled SleeperButton");
+            assertFalse(bytecode.contains("Button$Builder"), "RoleScreen must not instantiate vanilla stone Button.builder");
+            assertFalse(bytecode.contains("role_screen.previous"), "RoleScreen must remove legacy pagination buttons");
+            assertFalse(bytecode.contains("role_screen.next"), "RoleScreen must remove legacy pagination buttons");
+        }
+    }
 }

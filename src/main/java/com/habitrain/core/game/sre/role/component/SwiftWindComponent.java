@@ -184,9 +184,7 @@ public final class SwiftWindComponent implements RoleComponent {
             if (io.wifi.starrailexpress.cca.SREPlayerPsychoComponent.KEY.get(self).getPsychoTicks() > 0) {
                 markPsychoKnife(knife);
             }
-            if (!self.getInventory().add(knife.copy())) {
-                self.drop(knife.copy(), false);
-            }
+            org.agmas.noellesroles.utils.RoleUtils.giveOrDropItem(self, knife);
             Item item = knife.getItem();
             if (isPsychoActive(self)) {
                 self.getCooldowns().removeCooldown(item);

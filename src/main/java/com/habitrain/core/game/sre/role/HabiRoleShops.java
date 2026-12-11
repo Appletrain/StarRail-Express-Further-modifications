@@ -107,21 +107,13 @@ public final class HabiRoleShops {
         shop.add(new ShopEntry(HabiRoleItems.createBouquet(1), 200, ShopEntry.Type.TOOL) {
             @Override
             public boolean onBuy(@NotNull Player player) {
-                ItemStack stack = HabiRoleItems.createBouquet(1);
-                if (!player.getInventory().add(stack)) {
-                    player.drop(stack, false);
-                }
-                return true;
+                return io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(player, HabiRoleItems.createBouquet(1));
             }
         });
         shop.add(new ShopEntry(HabiRoleItems.createPepperSpray(), 150, ShopEntry.Type.TOOL) {
             @Override
             public boolean onBuy(@NotNull Player player) {
-                ItemStack stack = HabiRoleItems.createPepperSpray();
-                if (!player.getInventory().add(stack)) {
-                    player.drop(stack, false);
-                }
-                return true;
+                return io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(player, HabiRoleItems.createPepperSpray());
             }
         });
         return shop;
@@ -234,11 +226,7 @@ public final class HabiRoleShops {
             @Override
             public boolean onBuy(@NotNull Player player) {
                 if (!canBuy(player)) return false;
-                ItemStack battery = HabiRoleItems.createDroneBattery(1);
-                if (!player.getInventory().add(battery)) {
-                    player.drop(battery, false);
-                }
-                return true;
+                return io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(player, HabiRoleItems.createDroneBattery(1));
             }
         });
 
@@ -253,11 +241,7 @@ public final class HabiRoleShops {
                     com.habitrain.core.game.sre.role.drone.DroneRules.FAKE_KNIFE_PRICE, ShopEntry.Type.TOOL) {
                 @Override
                 public boolean onBuy(@NotNull Player player) {
-                    ItemStack stack = HabiRoleItems.createDroneFakeKnife();
-                    if (!player.getInventory().add(stack)) {
-                        player.drop(stack, false);
-                    }
-                    return true;
+                    return io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(player, HabiRoleItems.createDroneFakeKnife());
                 }
             });
         }
@@ -278,11 +262,7 @@ public final class HabiRoleShops {
                 com.habitrain.core.game.sre.role.drone.DroneRules.PEPPER_SPRAY_PRICE, ShopEntry.Type.TOOL) {
             @Override
             public boolean onBuy(@NotNull Player player) {
-                ItemStack stack = HabiRoleItems.createPepperSpray();
-                if (!player.getInventory().add(stack)) {
-                    player.drop(stack, false);
-                }
-                return true;
+                return io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(player, HabiRoleItems.createPepperSpray());
             }
         });
 

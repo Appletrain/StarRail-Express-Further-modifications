@@ -140,7 +140,9 @@ public final class DollTailorService {
         if (self == null || !eligible(self)) return false;
         State state = STATES.computeIfAbsent(self.getUUID(), id -> new State(self));
         ServerPlayer target = state.selected == null ? null : self.server.getPlayerList().getPlayer(state.selected);
-        if (target == null || target == self || target.level() != self.level() || !ServerAimTargeting.isAliveParticipant(target))
+        if (target == null || target == self || target.level() != self.level()
+                || !ServerAimTargeting.isAliveParticipant(target)
+                || !ServerAimTargeting.isTargetAllowed(self, target))
             return reject(self, "choose");
         boolean ready = state.patterns.getOrDefault(target.getUUID(), 0) >= DollTailorRules.OBSERVATION_TICKS;
         if (!ready) return reject(self, "pattern");

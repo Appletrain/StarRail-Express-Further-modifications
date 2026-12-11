@@ -31,10 +31,24 @@ public record RoleCompatibilityProfile(
         int occupiedRoleCount,
         boolean canPickUpRevolverExplicit,
         boolean canBeSelfSelected,
-        @Nullable SparseRoleSlotKey<? extends AutoSyncedComponent> sparseSlotKey) {
+        @Nullable SparseRoleSlotKey<? extends AutoSyncedComponent> sparseSlotKey,
+        int explicitFlags) {
 
     /** Internal SRERole flag synced by {@code ManagedSRERole} / overlay compilation. */
     public static final String SELF_SELECT_DISABLED_FLAG = "inner.role_self_select.disabled";
+
+    private static final int EXPLICIT_CAN_SEE_COIN = 1 << 0;
+    private static final int EXPLICIT_CAN_PICK_UP_REVOLVER = 1 << 1;
+    private static final int EXPLICIT_CAN_BE_RANDOMED = 1 << 2;
+    private static final int EXPLICIT_OTHER_MODE_ROLE = 1 << 3;
+    private static final int EXPLICIT_HIDDEN_FOR_ROTATION = 1 << 4;
+    private static final int EXPLICIT_CAN_BE_SELF_SELECTED = 1 << 5;
+    private static final int EXPLICIT_ALL = EXPLICIT_CAN_SEE_COIN
+            | EXPLICIT_CAN_PICK_UP_REVOLVER
+            | EXPLICIT_CAN_BE_RANDOMED
+            | EXPLICIT_OTHER_MODE_ROLE
+            | EXPLICIT_HIDDEN_FOR_ROTATION
+            | EXPLICIT_CAN_BE_SELF_SELECTED;
 
     /** Retains the original constructor; its supplied pickup value is explicit. */
     public RoleCompatibilityProfile(
@@ -43,7 +57,7 @@ public record RoleCompatibilityProfile(
             boolean otherModeRole, SRERole.SpecialMapRoleMap specialMapRole,
             boolean hiddenForRotation, int occupiedRoleCount) {
         this(componentKey, canSeeCoin, canPickUpRevolver, canBeRandomed,
-                otherModeRole, specialMapRole, hiddenForRotation, occupiedRoleCount, true, true, null);
+                otherModeRole, specialMapRole, hiddenForRotation, occupiedRoleCount, true, true, null, EXPLICIT_ALL);
     }
 
     /** Retains the 9-arg constructor; defaults {@code canBeSelfSelected} to {@code true}. */
@@ -55,7 +69,8 @@ public record RoleCompatibilityProfile(
             boolean canPickUpRevolverExplicit) {
         this(componentKey, canSeeCoin, canPickUpRevolver, canBeRandomed,
                 otherModeRole, specialMapRole, hiddenForRotation, occupiedRoleCount,
-                canPickUpRevolverExplicit, true, null);
+                canPickUpRevolverExplicit, true, null,
+                canPickUpRevolverExplicit ? EXPLICIT_ALL : (EXPLICIT_ALL & ~EXPLICIT_CAN_PICK_UP_REVOLVER));
     }
 
     /** Retains the 10-arg constructor; defaults {@code sparseSlotKey} to {@code null}. */
@@ -67,8 +82,29 @@ public record RoleCompatibilityProfile(
             boolean canPickUpRevolverExplicit, boolean canBeSelfSelected) {
         this(componentKey, canSeeCoin, canPickUpRevolver, canBeRandomed,
                 otherModeRole, specialMapRole, hiddenForRotation, occupiedRoleCount,
-                canPickUpRevolverExplicit, canBeSelfSelected, null);
+                canPickUpRevolverExplicit, canBeSelfSelected, null,
+                canPickUpRevolverExplicit ? EXPLICIT_ALL : (EXPLICIT_ALL & ~EXPLICIT_CAN_PICK_UP_REVOLVER));
     }
+
+    /** Retains the 11-arg constructor; marks all non-revolver flags explicit. */
+    public RoleCompatibilityProfile(
+            @Nullable ComponentKey<? extends RoleComponent> componentKey,
+            boolean canSeeCoin, boolean canPickUpRevolver, boolean canBeRandomed,
+            boolean otherModeRole, SRERole.SpecialMapRoleMap specialMapRole,
+            boolean hiddenForRotation, int occupiedRoleCount,
+            boolean canPickUpRevolverExplicit, boolean canBeSelfSelected,
+            @Nullable SparseRoleSlotKey<? extends AutoSyncedComponent> sparseSlotKey) {
+        this(componentKey, canSeeCoin, canPickUpRevolver, canBeRandomed,
+                otherModeRole, specialMapRole, hiddenForRotation, occupiedRoleCount,
+                canPickUpRevolverExplicit, canBeSelfSelected, sparseSlotKey,
+                canPickUpRevolverExplicit ? EXPLICIT_ALL : (EXPLICIT_ALL & ~EXPLICIT_CAN_PICK_UP_REVOLVER));
+    }
+
+    public boolean canSeeCoinExplicit() { return (explicitFlags & EXPLICIT_CAN_SEE_COIN) != 0; }
+    public boolean canBeRandomedExplicit() { return (explicitFlags & EXPLICIT_CAN_BE_RANDOMED) != 0; }
+    public boolean otherModeRoleExplicit() { return (explicitFlags & EXPLICIT_OTHER_MODE_ROLE) != 0; }
+    public boolean hiddenForRotationExplicit() { return (explicitFlags & EXPLICIT_HIDDEN_FOR_ROTATION) != 0; }
+    public boolean canBeSelfSelectedExplicit() { return (explicitFlags & EXPLICIT_CAN_BE_SELF_SELECTED) != 0; }
 
     public RoleCompatibilityProfile {
         specialMapRole = specialMapRole == null ? SRERole.SpecialMapRoleMap.ALL : specialMapRole;
@@ -95,6 +131,7 @@ public record RoleCompatibilityProfile(
         private boolean hiddenForRotation;
         private int occupiedRoleCount = 1;
         private boolean canBeSelfSelected = true;
+        private int explicitFlags;
 
         public Builder componentKey(@Nullable ComponentKey<? extends RoleComponent> key) {
             this.componentKey = key;
@@ -106,44 +143,65 @@ public record RoleCompatibilityProfile(
             return this;
         }
 
-        public Builder canSeeCoin() { this.canSeeCoin = true; return this; }
-        public Builder canSeeCoin(boolean value) { this.canSeeCoin = value; return this; }
+        public Builder canSeeCoin() { return canSeeCoin(true); }
+        public Builder canSeeCoin(boolean value) {
+            this.canSeeCoin = value;
+            this.explicitFlags |= EXPLICIT_CAN_SEE_COIN;
+            return this;
+        }
 
         /** Explicitly allows pickup; omitting this option inherits the upstream role. */
         public Builder canPickUpRevolver() { return canPickUpRevolver(true); }
         public Builder canPickUpRevolver(boolean value) {
             this.canPickUpRevolver = value;
             this.canPickUpRevolverExplicit = true;
+            this.explicitFlags |= EXPLICIT_CAN_PICK_UP_REVOLVER;
             return this;
         }
 
-        public Builder canBeRandomed() { this.canBeRandomed = true; return this; }
-        public Builder canBeRandomed(boolean value) { this.canBeRandomed = value; return this; }
+        public Builder canBeRandomed() { return canBeRandomed(true); }
+        public Builder canBeRandomed(boolean value) {
+            this.canBeRandomed = value;
+            this.explicitFlags |= EXPLICIT_CAN_BE_RANDOMED;
+            return this;
+        }
 
-        public Builder otherModeRole() { this.otherModeRole = true; return this; }
-        public Builder otherModeRole(boolean value) { this.otherModeRole = value; return this; }
+        public Builder otherModeRole() { return otherModeRole(true); }
+        public Builder otherModeRole(boolean value) {
+            this.otherModeRole = value;
+            this.explicitFlags |= EXPLICIT_OTHER_MODE_ROLE;
+            return this;
+        }
 
         public Builder specialMapRole(SRERole.SpecialMapRoleMap map) {
             this.specialMapRole = Objects.requireNonNull(map, "specialMapRole");
             return this;
         }
 
-        public Builder hiddenForRotation() { this.hiddenForRotation = true; return this; }
-        public Builder hiddenForRotation(boolean value) { this.hiddenForRotation = value; return this; }
+        public Builder hiddenForRotation() { return hiddenForRotation(true); }
+        public Builder hiddenForRotation(boolean value) {
+            this.hiddenForRotation = value;
+            this.explicitFlags |= EXPLICIT_HIDDEN_FOR_ROTATION;
+            return this;
+        }
 
         public Builder occupiedRoleCount(int count) {
             this.occupiedRoleCount = count;
             return this;
         }
 
-        public Builder canBeSelfSelected() { this.canBeSelfSelected = true; return this; }
-        public Builder canBeSelfSelected(boolean value) { this.canBeSelfSelected = value; return this; }
+        public Builder canBeSelfSelected() { return canBeSelfSelected(true); }
+        public Builder canBeSelfSelected(boolean value) {
+            this.canBeSelfSelected = value;
+            this.explicitFlags |= EXPLICIT_CAN_BE_SELF_SELECTED;
+            return this;
+        }
 
         public RoleCompatibilityProfile build() {
             return new RoleCompatibilityProfile(componentKey, canSeeCoin,
                     canPickUpRevolver, canBeRandomed, otherModeRole, specialMapRole,
                     hiddenForRotation, occupiedRoleCount, canPickUpRevolverExplicit,
-                    canBeSelfSelected, sparseSlotKey);
+                    canBeSelfSelected, sparseSlotKey, explicitFlags);
         }
     }
 }

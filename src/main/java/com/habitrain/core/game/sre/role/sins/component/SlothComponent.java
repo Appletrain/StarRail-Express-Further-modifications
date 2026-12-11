@@ -188,7 +188,8 @@ public final class SlothComponent implements RoleComponent, ServerTickingCompone
                 continue;
             }
             try {
-                if (!GameUtils.isPlayerAliveAndSurvival(target)) {
+                if (!com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isAliveParticipant(target)
+                        || !com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isTargetAllowed(self, target)) {
                     continue;
                 }
                 SlothComponent component = KEY.get(target);

@@ -136,9 +136,7 @@ public final class CrimeScapegoatComponent implements RoleComponent, ServerTicki
         HabiRoleItems.reclaimScapegoatKnives(self);
         ItemStack gun = HabiRoleItems.lookupItem(HabiRoleItems.ONCE_REVOLVER_ID, 1);
         if (!gun.isEmpty()) {
-            if (!self.getInventory().add(gun)) {
-                self.drop(gun, false);
-            }
+            org.agmas.noellesroles.utils.RoleUtils.giveOrDropItem(self, gun);
             self.displayClientMessage(
                     Component.translatable("message.habitrain_core.scapegoat.safe_revolver"),
                     true
@@ -226,9 +224,7 @@ public final class CrimeScapegoatComponent implements RoleComponent, ServerTicki
         ItemStack old = self.getInventory().getItem(slot);
         self.getInventory().setItem(slot, knife);
         if (!old.isEmpty() && !HabiRoleItems.isScapegoatKnife(old)) {
-            if (!self.getInventory().add(old)) {
-                self.drop(old, false);
-            }
+            org.agmas.noellesroles.utils.RoleUtils.giveOrDropItem(self, old);
         }
     }
 
@@ -273,8 +269,8 @@ public final class CrimeScapegoatComponent implements RoleComponent, ServerTicki
         if (selected >= 0 && selected <= 8) {
             ItemStack old = self.getInventory().getItem(selected);
             self.getInventory().setItem(selected, knife.copy());
-            if (!old.isEmpty() && !self.getInventory().add(old)) {
-                self.drop(old, false);
+            if (!old.isEmpty()) {
+                org.agmas.noellesroles.utils.RoleUtils.giveOrDropItem(self, old);
             }
             return selected;
         }

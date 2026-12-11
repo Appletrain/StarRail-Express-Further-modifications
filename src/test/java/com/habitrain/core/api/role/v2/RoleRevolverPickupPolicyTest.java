@@ -78,6 +78,50 @@ class RoleRevolverPickupPolicyTest {
         assertTrue(ManagedSRERole.compile(definition(false, false, compatibility).build()).canPickUpRevolver());
     }
 
+    @Test
+    void omittedCompatibilityFlagsPreserveFactoryRoleSettings() {
+        var compatibility = RoleCompatibilityProfile.builder().canSeeCoin().build();
+        assertFalse(compatibility.canBeRandomedExplicit());
+        assertFalse(compatibility.hiddenForRotationExplicit());
+        assertFalse(compatibility.canBeSelfSelectedExplicit());
+
+        var def = definition(false, false, compatibility)
+                .roleFactory(d -> {
+                    SRERole r = factoryRole(d, false);
+                    r.setCanBeRandomedByOtherRoles(false);
+                    r.setHiddenForRoleRotation(true);
+                    r.addFlag(RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+                    return r;
+                }).build();
+
+        SRERole compiled = ManagedSRERole.compile(def);
+        assertFalse(compiled.canBeRandomedDefination());
+        assertTrue(compiled.getFlags().contains("inner.role_rotation.hidden"));
+        assertTrue(compiled.getFlags().contains(RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG));
+    }
+
+    @Test
+    void explicitCompatibilityFlagsOverrideFactoryRoleSettings() {
+        var compatibility = RoleCompatibilityProfile.builder()
+                .canBeRandomed(true)
+                .hiddenForRotation(false)
+                .canBeSelfSelected(true)
+                .build();
+        var def = definition(false, false, compatibility)
+                .roleFactory(d -> {
+                    SRERole r = factoryRole(d, false);
+                    r.setCanBeRandomedByOtherRoles(false);
+                    r.setHiddenForRoleRotation(true);
+                    r.addFlag(RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+                    return r;
+                }).build();
+
+        SRERole compiled = ManagedSRERole.compile(def);
+        assertTrue(compiled.canBeRandomedDefination());
+        assertFalse(compiled.getFlags().contains("inner.role_rotation.hidden"));
+        assertFalse(compiled.getFlags().contains(RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG));
+    }
+
     private static RoleDefinition.Builder definition(boolean innocent, boolean killer,
                                                      RoleCompatibilityProfile compatibility) {
         return RoleDefinition.builder(ResourceLocation.parse("habitrain_core:pickup_policy_test"))

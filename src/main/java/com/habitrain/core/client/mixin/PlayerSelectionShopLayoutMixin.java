@@ -1,5 +1,6 @@
 package com.habitrain.core.client.mixin;
 
+import com.habitrain.core.client.gui.AppleInventoryPlayerStrip;
 import com.habitrain.core.client.gui.InventoryShopLayoutAccess;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -22,15 +23,33 @@ import java.util.List;
 /** Keep player heads, page labels and click targets together, including late roster updates. */
 @Mixin(value = PlayerPaginationHelper.class, remap = false)
 public abstract class PlayerSelectionShopLayoutMixin {
+    @Shadow private List<Object> playerEntries;
+    @Shadow @Final private PlayerPaginationHelper.PlayerWidgetCreator<Object> widgetCreator;
     @Shadow @Final private List<Button> managedButtons;
     @Shadow @Final private List<Button> managedPlayerWidgets;
     @Unique private int habitrain$appliedOffset;
     /** Widgets removed by the current {@code clearManagedWidgets} call, so they can be untracked. */
     @Unique private List<Button> habitrain$clearedWidgets = List.of();
 
-    @Inject(method = "addPageWidgets", at = @At("HEAD"))
+    @Inject(method = "addPageWidgets", at = @At("HEAD"), cancellable = true)
     private void habitrain$reservePlayerArea(Screen screen, CallbackInfo ci) {
         InventoryShopLayoutAccess.reserveRoleSelection(screen);
+        if (InventoryShopLayoutAccess.isStripManagedScreen(screen)) {
+            if (playerEntries != null && !playerEntries.isEmpty()) {
+                int y = InventoryShopLayoutAccess.playerStripTop(screen) + AppleInventoryPlayerStrip.HEADER_HEIGHT;
+                int x = screen.width / 2;
+                for (int i = 0; i < playerEntries.size(); i++) {
+                    Button playerWidget = widgetCreator.createWidget(x, y, playerEntries.get(i), i);
+                    if (playerWidget != null) {
+                        playerWidget.visible = false;
+                        managedPlayerWidgets.add(playerWidget);
+                    }
+                }
+                InventoryShopLayoutAccess.trackRoleWidgets(screen, managedPlayerWidgets);
+            }
+            habitrain$appliedOffset = InventoryShopLayoutAccess.offset(screen);
+            ci.cancel();
+        }
     }
 
     @WrapOperation(method = "addPageWidgets", at = @At(value = "FIELD",
@@ -64,8 +83,12 @@ public abstract class PlayerSelectionShopLayoutMixin {
         habitrain$clearedWidgets = List.of();
     }
 
-    @Inject(method = "drawPagination", at = @At("HEAD"))
+    @Inject(method = "drawPagination", at = @At("HEAD"), cancellable = true)
     private void habitrain$moveExistingPlayers(GuiGraphics graphics, Screen screen, int centerY, CallbackInfo ci) {
+        if (InventoryShopLayoutAccess.isStripManagedScreen(screen)) {
+            ci.cancel();
+            return;
+        }
         int offset = InventoryShopLayoutAccess.offset(screen);
         int delta = offset - habitrain$appliedOffset;
         if (delta == 0) return;

@@ -98,7 +98,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                         HabiTrainCore.id("flower_girl_gift"),
                         "skill.habitrain_core.flower_girl.gift",
                         FlowerGirlComponent::useGift
-                ).cooldownSeconds(30).showOnHud(true).announceToSelf(true).build()))
+                ).withTarget().cooldownSeconds(30).showOnHud(true).announceToSelf(true).build()))
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime())
                 .build());
 
@@ -155,7 +155,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                         HabiTrainCore.id("mime_killer_mime"),
                         "skill.habitrain_core.mime_killer.mime",
                         MimeKillerComponent::useMime
-                ).cooldownSeconds(30).showOnHud(true).announceToSelf(true).build()))
+                ).withTarget().cooldownSeconds(30).showOnHud(true).announceToSelf(true).build()))
                 .maxSprintTime(Integer.MAX_VALUE)
                 .canSeeTime(true)
                 .build());
@@ -175,7 +175,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                         HabiTrainCore.id("mike_code_edit"),
                         "skill.habitrain_core.mike.code_edit",
                         MikeCodeEditSkill::use
-                ).cooldownSeconds(120).showOnHud(true).announceToSelf(true).build()))
+                ).withTarget().cooldownSeconds(120).showOnHud(true).announceToSelf(true).build()))
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime())
                 .build());
 

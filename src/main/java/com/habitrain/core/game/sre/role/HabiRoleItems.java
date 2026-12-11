@@ -219,12 +219,21 @@ public final class HabiRoleItems {
 
     public static boolean ensureDroneTerminal(Player player) {
         if (player == null) return false;
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+        for (int i = 0; i < 9; i++) {
             if (isDroneTerminal(player.getInventory().getItem(i))) {
                 return true;
             }
         }
-        return player.getInventory().add(createDroneTerminal());
+        ItemStack existing = ItemStack.EMPTY;
+        for (int i = 9; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (isDroneTerminal(s)) {
+                player.getInventory().setItem(i, ItemStack.EMPTY);
+                if (existing.isEmpty()) existing = s;
+            }
+        }
+        ItemStack toGive = existing.isEmpty() ? createDroneTerminal() : existing;
+        return org.agmas.noellesroles.utils.RoleUtils.giveOrDropItem(player, toGive);
     }
 
     /** 清理操控者绑定终端、备用电池与专属拟真假刀。 */

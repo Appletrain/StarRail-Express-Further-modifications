@@ -384,9 +384,7 @@ public final class SevenSinV2BehaviorHooks {
                 continue;
             }
             Component itemName = taken.getHoverName().copy();
-            if (!envy.getInventory().add(taken)) {
-                envy.drop(taken, false);
-            }
+            org.agmas.noellesroles.utils.RoleUtils.giveOrDropItem(envy, taken);
             envy.displayClientMessage(
                     Component.translatable("message.habitrain_core.sin_envy.item_gain",
                             itemName),

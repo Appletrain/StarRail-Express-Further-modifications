@@ -117,9 +117,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
         }
 
         // 目标获得花束物品
-        if (!target.getInventory().add(HabiRoleItems.createBouquet(1))) {
-            target.drop(HabiRoleItems.createBouquet(1), false);
-        }
+        org.agmas.noellesroles.utils.RoleUtils.giveOrDropItem(target, HabiRoleItems.createBouquet(1));
 
         // 馨香护盾
         try {

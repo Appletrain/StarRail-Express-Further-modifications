@@ -1,61 +1,174 @@
 package com.habitrain.core.client.gui;
 
+import com.habitrain.core.api.role.v2.RoleFactionDisplay;
+import com.habitrain.core.client.config.ClientVisualPreferences;
+import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.mojang.blaze3d.systems.RenderSystem;
-import io.wifi.starrailexpress.cca.DynamicShopComponent;
+import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
+import io.wifi.starrailexpress.client.SREClient;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen.StoreItemWidget;
 import io.wifi.starrailexpress.shop.client.ShopPriceClientCache;
 import io.wifi.starrailexpress.util.ShopEntry;
 import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BooleanSupplier;
 
-/** Ticket artwork around the upstream shop buttons, keeping their original purchase callbacks and indices. */
+/**
+ * 「午夜餐车 · 黄铜补给票匣」（Midnight Dining Car · Brass Supply Ticket Case）.
+ *
+ * <p>Three-tier material & luminance hierarchy around upstream {@link StoreItemWidget} buttons,
+ * preserving 100% of original purchase callbacks, indices, and {@link AppleShopPriceDisplay} offers:</p>
+ * <ul>
+ *   <li><b>Level 0 (Outer Case)</b>: Deep Morocco leather gradient ({@code 0xF2111A30 -> 0xF5090E1C}),
+ *       4px chamfered double brushed-brass border, corner micro-rivets, and 22px dark nameplate header
+ *       with embedded live integer-pixel coin balance pill;</li>
+ *   <li><b>Level -1 (Recessed Velvet Tray)</b>: 5px inset sunken dark well ({@code 0x8A04070E}) with top inner
+ *       shadow, faint {@link TicketArt} sinusoidal guilloche security waves, last-row Art Deco guide-rail
+ *       filigree, and a 2px vertical brass scroll bar when clamped to {@code 1..3} visible rows;</li>
+ *   <li><b>Level +1 (Ticket Stub Cards, {@code 48×52})</b>: Vertical railway coupons with true 2px semicircular
+ *       punch notches, 12px low-saturation type header bands, recessed center item medallions, smooth -1.5px
+ *       hover lift, unaffordable/cooldown muted coral states, and strictly 1.0f native integer-pixel price digits.</li>
+ * </ul>
+ */
 public final class TicketShopRenderer {
     public interface ScreenAccess {
         boolean habitrain$renderShopItem(StoreItemWidget widget, GuiGraphics graphics, int mouseX, int mouseY);
     }
 
+    // ---- Level 0: Outer Morocco Leather Supply Case ----
+    private static final int CASE_TOP = 0xF2111A30;
+    private static final int CASE_BOTTOM = 0xF5090E1C;
+    private static final int CASE_INNER_TRIM = 0x55D0A658;
+    private static final int HEADER_BG_TOP = 0xFF070C18;
+    private static final int HEADER_BG_BOT = 0xFF0B1325;
+    private static final int HEADER_TITLE_INK = 0xFFF4EAD2;
+
+    // ---- Level -1: Recessed Velvet Tray ----
+    private static final int WELL_TOP = 0x9404070E;
+    private static final int WELL_BOTTOM = 0xA8060B16;
+    private static final int WELL_LIP = 0x3C8A6A35;
+
+    // ---- Level +1: Contrasting Vertical Ticket Stubs (48x52) ----
+    private static final int STUB_READY_TOP = 0xFF21345B;
+    private static final int STUB_READY_BOT = 0xFF152340;
+    private static final int STUB_HOVER_TOP = 0xFF2E4778;
+    private static final int STUB_HOVER_BOT = 0xFF1D2F54;
+    private static final int STUB_MUTED_TOP = 0xFF161D2E;
+    private static final int STUB_MUTED_BOT = 0xFF0F1421;
+
+    private static final int BAND_WEAPON_TOP = 0xFF4A1926;
+    private static final int BAND_WEAPON_BOT = 0xFF331019;
+    private static final int BAND_TOOL_TOP = 0xFF153830;
+    private static final int BAND_TOOL_BOT = 0xFF0E2620;
+    private static final int BAND_POISON_TOP = 0xFF1B2D58;
+    private static final int BAND_POISON_BOT = 0xFF121E3D;
+
+    private static final int PRICE_CORAL_UNAFFORDABLE = 0xFFE07A6A;
+    private static final int PRICE_DISCOUNT = 0xFF9FE0BB;
+    private static final int PRICE_INCREASE = 0xFFFFA594;
+
+    private static final float SCROLL_DAMP_RATE = 18.0f;
+    private static final float HOVER_DAMP_RATE = 18.0f;
+
     private final Minecraft mc = Minecraft.getInstance();
-    private TicketShopLayout layout;
+    private @Nullable TicketShopLayout layout;
+    private List<StoreItemWidget> managedWidgets = List.of();
     private List<ShopEntry> liveEntries = List.of();
-    private StoreItemWidget hovered;
-    private ShopEntry hoveredEntry;
-    private Price hoveredPrice;
+    private final Map<StoreItemWidget, Float> hoverProgress = new IdentityHashMap<>();
+    private @Nullable StoreItemWidget hovered;
+    private @Nullable ShopEntry hoveredEntry;
+    private @Nullable Price hoveredPrice;
     private boolean pointerBlocked;
 
-    public void layout(TicketShopLayout layout, List<StoreItemWidget> widgets, Button previous, Button next) {
+    // Vertical scroll state for overflow shops (> maxFitRows)
+    private float scrollY;
+    private float targetScrollY;
+    private boolean draggingScrollbar;
+    private long lastFrameMs = -1L;
+    private float lastDt = 0.016f;
+
+    public void layout(TicketShopLayout layout, List<StoreItemWidget> widgets,
+                       @Nullable Button previous, @Nullable Button next) {
         this.layout = layout;
-        hovered = null;
-        for (int i = 0; i < widgets.size(); i++) {
-            StoreItemWidget widget = widgets.get(i);
-            widget.visible = i >= layout.start() && i < layout.end();
-            widget.active = widget.visible;
+        this.managedWidgets = widgets != null ? widgets : List.of();
+        this.hovered = null;
+        int maxScroll = layout.maxScrollPx();
+        this.targetScrollY = Mth.clamp(this.targetScrollY, 0.0f, maxScroll);
+        this.scrollY = Mth.clamp(this.scrollY, 0.0f, maxScroll);
+        applyWidgetPositions();
+
+        // Hide legacy pagination buttons in decorated mode; internal smooth wheel scrolling handles overflow
+        hidePageButton(previous);
+        hidePageButton(next);
+    }
+
+    private void applyWidgetPositions() {
+        if (layout == null) {
+            return;
+        }
+        int roundedScroll = Math.round(scrollY);
+        int vpTop = layout.viewportTop();
+        int vpBot = layout.viewportBottom();
+        for (int i = 0; i < managedWidgets.size(); i++) {
+            StoreItemWidget widget = managedWidgets.get(i);
+            if (i >= layout.count()) {
+                widget.visible = false;
+                widget.active = false;
+                continue;
+            }
+            int cx = layout.cardX(i);
+            int cy = layout.cardY(i, roundedScroll);
+            boolean inView = !layout.scrollable()
+                    || (cy + layout.cardHeight() > vpTop + 1 && cy < vpBot - 1);
             widget.setWidth(layout.cardWidth());
             widget.setHeight(layout.cardHeight());
-            if (widget.visible) widget.setPosition(layout.cardX(i), layout.cardY(i));
+            widget.setPosition(cx, cy);
+            widget.visible = inView;
+            widget.active = inView;
         }
-        int center = layout.left() + layout.width() / 2;
-        int navOffset = Math.round(28 * layout.scale());
-        positionPageButton(previous, center - navOffset - layout.navSize(), layout.page() > 0);
-        positionPageButton(next, center + navOffset, layout.page() + 1 < layout.pages());
+    }
+
+    private static void hidePageButton(@Nullable Button button) {
+        if (button == null) {
+            return;
+        }
+        button.visible = false;
+        button.active = false;
     }
 
     public void clearLayout() {
         layout = null;
+        managedWidgets = List.of();
         hovered = null;
+        hoveredEntry = null;
+        hoveredPrice = null;
+        hoverProgress.clear();
+        draggingScrollbar = false;
+        lastFrameMs = -1L;
     }
 
-    public @org.jetbrains.annotations.Nullable TicketShopLayout currentLayout() {
+    public void resetScroll() {
+        scrollY = 0.0f;
+        targetScrollY = 0.0f;
+        draggingScrollbar = false;
+    }
+
+    public @Nullable TicketShopLayout currentLayout() {
         return layout;
     }
 
@@ -63,98 +176,684 @@ public final class TicketShopRenderer {
         return layout != null && layout.contains(mouseX, mouseY);
     }
 
-    private void positionPageButton(Button button, int x, boolean enabled) {
-        if (button == null) return;
-        button.setPosition(x, layout.navY());
-        button.setWidth(layout.navSize());
-        button.setHeight(layout.navSize());
-        button.visible = layout.pages() > 1;
-        button.active = button.visible && enabled;
+    public boolean isScrollable() {
+        return layout != null && layout.scrollable() && layout.maxScrollPx() > 0;
+    }
+
+    /**
+     * True when a click lands inside the outer shop box (e.g. header/footer rim) outside the card viewport,
+     * preventing clicks on the clipped-out top/bottom edge of a partially scrolled {@link StoreItemWidget}.
+     */
+    public boolean shouldConsumeNonViewportClick(double mouseX, double mouseY, int button) {
+        if (layout == null || !layout.contains(mouseX, mouseY)) {
+            return false;
+        }
+        if (button == 0 && isScrollable() && isOverScrollbar(mouseX, mouseY)) {
+            draggingScrollbar = true;
+            updateScrollFromPointerY(mouseY);
+            return true;
+        }
+        return layout.scrollable() && !layout.containsInViewport(mouseX, mouseY);
+    }
+
+    public boolean mouseDragged(double mouseX, double mouseY, int button) {
+        if (draggingScrollbar && button == 0 && isScrollable()) {
+            updateScrollFromPointerY(mouseY);
+            return true;
+        }
+        return false;
+    }
+
+    public boolean mouseReleased(int button) {
+        if (draggingScrollbar && button == 0) {
+            draggingScrollbar = false;
+            return true;
+        }
+        return false;
+    }
+
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollYDelta) {
+        if (!isScrollable() || layout == null || !layout.contains(mouseX, mouseY)) {
+            return false;
+        }
+        if (Math.abs(scrollYDelta) < 1.0e-4) {
+            return false;
+        }
+        float step = (layout.cardHeight() + layout.gap()) * 0.85f;
+        targetScrollY = Mth.clamp(targetScrollY - (float) scrollYDelta * step, 0.0f, layout.maxScrollPx());
+        if (ClientVisualPreferences.isLightweightInventory()) {
+            scrollY = targetScrollY;
+            applyWidgetPositions();
+        }
+        return true;
+    }
+
+    private boolean isOverScrollbar(double mouseX, double mouseY) {
+        if (layout == null || !layout.scrollable()) {
+            return false;
+        }
+        int sbRight = layout.trayLeft() + layout.trayWidth();
+        int sbLeft = sbRight - 9;
+        return mouseX >= sbLeft && mouseX <= sbRight
+                && mouseY >= layout.trayTop() && mouseY <= layout.trayTop() + layout.trayHeight();
+    }
+
+    private void updateScrollFromPointerY(double mouseY) {
+        if (layout == null || !isScrollable()) {
+            return;
+        }
+        float trackTop = layout.trayTop() + 4.0f;
+        float trackH = Math.max(12.0f, layout.trayHeight() - 8.0f);
+        float maxScroll = layout.maxScrollPx();
+        float thumbH = computeThumbHeight(trackH, layout);
+        float travel = Math.max(1.0f, trackH - thumbH);
+        float ratio = Mth.clamp(((float) mouseY - trackTop - thumbH * 0.5f) / travel, 0.0f, 1.0f);
+        targetScrollY = ratio * maxScroll;
+        scrollY = targetScrollY;
+        applyWidgetPositions();
+    }
+
+    private static float computeThumbHeight(float trackH, TicketShopLayout l) {
+        float ratio = (float) l.viewportCardsHeight() / Math.max(1, l.contentHeight());
+        return Mth.clamp(trackH * ratio, 12.0f, trackH);
     }
 
     public void beginFrame(List<ShopEntry> liveEntries, boolean pointerBlocked) {
-        this.liveEntries = liveEntries;
+        this.liveEntries = liveEntries != null ? liveEntries : List.of();
         this.pointerBlocked = pointerBlocked;
-        hovered = null;
+        this.hovered = null;
+        this.hoveredEntry = null;
+        this.hoveredPrice = null;
+
+        long now = Util.getMillis();
+        this.lastDt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.001f, 0.08f);
+        this.lastFrameMs = now;
+
+        if (layout != null) {
+            int maxScroll = layout.maxScrollPx();
+            targetScrollY = Mth.clamp(targetScrollY, 0.0f, maxScroll);
+            if (ClientVisualPreferences.isLightweightInventory() || Math.abs(targetScrollY - scrollY) < 0.2f) {
+                scrollY = targetScrollY;
+            } else {
+                float alpha = 1.0f - (float) Math.exp(-SCROLL_DAMP_RATE * lastDt);
+                scrollY = Mth.lerp(alpha, scrollY, targetScrollY);
+            }
+            applyWidgetPositions();
+        }
     }
 
     public void renderPanel(GuiGraphics g) {
-        if (layout == null || layout.count() == 0) return;
-        TicketArt.Palette p = TicketArt.SAPPHIRE;
+        if (layout == null || layout.count() == 0) {
+            return;
+        }
+        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
         float x = layout.left();
         float y = layout.top();
         float w = layout.width();
         float h = layout.height();
-        float s = layout.scale();
+        float headerH = layout.header();
+        float tx = layout.trayLeft();
+        float ty = layout.trayTop();
+        float tw = layout.trayWidth();
+        float th = layout.trayHeight();
+
         GuiGeo geo = GuiGeo.begin(g);
-        geo.convexV(RailArt.chamfer(x, y, w, h, 4 * s), y, y + h, p.paperTop(), p.paperBottom());
-        geo.outline(RailArt.chamfer(x + s, y + s, w - 2 * s, h - 2 * s, 3 * s), 0.6f * s, p.trim());
-        float ruleY = y + layout.header() - 4 * s;
-        geo.line(x + 6 * s, ruleY, x + w - 6 * s, ruleY, 0.5f * s, RailArt.a(p.trim(), 0.6f));
-        geo.end();
+
+        // 1. Soft multi-band drop shadow beneath the leather supply box
+        if (!lightweight) {
+            for (int i = 3; i >= 1; i--) {
+                float spread = i * 1.4f;
+                geo.convexV(
+                        RailArt.chamfer(x - spread * 0.6f, y + 1.5f + spread * 0.5f,
+                                w + spread * 1.2f, h + spread * 0.7f, 4.0f + spread * 0.6f),
+                        y, y + h + spread,
+                        RailArt.a(0xFF000000, 0.11f),
+                        RailArt.a(0xFF000000, 0.15f));
+            }
+        } else {
+            geo.convexV(RailArt.chamfer(x + 1.0f, y + 2.0f, w, h, 4.0f), y + 2.0f, y + h + 2.0f,
+                    0x44000000, 0x44000000);
+        }
+
+        // 2. Level 0: Outer Deep Morocco Leather Case
+        geo.convexV(RailArt.chamfer(x, y, w, h, 4.0f), y, y + h, CASE_TOP, CASE_BOTTOM);
+
+        // 3. Dedicated 22px Obsidian Nameplate Header Band
+        geo.convexV(new float[]{
+                x + 4.0f, y,
+                x + w - 4.0f, y,
+                x + w, y + 4.0f,
+                x + w, y + headerH - 1.0f,
+                x, y + headerH - 1.0f,
+                x, y + 4.0f
+        }, y, y + headerH - 1.0f, HEADER_BG_TOP, HEADER_BG_BOT);
+        // Subtle top leather catchlight
+        geo.line(x + 4.5f, y + 0.8f, x + w - 4.5f, y + 0.8f, 0.6f, RailArt.a(RailArt.BRASS_LIGHT, 0.32f));
+
+        // Header bottom double brass divider beam + center diamond
+        float ruleY = y + headerH - 1.0f;
+        geo.line(x + 5.0f, ruleY, x + w - 5.0f, ruleY, 0.85f, RailArt.a(RailArt.BRASS, 0.82f));
+        geo.line(x + 8.0f, ruleY + 1.4f, x + w - 8.0f, ruleY + 1.4f, 0.5f, RailArt.a(RailArt.BRASS_DIM, 0.45f));
+        geo.diamond(x + w * 0.5f, ruleY, 2.2f, 1.5f, RailArt.BRASS_LIGHT);
+
+        // 4. Double Brushed-Brass Chamfer Border & 4 Corner Micro-Rivets
+        geo.outline(RailArt.chamfer(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 4.0f), 1.0f, RailArt.BRASS_DIM);
+        geo.outline(RailArt.chamfer(x + 2.0f, y + 2.0f, w - 4.0f, h - 4.0f, 3.0f), 0.6f, CASE_INNER_TRIM);
+        drawCornerRivets(geo, x, y, w, h);
+
+        // 5. Level -1: 5px-Inset Recessed Velvet Tray
+        geo.convexV(RailArt.chamfer(tx, ty, tw, th, 2.5f), ty, ty + th, WELL_TOP, WELL_BOTTOM);
+        // Top & left recessed inner shadow
+        geo.rectV(tx + 2.0f, ty, tx + tw - 2.0f, ty + 2.2f, 0x6E000000, 0x00000000);
+        geo.rectH(tx, ty + 2.0f, tx + 2.0f, ty + th - 2.0f, 0x52000000, 0x00000000);
+        // Recessed brass lip outline
+        geo.outline(RailArt.chamfer(tx + 0.3f, ty + 0.3f, tw - 0.6f, th - 0.6f, 2.5f), 0.55f, WELL_LIP);
+
+        // Procedural sinusoidal TicketArt security guilloche across the velvet floor (alpha <= 0.10)
+        if (!lightweight) {
+            drawTrayGuilloche(geo, tx + 4.0f, ty + 3.0f, tw - 8.0f - layout.scrollbarGutter(), th - 6.0f);
+        }
+
+        // Art Deco brass guide-rail filigree in flanking pockets when the last row is 1 card shorter
+        if (!layout.scrollable()) {
+            drawLastRowFlankingRails(geo, layout);
+        }
+
+        // 2px Brushed-Brass Vertical Scrollbar inside the right tray gutter when scrollable
+        if (isScrollable()) {
+            drawVerticalScrollbar(geo, layout);
+        }
+
+        // Header left role-faction diamond crest & right coin balance pill background
+        Font font = mc.font;
+        int roleAccent = resolveRoleFactionAccent();
+        float crestCx = x + 11.5f;
+        float crestCy = y + 10.5f;
+        geo.diamondOutline(crestCx, crestCy, 4.2f, 4.2f, 0.7f, RailArt.a(RailArt.BRASS, 0.88f));
+        geo.diamond(crestCx, crestCy, 2.1f, 2.1f, roleAccent);
+
+        BalanceBadge balanceBadge = resolveBalanceBadge();
+        int badgePillW = 0;
+        float badgePillX = 0.0f;
+        float badgePillY = y + 4.0f;
+        float badgePillH = 13.0f;
+        if (balanceBadge != null) {
+            int textW = font.width(balanceBadge.label());
+            badgePillW = textW + 10;
+            badgePillX = x + w - 7.0f - badgePillW;
+            geo.convexV(RailArt.chamfer(badgePillX, badgePillY, badgePillW, badgePillH, 2.2f),
+                    badgePillY, badgePillY + badgePillH, 0xCC04070F, 0xDC070C18);
+            geo.outline(RailArt.chamfer(badgePillX, badgePillY, badgePillW, badgePillH, 2.2f),
+                    0.55f, RailArt.a(RailArt.BRASS_DIM, 0.85f));
+        }
+
         Component title = Component.translatable("inventory.habitrain_core.ticket.shop");
-        float titleScale = fitText(title, 0.85f * s, w - 12 * s);
-        TicketArt.drawCentered(g, mc.font, title, x + w / 2, y + 5 * s, titleScale, p.bandInk());
-        Component footer = layout.pages() > 1
-                ? Component.literal((layout.page() + 1) + " / " + layout.pages())
-                : Component.translatable("inventory.habitrain_core.ticket.shop.buy");
-        float footerScale = fitText(footer, 0.7f * s, w - 12 * s);
-        TicketArt.drawCentered(g, mc.font, footer, x + w / 2,
-                layout.navY() + (layout.navSize() - mc.font.lineHeight * footerScale) / 2,
-                footerScale, p.inkSoft());
+        int titleW = font.width(title);
+        float maxSideUsed = Math.max(24.0f, badgePillW + 14.0f);
+        float availWingHalf = (w * 0.5f) - (titleW * 0.5f) - maxSideUsed - 6.0f;
+        if (!lightweight && availWingHalf >= 12.0f) {
+            RailArt.drawTitleWings(geo, x + w * 0.5f, y + 10.5f,
+                    titleW * 0.5f + 6.0f, Math.min(26.0f, availWingHalf), RailArt.BRASS, 0.65f);
+        }
+
+        geo.end();
+
+        // Crisp 1.0f native integer-pixel header typography
+        int titleX = Math.round(x + (w - titleW) * 0.5f);
+        int titleY = Math.round(y + (headerH - 1.0f - font.lineHeight) * 0.5f);
+        g.drawString(font, title, titleX, titleY, HEADER_TITLE_INK, false);
+
+        // Optional subtle item-count micro-tag next to left crest when header has ample room
+        if (w >= 230.0f) {
+            String countTag = String.valueOf(layout.count());
+            float tagScale = TicketArt.crispAscii(0.75f);
+            float maxLeftRight = titleX - 10.0f;
+            if (x + 19.0f + font.width(countTag) * tagScale < maxLeftRight) {
+                TicketArt.drawScaled(g, font, Component.literal(countTag),
+                        x + 18.5f, y + 7.5f, tagScale, RailArt.a(RailArt.TEXT_MUTED, 0.82f));
+            }
+        }
+
+        if (balanceBadge != null) {
+            int bx = Math.round(badgePillX + 5.0f);
+            int by = Math.round(badgePillY + (badgePillH - font.lineHeight) * 0.5f) + 1;
+            g.drawString(font, balanceBadge.label(), bx, by, balanceBadge.color(), false);
+        }
+
         g.flush();
         RenderSystem.enableDepthTest();
     }
 
+    private static void drawCornerRivets(GuiGeo geo, float x, float y, float w, float h) {
+        float[][] pts = {
+                {x + 4.8f, y + 4.8f},
+                {x + w - 4.8f, y + 4.8f},
+                {x + 4.8f, y + h - 4.8f},
+                {x + w - 4.8f, y + h - 4.8f}
+        };
+        for (float[] pt : pts) {
+            geo.disc(pt[0], pt[1] + 0.4f, 1.35f, 0x8002040A);
+            geo.disc(pt[0], pt[1], 1.15f, 0xCCD0A658);
+            geo.rect(pt[0] - 0.4f, pt[1] - 0.4f, pt[0] + 0.2f, pt[1] + 0.2f, 0x99FFF4DA);
+        }
+    }
+
+    private static void drawTrayGuilloche(GuiGeo geo, float gx, float gy, float gw, float gh) {
+        if (gw < 24.0f || gh < 20.0f) {
+            return;
+        }
+        int lines = gh > 120.0f ? 6 : 4;
+        int waveInk = 0x168FB0FF;
+        int brassInk = 0x14D0A658;
+        float step = Math.max(5.0f, gw / 28.0f);
+        for (int k = 0; k < lines; k++) {
+            float base = Mth.lerp((k + 0.5f) / lines, gy + 4.0f, gy + gh - 4.0f);
+            float amp = Math.min(3.2f, gh * 0.045f + 0.8f);
+            float phase = TicketArt.hash(913 + k * 17) * Mth.TWO_PI;
+            int ink = (k & 1) == 0 ? waveInk : brassInk;
+            float prevX = gx;
+            float prevY = base + Mth.sin(gx * 0.09f + phase) * amp;
+            for (float cx = gx + step; cx <= gx + gw + 0.01f; cx += step) {
+                float clampedX = Math.min(gx + gw, cx);
+                float cy = base + Mth.sin(clampedX * 0.09f + phase) * amp
+                        + Mth.sin(clampedX * 0.037f + phase * 1.6f) * (amp * 0.45f);
+                geo.line(prevX, prevY, clampedX, cy, 0.55f, ink);
+                prevX = clampedX;
+                prevY = cy;
+            }
+        }
+    }
+
+    private static void drawLastRowFlankingRails(GuiGeo geo, TicketShopLayout l) {
+        int lastRowIdx = l.totalRows() - 1;
+        if (lastRowIdx <= 0) {
+            return;
+        }
+        int lastRowStart = lastRowIdx * l.columns();
+        int lastRowCount = l.count() - lastRowStart;
+        if (lastRowCount <= 0 || lastRowCount >= l.columns()) {
+            return;
+        }
+        float trayInnerLeft = l.left() + l.padding();
+        float trayInnerRight = l.left() + l.width() - l.padding() - l.scrollbarGutter();
+        float firstCardLeft = l.cardX(lastRowStart);
+        float lastCardRight = l.cardX(l.count() - 1) + l.cardWidth();
+        float midY = l.cardY(lastRowStart) + l.cardHeight() * 0.5f;
+
+        drawGuideRailSegment(geo, trayInnerLeft + 2.0f, firstCardLeft - 5.0f, midY, true);
+        drawGuideRailSegment(geo, lastCardRight + 5.0f, trayInnerRight - 2.0f, midY, false);
+    }
+
+    private static void drawGuideRailSegment(GuiGeo geo, float x0, float x1, float cy, boolean leftSide) {
+        float span = x1 - x0;
+        if (span < 10.0f) {
+            return;
+        }
+        int railColor = 0x2E8A6A35;
+        int diamondColor = 0x4CD0A658;
+        geo.line(x0, cy - 1.5f, x1, cy - 1.5f, 0.55f, railColor);
+        geo.line(x0, cy + 1.5f, x1, cy + 1.5f, 0.55f, railColor);
+        for (float sx = x0 + 2.5f; sx < x1 - 2.0f; sx += 4.5f) {
+            geo.rect(sx, cy - 2.4f, sx + 0.9f, cy + 2.4f, 0x228A6A35);
+        }
+        float stopX = leftSide ? x1 - 1.5f : x0 + 1.5f;
+        geo.diamond(stopX, cy, 1.8f, 1.8f, diamondColor);
+    }
+
+    private void drawVerticalScrollbar(GuiGeo geo, TicketShopLayout l) {
+        float trackX = l.trayLeft() + l.trayWidth() - 4.2f;
+        float trackTop = l.trayTop() + 4.0f;
+        float trackH = Math.max(12.0f, l.trayHeight() - 8.0f);
+        geo.rect(trackX, trackTop, trackX + 2.0f, trackTop + trackH, 0xB003050B);
+        geo.rectOutline(trackX - 0.3f, trackTop - 0.3f, trackX + 2.3f, trackTop + trackH + 0.3f,
+                0.45f, 0x3A8A6A35);
+
+        float maxScroll = Math.max(1.0f, l.maxScrollPx());
+        float thumbH = computeThumbHeight(trackH, l);
+        float travel = Math.max(0.0f, trackH - thumbH);
+        float thumbY = trackTop + travel * Mth.clamp(scrollY / maxScroll, 0.0f, 1.0f);
+        int thumbTopCol = draggingScrollbar ? RailArt.CHAMPAGNE : RailArt.BRASS_LIGHT;
+        int thumbBotCol = draggingScrollbar ? RailArt.BRASS_LIGHT : RailArt.BRASS;
+        geo.rectV(trackX, thumbY, trackX + 2.0f, thumbY + thumbH, thumbTopCol, thumbBotCol);
+    }
+
     public void renderItem(StoreItemWidget widget, GuiGraphics g, int mouseX, int mouseY) {
-        if (widget.getWidth() <= 0 || widget.getHeight() <= 0) {
+        if (layout == null || widget.getWidth() <= 0 || widget.getHeight() <= 0) {
             return;
         }
         ShopEntry entry = widget.index >= 0 && widget.index < liveEntries.size()
                 ? liveEntries.get(widget.index) : widget.entry;
         Price price = priceOf(widget, entry);
-        boolean selected = !pointerBlocked && widget.isHoveredOrFocused();
+
+        boolean inViewport = !layout.scrollable() || layout.containsInViewport(mouseX, mouseY);
+        boolean selected = !pointerBlocked && inViewport && widget.isHoveredOrFocused();
         if (selected) {
             hovered = widget;
             hoveredEntry = entry;
             hoveredPrice = price;
         }
-        float s = widget.getWidth() / 44.0f;
-        float w = widget.getWidth() / s;
-        float h = widget.getHeight() / s;
-        g.pose().pushPose();
-        g.pose().translate(widget.getX(), widget.getY(), 0);
-        g.pose().scale(s, s, 1);
-        TicketArt.Palette p = TicketArt.SAPPHIRE;
-        GuiGeo geo = GuiGeo.begin(g);
-        geo.convexV(RailArt.chamfer(0, 0, w, h, 3), 0, h,
-                selected ? 0xFF355591 : 0xFF29477F, p.paperBottom());
-        geo.outline(RailArt.chamfer(0.7f, 0.7f, w - 1.4f, h - 1.4f, 2.5f),
-                selected ? 1.1f : 0.55f, selected ? RailArt.BRASS_LIGHT : RailArt.a(p.trim(), 0.72f));
-        // The price is printed on the ticket, instead of an always-visible black tooltip.
-        for (float dx = 4; dx < w - 4; dx += 4) {
-            geo.line(dx, h - 13, Math.min(w - 4, dx + 2), h - 13, 0.5f, RailArt.a(p.trim(), 0.65f));
+
+        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
+        float prevHover = hoverProgress.getOrDefault(widget, 0.0f);
+        float targetHover = selected ? 1.0f : 0.0f;
+        float hoverT;
+        if (lightweight || Math.abs(targetHover - prevHover) < 0.01f) {
+            hoverT = targetHover;
+        } else {
+            hoverT = Mth.lerp(1.0f - (float) Math.exp(-HOVER_DAMP_RATE * lastDt), prevHover, targetHover);
         }
-        geo.end();
-        Font font = mc.font;
-        String name = entry.stack().getHoverName().getString();
-        float nameScale = 0.65f;
-        int nameWidth = (int) ((w - 6) / nameScale);
-        if (font.width(name) > nameWidth) name = font.plainSubstrByWidth(name, nameWidth - font.width("…")) + "…";
-        TicketArt.drawCentered(g, font, Component.literal(name), w / 2, 3, nameScale, p.ink());
-        int itemX = Math.round((w - 16) / 2);
-        g.renderItem(entry.stack(), itemX, 12);
-        g.renderItemDecorations(font, entry.stack(), itemX, 12);
-        Component amount = price.apple()
-                ? AppleShopPriceDisplay.amount(price.base(), price.effective())
-                : Component.literal(price.effective() + "\uE781");
-        int ink = price.effective() < price.base() ? 0xFF9FE0BB
-                : price.effective() > price.base() ? 0xFFFFA594 : RailArt.BRASS_LIGHT;
-        TicketArt.drawCentered(g, font, amount, w / 2, h - 10,
-                fitText(amount, 0.85f, w - 6), ink);
-        g.flush();
-        g.pose().popPose();
-        RenderSystem.enableDepthTest();
+        hoverProgress.put(widget, hoverT);
+
+        boolean affordable = canAfford(entry, price.effective());
+        float cooldownPct = (mc.player != null && !entry.stack().isEmpty())
+                ? mc.player.getCooldowns().getCooldownPercent(entry.stack().getItem(), 0.0f)
+                : 0.0f;
+        boolean muted = !affordable || cooldownPct > 0.001f;
+
+        float w = widget.getWidth();
+        float h = widget.getHeight();
+        float liftY = lightweight ? (selected ? -1.0f : 0.0f) : (-1.5f * hoverT);
+
+        boolean scissored = layout.scrollable();
+        if (scissored) {
+            g.enableScissor(
+                    layout.trayLeft() + 1,
+                    layout.viewportTop(),
+                    layout.trayLeft() + layout.trayWidth() - 1,
+                    layout.viewportBottom());
+        }
+        g.pose().pushPose();
+        try {
+            g.pose().translate(widget.getX(), widget.getY() + liftY, 0.0f);
+
+            int paperTop = muted
+                    ? GuiGeo.lerpColor(STUB_MUTED_TOP, 0xFF1F2840, hoverT * 0.65f)
+                    : GuiGeo.lerpColor(STUB_READY_TOP, STUB_HOVER_TOP, hoverT);
+            int paperBot = muted
+                    ? GuiGeo.lerpColor(STUB_MUTED_BOT, 0xFF141B2D, hoverT * 0.65f)
+                    : GuiGeo.lerpColor(STUB_READY_BOT, STUB_HOVER_BOT, hoverT);
+
+            int[] bandColors = resolveTypeBandColors(entry.type());
+            int bandTop = muted ? desaturateBand(bandColors[0]) : bandColors[0];
+            int bandBot = muted ? desaturateBand(bandColors[1]) : bandColors[1];
+
+            float perfY = h - 14.0f; // y = 38 on 52px stub
+            float notchR = 2.0f;
+            float corner = 2.5f;
+
+            GuiGeo geo = GuiGeo.begin(g);
+
+            // Subtle elevation shadow beneath lifted ticket stub
+            if (!lightweight && hoverT > 0.03f) {
+                geo.convexV(RailArt.chamfer(0.5f, 1.5f + hoverT * 1.2f, w - 1.0f, h - 0.5f, corner),
+                        1.5f, h + 2.0f,
+                        RailArt.a(0xFF000000, 0.28f * hoverT),
+                        RailArt.a(0xFF000000, 0.36f * hoverT));
+            }
+
+            // Vertical ticket coupon body with true left & right 2px semicircular punch notches at perfY
+            drawVerticalNotchedStub(geo, w, h, corner, perfY, notchR, paperTop, paperBot);
+
+            // Top 12px low-saturation type color band
+            float bandH = 12.0f;
+            geo.convexV(new float[]{
+                    corner, 0.0f,
+                    w - corner, 0.0f,
+                    w, corner,
+                    w, bandH,
+                    0.0f, bandH,
+                    0.0f, corner
+            }, 0.0f, bandH, bandTop, bandBot);
+            geo.line(1.5f, bandH, w - 1.5f, bandH, 0.55f,
+                    RailArt.a(muted ? 0xFF6E778C : RailArt.BRASS, muted ? 0.35f : 0.55f));
+
+            // Recessed center item medallion (cx = 24, cy = 25)
+            float medCx = w * 0.5f;
+            float medCy = 25.0f;
+            geo.disc(medCx, medCy, 10.6f, 10.6f,
+                    muted ? 0x52050811 : 0x6E060A15,
+                    muted ? 0x2E050811 : 0x40091124);
+            int ringCol = muted
+                    ? RailArt.a(0xFF6D768E, 0.35f + 0.25f * hoverT)
+                    : GuiGeo.lerpColor(RailArt.a(RailArt.BRASS_DIM, 0.65f), RailArt.BRASS_LIGHT, hoverT);
+            geo.ring(medCx, medCy, 9.9f, 10.6f, ringCol);
+
+            // Perforation dashes across perfY between the 2px punch notches
+            int dashCol = muted
+                    ? RailArt.a(0xFF727B91, 0.42f)
+                    : RailArt.a(GuiGeo.lerpColor(RailArt.BRASS_DIM, RailArt.BRASS_LIGHT, hoverT), 0.72f);
+            for (float dx = notchR + 2.5f; dx < w - notchR - 2.5f; dx += 3.6f) {
+                geo.line(dx, perfY, Math.min(w - notchR - 2.5f, dx + 1.9f), perfY, 0.55f, dashCol);
+            }
+
+            // Outer ticket border along chamfered & notched perimeter
+            int borderCol = muted
+                    ? GuiGeo.lerpColor(0x665E6882, 0xAA8A95B2, hoverT)
+                    : GuiGeo.lerpColor(0x998A6A35, RailArt.BRASS_LIGHT, hoverT);
+            float borderThick = selected ? 1.05f : 0.65f;
+            drawVerticalNotchedOutline(geo, w, h, corner, perfY, notchR, borderThick, borderCol);
+
+            geo.end();
+
+            // Soft warm brass glow behind hovered affordable ticket item
+            if (!lightweight && !muted && hoverT > 0.04f) {
+                GuiGeo glow = GuiGeo.glow(g);
+                glow.softGlow(medCx, medCy, 15.0f, 13.0f, RailArt.BRASS_LIGHT, Math.round(42 * hoverT));
+                glow.end();
+            }
+
+            // Item name in top 12px band: strictly integer-screen-pixel aligned via TicketArt.crispFor
+            Font font = mc.font;
+            String rawName = entry.stack().getHoverName().getString();
+            float nameScale = TicketArt.crispFor(rawName, 0.75f);
+            int maxNameLogicalW = Math.max(12, (int) Math.floor((w - 5.0f) / nameScale));
+            String shownName = rawName;
+            if (font.width(shownName) > maxNameLogicalW) {
+                int ellipsisW = font.width("…");
+                shownName = font.plainSubstrByWidth(shownName, Math.max(4, maxNameLogicalW - ellipsisW)) + "…";
+            }
+            int nameInk = muted ? 0xFF9AA3B8 : (selected ? RailArt.CHAMPAGNE : 0xFFEEE8DA);
+            float nameY = Math.max(1.5f, (12.0f - font.lineHeight * nameScale) * 0.5f + 0.5f);
+            TicketArt.drawCentered(g, font, Component.literal(shownName),
+                    TicketArt.snap(w * 0.5f), TicketArt.snap(nameY), nameScale, nameInk);
+
+            // Crisp 16x16 item stack centered in medallion at (16, 17)
+            int itemX = Math.round((w - 16.0f) * 0.5f);
+            int itemY = 17;
+            g.renderItem(entry.stack(), itemX, itemY);
+            g.renderItemDecorations(font, entry.stack(), itemX, itemY);
+
+            if (cooldownPct > 0.001f) {
+                int cdH = Math.max(1, Math.round(16.0f * cooldownPct));
+                g.fill(itemX, itemY + (16 - cdH), itemX + 16, itemY + 16, 0x7A090D18);
+            }
+
+            // Bottom stub price: STRICTLY 1.0f native integer-pixel font scale (zero 0.85f stroke breakage!)
+            String glyph = entry.currency() == ShopEntry.Currency.MINIGAME_TOKEN ? "◆" : "\uE781";
+            String priceText = price.effective() + glyph;
+            int priceInk;
+            if (muted) {
+                priceInk = PRICE_CORAL_UNAFFORDABLE;
+            } else if (price.effective() < price.base()) {
+                priceInk = PRICE_DISCOUNT;
+            } else if (price.effective() > price.base()) {
+                priceInk = PRICE_INCREASE;
+            } else {
+                priceInk = selected ? RailArt.CHAMPAGNE : RailArt.BRASS_LIGHT;
+            }
+            int priceW = font.width(priceText);
+            int priceX = Math.round((w - priceW) * 0.5f);
+            int priceY = Math.round(perfY + 3.0f);
+            g.drawString(font, priceText, priceX, priceY, priceInk, false);
+
+            // Dynamic discount / Snake Fruit scramble micro-indicator pip beside 1.0f price
+            if (price.effective() != price.base()) {
+                boolean down = price.effective() < price.base();
+                int pipColor = down ? PRICE_DISCOUNT : PRICE_INCREASE;
+                float pipCx = Math.min(w - 4.0f, priceX + priceW + 2.6f);
+                float pipCy = priceY + 3.8f;
+                GuiGeo pip = GuiGeo.begin(g);
+                if (down) {
+                    pip.tri(pipCx - 1.6f, pipCy - 1.2f, pipColor,
+                            pipCx + 1.6f, pipCy - 1.2f, pipColor,
+                            pipCx, pipCy + 1.5f, pipColor);
+                } else {
+                    pip.tri(pipCx, pipCy - 1.5f, pipColor,
+                            pipCx - 1.6f, pipCy + 1.2f, pipColor,
+                            pipCx + 1.6f, pipCy + 1.2f, pipColor);
+                }
+                pip.end();
+            }
+
+            g.flush();
+        } finally {
+            g.pose().popPose();
+            if (scissored) {
+                g.disableScissor();
+            }
+            RenderSystem.enableDepthTest();
+        }
+    }
+
+    /**
+     * Draws a vertical ticket polygon with chamfered outer corners and true semicircular punch notches
+     * of radius {@code r} on both left ({@code x = 0}) and right ({@code x = w}) edges at {@code py}.
+     */
+    private static void drawVerticalNotchedStub(GuiGeo geo, float w, float h, float c,
+                                                float py, float r, int topCol, int botCol) {
+        // Upper body: y in [0, py - r]
+        float yUpperEnd = py - r;
+        int colUpperEnd = GuiGeo.lerpColor(topCol, botCol, yUpperEnd / h);
+        geo.convexV(new float[]{
+                c, 0.0f,
+                w - c, 0.0f,
+                w, c,
+                w, yUpperEnd,
+                0.0f, yUpperEnd,
+                0.0f, c
+        }, 0.0f, yUpperEnd, topCol, colUpperEnd);
+
+        // Notch band: y in [py - r, py + r], carved inward by sqrt(r^2 - dy^2) on both sides
+        int slices = 6;
+        for (int i = 0; i < slices; i++) {
+            float y0 = Mth.lerp(i / (float) slices, py - r, py + r);
+            float y1 = Mth.lerp((i + 1) / (float) slices, py - r, py + r);
+            float dy0 = y0 - py;
+            float dy1 = y1 - py;
+            float inset0 = dy0 * dy0 >= r * r ? 0.0f : Mth.sqrt(r * r - dy0 * dy0);
+            float inset1 = dy1 * dy1 >= r * r ? 0.0f : Mth.sqrt(r * r - dy1 * dy1);
+            int c0 = GuiGeo.lerpColor(topCol, botCol, y0 / h);
+            int c1 = GuiGeo.lerpColor(topCol, botCol, y1 / h);
+            geo.quad(inset0, y0, c0,
+                    inset1, y1, c1,
+                    w - inset1, y1, c1,
+                    w - inset0, y0, c0);
+        }
+
+        // Lower stub: y in [py + r, h]
+        float yLowerStart = py + r;
+        int colLowerStart = GuiGeo.lerpColor(topCol, botCol, yLowerStart / h);
+        geo.convexV(new float[]{
+                0.0f, yLowerStart,
+                w, yLowerStart,
+                w, h - c,
+                w - c, h,
+                c, h,
+                0.0f, h - c
+        }, yLowerStart, h, colLowerStart, botCol);
+    }
+
+    private static void drawVerticalNotchedOutline(GuiGeo geo, float w, float h, float c,
+                                                   float py, float r, float t, int color) {
+        // Top & upper sides
+        geo.line(c, 0.0f, w - c, 0.0f, t, color);
+        geo.line(w - c, 0.0f, w, c, t, color);
+        geo.line(w, c, w, py - r, t, color);
+        geo.line(0.0f, c, c, 0.0f, t, color);
+        geo.line(0.0f, c, 0.0f, py - r, t, color);
+
+        // Left & right semicircular notch arcs
+        geo.arc(0.0f, py, Math.max(0.2f, r - t * 0.5f), r + t * 0.5f, 1.0f,
+                -Mth.HALF_PI, Mth.HALF_PI, color, color);
+        geo.arc(w, py, Math.max(0.2f, r - t * 0.5f), r + t * 0.5f, 1.0f,
+                Mth.HALF_PI, Mth.PI + Mth.HALF_PI, color, color);
+
+        // Lower sides & bottom
+        geo.line(0.0f, py + r, 0.0f, h - c, t, color);
+        geo.line(0.0f, h - c, c, h, t, color);
+        geo.line(c, h, w - c, h, t, color);
+        geo.line(w - c, h, w, h - c, t, color);
+        geo.line(w, h - c, w, py + r, t, color);
+    }
+
+    private static int[] resolveTypeBandColors(dev.doctor4t.wathe.util.ShopEntry.Type type) {
+        if (type == ShopEntry.Type.WEAPON) {
+            return new int[]{BAND_WEAPON_TOP, BAND_WEAPON_BOT};
+        }
+        if (type == ShopEntry.Type.TOOL) {
+            return new int[]{BAND_TOOL_TOP, BAND_TOOL_BOT};
+        }
+        return new int[]{BAND_POISON_TOP, BAND_POISON_BOT};
+    }
+
+    private static int desaturateBand(int argb) {
+        return GuiGeo.lerpColor(argb, 0xFF151B2A, 0.55f);
+    }
+
+    private boolean canAfford(ShopEntry entry, int effectivePrice) {
+        if (mc.player == null) {
+            return true;
+        }
+        try {
+            return entry.currency().getBalance(mc.player) >= effectivePrice;
+        } catch (RuntimeException ignored) {
+            return true;
+        }
+    }
+
+    private int resolveRoleFactionAccent() {
+        if (mc.player == null || SREClient.gameComponent == null) {
+            return RailArt.BRASS;
+        }
+        try {
+            SRERole rawRole = SREClient.gameComponent.getRole(mc.player);
+            if (rawRole == null) {
+                return RailArt.BRASS;
+            }
+            SRERole resolved = SreRoleResolver.resolveOrOriginal(rawRole);
+            int roleCol = resolved != null ? (resolved.color() & 0x00FFFFFF) : 0;
+            if (roleCol != 0) {
+                return 0xFF000000 | roleCol;
+            }
+            RoleFactionDisplay faction = RoleFactionDisplay.classify(resolved);
+            return switch (faction) {
+                case KILLER, NEUTRAL_FOR_KILLER -> 0xFFD96470;
+                case VIGILANTE -> 0xFF6BA8E5;
+                case INNOCENT -> 0xFF68C79B;
+                default -> RailArt.BRASS;
+            };
+        } catch (RuntimeException ignored) {
+            return RailArt.BRASS;
+        }
+    }
+
+    private @Nullable BalanceBadge resolveBalanceBadge() {
+        if (mc.player == null) {
+            return null;
+        }
+        try {
+            ShopEntry.Currency currency = !liveEntries.isEmpty()
+                    ? liveEntries.getFirst().currency()
+                    : ShopEntry.Currency.MONEY;
+            if (currency == ShopEntry.Currency.MINIGAME_TOKEN) {
+                int tokens = currency.getBalance(mc.player);
+                return new BalanceBadge(tokens + "◆", 0xFF8CE6B5);
+            }
+            int coins = SREPlayerShopComponent.KEY.get(mc.player).balance;
+            return new BalanceBadge(coins + "\uE781", RailArt.BRASS_LIGHT);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     private Price priceOf(StoreItemWidget widget, ShopEntry entry) {
@@ -167,29 +866,43 @@ public final class TicketShopRenderer {
     }
 
     public void renderTooltip(GuiGraphics g, int mouseX, int mouseY) {
-        if (hovered == null || pointerBlocked) return;
+        if (hovered == null || hoveredEntry == null || hoveredPrice == null || pointerBlocked) {
+            return;
+        }
         List<Component> lines = new ArrayList<>(Screen.getTooltipFromItem(mc, hoveredEntry.stack()));
+        boolean affordable = canAfford(hoveredEntry, hoveredPrice.effective());
         lines.add(Component.translatable("inventory.habitrain_core.ticket.shop.price", hoveredPrice.effective())
-                .withStyle(ChatFormatting.GOLD));
+                .withStyle(affordable ? ChatFormatting.GOLD : ChatFormatting.RED));
+        if (!affordable) {
+            lines.add(Component.translatable("inventory.habitrain_core.ticket.shop.insufficient")
+                    .withStyle(ChatFormatting.RED));
+        }
         if (hoveredPrice.apple()) {
             lines.add(AppleShopPriceDisplay.change(hoveredPrice.base(), hoveredPrice.effective()));
         } else if (hoveredPrice.base() > 0 && hoveredPrice.effective() != hoveredPrice.base()) {
             boolean discounted = hoveredPrice.effective() < hoveredPrice.base();
             int percent = (int) ((double) hoveredPrice.effective() / hoveredPrice.base() * 100);
             lines.add(Component.translatable(discounted ? "gui.starrailexpress.shop.discount"
-                    : "gui.starrailexpress.shop.increase", discounted ? 100 - percent : percent - 100)
+                            : "gui.starrailexpress.shop.increase", discounted ? 100 - percent : percent - 100)
                     .withStyle(discounted ? ChatFormatting.GREEN : ChatFormatting.RED));
+        }
+        if (mc.player != null && !hoveredEntry.stack().isEmpty()) {
+            float cd = mc.player.getCooldowns().getCooldownPercent(hoveredEntry.stack().getItem(), 0.0f);
+            if (cd > 0.001f) {
+                lines.add(Component.translatable("inventory.habitrain_core.ticket.cooldown",
+                        Math.round(cd * 100.0f)).withStyle(ChatFormatting.GRAY));
+            }
         }
         int x = hovered.isHovered() ? mouseX : hovered.getX() + hovered.getWidth() / 2;
         int y = hovered.isHovered() ? mouseY : hovered.getY();
         g.renderTooltip(mc.font, lines, hoveredEntry.stack().getTooltipImage(), x, y);
     }
 
-    private float fitText(Component text, float preferred, float available) {
-        return Math.min(preferred, available / Math.max(1, mc.font.width(text)));
+    private record Price(int base, int effective, boolean apple) {
     }
 
-    private record Price(int base, int effective, boolean apple) { }
+    private record BalanceBadge(String label, int color) {
+    }
 
     public static final class PageButton extends Button {
         private final int direction;
@@ -213,7 +926,7 @@ public final class TicketShopRenderer {
             int ink = active ? RailArt.BRASS_LIGHT : RailArt.a(RailArt.TEXT_FAINT, 0.5f);
             GuiGeo geo = GuiGeo.begin(g);
             geo.convexV(RailArt.chamfer(x, y, w, h, Math.min(2, h / 4)), y, y + h,
-                    active && isHoveredOrFocused() ? 0xFF355591 : 0xFF243D78, 0xFF132352);
+                    active && isHoveredOrFocused() ? STUB_HOVER_TOP : CASE_TOP, CASE_BOTTOM);
             geo.outline(RailArt.chamfer(x, y, w, h, Math.min(2, h / 4)), 0.6f, ink);
             float cx = x + w / 2, cy = y + h / 2;
             geo.tri(cx + direction * w * 0.18f, cy, ink,

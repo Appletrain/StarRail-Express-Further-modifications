@@ -28,7 +28,7 @@ import java.util.Set;
  */
 @Environment(EnvType.CLIENT)
 public final class ClientMapIntroCache {
-    private static final long REQUEST_COOLDOWN_MILLIS = 2000L;
+    private static final long REQUEST_COOLDOWN_MILLIS = 3000L;
 
     private static final Map<String, JsonObject> MAP_JSONS = new HashMap<>();
     private static final Map<String, MapIntroSyncPayload.VoteMap> VOTE_MAPS = new HashMap<>();
@@ -234,6 +234,9 @@ public final class ClientMapIntroCache {
      * 按需请求地图介绍同步（带冷却防抖）。
      */
     public static synchronized void requestSyncIfNeeded() {
+        if (!ClientPlayNetworking.canSend(MapIntroRequestPayload.ID)) {
+            return;
+        }
         long now = Util.getMillis();
         if (now - lastRequestMillis < REQUEST_COOLDOWN_MILLIS) {
             return;
@@ -250,6 +253,9 @@ public final class ClientMapIntroCache {
      * 强制重新请求地图介绍同步（忽略冷却）。
      */
     public static synchronized void forceRequestSync() {
+        if (!ClientPlayNetworking.canSend(MapIntroRequestPayload.ID)) {
+            return;
+        }
         lastRequestMillis = Util.getMillis();
         try {
             ClientPlayNetworking.send(new MapIntroRequestPayload());
@@ -391,6 +397,40 @@ public final class ClientMapIntroCache {
             return vm.displayName();
         }
         return "";
+    }
+
+    public static synchronized int getEffectiveMinPlayers(String mapId) {
+        if (mapId == null) return -1;
+        try {
+            com.habitrain.core.config.MapVoteEntry entry =
+                    com.habitrain.core.config.ConfigManager.getInstance().getModeMapVoteSettings().maps.get(mapId);
+            if (entry != null && entry.minPlayers > 0) {
+                return entry.minPlayers;
+            }
+        } catch (Throwable ignored) {}
+        var p = getProfile(mapId);
+        if (p != null && p.minPlayers() > 0) {
+            return p.minPlayers();
+        }
+        var vm = getVoteMap(mapId);
+        return vm != null ? vm.minCount() : -1;
+    }
+
+    public static synchronized int getEffectiveMaxPlayers(String mapId) {
+        if (mapId == null) return -1;
+        try {
+            com.habitrain.core.config.MapVoteEntry entry =
+                    com.habitrain.core.config.ConfigManager.getInstance().getModeMapVoteSettings().maps.get(mapId);
+            if (entry != null && entry.maxPlayers > 0) {
+                return entry.maxPlayers;
+            }
+        } catch (Throwable ignored) {}
+        var p = getProfile(mapId);
+        if (p != null && p.maxPlayers() > 0) {
+            return p.maxPlayers();
+        }
+        var vm = getVoteMap(mapId);
+        return vm != null ? vm.maxCount() : -1;
     }
 
     public static synchronized void clear() {
