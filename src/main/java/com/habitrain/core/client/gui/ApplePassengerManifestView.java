@@ -857,9 +857,9 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             }
         }
 
-        // 赛后结算快照死亡状态查询表
+        // 赛后结算快照死亡状态查询表（对局运行中按住 Tab 会令 RoundTextRenderer.endTime == 2，严禁在局内读取旧局快照）
         Map<UUID, Boolean> roundEndDeadMap = new HashMap<>();
-        if (mc.level != null && RoundTextRenderer.endTime > 0) {
+        if (mc.level != null && !viewer.gameRunning() && RoundTextRenderer.endTime > 0) {
             try {
                 SREGameRoundEndComponent endComp = SREGameRoundEndComponent.KEY.get(mc.level);
                 if (endComp != null && endComp.players != null) {
@@ -920,7 +920,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             if (gameComp != null) {
                 rawRole = gameComp.getRole(uuid);
             }
-            if (rawRole == null && RoundTextRenderer.endTime > 0) {
+            if (rawRole == null && !viewer.gameRunning() && RoundTextRenderer.endTime > 0) {
                 rawRole = RoundTextRenderer.lastRole.get(uuid);
             }
             SRERole resolvedRole = rawRole != null ? SreRoleResolver.resolveOrOriginal(rawRole) : null;

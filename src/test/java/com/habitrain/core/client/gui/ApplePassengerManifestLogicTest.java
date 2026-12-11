@@ -34,8 +34,10 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 覆盖列车乘员点名舱单（Passenger &amp; Crew Manifest）全部核心契约的单元测试：
  * <ol>
- *   <li>三级防泄密可见性门禁（{@code FULL_MANIFEST_VISIBLE} / {@code SCOPED_VISIBLE} / {@code CLASSIFIED}）与防侧信道锁死；</li>
- *   <li>双阶段零跳变交互状态机、左/右键吞点击解锁、{@code tabHeldOnEnter} 防误关锁存与局中复活秒退；</li>
+ *   <li>严格限定仅在有效对局内且本地玩家已被上游判定为死亡（{@code upstreamEliminated == true}）后接管 {@code Tab} 并查看全场职业；</li>
+ *   <li>彻底阻断存活玩家按 {@code Tab}（{@code RoundTextRenderer.endTime > 0}）、大厅、赛后结算、创造模式、训练场及非死亡旁观态的泄漏；</li>
+ *   <li>对局内已死亡但带死亡惩罚 / 难民待复活锁时自动降级为 {@code SCOPED_VISIBLE} 机密盲封态及防侧信道检索；</li>
+ *   <li>双阶段零跳变交互状态机、左/右键吞点击解锁、{@code tabHeldOnEnter} 防误关锁存与局中复活/赛后秒退；</li>
  *   <li>8 / 16 / 40 人多分辨率响应式网格与 {@code <=2} / {@code >=3} 词条行李吊牌不越界几何；</li>
  *   <li>{@link AppleRoleArchiveScreen} 从乘员舱单点击直达右栏详情（{@code Detail Focus}）契约；</li>
  *   <li>新增客户端 Mixin 注册与字节码选择器校验，以及 {@code SparseRoleSlotKey#getNullable} 只读无分配字节码审计。</li>
@@ -47,7 +49,7 @@ class ApplePassengerManifestLogicTest {
     private static final UUID OTHER_A = UUID.fromString("00000000-0000-0000-0000-000000000002");
     private static final UUID OTHER_KILLER = UUID.fromString("00000000-0000-0000-0000-000000000003");
 
-    private static ViewerContext freeSpectatorViewer() {
+    private static ViewerContext deadSpectatorViewer() {
         return new ViewerContext(
                 SELF_ID,
                 false, // inLobby
@@ -60,6 +62,7 @@ class ApplePassengerManifestLogicTest {
                 false, // rawCreative
                 false, // aliveAndSurvival
                 false, // resting
+                true,  // upstreamEliminated
                 false, // hasDeathPenalty
                 false, // hasLooseEndPenalty
                 false, // pelicanStashed
@@ -72,61 +75,88 @@ class ApplePassengerManifestLogicTest {
     }
 
     @Test
-    void freeSpectatorRestAreaCreativeAndPostRoundGrantFullManifestVisibility() {
-        ViewerContext freeSpec = freeSpectatorViewer();
-        assertTrue(PassengerRoleVisibilityPolicy.shouldTakeOverTab(freeSpec));
-        assertEquals(Tier.FULL_MANIFEST_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(freeSpec));
+    void onlyUpstreamEliminatedDeadSpectatorOrRestAreaInActiveMatchGrantsFullManifestVisibility() {
+        ViewerContext deadSpec = deadSpectatorViewer();
+        assertTrue(PassengerRoleVisibilityPolicy.shouldTakeOverTab(deadSpec));
+        assertEquals(Tier.FULL_MANIFEST_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(deadSpec));
         assertEquals(TargetAccess.FULL,
-                PassengerRoleVisibilityPolicy.evaluateTargetAccess(freeSpec, Tier.FULL_MANIFEST_VISIBLE, OTHER_A, false));
+                PassengerRoleVisibilityPolicy.evaluateTargetAccess(deadSpec, Tier.FULL_MANIFEST_VISIBLE, OTHER_A, false));
+        assertTrue(PassengerRoleVisibilityPolicy.canPossessTarget(deadSpec, OTHER_A, true));
 
-        // /rest 淘汰休息区（GameType.ADVENTURE，但 resting == true）
-        ViewerContext restingPlayer = new ViewerContext(
+        // 对局内已被上游判定死亡并进入 /rest 淘汰休息区（GameType.ADVENTURE，resting == true，upstreamEliminated == true）
+        ViewerContext restingEliminated = new ViewerContext(
                 SELF_ID, false, true, 0, true, false,
-                false, false, false, false, true,
+                false, false, false, false, true, true,
                 false, false, false, false, false, false,
                 false, false
         );
-        assertTrue(PassengerRoleVisibilityPolicy.shouldTakeOverTab(restingPlayer));
-        assertEquals(Tier.FULL_MANIFEST_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(restingPlayer));
-        assertFalse(PassengerRoleVisibilityPolicy.canPossessTarget(restingPlayer, OTHER_A, true),
+        assertTrue(PassengerRoleVisibilityPolicy.shouldTakeOverTab(restingEliminated));
+        assertEquals(Tier.FULL_MANIFEST_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(restingEliminated));
+        assertFalse(PassengerRoleVisibilityPolicy.canPossessTarget(restingEliminated, OTHER_A, true),
                 "Rest-area adventure player must not get spectator possession teleport button");
-
-        // 赛后结算回看横幅期（!gameRunning && roundEndBannerTicks > 0 && hasRetainedRoles）
-        ViewerContext postRound = new ViewerContext(
-                SELF_ID, false, false, 140, true, false,
-                false, false, false, true, false,
-                false, false, false, false, false, false,
-                false, false
-        );
-        assertTrue(PassengerRoleVisibilityPolicy.shouldTakeOverTab(postRound));
-        assertEquals(Tier.FULL_MANIFEST_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(postRound));
     }
 
     @Test
-    void aliveParticipantLobbyAndDroneFpvNeverTakeOverOrLeakManifest() {
-        // 正常存活参赛玩家（或局中刚被复活回 Alive + Survival 的第一帧）
-        ViewerContext alivePlayer = new ViewerContext(
-                SELF_ID, false, true, 0, true, false,
-                false, false, false, true, false,
+    void aliveMatchLobbyPostRoundCreativeAndNonDeathSpectatorsNeverTakeOverOrLeakGlobalRoles() {
+        // 1. 回归测试（根因 #1）：对局内正常存活玩家按住 Tab 导致 RoundTextRenderer.endTime == 2 且角色表非空时，绝不可触发舱单或泄露职业！
+        ViewerContext aliveHoldingTab = new ViewerContext(
+                SELF_ID, false, true, 2, true, false,
+                false, false, false, true, false, false,
                 false, false, false, false, false, false,
                 false, false
         );
-        assertFalse(PassengerRoleVisibilityPolicy.shouldTakeOverTab(alivePlayer));
-        assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(alivePlayer));
+        assertFalse(PassengerRoleVisibilityPolicy.shouldTakeOverTab(aliveHoldingTab),
+                "Holding Tab while alive in match (endTime == 2) must never take over Tab!");
+        assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(aliveHoldingTab));
 
-        // 大厅等待态
+        // 2. 赛后结算 / 对局未运行态（!gameRunning，即使 roundEndBannerTicks > 0 且曾被标记淘汰）：绝不可打开全局职业舱单
+        ViewerContext postRound = new ViewerContext(
+                SELF_ID, false, false, 140, true, false,
+                true, true, false, false, false, true,
+                false, false, false, false, false, false,
+                false, false
+        );
+        assertFalse(PassengerRoleVisibilityPolicy.shouldTakeOverTab(postRound),
+                "Post-round / outside active match must never take over Tab!");
+        assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(postRound));
+
+        // 3. 大厅等待态
         ViewerContext lobbySpec = new ViewerContext(
-                SELF_ID, true, false, 0, false, true,
-                true, true, false, false, false,
+                SELF_ID, true, false, 2, true, true,
+                true, true, false, false, false, false,
                 false, false, false, false, false, false,
                 false, false
         );
         assertFalse(PassengerRoleVisibilityPolicy.shouldTakeOverTab(lobbySpec));
+        assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(lobbySpec));
 
-        // 无人机 FPV 图传操控期间绝对禁止触发舱单或授予透视权
+        // 4. 对局内创造模式（即使曾死亡后切入创造）：未被判定为死亡旁观态，绝不可接管 Tab 或透视
+        ViewerContext creativeInMatch = new ViewerContext(
+                SELF_ID, false, true, 0, true, true,
+                true, false, true, false, false, true,
+                false, false, false, false, false, false,
+                false, false
+        );
+        assertFalse(PassengerRoleVisibilityPolicy.shouldTakeOverTab(creativeInMatch));
+        assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(creativeInMatch));
+        assertFalse(PassengerRoleVisibilityPolicy.canPossessTarget(creativeInMatch, OTHER_A, true));
+
+        // 5. 对局内非死亡旁观态（upstreamEliminated == false：如饕餮吞噬、起义者3秒假死、中途加入未参赛旁观、手动切旁观）
+        ViewerContext nonDeathSpectator = new ViewerContext(
+                SELF_ID, false, true, 0, true, true,
+                true, true, false, false, false, false,
+                false, false, false, false, false, false,
+                false, false
+        );
+        assertFalse(PassengerRoleVisibilityPolicy.shouldTakeOverTab(nonDeathSpectator),
+                "Spectator not judged dead by upstream must never open global role manifest!");
+        assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(nonDeathSpectator));
+        assertFalse(PassengerRoleVisibilityPolicy.canPossessTarget(nonDeathSpectator, OTHER_A, true));
+
+        // 6. 无人机 FPV 图传操控期间绝对禁止触发舱单或授予透视权
         ViewerContext droneFpv = new ViewerContext(
                 SELF_ID, false, true, 0, true, true,
-                true, true, false, false, false,
+                true, true, false, false, false, true,
                 false, false, false, false, false, true,
                 true, true
         );
@@ -137,16 +167,16 @@ class ApplePassengerManifestLogicTest {
     }
 
     @Test
-    void deathPenaltyLooseEndPelicanAndSplitPersonalityStrictlyDowngradeToScopedBlindSeal() {
-        // 1. 死亡惩罚期（如阴谋家存活锁视角/禁言）
+    void deathPenaltyAndLooseEndBlindSealDeadPlayersWhilePelicanAndAliveSplitPersonalityDoNotTakeOverTab() {
+        // 1. 已被上游判定死亡，但处于死亡惩罚期（如医师45秒除颤窗口或阴谋家存活）
         ViewerContext deathPenalty = new ViewerContext(
                 SELF_ID, false, true, 0, true, false,
-                true, true, false, false, false,
+                true, true, false, false, false, true,
                 true, false, false, false, false, false,
                 false, false
         );
         assertTrue(PassengerRoleVisibilityPolicy.shouldTakeOverTab(deathPenalty),
-                "Strict death-penalty spectator still gets clean blind-sealed manifest instead of broken vanilla Tab");
+                "Upstream-eliminated spectator under death penalty gets blind-sealed manifest");
         assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(deathPenalty));
 
         // 查看自身：主职业可见，仅非隐藏词条可见，隐藏词条不可见
@@ -161,22 +191,25 @@ class ApplePassengerManifestLogicTest {
                 PassengerRoleVisibilityPolicy.evaluateTargetAccess(deathPenalty, Tier.SCOPED_VISIBLE, OTHER_KILLER, true));
         assertFalse(PassengerRoleVisibilityPolicy.canPossessTarget(deathPenalty, OTHER_A, true));
 
-        // 2. 难民待复活惩罚（LooseEndPenalty）
+        // 2. 已被上游判定死亡，但处于难民待复活防窥惩罚（LooseEndPenalty）
         ViewerContext looseEnd = new ViewerContext(
                 SELF_ID, false, true, 0, true, true,
-                true, true, false, false, false,
+                true, true, false, false, false, true,
                 false, true, false, false, false, false,
                 false, false
         );
+        assertTrue(PassengerRoleVisibilityPolicy.shouldTakeOverTab(looseEnd));
         assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(looseEnd));
+        assertFalse(PassengerRoleVisibilityPolicy.canPossessTarget(looseEnd, OTHER_A, true));
 
-        // 3. 被鹈鹕吞入腹中切旁观（杀手被吞时可认出杀手同伙主职业，但绝不可看全场或同伙词条）
+        // 3. 被鹈鹕吞入腹中暂切旁观（对局规则仍属存活，不接管 Tab；若评估目标权限仅保留杀手同伙主职业互认）
         ViewerContext stashedKiller = new ViewerContext(
                 SELF_ID, false, true, 0, true, true,
-                true, true, false, false, false,
+                true, true, false, false, false, false,
                 false, false, true, false, false, false,
                 true, true
         );
+        assertFalse(PassengerRoleVisibilityPolicy.shouldTakeOverTab(stashedKiller));
         assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(stashedKiller));
         TargetAccess teammateAccess = PassengerRoleVisibilityPolicy.evaluateTargetAccess(
                 stashedKiller, Tier.SCOPED_VISIBLE, OTHER_KILLER, true);
@@ -186,13 +219,14 @@ class ApplePassengerManifestLogicTest {
         assertEquals(TargetAccess.CLASSIFIED,
                 PassengerRoleVisibilityPolicy.evaluateTargetAccess(stashedKiller, Tier.SCOPED_VISIBLE, OTHER_A, false));
 
-        // 4. 双重人格另一人格仍存活/待复活时的后台旁观态
+        // 4. 双重人格另一人格仍存活/待复活时的后台旁观态（未彻底死亡，绝不接管 Tab）
         ViewerContext splitBackground = new ViewerContext(
                 SELF_ID, false, true, 0, true, false,
-                true, true, false, false, false,
+                true, true, false, false, false, false,
                 false, false, false, true, false, false,
                 false, false
         );
+        assertFalse(PassengerRoleVisibilityPolicy.shouldTakeOverTab(splitBackground));
         assertEquals(Tier.SCOPED_VISIBLE, PassengerRoleVisibilityPolicy.evaluateGlobalTier(splitBackground));
         assertFalse(PassengerRoleVisibilityPolicy.canPossessTarget(splitBackground, OTHER_A, true));
     }
@@ -274,7 +308,7 @@ class ApplePassengerManifestLogicTest {
         StageMachineState closing = PassengerRoleVisibilityPolicy.onTabKeyPressedInScreen(state, false);
         assertEquals(Stage.SCREEN_CLOSING, closing.stage());
 
-        // 7. 局中突然被医师/难民机制复活（takeoverAllowed = false）-> 任意阶段立即强制归零退场
+        // 7. 局中突然被医师/难民机制复活或对局结束（takeoverAllowed = false）-> 任意阶段立即强制归零退场
         StageMachineState revivedExit = PassengerRoleVisibilityPolicy.stepHudPeekGate(
                 new StageMachineState(Stage.INTERACTIVE_SCREEN, false), false, false, true, false);
         assertEquals(Stage.DORMANT, revivedExit.stage());
@@ -358,10 +392,9 @@ class ApplePassengerManifestLogicTest {
         assertTrue(AppleRoleArchiveScreen.shouldStartInDetailStage(true, true, true));
         assertFalse(AppleRoleArchiveScreen.shouldStartInDetailStage(false, true, true));
 
-        // 从乘员舱单点击职业或词条跳转（含局内及赛后结算横幅期）：直接进入右栏 Detail Focus
+        // 从乘员舱单点击职业或词条跳转：直接进入右栏 Detail Focus
         assertTrue(AppleRoleArchiveScreen.shouldStartInDetailStage(true, false, true, true, true));
-        assertTrue(AppleRoleArchiveScreen.shouldStartInDetailStage(false, false, true, true, true),
-                "Post-round jump from Passenger Manifest must also land directly in Detail Focus");
+        assertTrue(AppleRoleArchiveScreen.shouldStartInDetailStage(false, false, true, true, true));
 
         // 主菜单 / 大厅常规浏览保持默认左侧分类筛选视角
         assertFalse(AppleRoleArchiveScreen.shouldStartInDetailStage(false, false, true, false, true));

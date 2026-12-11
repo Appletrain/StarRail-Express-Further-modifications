@@ -11,8 +11,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Tracks physical spectator-to-adventure transitions for rest-area revival and
- * Lust restriction hooks without overriding vanilla {@link ServerPlayer#isSpectator()}.
+ * Tracks physical spectator-to-adventure/survival transitions for rest-area revival,
+ * authoritative elimination prompt synchronization, and Lust restriction hooks without
+ * overriding vanilla {@link ServerPlayer#isSpectator()}.
  */
 @Mixin(ServerPlayer.class)
 public abstract class RestAreaServerPlayerMixin {
@@ -25,7 +26,7 @@ public abstract class RestAreaServerPlayerMixin {
         ServerPlayer player = (ServerPlayer) (Object) this;
         habitrain$wasPhysicalSpectator = player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR;
         habitrain$wasResting = EliminatedRestAreaService.isResting(player);
-        if (gameType == GameType.ADVENTURE) {
+        if (gameType == GameType.ADVENTURE || gameType == GameType.SURVIVAL) {
             EliminatedRestAreaService.prepareUpstreamRevival(player);
         }
     }
@@ -35,12 +36,13 @@ public abstract class RestAreaServerPlayerMixin {
     @Inject(method = "setGameMode", at = @At("RETURN"))
     private void habitrain$completeUpstreamRevival(GameType gameType, CallbackInfoReturnable<Boolean> cir) {
         ServerPlayer player = (ServerPlayer) (Object) this;
-        if (gameType == GameType.ADVENTURE) {
+        if (gameType == GameType.ADVENTURE || gameType == GameType.SURVIVAL) {
             EliminatedRestAreaService.finishUpstreamRevival(player);
             if (habitrain$wasPhysicalSpectator && !EliminatedRestAreaService.isEnteringRest(player)) {
                 EliminatedRestAreaService.clearEliminatedOnSpectatorToAdventureRevival(player);
             }
         }
+        EliminatedRestAreaService.onPlayerGameModeChanged(player);
         if ((habitrain$wasPhysicalSpectator || habitrain$wasResting)
                 && (gameType == GameType.ADVENTURE || gameType == GameType.SURVIVAL)
                 && player.isAlive() && !EliminatedRestAreaService.isEnteringRest(player)) {

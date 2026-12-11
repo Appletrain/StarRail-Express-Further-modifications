@@ -358,6 +358,7 @@ public final class PassengerManifestScreenshotSelfTest {
                 false,
                 false,
                 false,
+                true,
                 !fullVisible,
                 false,
                 false,
@@ -453,7 +454,7 @@ public final class PassengerManifestScreenshotSelfTest {
         List<SREModifier> mods = pickDiverseModifiers(5);
         ViewerContext viewer = new ViewerContext(
                 selfUuid, false, true, 0, true, true,
-                true, true, false, false, false,
+                true, true, false, false, false, true,
                 false, false, false, false, false, false,
                 false, false
         );

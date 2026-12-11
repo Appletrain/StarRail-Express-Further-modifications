@@ -2,15 +2,20 @@ package com.habitrain.core.client;
 
 import io.wifi.starrailexpress.event.OnOpenInventory;
 import io.wifi.starrailexpress.event.client.OnGameFinishedClient;
+import io.wifi.starrailexpress.event.client.OnGameStartedClient;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 
-/** Client-side copy of the server-owned eliminated-player rest-area eligibility. */
+/**
+ * Client-side mirror of server-authoritative upstream match death/elimination state
+ * and eliminated-player rest-area eligibility.
+ */
 @Environment(EnvType.CLIENT)
 public final class EliminatedRestPromptState {
     private static volatile boolean visible;
     private static volatile boolean canToggle;
+    private static volatile boolean eliminated;
     private static boolean lifecycleRegistered;
 
     private EliminatedRestPromptState() {
@@ -25,13 +30,21 @@ public final class EliminatedRestPromptState {
     }
 
     /**
+     * True iff the server has authoritatively judged the local player dead/eliminated
+     * by upstream in the currently active match (and not revived or in creative mode).
+     */
+    public static boolean isEliminated() {
+        return eliminated;
+    }
+
+    /**
      * True while the server considers the local player to be physically resting in the lobby
      * after elimination during an ongoing match.
      *
      * <p>In {@code EliminatedRestAreaService#syncPrompt}, {@code visible} is
      * {@code canEnterRestArea(player)} (false when already resting) and {@code canToggle} is
      * {@code visible || isResting(player)}, so {@code canToggle && !visible} uniquely identifies
-     * the resting-in-lobby state without changing the S2C payload wire format.</p>
+     * the resting-in-lobby state.</p>
      */
     public static boolean isResting() {
         return canToggle && !visible;
@@ -50,12 +63,17 @@ public final class EliminatedRestPromptState {
     }
 
     public static void update(boolean visible, boolean canToggle) {
+        update(visible, canToggle, visible || canToggle);
+    }
+
+    public static void update(boolean visible, boolean canToggle, boolean eliminated) {
         EliminatedRestPromptState.visible = visible;
         EliminatedRestPromptState.canToggle = canToggle;
+        EliminatedRestPromptState.eliminated = eliminated;
     }
 
     public static void clear() {
-        update(false, false);
+        update(false, false, false);
     }
 
     public static void registerLifecycle() {
@@ -72,6 +90,7 @@ public final class EliminatedRestPromptState {
                 client.execute(EliminatedRestPromptState::clear);
             }
         });
+        OnGameStartedClient.EVENT.register(EliminatedRestPromptState::clear);
         OnGameFinishedClient.EVENT.register(EliminatedRestPromptState::clear);
         OnOpenInventory.EVENT.register((player, screen) ->
                 player != null && !player.isCreative() && isResting());

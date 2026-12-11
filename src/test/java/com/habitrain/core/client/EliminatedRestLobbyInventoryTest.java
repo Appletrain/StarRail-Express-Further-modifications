@@ -16,7 +16,8 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Verifies client rest-area lobby-inventory state transitions and upstream mixin target contracts.
+ * Verifies client rest-area lobby-inventory state transitions, upstream elimination flag sync,
+ * and upstream mixin target contracts.
  */
 class EliminatedRestLobbyInventoryTest {
 
@@ -27,26 +28,38 @@ class EliminatedRestLobbyInventoryTest {
     }
 
     @Test
-    void restingStateDistinguishesLobbyRestFromSpectatingAndIdle() {
+    void restingAndEliminatedStateDistinguishesLobbyRestSpectatingRefugeeLockAndIdle() {
         assertFalse(EliminatedRestPromptState.isResting(), "initial state must not be resting");
+        assertFalse(EliminatedRestPromptState.isEliminated(), "initial state must not be eliminated");
 
-        // Eliminated spectator who can enter rest area: visible=true, canToggle=true
-        EliminatedRestPromptState.update(true, true);
+        // Eliminated spectator who can enter rest area: visible=true, canToggle=true, eliminated=true
+        EliminatedRestPromptState.update(true, true, true);
         assertTrue(EliminatedRestPromptState.isVisible());
         assertTrue(EliminatedRestPromptState.canToggle());
+        assertTrue(EliminatedRestPromptState.isEliminated());
         assertFalse(EliminatedRestPromptState.isResting(), "spectator prompt visible means not yet in lobby rest");
 
-        // Entered lobby rest area: visible=false, canToggle=true
-        EliminatedRestPromptState.update(false, true);
+        // Entered lobby rest area: visible=false, canToggle=true, eliminated=true
+        EliminatedRestPromptState.update(false, true, true);
         assertFalse(EliminatedRestPromptState.isVisible());
         assertTrue(EliminatedRestPromptState.canToggle());
+        assertTrue(EliminatedRestPromptState.isEliminated());
         assertTrue(EliminatedRestPromptState.isResting(), "canToggle && !visible identifies lobby rest");
 
-        // Cleared on game end / revival / disconnect
+        // Eliminated spectator during Refugee last-stand (/rest temporarily locked, but player is still eliminated)
+        EliminatedRestPromptState.update(false, false, true);
+        assertFalse(EliminatedRestPromptState.isVisible());
+        assertFalse(EliminatedRestPromptState.canToggle());
+        assertFalse(EliminatedRestPromptState.isResting());
+        assertTrue(EliminatedRestPromptState.isEliminated(),
+                "eliminated flag must stay true even when /rest entry is suppressed during Refugee moment");
+
+        // Cleared on game start / game end / revival / disconnect
         EliminatedRestPromptState.clear();
         assertFalse(EliminatedRestPromptState.isVisible());
         assertFalse(EliminatedRestPromptState.canToggle());
         assertFalse(EliminatedRestPromptState.isResting());
+        assertFalse(EliminatedRestPromptState.isEliminated());
     }
 
     @Test

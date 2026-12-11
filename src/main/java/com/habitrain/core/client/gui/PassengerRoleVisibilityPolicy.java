@@ -10,12 +10,13 @@ import java.util.function.BiPredicate;
 /**
  * 纯函数乘员舱单可见性门禁、防侧信道过滤与双阶段交互状态机（零 Minecraft 渲染依赖，可直接单测）。
  *
- * <p>严格区分三级可见权限：</p>
+ * <p>严格限定乘员舱单仅在<b>有效对局内且本地玩家已被上游判定为死亡淘汰</b>后开放，并区分三级可见权限：</p>
  * <ol>
- *   <li>{@link Tier#FULL_MANIFEST_VISIBLE}：合法出局旁观/创造/淘汰休息区（且无死亡惩罚、无难民待复活锁、
- *       未被鹈鹕吞入腹中、非存活双人格后台、非无人机 FPV），或赛后结算回看横幅期；可查看全场主职业与全部词条。</li>
- *   <li>{@link Tier#SCOPED_VISIBLE}：不满足全局明牌时，仅对自身（主职业 + 非隐藏词条）或满足同伙互认条件的存活杀手队友
- *       （仅主职业，词条保密）开放局部可见。</li>
+ *   <li>{@link Tier#FULL_MANIFEST_VISIBLE}：有效对局运行中（非大厅、非训练场、非赛后结算）、已被上游判定死亡淘汰
+ *       （{@code upstreamEliminated == true}，处于死亡旁观或 {@code /rest} 淘汰休息区，且非创造模式、非无人机 FPV、
+ *       未被鹈鹕吞入腹中、非存活双人格后台），同时无上游死亡惩罚与难民待复活防窥锁时，可查看全场主职业与全部词条。</li>
+ *   <li>{@link Tier#SCOPED_VISIBLE}：对局内已死亡但仍处于上游防窥惩罚期（如医师除颤期、阴谋家在场或难民待复活）时，
+ *       仅对自身（主职业 + 非隐藏词条）可见，其余玩家严密盲封。</li>
  *   <li>{@link Tier#CLASSIFIED}：其余无权限目标一律盲封，统一象牙票面与火漆盲封条，不暴露词条数量，不响应点击，
  *       并自动隐藏顶栏阵营统计与阵营筛选耳片、屏蔽按隐藏身份检索的侧信道泄漏。</li>
  * </ol>
@@ -82,6 +83,7 @@ public final class PassengerRoleVisibilityPolicy {
             boolean rawCreative,
             boolean aliveAndSurvival,
             boolean resting,
+            boolean upstreamEliminated,
             boolean hasDeathPenalty,
             boolean hasLooseEndPenalty,
             boolean pelicanStashed,
@@ -121,62 +123,48 @@ public final class PassengerRoleVisibilityPolicy {
     }
 
     /**
-     * 判定当前客户端是否应由 {@code PassengerManifestController} 接管原版 {@code Tab} 列表。
-     * <p>一旦本地玩家在局中被复活回 {@code Alive + Survival}（且非休息区），本方法立即返回 {@code false}，
-     * 驱动 HUD 速览与 {@code ApplePassengerManifestScreen} 瞬间安全退场。</p>
+     * 判定本地玩家是否处于「有效对局运行中且已被上游权威判定为死亡淘汰」的合法观战/休息区态。
+     *
+     * <p>严格排除：大厅/赛前等待、赛后结算回看（{@code !gameRunning}）、创造模式（{@code rawCreative}）、
+     * 存活参赛态（{@code aliveAndSurvival}）、未被上游判定死亡的非死亡旁观态（如鹈鹕吞咽、饕餮吞噬、起义者假死、
+     * 苔原附身、存活双重人格后台、中途加入未参赛旁观、训练场等）以及无人机 FPV。</p>
      */
-    public static boolean shouldTakeOverTab(@Nullable ViewerContext viewer) {
+    public static boolean isUpstreamEliminatedInActiveMatch(@Nullable ViewerContext viewer) {
         if (viewer == null
                 || viewer.selfUuid() == null
                 || viewer.inLobby()
+                || !viewer.gameRunning()
+                || !viewer.upstreamEliminated()
+                || viewer.rawCreative()
                 || viewer.pilotingDroneFpv()
+                || viewer.pelicanStashed()
+                || viewer.splitPersonalityAliveOrReviving()
                 || viewer.splitPersonalityKeyBlocked()) {
             return false;
         }
-        // 赛后结算横幅展示期且仍保留本局角色快照时，允许按住 Tab 回看完整乘员舱单
-        boolean postRoundReview = viewer.roundEndBannerTicks() > 0 && viewer.hasRetainedRoles();
-        if (!viewer.gameRunning()) {
-            return postRoundReview;
-        }
-        if (postRoundReview) {
-            return true;
-        }
-        // 对局运行中：仅对旁观/创造/淘汰休息区接管（含死亡惩罚期与后台双人格的盲封安全态）；
-        // 严禁在存活参赛态（含局中突然被复活或双人格切回前台的第一帧）展示或残留舱单。
-        return (viewer.spectatingOrCreative() || viewer.resting())
+        return (viewer.rawSpectator() || viewer.resting())
                 && (!viewer.aliveAndSurvival() || viewer.resting());
     }
 
     /**
-     * 评估全局明牌门禁：满足条件返回 {@link Tier#FULL_MANIFEST_VISIBLE}，否则降级为 {@link Tier#SCOPED_VISIBLE}。
+     * 判定当前客户端是否应由 {@code PassengerManifestController} 接管原版 {@code Tab} 列表。
+     * <p>仅当本地玩家在有效对局内被上游判定为死亡后才接管 {@code Tab}；
+     * 一旦对局结束、处于大厅/创造/非死亡旁观，或在局中被复活回存活态，立即返回 {@code false}，
+     * 驱动 HUD 速览与 {@code ApplePassengerManifestScreen} 瞬间安全退场。</p>
+     */
+    public static boolean shouldTakeOverTab(@Nullable ViewerContext viewer) {
+        return isUpstreamEliminatedInActiveMatch(viewer);
+    }
+
+    /**
+     * 评估全局明牌门禁：仅在对局内已被上游判定死亡且无死亡惩罚/难民待复活锁时返回
+     * {@link Tier#FULL_MANIFEST_VISIBLE}，否则一律降级为 {@link Tier#SCOPED_VISIBLE}。
      */
     public static Tier evaluateGlobalTier(@Nullable ViewerContext viewer) {
-        if (viewer == null
-                || viewer.selfUuid() == null
-                || viewer.inLobby()
-                || viewer.pilotingDroneFpv()) {
+        if (!isUpstreamEliminatedInActiveMatch(viewer)) {
             return Tier.SCOPED_VISIBLE;
         }
-        // 1. 赛后结算回看态：结算横幅正在展示且客户端仍持有本局角色映射
-        if (viewer.roundEndBannerTicks() > 0 && viewer.hasRetainedRoles() && !viewer.gameRunning()) {
-            return Tier.FULL_MANIFEST_VISIBLE;
-        }
-        if (viewer.roundEndBannerTicks() > 0 && viewer.hasRetainedRoles()
-                && !viewer.hasDeathPenalty()
-                && !viewer.hasLooseEndPenalty()
-                && !viewer.pelicanStashed()
-                && !viewer.splitPersonalityAliveOrReviving()) {
-            return Tier.FULL_MANIFEST_VISIBLE;
-        }
-        // 2. 对局运行中合法出局旁观 / 创造 / 淘汰休息区态，且排除全部防窥禁令
-        if (viewer.gameRunning()
-                && (viewer.spectatingOrCreative() || viewer.resting())
-                && (!viewer.aliveAndSurvival() || viewer.resting())
-                && !viewer.hasDeathPenalty()
-                && !viewer.hasLooseEndPenalty()
-                && !viewer.pelicanStashed()
-                && !viewer.splitPersonalityAliveOrReviving()
-                && !viewer.pilotingDroneFpv()) {
+        if (!viewer.hasDeathPenalty() && !viewer.hasLooseEndPenalty()) {
             return Tier.FULL_MANIFEST_VISIBLE;
         }
         return Tier.SCOPED_VISIBLE;
@@ -235,7 +223,7 @@ public final class PassengerRoleVisibilityPolicy {
 
     /**
      * 判定本地玩家是否可在交互态下对指定目标卡片展示并点击「👁 附身」微钮。
-     * 仅自由旁观者可见：本地 {@code isSpectator}、无死亡惩罚/难民锁/鹈鹕吞咽、非休息区、非双人格受限、非无人机 FPV，且目标存活且非自身。
+     * 仅对局内已被上游判定死亡的自由旁观者可见：本地 {@code rawSpectator}、非休息区、无死亡惩罚/难民锁，且目标存活且非自身。
      */
     public static boolean canPossessTarget(@Nullable ViewerContext viewer,
                                            @Nullable UUID targetUuid,
@@ -246,16 +234,11 @@ public final class PassengerRoleVisibilityPolicy {
         if (targetUuid.equals(viewer.selfUuid()) || !targetAliveAndInWorld) {
             return false;
         }
-        return viewer.gameRunning()
+        return isUpstreamEliminatedInActiveMatch(viewer)
                 && viewer.rawSpectator()
-                && !viewer.rawCreative()
                 && !viewer.resting()
                 && !viewer.hasDeathPenalty()
-                && !viewer.hasLooseEndPenalty()
-                && !viewer.pelicanStashed()
-                && !viewer.splitPersonalityAliveOrReviving()
-                && !viewer.splitPersonalityKeyBlocked()
-                && !viewer.pilotingDroneFpv();
+                && !viewer.hasLooseEndPenalty();
     }
 
     /**

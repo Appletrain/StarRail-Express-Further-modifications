@@ -132,6 +132,7 @@ public class ClientLifecycleHandler {
                         instanceof com.habitrain.core.client.gui.GameEndTransitionScreen transition) {
                     transition.markGameFinished();
                 }
+                PassengerManifestController.closeIfActive(Minecraft.getInstance());
                 GameRunningCache.invalidate();
                 resetState(ClientSessionResetPolicy.clearEspCachesOnGameFinished(), false, true);
             });
@@ -140,7 +141,7 @@ public class ClientLifecycleHandler {
         // 监听 SRE 游戏开始事件 → 刷新游戏运行缓存 + 交还开局转场（游戏进入 ACTIVE）+ 重置上一局乘员舱单会话
         OnGameStartedClient.EVENT.register(() -> {
             Minecraft.getInstance().execute(() -> {
-                PassengerManifestController.reset();
+                PassengerManifestController.closeIfActive(Minecraft.getInstance());
                 // 正式状态必须接管渲染，不能继续被设置页 preview 覆盖。
                 com.habitrain.core.scene.client.SceneRenderRuntime.getInstance().stopPreview();
                 com.habitrain.core.scene.client.SceneViewDistanceWarningController.getInstance().onRoundStarted();

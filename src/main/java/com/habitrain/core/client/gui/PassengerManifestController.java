@@ -28,13 +28,15 @@ import org.agmas.noellesroles.game.roles.neutral.pelican.PelicanManager;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import pro.fazeclan.river.stupid_express.constants.SEModifiers;
+import pro.fazeclan.river.stupid_express.modifier.refugee.cca.RefugeeComponent;
 import pro.fazeclan.river.stupid_express.modifier.split_personality.cca.SplitPersonalityComponent;
 
 /**
  * 午夜卧铺 · 列车乘员点名舱单双阶段生命周期与零跳变状态移交控制器。
  *
  * <ul>
- *   <li><b>Stage 1（按住 {@code Tab} 纯 HUD 速览）</b>：绝不调用 {@code setScreen}、绝不释放鼠标（保持自由飞行与视角旋转），
+ *   <li><b>Stage 1（按住 {@code Tab} 纯 HUD 速览）</b>：仅在对局内且本地玩家已被上游判定死亡后生效；
+ *       绝不调用 {@code setScreen}、绝不释放鼠标（保持自由飞行与视角旋转），
  *       在 {@code Gui#render} 尾层直接驱动 {@link ApplePassengerManifestView}，滚轮在溢出时就地滚动列表。</li>
  *   <li><b>Stage 2（左/右键一键原位无缝解锁光标）</b>：在 {@code MouseHandler#onPress} 头部拦截左/右键按下，
  *       吞掉原始点击（防旁观附身、防休息区挥拳、防光标刚居中误触中央职业卡），将同一 {@link ApplePassengerManifestView}
@@ -47,8 +49,6 @@ public final class PassengerManifestController {
     private static boolean initialized;
     private static @Nullable ApplePassengerManifestView sharedView;
     private static StageMachineState stageState = StageMachineState.INITIAL;
-    /** 赛后结算横幅期已解锁交互屏幕后，在未开新局且未回大厅前保持回看锁存，防止阅读中途横幅计时归零突然关窗。 */
-    private static boolean postRoundInteractiveLatch;
     /** 实机自动化测试用模拟 Tab 按住开关（默认关闭）。 */
     private static boolean simulatedTabHeld;
 
@@ -93,17 +93,20 @@ public final class PassengerManifestController {
         WorldModifierComponent modComp = SREClient.modifierComponent;
 
         boolean inLobby = SREClient.isInLobby();
-        boolean gameRunning = game != null && game.isRunning();
-        int effectiveEndTicks = RoundTextRenderer.endTime;
-        if (effectiveEndTicks <= 0 && postRoundInteractiveLatch && !gameRunning && !inLobby) {
-            effectiveEndTicks = 1;
-        }
+        // 同时校验 getGameStatus() != INACTIVE，排除下游训练场客户端对 isRunning() 的本地伪造覆写
+        boolean gameRunning = game != null
+                && game.isRunning()
+                && game.getGameStatus() != SREGameWorldComponent.GameStatus.INACTIVE;
+        // 注意：上游 RoundTextRenderer 在任意环境按住 Tab 都会令 endTime = Math.max(2, endTime)，
+        // 对局内绝不可将其视作赛后结算信号。
+        int effectiveEndTicks = gameRunning ? 0 : RoundTextRenderer.endTime;
         boolean hasRetainedRoles = (game != null && !game.getRoles().isEmpty())
-                || !RoundTextRenderer.lastRole.isEmpty();
+                || (!gameRunning && !RoundTextRenderer.lastRole.isEmpty());
 
         boolean rawSpectator = self.isSpectator();
         boolean rawCreative = self.isCreative();
         boolean resting = EliminatedRestPromptState.isResting();
+        boolean upstreamEliminated = EliminatedRestPromptState.isEliminated();
 
         boolean hasSplitMod = modComp != null && modComp.isModifier(self.getUUID(), SEModifiers.SPLIT_PERSONALITY);
         SplitPersonalityComponent sp = hasSplitMod ? SplitPersonalityComponent.KEY.getNullable(self) : null;
@@ -118,11 +121,24 @@ public final class PassengerManifestController {
         }
 
         boolean spectatingOrCreative = rawSpectator || rawCreative;
-        boolean aliveAndSurvival = !rawSpectator && !rawCreative && !resting;
+        // 兼容下游角色（如附身态）通过客户端钩子保留 SREClient.isPlayerAliveAndInSurvival() 的存活语义
+        boolean aliveAndSurvival = !resting
+                && ((!rawSpectator && !rawCreative) || SREClient.isPlayerAliveAndInSurvival());
 
         DeathPenaltyComponent penaltyComp = DeathPenaltyComponent.KEY.getNullable(self);
         boolean hasDeathPenalty = penaltyComp != null && penaltyComp.hasPenalty();
         boolean hasLooseEndPenalty = SREClient.getLooseEndPenalty();
+        if (!hasLooseEndPenalty && gameRunning) {
+            RefugeeComponent refugeeComp = RefugeeComponent.KEY.getNullable(mc.level);
+            if (refugeeComp != null) {
+                for (RefugeeComponent.RefugeeData data : refugeeComp.getPendingRevivals()) {
+                    if (data != null && self.getUUID().equals(data.getUuid()) && !data.isRevive()) {
+                        hasLooseEndPenalty = true;
+                        break;
+                    }
+                }
+            }
+        }
         boolean pelicanStashed = PelicanManager.isStashed(self);
         boolean pilotingFpv = DroneOperatorClient.isPilotingFpv();
 
@@ -141,6 +157,7 @@ public final class PassengerManifestController {
                 rawCreative,
                 aliveAndSurvival,
                 resting,
+                upstreamEliminated,
                 hasDeathPenalty,
                 hasLooseEndPenalty,
                 pelicanStashed,
@@ -334,10 +351,6 @@ public final class PassengerManifestController {
         stageState = outcome.nextState();
         drainGameplayClickKeys(mc);
 
-        if (viewer != null && !viewer.gameRunning() && viewer.roundEndBannerTicks() > 0) {
-            postRoundInteractiveLatch = true;
-        }
-
         ApplePassengerManifestView view = sharedView();
         view.ensureOpened(false);
         view.refreshData(mc, viewer);
@@ -374,7 +387,6 @@ public final class PassengerManifestController {
     }
 
     static void notifyInteractiveScreenClosedToGame() {
-        postRoundInteractiveLatch = false;
         stageState = StageMachineState.INITIAL;
         if (sharedView != null) {
             sharedView.resetSessionState();
@@ -386,13 +398,9 @@ public final class PassengerManifestController {
             return;
         }
         ViewerContext viewer = captureViewerContext(mc);
-        if (viewer != null && (viewer.gameRunning() || viewer.inLobby())) {
-            postRoundInteractiveLatch = false;
-        }
         boolean takeoverAllowed = PassengerRoleVisibilityPolicy.shouldTakeOverTab(viewer);
         if (!takeoverAllowed) {
-            postRoundInteractiveLatch = false;
-            // 局中复活防作弊强退门禁：一旦玩家被复活回 Alive + Survival（含子级从舱单跳入的档案页），立即强退释放回游戏
+            // 对局结束或局中复活防作弊强退门禁：一旦不再满足对局内上游死亡条件（含子级从舱单跳入的档案页），立即强退释放回游戏
             if (mc.screen instanceof ApplePassengerManifestScreen
                     || isChildArchiveOfManifest(mc.screen)) {
                 reset();
@@ -410,9 +418,17 @@ public final class PassengerManifestController {
                 && archive.parentScreen() instanceof ApplePassengerManifestScreen;
     }
 
-    /** 连接切换、新局开始或局中复活时彻底清空舱单会话状态。 */
+    /** 对局开始/结束时立即重置状态并在舱单（或其子档案页）打开时强制关闭。 */
+    public static void closeIfActive(@Nullable Minecraft mc) {
+        reset();
+        if (mc != null && (mc.screen instanceof ApplePassengerManifestScreen
+                || isChildArchiveOfManifest(mc.screen))) {
+            mc.setScreen(null);
+        }
+    }
+
+    /** 连接切换、新局开始、对局结束或局中复活时彻底清空舱单会话状态。 */
     public static void reset() {
-        postRoundInteractiveLatch = false;
         simulatedTabHeld = false;
         stageState = StageMachineState.INITIAL;
         if (sharedView != null) {

@@ -105,7 +105,7 @@ public final class EliminatedRestAreaService {
                     RESTING_MATCH_LEVELS.remove(playerId);
                     REVIVING_PLAYERS.remove(playerId);
                     VoiceGroupService.ensureSpectatorVoiceGroup(playerId);
-                    syncPrompt(serverPlayer, false);
+                    syncPrompt(serverPlayer, true);
                 }
             }
         });
@@ -180,6 +180,12 @@ public final class EliminatedRestAreaService {
      */
     public static void markEliminated(ServerLevel level, UUID playerId) {
         markEliminated(playerId, level == null ? null : level.dimension());
+        if (level != null && level.getServer() != null && playerId != null) {
+            ServerPlayer online = level.getServer().getPlayerList().getPlayer(playerId);
+            if (online != null) {
+                syncPrompt(online, false);
+            }
+        }
     }
 
     private static void markEliminated(UUID playerId, ResourceKey<Level> matchLevel) {
@@ -204,6 +210,20 @@ public final class EliminatedRestAreaService {
     /** The physical spectator-to-adventure transition while entering rest is not a revival. */
     public static boolean isEnteringRest(ServerPlayer player) {
         return player != null && ENTERING_REST_PLAYERS.contains(player.getUUID());
+    }
+
+    /**
+     * Immediately re-synchronizes elimination/rest prompt state when a tracked player's
+     * server game mode changes (e.g. {@code /gamemode creative} or returning to spectator).
+     */
+    public static void onPlayerGameModeChanged(ServerPlayer player) {
+        if (player == null || ENTERING_REST_PLAYERS.contains(player.getUUID())) {
+            return;
+        }
+        UUID playerId = player.getUUID();
+        if (ELIMINATED_PLAYERS.contains(playerId) || PROMPT_STATES.containsKey(playerId)) {
+            syncPrompt(player, false);
+        }
     }
 
     /**
@@ -584,7 +604,25 @@ public final class EliminatedRestAreaService {
         ServerLevel level = resolveMatchLevel(player);
         SREGameWorldComponent gameWorld = level == null ? null : SREGameWorldComponent.KEY.get(level);
         return gameWorld != null && gameWorld.isRunning() && !isRefugeeMoment(level)
-                && GameUtils.isPlayerEliminated(player);
+                && !player.isCreative() && GameUtils.isPlayerEliminated(player);
+    }
+
+    /**
+     * Authoritative upstream match-death check: true iff {@code player} was recorded dead/eliminated
+     * in the currently active match, is not in creative mode, and is still eliminated or resting.
+     */
+    public static boolean isEliminatedInActiveMatch(ServerPlayer player) {
+        if (player == null || player.isCreative() || !ELIMINATED_PLAYERS.contains(player.getUUID())) {
+            return false;
+        }
+        ServerLevel level = resolveMatchLevel(player);
+        SREGameWorldComponent gameWorld = level == null ? null : SREGameWorldComponent.KEY.get(level);
+        if (gameWorld == null || !gameWorld.isRunning()
+                || gameWorld.getGameStatus() == SREGameWorldComponent.GameStatus.INACTIVE) {
+            return false;
+        }
+        return isResting(player)
+                || (GameUtils.isPlayerEliminated(player) && !GameUtils.isPlayerAliveAndSurvival(player));
     }
 
     private static boolean isRefugeeMoment(ServerLevel matchLevel) {
@@ -626,10 +664,13 @@ public final class EliminatedRestAreaService {
         }
         UUID playerId = player.getUUID();
         boolean visible = canEnterRestArea(player);
-        RestPromptState current = new RestPromptState(visible, visible || isResting(player));
+        boolean canToggle = visible || isResting(player);
+        boolean eliminated = isEliminatedInActiveMatch(player);
+        RestPromptState current = new RestPromptState(visible, canToggle, eliminated);
         RestPromptState previous = PROMPT_STATES.put(playerId, current);
         if (force || !current.equals(previous)) {
-            EliminatedRestPromptPayload.sendTo(player, current.visible(), current.canToggle());
+            EliminatedRestPromptPayload.sendTo(
+                    player, current.visible(), current.canToggle(), current.eliminated());
         }
     }
 
@@ -774,7 +815,7 @@ public final class EliminatedRestAreaService {
                     if (RESTING_MATCH_LEVELS.containsKey(playerId)) {
                         clearPlayerInventoryAndEffects(player);
                     }
-                    EliminatedRestPromptPayload.sendTo(player, false, false);
+                    EliminatedRestPromptPayload.sendTo(player, false, false, false);
                 }
             }
         }
@@ -839,7 +880,7 @@ public final class EliminatedRestAreaService {
             ELIMINATED_MATCH_LEVELS.put(playerId, restKey);
         }
         ENTERING_REST_PLAYERS.add(playerId);
-        PROMPT_STATES.put(playerId, new RestPromptState(true, true));
+        PROMPT_STATES.put(playerId, new RestPromptState(true, true, true));
         TOGGLE_COOLDOWN_UNTIL.put(playerId, 1L);
     }
 
@@ -879,7 +920,7 @@ public final class EliminatedRestAreaService {
                 || REVIVING_PLAYERS.contains(playerId));
     }
 
-    private record RestPromptState(boolean visible, boolean canToggle) {
+    private record RestPromptState(boolean visible, boolean canToggle, boolean eliminated) {
     }
 
     private record StashedLoadout(

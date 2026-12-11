@@ -132,7 +132,7 @@ public class NetworkReceiverRegistrar {
 
         ClientPlayNetworking.registerGlobalReceiver(EliminatedRestPromptPayload.TYPE, (payload, context) ->
                 executeIfConnected(context, () -> EliminatedRestPromptState.update(
-                        payload.visible(), payload.canToggle())));
+                        payload.visible(), payload.canToggle(), payload.eliminated())));
 
         // 4) 接收服务端光影白名单同步（仅更新内存，不触发 save 回调）
         ClientPlayNetworking.registerGlobalReceiver(ShaderConfigPayload.TYPE, (payload, context) -> {
