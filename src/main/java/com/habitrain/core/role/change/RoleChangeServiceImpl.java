@@ -532,8 +532,9 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
                 SREGameWorldComponent game = SREGameWorldComponent.KEY.get(player.serverLevel());
                 if (effects.oldRole() != null) {
                     try {
-                        org.agmas.harpymodloader.events.ModdedRoleRemoved.EVENT.invoker()
-                                .removeModdedRole(player, effects.oldRole());
+                        com.habitrain.core.role.behavior.RoleEventDispatcher.runWithoutModdedRoleRemovedDispatch(() ->
+                                org.agmas.harpymodloader.events.ModdedRoleRemoved.EVENT.invoker()
+                                        .removeModdedRole(player, effects.oldRole()));
                     } finally {
                         game.syncRoles();
                     }

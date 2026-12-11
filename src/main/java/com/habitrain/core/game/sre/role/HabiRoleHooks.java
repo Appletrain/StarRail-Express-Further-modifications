@@ -238,6 +238,16 @@ public final class HabiRoleHooks {
                             MimeKillerComponent.KEY.get(player).init();
                         }
                     }
+
+                    @Override
+                    public void onLost(ServerPlayer player, RoleHookContext ctx) {
+                        if (player != null) {
+                            MimeKillerComponent comp = MimeKillerComponent.KEY.getNullable(player);
+                            if (comp != null) {
+                                comp.clear();
+                            }
+                        }
+                    }
                 })
                 .combat(new RoleCombatHooks() {
                     @Override

@@ -667,9 +667,12 @@ public final class RoleEventDispatcher {
 
         OnGameTrueStarted.EVENT.register(this::dispatchOnGameTrueStartAll);
 
-        // Audit P0-3: role-confirm mutator runs before upstream finalizes roles;
-        // managed lifecycle hooks can mutate the map (e.g. seven-sins mutex).
-        OnGamePlayerRolesConfirm.EVENT.register((level, roleAssignments) ->
+        // Audit P0-3: role-confirm mutator runs after default-phase self-select/protection hooks
+        // so protected sin slots are visible to SevenSinsMutex regardless of mod load order.
+        ResourceLocation postConfirmPhase = ResourceLocation.fromNamespaceAndPath("habitrain_core", "post_confirm_mutex");
+        OnGamePlayerRolesConfirm.EVENT.addPhaseOrdering(
+                net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE, postConfirmPhase);
+        OnGamePlayerRolesConfirm.EVENT.register(postConfirmPhase, (level, roleAssignments) ->
                 dispatchOnRolesConfirmAll(level, roleAssignments));
 
         OnGameEnd.EVENT.register((level, gameWorldComponent) -> {
@@ -727,9 +730,28 @@ public final class RoleEventDispatcher {
             }
         });
 
+        org.agmas.harpymodloader.events.ModdedRoleRemoved.EVENT.register((player, role) -> {
+            if (!Boolean.TRUE.equals(SUPPRESS_REMOVED_DISPATCH.get())
+                    && player instanceof ServerPlayer sp && role != null && role.identifier() != null) {
+                dispatchOnLost(RoleKey.of(role.identifier()), sp);
+            }
+        });
+
         ServerTickEvents.END_SERVER_TICK.register(this::dispatchServerTickAll);
 
         LOGGER.info("RoleEventDispatcher registered global listeners");
+    }
+
+    private static final ThreadLocal<Boolean> SUPPRESS_REMOVED_DISPATCH = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    public static void runWithoutModdedRoleRemovedDispatch(Runnable action) {
+        boolean prev = Boolean.TRUE.equals(SUPPRESS_REMOVED_DISPATCH.get());
+        SUPPRESS_REMOVED_DISPATCH.set(Boolean.TRUE);
+        try {
+            action.run();
+        } finally {
+            SUPPRESS_REMOVED_DISPATCH.set(prev);
+        }
     }
 
     /** Actual SRE combat adapter, shared by the registered event and service regression tests. */

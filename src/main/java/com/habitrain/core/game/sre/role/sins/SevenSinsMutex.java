@@ -90,9 +90,12 @@ public final class SevenSinsMutex {
         }
     }
 
-    /** True if this player is forced to this exact sin role. */
+    /** True if this player is forced or protected to keep this exact sin role. */
     public static boolean isForcedSinPlayer(Player player, SRERole role) {
         if (player == null || role == null || !SevenSins.isSin(role)) return false;
+        if (com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi.isProtected(player.getUUID())) {
+            return true;
+        }
         Map<UUID, SRERole> forced = readForcedRoles();
         SRERole f = forced.get(player.getUUID());
         return f != null && role.getIdentifier().equals(f.getIdentifier());
@@ -100,6 +103,10 @@ public final class SevenSinsMutex {
 
     private static boolean isForcedSin(Map.Entry<Player, SRERole> entry, Map<UUID, SRERole> forced) {
         if (entry == null || entry.getKey() == null || entry.getValue() == null) return false;
+        if (!SevenSins.isSin(entry.getValue())) return false;
+        if (com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi.isProtected(entry.getKey().getUUID())) {
+            return true;
+        }
         SRERole forcedRole = forced.get(entry.getKey().getUUID());
         if (forcedRole == null) return false;
         return SevenSins.isSin(forcedRole)

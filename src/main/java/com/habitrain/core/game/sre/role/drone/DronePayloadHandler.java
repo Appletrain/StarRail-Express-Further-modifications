@@ -543,7 +543,7 @@ public final class DronePayloadHandler {
                     pos, pos.add(0.0D, -4.5D, 0.0D));
             AABB coneBox = new AABB(pos.x - 2.6D, pos.y - 4.5D, pos.z - 2.6D, pos.x + 2.6D, pos.y + 0.8D, pos.z + 2.6D);
             for (ServerPlayer target : level.getEntitiesOfClass(ServerPlayer.class, coneBox, ServerAimTargeting::isAliveParticipant)) {
-                if (target == operator) continue;
+                if (target == operator || !ServerAimTargeting.isTargetAllowed(operator, target)) continue;
                 if (hasSegmentLos(level, drone, pos, target.getEyePosition())) {
                     target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 65, 0, false, true, true));
                     target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 70, 2, false, true, true));
@@ -575,7 +575,7 @@ public final class DronePayloadHandler {
         if ("trapper_net_gun".equals(path)) {
             Vec3 origin = pos.add(0.0D, 0.15D, 0.0D);
             Vec3 look = lookVector(drone);
-            HitTarget hit = raycastLivingTarget(level, operator, drone, origin, look, 9.0D, 0.45D);
+            HitTarget hit = raycastLivingTarget(level, operator, drone, origin, look, 9.0D, 0.45D, true);
             Vec3 end = hit != null ? hit.hitPos() : blockClipEnd(level, drone, origin, look, 9.0D);
             level.playSound(null, drone.blockPosition(), SoundEvents.LEASH_KNOT_PLACE, SoundSource.PLAYERS, 1.5F, 0.9F);
             DroneOperatorService.broadcastFx(level, drone.getId(), DroneFxPayload.FX_NET_SHOT, origin, end);
@@ -813,6 +813,19 @@ public final class DronePayloadHandler {
             double maxRange,
             double inflate
     ) {
+        return raycastLivingTarget(level, operator, drone, origin, look, maxRange, inflate, false);
+    }
+
+    private static @Nullable HitTarget raycastLivingTarget(
+            ServerLevel level,
+            ServerPlayer operator,
+            ReconDroneEntity drone,
+            Vec3 origin,
+            Vec3 look,
+            double maxRange,
+            double inflate,
+            boolean checkTargetGuard
+    ) {
         Vec3 blockEnd = blockClipEnd(level, drone, origin, look, maxRange);
         double maxClipDistSq = origin.distanceToSqr(blockEnd);
         ServerPlayer best = null;
@@ -820,7 +833,12 @@ public final class DronePayloadHandler {
         double bestDistSq = maxClipDistSq + 1.0E-4D;
 
         for (ServerPlayer candidate : level.players()) {
-            if (candidate == operator || !ServerAimTargeting.isAliveParticipant(candidate)) {
+            if (candidate == operator
+                    || !ServerAimTargeting.isAliveParticipant(candidate)
+                    || com.habitrain.core.internal.FakePlayerGuards.isFakePlayer(candidate)) {
+                continue;
+            }
+            if (checkTargetGuard && !ServerAimTargeting.isTargetAllowed(operator, candidate)) {
                 continue;
             }
             var hit = candidate.getBoundingBox().inflate(inflate).clip(origin, blockEnd);
@@ -845,7 +863,9 @@ public final class DronePayloadHandler {
     ) {
         double rSq = radius * radius;
         return level.players().stream()
-                .filter(p -> p != operator && ServerAimTargeting.isAliveParticipant(p))
+                .filter(p -> p != operator
+                        && ServerAimTargeting.isAliveParticipant(p)
+                        && ServerAimTargeting.isTargetAllowed(operator, p))
                 .filter(p -> p.getBoundingBox().distanceToSqr(center) <= rSq)
                 .filter(p -> {
                     Vec3 facing = Vec3.directionFromRotation(0.0F, p.getYRot());

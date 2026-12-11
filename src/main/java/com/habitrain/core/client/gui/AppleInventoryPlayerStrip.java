@@ -1441,23 +1441,26 @@ public final class AppleInventoryPlayerStrip {
 
         // 3. Direct noellesroles role widgets
         if (widget instanceof ExecutionerPlayerWidget ex) {
-            boolean alreadySelected = self != null && ExecutionerPlayerComponent.KEY.get(self).targetSelected;
+            ExecutionerPlayerComponent exComp = self != null ? ExecutionerPlayerComponent.KEY.getNullable(self) : null;
+            boolean alreadySelected = exComp != null && exComp.targetSelected;
             return new SeatPresentation(ex.targetCandidate.getSkin().texture(), null,
                     ex.targetCandidate.getName().getString(),
                     SeatBadgeKind.NONE, null, null, alreadySelected, -1.0f);
         }
         if (widget instanceof MorphlingPlayerWidget mw && self != null) {
-            int ticks = MorphlingPlayerComponent.KEY.get(self).getMorphTicks();
+            MorphlingPlayerComponent mComp = MorphlingPlayerComponent.KEY.getNullable(self);
+            int ticks = mComp != null ? mComp.getMorphTicks() : 0;
             boolean safe = self.hasEffect(ModEffects.SAFE_TIME);
             int cdSec = ticks < 0 ? (-ticks / 20) : 0;
             return buildPlayerInfoSeat(mw.disguiseTarget, readDisplayText(mw),
                     false, false, cdSec, 0, ticks != 0 || safe, null);
         }
         if (widget instanceof SilencerPlayerWidget sw && self != null) {
-            SilencerPlayerComponent comp = SilencerPlayerComponent.KEY.get(self);
-            int cdSec = comp.skillCooldownTicks < 0 ? (-comp.skillCooldownTicks / 20) : 0;
+            SilencerPlayerComponent comp = SilencerPlayerComponent.KEY.getNullable(self);
+            int cdSec = comp != null && comp.skillCooldownTicks < 0 ? (-comp.skillCooldownTicks / 20) : 0;
+            boolean dimmed = comp == null || comp.skillCooldownTicks != 0 || comp.phase != 0;
             return buildPlayerInfoSeat(sw.skillTarget, readDisplayText(sw),
-                    false, false, cdSec, 0, comp.skillCooldownTicks != 0 || comp.phase != 0, null);
+                    false, false, cdSec, 0, dimmed, null);
         }
         if (widget instanceof SwapperPlayerWidget swp && self != null) {
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.getNullable(self);
@@ -1469,19 +1472,19 @@ public final class AppleInventoryPlayerStrip {
                     false, pickedFirst, cdSec, 0, dimmed, null);
         }
         if (widget instanceof VoodooPlayerWidget vw && self != null) {
-            VoodooPlayerComponent vc = VoodooPlayerComponent.KEY.get(self);
+            VoodooPlayerComponent vc = VoodooPlayerComponent.KEY.getNullable(self);
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.getNullable(self);
             int cdSec = ab != null && ab.cooldown > 0 ? ab.cooldown / 20 : 0;
-            boolean selected = vc.target != null && vc.target.equals(vw.targetUUID);
+            boolean selected = vc != null && vc.target != null && vc.target.equals(vw.targetUUID);
             boolean dimmed = (ab != null && ab.cooldown > 0) || self.hasEffect(ModEffects.SAFE_TIME);
             return buildPlayerInfoSeat(vw.targetPlayerEntry, null,
                     false, selected, cdSec, 0, dimmed, null);
         }
         if (widget instanceof LengxiaoPlayerWidget lw && self != null) {
-            VoodooPlayerComponent vc = VoodooPlayerComponent.KEY.get(self);
+            VoodooPlayerComponent vc = VoodooPlayerComponent.KEY.getNullable(self);
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.getNullable(self);
             int cdSec = ab != null && ab.cooldown > 0 ? ab.cooldown / 20 : 0;
-            boolean selected = vc.target != null && vc.target.equals(lw.targetUUID);
+            boolean selected = vc != null && vc.target != null && vc.target.equals(lw.targetUUID);
             boolean dimmed = (ab != null && ab.cooldown > 0) || self.hasEffect(ModEffects.SAFE_TIME);
             return buildPlayerInfoSeat(lw.targetPlayer, readDisplayText(lw),
                     false, selected, cdSec, 0, dimmed, null);
@@ -1510,10 +1513,10 @@ public final class AppleInventoryPlayerStrip {
                     false, false, cdSec, deficit, dimmed, null);
         }
         if (widget instanceof ManipulatorPlayerWidget mpw && self != null) {
-            ManipulatorPlayerComponent mcComp = ManipulatorPlayerComponent.KEY.get(self);
+            ManipulatorPlayerComponent mcComp = ManipulatorPlayerComponent.KEY.getNullable(self);
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.get(self);
             int cdSec = ab.cooldown > 0 ? ab.cooldown / 20 : 0;
-            boolean dimmed = cdSec > 0 || mcComp.isControlling || self.hasEffect(ModEffects.SAFE_TIME);
+            boolean dimmed = cdSec > 0 || (mcComp != null && mcComp.isControlling) || self.hasEffect(ModEffects.SAFE_TIME);
             return buildPlayerInfoSeat(mpw.targetPlayer, readDisplayText(mpw),
                     false, false, cdSec, 0, dimmed, null);
         }
@@ -1534,7 +1537,7 @@ public final class AppleInventoryPlayerStrip {
                     false, selected, cdSec, 0, dimmed, null);
         }
         if (widget instanceof WarlockDomainWidget wdw && self != null) {
-            WarlockPlayerComponent wc = WarlockPlayerComponent.KEY.get(self);
+            WarlockPlayerComponent wc = WarlockPlayerComponent.KEY.getNullable(self);
             long gt = self.level().getGameTime();
             int cdSec = wc != null && gt < wc.domainCooldownEndTick
                     ? (int) ((wc.domainCooldownEndTick - gt + 19) / 20) : 0;
@@ -1542,15 +1545,17 @@ public final class AppleInventoryPlayerStrip {
                     false, false, cdSec, 0, cdSec > 0, null);
         }
         if (widget instanceof WizardShieldWidget wsw && self != null) {
-            WizardPlayerComponent wc = WizardPlayerComponent.KEY.get(self);
+            WizardPlayerComponent wc = WizardPlayerComponent.KEY.getNullable(self);
             NoellesRolesConfig cfg = NoellesRolesConfig.HANDLER.instance();
-            boolean usable = !wc.armorUsed && wc.mana >= cfg.wizardArmorMinMana
+            boolean usable = wc != null && !wc.armorUsed && wc.mana >= cfg.wizardArmorMinMana
                     && !self.getCooldowns().isOnCooldown(ModItems.WIZARD_STAFF);
             Component reason = null;
-            if (wc.armorUsed) {
-                reason = Component.translatable("hud.wizard.armor_used");
-            } else if (wc.mana < cfg.wizardArmorMinMana) {
-                reason = Component.translatable("hud.wizard.armor_no_mana");
+            if (wc != null) {
+                if (wc.armorUsed) {
+                    reason = Component.translatable("hud.wizard.armor_used");
+                } else if (wc.mana < cfg.wizardArmorMinMana) {
+                    reason = Component.translatable("hud.wizard.armor_no_mana");
+                }
             }
             return buildPlayerInfoSeat(wsw.targetPlayer, null,
                     false, false, 0, 0, !usable, reason);

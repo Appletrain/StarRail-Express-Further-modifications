@@ -295,13 +295,12 @@ public final class SlothComponent implements RoleComponent, ServerTickingCompone
         }
         List<ServerPlayer> result = new ArrayList<>();
         for (ServerPlayer target : level.players()) {
-            if (target == sloth || target.isSpectator()) {
+            if (target == sloth
+                    || !com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isAliveParticipant(target)
+                    || !com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isTargetAllowed(sloth, target)) {
                 continue;
             }
             try {
-                if (!GameUtils.isPlayerAliveAndSurvival(target)) {
-                    continue;
-                }
                 SlothComponent component = KEY.get(target);
                 if (component.isEligibleSleepTarget()) {
                     result.add(target);
@@ -320,17 +319,14 @@ public final class SlothComponent implements RoleComponent, ServerTickingCompone
             return false;
         }
         ServerPlayer target = level.getServer().getPlayerList().getPlayer(targetId);
-        if (target == null || target == sloth || target.level() != level || target.isSpectator()) {
+        if (target == null || target == sloth || target.level() != level
+                || !com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isAliveParticipant(target)
+                || !com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isTargetAllowed(sloth, target)) {
             sloth.displayClientMessage(
                     Component.translatable("message.habitrain_core.sin_sloth.target_invalid"), true);
             return false;
         }
         try {
-            if (!GameUtils.isPlayerAliveAndSurvival(target)) {
-                sloth.displayClientMessage(
-                        Component.translatable("message.habitrain_core.sin_sloth.target_invalid"), true);
-                return false;
-            }
             SlothComponent component = KEY.get(target);
             if (!component.isEligibleSleepTarget()) {
                 sloth.displayClientMessage(

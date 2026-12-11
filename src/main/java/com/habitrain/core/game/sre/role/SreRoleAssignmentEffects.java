@@ -20,8 +20,9 @@ public final class SreRoleAssignmentEffects {
         ServerPlayer player = (rawPlayer != null && rawPlayer.level() == level) ? rawPlayer : null;
         if (player != null && oldRole != null) {
             try {
-                org.agmas.harpymodloader.events.ModdedRoleRemoved.EVENT.invoker()
-                        .removeModdedRole(player, oldRole);
+                com.habitrain.core.role.behavior.RoleEventDispatcher.runWithoutModdedRoleRemovedDispatch(() ->
+                        org.agmas.harpymodloader.events.ModdedRoleRemoved.EVENT.invoker()
+                                .removeModdedRole(player, oldRole));
             } catch (Throwable t) {
                 LOGGER.warn("finishReassignRole: ModdedRoleRemoved failed for {}", playerId, t);
             }
