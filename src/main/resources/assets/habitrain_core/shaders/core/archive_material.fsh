@@ -377,6 +377,7 @@ void main() {
     vec2 screen = deskPosition;
     float scale = max(0.05, min(Scene.x / 1600.0, Scene.y / 900.0));
     bool fastMode = (Variant & 65536) != 0;
+    bool docket = (Variant & 131072) != 0;
 
     // Unified physical lamp vector & 70%-screen-coverage directional spotlight cone from the live 3D brass desk lamp
     vec2 lampOrigin = LampState.xy;
@@ -384,9 +385,9 @@ void main() {
     float lampOn = smoothstep(0.0, 0.88, filament);
     float warmth = clamp(LampState.w, 0.6, 1.4);
     vec2 beamDir = length(BeamDir.xy) > 0.01 ? normalize(BeamDir.xy) : vec2(0.84, 0.54);
-    float lamp = evalLampBeamField(screen, lampOrigin, beamDir, Scene.xy);
+    float lamp = docket ? 0.0 : evalLampBeamField(screen, lampOrigin, beamDir, Scene.xy);
     vec2 lightDir2D = length(screen - lampOrigin) > 0.5 ? normalize(lampOrigin - screen) : -beamDir;
-    float nightDark = clamp(NightWindow.x, 0.0, 1.0);
+    float nightDark = docket ? 0.0 : clamp(NightWindow.x, 0.0, 1.0);
     vec3 moon = (nightDark > 0.0001) ? evalTrainWindowMoonlight(screen, Scene.xy, NightWindow, fastMode) : vec3(0.0);
 
     if (Shape == 0) {
@@ -584,7 +585,8 @@ void main() {
         float waxSpec = pow(max(dot(normalize(vec3(-waxGrad, 1.0)), waxLightDir), 0.0), 22.0);
         float innerRing = stroke(length(c) - radius * 0.67, 0.32);
         float shade = 0.66 + 0.28 * rimBead - 0.18 * uv.y + 0.12 * innerRing;
-        float waxSpecEnergy = mix(0.5 + 0.5 * lamp, 0.26 + 0.80 * clamp(moon.x, 0.0, 1.0) + 0.28 * moon.y, nightDark);
+        float waxSpecEnergy = docket ? 0.72 * Scene.z
+                : mix(0.5 + 0.5 * lamp, 0.26 + 0.80 * clamp(moon.x, 0.0, 1.0) + 0.28 * moon.y, nightDark);
         vec3 waxSpecTint = mix(vec3(0.45, 0.40, 0.34), vec3(0.44, 0.54, 0.74), nightDark);
         color = vec3(shade) + waxSpecTint * waxSpec * waxSpecEnergy;
     } else {
@@ -795,7 +797,14 @@ void main() {
     vec3 lighting = mix(darkAmbient, warmLit, smoothstep(0.04, 0.92, pow(lamp, 0.72)) * clamp(filament, 0.0, 1.35));
     float sceneLightWeight = mix(1.0, clamp(Scene.z * 1.15, 0.0, 1.0), lampOn);
     vec3 finalLightFactor = mix(vec3(1.0), lighting, sceneLightWeight);
-    if (nightDark > 0.0001) {
+    if (docket) {
+        vec2 paperUV = (Bounds.xy + p) / Scene.xy;
+        vec2 offset = (paperUV - vec2(0.5, 0.33)) / vec2(0.72, 0.85);
+        float pool = exp(-dot(offset, offset));
+        vec3 ambient = vec3(0.84, 0.85, 0.87);
+        vec3 readingLight = vec3(0.945, 0.935, 0.915) + vec3(0.105, 0.085, 0.055) * pool;
+        finalLightFactor = mix(ambient, readingLight, Scene.z);
+    } else if (nightDark > 0.0001) {
         bool dossierPaperSurface = (Shape == 20 || Shape == 23 || Shape == 24 || Shape == 25);
         bool rosterTicketSurface = (Shape >= 14 && Shape <= 17);
         vec3 moonShadow;

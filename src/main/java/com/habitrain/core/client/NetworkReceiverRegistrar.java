@@ -315,8 +315,9 @@ public class NetworkReceiverRegistrar {
                     VoteLaunchSession.onAbort();
                     if (ctx.client().screen instanceof VoteLaunchTransitionScreen transition) {
                         transition.markGameAborted();
+                    } else {
+                        VoteLaunchOverlayState.clear();
                     }
-                    VoteLaunchOverlayState.scheduleGrace(0L);
                 }));
 
         ClientPlayNetworking.registerGlobalReceiver(
@@ -366,7 +367,7 @@ public class NetworkReceiverRegistrar {
                     RepairModeClientState.setRepairing(payload.isRepairing());
                     if (payload.isRepairing()) {
                         VoteLaunchSession.clear();
-                        VoteLaunchOverlayState.scheduleGrace(0L);
+                        VoteLaunchOverlayState.clear();
                         GameEndOverlayState.scheduleGrace(0L);
                         if (ctx.client().screen instanceof OptionVoteScreen
                                 || ctx.client().screen instanceof VoteLaunchTransitionScreen

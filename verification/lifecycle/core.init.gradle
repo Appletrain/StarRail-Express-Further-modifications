@@ -1,0 +1,38 @@
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('java') {
+        if (project != gradle.rootProject) return
+        def serverTest = project.hasProperty('lifecycleGameTest')
+        def clientTest = project.hasProperty('lifecycleClientTest')
+        if (!serverTest && !clientTest) return
+        if (serverTest && clientTest) throw new GradleException('Run the server and client probes separately')
+        def core = project.file('../habitrain-core')
+        def properties = new Properties()
+        new File(core, 'gradle.properties').withInputStream { properties.load(it) }
+        def animator = project.fileTree(new File(core, '.gradle/loom-cache/remapped_mods')) {
+            include '**/player-animation-lib-fabric-*-2.0.4+1.21.1.jar'
+        }.singleFile
+        def jar = new File(core, "build/devlibs/${properties.archives_base_name}-${properties.mod_version}-dev.jar")
+        if (!jar.isFile()) throw new GradleException('Core development jar missing')
+        def probe = new File(core, 'verification/lifecycle')
+        project.dependencies.add('runtimeOnly', project.files(jar, animator))
+        if (clientTest) {
+            project.ext.lifecycleClientDir = 'lifecycle-core-client'
+            project.ext.lifecycleClientReport = 'vote-cycle.txt'
+            project.afterEvaluate {
+                project.loom.runs.client.vmArg('-Dmax.bg.threads=1')
+                def client = project.sourceSets.clienttest
+                client.java.setSrcDirs([new File(probe, 'client/java')])
+                client.resources.setSrcDirs([new File(probe, 'client/resources')])
+                client.compileClasspath += project.files(jar)
+            }
+            return
+        }
+        project.dependencies.add('runtimeOnly', project.files(new File(probe, 'resources')))
+        project.afterEvaluate {
+            project.sourceSets.gametest.java.srcDir(new File(probe, 'java'))
+            project.sourceSets.gametest.compileClasspath += project.files(jar)
+            project.loom.runs.server.runDir('build/lifecycle-core-world')
+            project.loom.runs.server.vmArg('-Dfabric-api.gametest.report-file=reports/core-lifecycle.xml')
+        }
+    }
+}

@@ -4,6 +4,10 @@ import com.habitrain.core.api.*;
 import com.habitrain.core.api.role.v2.*;
 import com.habitrain.core.api.role.v2.action.*;
 import com.habitrain.core.api.role.v2.behavior.*;
+import com.habitrain.core.game.sre.match.MatchEventBridge;
+import com.habitrain.core.game.sre.match.ServerMatchContext;
+import com.habitrain.core.game.sre.match.SingleMatchGate;
+import com.habitrain.core.game.sre.mode.ForcedReadyJoinGate;
 import com.habitrain.core.role.action.RoleActionServiceImpl;
 import com.habitrain.core.role.behavior.RoleHookRegistry;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
@@ -13,6 +17,8 @@ import com.habitrain.core.vote.OptionVoteManager;
 import net.minecraft.SharedConstants;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Inventory;
@@ -314,6 +320,54 @@ class ApiRuntimeRegressionTest {
                     try { java.nio.file.Files.deleteIfExists(p); } catch (Exception ignored) {}
                 });
             }
+        }
+    }
+
+    @Test void nativeStartRollbackBelongsToItsReservationEvenWithoutStartedEvents() throws Exception {
+        var server = allocate(DedicatedServer.class);
+        var thread = MinecraftServer.class.getDeclaredField("serverThread");
+        thread.setAccessible(true);
+        thread.set(server, Thread.currentThread());
+        var level = allocate(ServerLevel.class);
+        var owner = ServerLevel.class.getDeclaredField("server");
+        owner.setAccessible(true);
+        owner.set(level, server);
+        var dimension = Level.class.getDeclaredField("dimension");
+        dimension.setAccessible(true);
+        dimension.set(level, Level.OVERWORLD);
+
+        var gate = ServerMatchContext.GATE;
+        String world = ServerMatchContext.dimension(level);
+        var player = UUID.randomUUID();
+        var cleanups = new AtomicInteger();
+        MatchEventBridge.CLEANUP.register((ignored, published) -> {
+            if (!published) cleanups.incrementAndGet();
+        });
+        MatchEventBridge.resetAll();
+        gate.reset();
+        try {
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                assertTrue(gate.nativeConfirm(world));
+                ForcedReadyJoinGate.snapshot(List.of(player));
+                MatchEventBridge.finalizeNativeRound(level, () -> {});
+                MatchEventBridge.finalizeNativeRound(level, () -> {});
+                assertEquals(attempt, cleanups.get());
+                assertFalse(ForcedReadyJoinGate.contains(player));
+                assertEquals(SingleMatchGate.Phase.LOBBY, gate.snapshot().phase());
+            }
+            assertTrue(gate.nativeConfirm(world));
+            MatchEventBridge.finalizeNativeRound(level, () -> {
+                gate.release(world);
+                assertTrue(gate.nativeConfirm(world));
+                ForcedReadyJoinGate.snapshot(List.of(player));
+            });
+            assertEquals(2, cleanups.get());
+            assertTrue(ForcedReadyJoinGate.contains(player));
+            assertEquals(SingleMatchGate.Phase.STARTING, gate.snapshot().phase());
+        } finally {
+            ForcedReadyJoinGate.clear();
+            MatchEventBridge.resetAll();
+            gate.reset();
         }
     }
 

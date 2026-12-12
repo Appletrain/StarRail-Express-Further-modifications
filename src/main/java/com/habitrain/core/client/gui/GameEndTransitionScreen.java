@@ -29,6 +29,7 @@ import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
@@ -87,6 +88,7 @@ public final class GameEndTransitionScreen extends Screen {
     private static final long FIGURE_RISE_MILLIS = 2_200L;
     /** 人影浮到头时完全显形。 */
     private static final long REVEALED_AT = FIGURE_AT + FIGURE_RISE_MILLIS;
+    private static final long REVEAL_SECOND_BEAT_MILLIS = 300L;
     /** 显形时人影平滑地靠近镜头、显影到位。 */
     private static final long REVEAL_EASE_MILLIS = 320L;
     private static final long FIGURE_HOLD_MILLIS = 2_400L;
@@ -96,7 +98,7 @@ public final class GameEndTransitionScreen extends Screen {
     private static final long NO_MVP = Long.MIN_VALUE / 4L;
     // ---- 退场：做旧 → 燃烧（相对退场开始） ----
     private static final long AGE_MILLIS = 1_000L;
-    private static final long BURN_AT = 800L;
+    static final long BURN_AT = 800L;
     private static final long BURN_MILLIS = 2_600L;
     private static final long EXIT_MILLIS = BURN_AT + BURN_MILLIS + 600L;
     /** 退场最后这段时间里残余的火星与纸灰淡出。 */
@@ -152,6 +154,7 @@ public final class GameEndTransitionScreen extends Screen {
 
     /** 已经响过的音效节点。 */
     private final Set<String> cues = new HashSet<>();
+    private final GameEndAudio audio;
     /** 本帧打字机已打出的字数，与上一次击键音时的字数。 */
     private int typedChars;
     private int typedHeard;
@@ -165,6 +168,8 @@ public final class GameEndTransitionScreen extends Screen {
     public GameEndTransitionScreen(GameEndTransitionPayload payload) {
         super(Component.translatable("gameend.habitrain_core.title"));
         this.applyPayload(payload);
+        this.audio = new GameEndAudio(GameEndAudio.themeFor(this.winStatusName, this.customWinnerId),
+                payload != null && !payload.environmentReady());
     }
 
     @Override
@@ -172,6 +177,7 @@ public final class GameEndTransitionScreen extends Screen {
         super.init();
         GameEndOverlayState.setActive(true);
         VoteLaunchOverlayState.scheduleGrace(0L);
+        this.audio.start();
     }
 
     private void applyPayload(GameEndTransitionPayload payload) {
@@ -209,6 +215,14 @@ public final class GameEndTransitionScreen extends Screen {
         this.gameFinished = true;
     }
 
+    public boolean hasSettlementAudio() {
+        return this.audio.isClaiming();
+    }
+
+    public void stopSettlementAudio() {
+        this.audio.close();
+    }
+
     public void update(GameEndTransitionPayload payload) {
         this.applyPayload(payload);
     }
@@ -237,6 +251,7 @@ public final class GameEndTransitionScreen extends Screen {
         }
         this.exitStarted = true;
         this.exitStartAtMillis = now;
+        this.audio.beginExit(now, BURN_AT);
     }
 
     // ==================== 绘制 ====================
@@ -254,7 +269,7 @@ public final class GameEndTransitionScreen extends Screen {
         long exitElapsed = this.exitStarted ? now - this.exitStartAtMillis : 0L;
         float age = this.exitStarted ? TransitionFx.easeInOutCubic(exitElapsed / (float) AGE_MILLIS) : 0.0f;
         float burn = this.exitStarted ? burnProgress(exitElapsed) : 0.0f;
-        this.playSounds(elapsed, mvpElapsed, exitElapsed);
+        this.playSounds(now, elapsed, mvpElapsed, exitElapsed);
         float exposure = this.exposure(elapsed, mvpElapsed);
 
         float margin = Mth.clamp(Math.min(this.width, this.height) * 0.035f, 6.0f, 18.0f);
@@ -461,7 +476,7 @@ public final class GameEndTransitionScreen extends Screen {
     private float pulse(long elapsed, long mvpElapsed) {
         float p = beat(elapsed - STAMP_AT);
         p = Math.max(p, beat(mvpElapsed - REVEALED_AT));
-        return Math.max(p, 0.7f * beat(mvpElapsed - REVEALED_AT - 300L));
+        return Math.max(p, 0.7f * beat(mvpElapsed - REVEALED_AT - REVEAL_SECOND_BEAT_MILLIS));
     }
 
     private static float beat(long since) {
@@ -496,74 +511,64 @@ public final class GameEndTransitionScreen extends Screen {
         return due && this.cues.add(id);
     }
 
-    /**
-     * 飘落时几声纸响（残票擦过镜头时一声更低的）、落定；盖章的心跳、滴墨；人影浮现时的钟声与低语、显形的心跳；
-     * 退场时揉皱、点燃、燃烧与熄灭。打字声见 {@link #playTyping}。
-     */
-    private void playSounds(long elapsed, long mvpElapsed, long exitElapsed) {
+    private void playSounds(long now, long elapsed, long mvpElapsed, long exitElapsed) {
+        if (!this.audio.isClaiming()) {
+            return;
+        }
         if (!this.exitStarted) {
             float[] flutterAt = {0.04f, 0.3f, 0.62f};
             for (int i = 0; i < flutterAt.length; i++) {
                 if (this.cue("flutter" + i, elapsed >= FLIGHT_MILLIS * flutterAt[i])) {
-                    TicketSounds.flutter(0.78f + 0.06f * i);
+                    this.audio.effect(GameEndAudio.Effect.PAPER, 0.88f + 0.07f * i, 0.43f);
                 }
             }
             if (this.cue("scrap", elapsed >= 650L)) {
-                TicketSounds.flutter(0.62f);
+                this.audio.effect(GameEndAudio.Effect.PAPER, 0.72f, 0.30f);
             }
             if (this.cue("land", elapsed >= FLIGHT_MILLIS - 40L)) {
-                TicketSounds.land(0.85f);
+                this.audio.effect(GameEndAudio.Effect.LAND, 1.0f, 0.57f);
             }
             if (this.cue("stamp", elapsed >= STAMP_AT)) {
-                TicketSounds.stamp();
-                TicketSounds.heartbeat(0.85f, 1.0f);
+                this.audio.reveal();
+                this.audio.effect(GameEndAudio.Effect.STAMP, 1.0f, 0.82f);
             }
             if (this.cue("drip0", elapsed >= DRIP_AT + 700L)) {
-                TicketSounds.drip(0.55f);
+                this.audio.effect(SoundEvents.POINTED_DRIPSTONE_DRIP_WATER, 0.55f, 0.29f);
             }
             if (this.cue("drip1", elapsed >= DRIP_AT + 1_700L)) {
-                TicketSounds.drip(0.45f);
+                this.audio.effect(SoundEvents.POINTED_DRIPSTONE_DRIP_WATER, 0.45f, 0.29f);
             }
-            if (this.cue("toll", mvpElapsed >= FIGURE_AT)) {
-                TicketSounds.toll();
+            if (this.cue("figure", mvpElapsed >= FIGURE_AT)) {
+                this.audio.beginFigure(now);
             }
-            if (this.cue("whisper", mvpElapsed >= FIGURE_AT + 700L)) {
-                TicketSounds.whisper();
+            long sinceReveal = mvpElapsed - REVEALED_AT;
+            if (this.cue("revealed", sinceReveal >= 0L && sinceReveal < REVEAL_SECOND_BEAT_MILLIS)) {
+                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.70f);
             }
-            if (this.cue("revealed", mvpElapsed >= REVEALED_AT)) {
-                TicketSounds.heartbeat(0.75f, 1.0f);
-            }
-            if (this.cue("revealed2", mvpElapsed >= REVEALED_AT + 300L)) {
-                TicketSounds.heartbeat(0.75f, 0.75f);
+            if (this.cue("revealed2", sinceReveal >= REVEAL_SECOND_BEAT_MILLIS
+                    && sinceReveal < 2L * REVEAL_SECOND_BEAT_MILLIS)) {
+                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.46f);
             }
             return;
         }
-        if (this.cue("crumple", true)) {
-            TicketSounds.crumple();
+        if (this.cue("crumple", exitElapsed < BURN_AT)) {
+            this.audio.effect(GameEndAudio.Effect.PAPER, 0.67f, 0.57f);
         }
-        if (this.cue("ignite", exitElapsed >= BURN_AT)) {
-            TicketSounds.ignite();
-        }
-        if (this.cue("burn0", exitElapsed >= BURN_AT + 150L)) {
-            TicketSounds.burn(1.0f);
-        }
-        if (this.cue("burn1", exitElapsed >= BURN_AT + 900L)) {
-            TicketSounds.burn(1.2f);
-        }
-        if (this.cue("smother", exitElapsed >= BURN_AT + BURN_MILLIS - 150L)) {
-            TicketSounds.smother();
+        if (this.cue("ignite", exitElapsed >= BURN_AT && exitElapsed < BURN_AT + BURN_MILLIS)) {
+            this.audio.ignite();
         }
     }
 
     /** 打字机击键：打出新字时响一下，太密时合并。 */
     private void playTyping(long now) {
-        if (this.typedChars <= this.typedHeard || this.exitStarted) {
+        if (!this.audio.isClaiming() || this.typedChars <= this.typedHeard || this.exitStarted) {
             return;
         }
         if (now - this.lastTypeSoundMillis >= 45L) {
             this.lastTypeSoundMillis = now;
             this.typedHeard = this.typedChars;
-            TicketSounds.type(1.7f + 0.4f * TicketArt.hash(this.typedChars * 13 + 5));
+            this.audio.effect(SoundEvents.UI_BUTTON_CLICK.value(),
+                    1.7f + 0.4f * TicketArt.hash(this.typedChars * 13 + 5), 0.07f);
         }
     }
 
@@ -1272,6 +1277,7 @@ public final class GameEndTransitionScreen extends Screen {
     @Override
     public void removed() {
         super.removed();
+        this.stopSettlementAudio();
         if (!this.completed && GameEndOverlayState.isActive()) {
             GameEndOverlayState.scheduleGrace(0L);
         }

@@ -9,6 +9,48 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class TicketUiGeometryTest {
     @Test
+    void launchStampClearsDestinationAndFieldsEvenWithLongTranslations() {
+        for (int area : new int[] {85, 110, 160, 194}) {
+            float left = 14;
+            float top = 21;
+            float right = left + area * 1.65f;
+            for (int width : new int[] {66, 115, 180}) {
+                var stamp = TicketUiGeometry.launchStamp(left, right, top, area, width, 40, -9);
+                assertTrue(stamp.scale() > 0 && stamp.scale() <= 1);
+                assertTrue(stamp.nameWidth() >= (right - left) * 0.55f);
+                double angle = Math.toRadians(-9);
+                for (float offsetX : new float[] {-width / 2f, width / 2f}) {
+                    for (float offsetY : new float[] {-20, 20}) {
+                        double cornerX = stamp.centerX() + stamp.scale() *
+                                (offsetX * Math.cos(angle) - offsetY * Math.sin(angle));
+                        double cornerY = stamp.centerY() + stamp.scale() *
+                                (offsetX * Math.sin(angle) + offsetY * Math.cos(angle));
+                        assertTrue(cornerX >= left + stamp.nameWidth() + 5 && cornerX <= right + 0.001);
+                        assertTrue(cornerY > top && cornerY < top + area * 0.4f);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void ticketsStayFlatUntilTheirOwnExitAndNeverTurnTextBackwards() {
+        for (int index = 0; index < 20; index++) {
+            float phase = index * 0.33f;
+            assertEquals(TicketUiGeometry.Tilt.FLAT, TicketUiGeometry.Tilt.flight(1, 0, phase, 2));
+            var first = TicketUiGeometry.Tilt.flight(1, 0.001f, phase, 2);
+            assertTrue(Math.abs(first.pitch()) + Math.abs(first.yaw()) < 0.00001f);
+            for (int step = 0; step <= 100; step++) {
+                float progress = step / 100f;
+                for (var tilt : List.of(TicketUiGeometry.Tilt.flight(progress, 0, phase, 2),
+                        TicketUiGeometry.Tilt.flight(1, progress, phase, 2))) {
+                    assertTrue(Math.cos(tilt.pitch()) * Math.cos(tilt.yaw()) > 0.4);
+                }
+            }
+        }
+    }
+
+    @Test
     void opStampsMoveRightWithinTheirRowsWithoutMovingTheLocalModeToAnotherRow() {
         List<String> entries = new ArrayList<>(List.of(
                 "roles", "maps", "op-map-rotation", "records", "skins",

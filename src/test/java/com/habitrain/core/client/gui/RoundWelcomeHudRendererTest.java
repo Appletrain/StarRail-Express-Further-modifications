@@ -1,154 +1,183 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.client.gui.RoundWelcomeHudRenderer.WelcomeAnimState;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.habitrain.core.role.catalog.MapRoleLookup;
+import io.wifi.starrailexpress.api.NormalRole;
+import io.wifi.starrailexpress.api.SRERole;
+import net.minecraft.client.StringSplitter;
+import net.minecraft.client.sounds.JOrbisAudioStream;
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.zip.CRC32;
+
+import static com.habitrain.core.client.gui.RoundWelcomeHudRenderer.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RoundWelcomeHudRendererTest {
-
     @Test
-    void withAlphaSkipsSubThresholdAndPreservesRgbAboveThreshold() {
-        assertEquals(0, RoundWelcomeHudRenderer.withAlpha(0xFFFFFF, -0.5f));
-        assertEquals(0, RoundWelcomeHudRenderer.withAlpha(0xFFFFFF, 0f));
-        // (int)(0.015f * 255) == 3 < 4 -> must skip to prevent Minecraft Font 0xFF flash
-        assertEquals(0, RoundWelcomeHudRenderer.withAlpha(0x123456, 3.9f / 255f));
-
-        // alphaInt == 4 -> safe above Font's 0xFC000000 threshold
-        int minVisible = RoundWelcomeHudRenderer.withAlpha(0xAA123456, 4f / 255f);
-        assertEquals(0x04123456, minVisible);
-        assertNotEquals(0, minVisible & 0xFC000000);
-
-        int opaque = RoundWelcomeHudRenderer.withAlpha(0x36E51B, 1.5f);
-        assertEquals(0xFF36E51B, opaque);
+    void guardsLowAlphaAndPreservesRoleIdentity() {
+        assertEquals(0, withAlpha(0x123456, -1));
+        assertEquals(0, withAlpha(0x123456, 3.9f / 255));
+        assertEquals(0x04123456, withAlpha(0xAA123456, 4f / 255));
+        assertEquals(0xFF36E51B, withAlpha(0x36E51B, 1.5f));
+        assertEquals(0x36E51B, resolveAccentRgb(false, 0xFF36E51B));
+        assertEquals(0xF4EAD2, resolveAccentRgb(false, 0));
+        assertEquals(resolveAccentRgb(true, 0x36E51B), resolveAccentRgb(true, 0xFFFFFF));
+        assertTrue((resolveAccentRgb(false, 0x000088) & 255) > 136);
     }
 
     @Test
-    void resolveColorsRespectLooseEndsAndRoleAccent() {
-        assertEquals(0x9F0000, RoundWelcomeHudRenderer.resolveAccentRgb(true, 0x36E51B));
-        assertEquals(0x9F0000, RoundWelcomeHudRenderer.resolveBaseTextRgb(true));
-
-        assertEquals(0x36E51B, RoundWelcomeHudRenderer.resolveAccentRgb(false, 0xFF36E51B));
-        assertEquals(0xFFFFFF, RoundWelcomeHudRenderer.resolveAccentRgb(false, 0x000000));
-        assertEquals(0xFFFFFF, RoundWelcomeHudRenderer.resolveBaseTextRgb(false));
+    void revealsEachLineOnItsAudioCue() {
+        assertEquals(140, DURATION);
+        assertEquals(0, elapsedTicks(200));
+        assertEquals(DURATION, elapsedTicks(60));
+        assertEquals(0, computeState(elapsedTicks(240), false).metal());
+        assertEquals(0, computeState(0, false).metal());
+        assertTrue(computeState(elapsedTicks(199), false).metal() > 0);
+        assertEquals(0, computeState(14, false).title());
+        assertTrue(computeState(15, false).title() > 0);
+        assertTrue(computeState(15, false).titleScale() > 1);
+        var settled = computeState(21, false);
+        assertEquals(1, settled.titleScale());
+        assertEquals(1, settled.spread());
+        assertEquals(1, settled.header());
+        assertEquals(0, settled.goal());
+        assertTrue(computeState(22, false).goal() > 0);
+        assertEquals(1, computeState(27, false).goal());
+        assertEquals(0, computeState(56, false).premise());
+        assertTrue(computeState(57, false).premise() > 0);
+        assertEquals(1, computeState(57, false).pulse());
+        assertEquals(0, computeState(98, false).jump());
+        assertTrue(computeState(99, false).jump() > 0);
+        assertEquals(1, computeState(127, false).jump());
     }
 
     @Test
-    void inactiveBeforeRiserAndAtZero() {
-        assertFalse(RoundWelcomeHudRenderer.computeState(240, 80, 120).hasAnyVisual());
-        assertFalse(RoundWelcomeHudRenderer.computeState(201, 80, 120).hasAnyVisual());
-        assertFalse(RoundWelcomeHudRenderer.computeState(0, 80, 120).hasAnyVisual());
-        assertFalse(RoundWelcomeHudRenderer.computeState(-5, 80, 120).hasAnyVisual());
+    void retractsOnlyAfterTheTitleHasClearedAndRespectsReducedMotion() {
+        assertEquals(1, computeState(127, false).title());
+        assertTrue(computeState(128, false).title() < 1);
+        assertEquals(0, computeState(133, false).title());
+        assertTrue(computeState(133, false).metal() > 0);
+        for (int welcomeTime = 200; welcomeTime >= 0; welcomeTime--) {
+            int elapsed = elapsedTicks(welcomeTime);
+            var state = computeState(elapsed, false);
+            if (state.title() > 0) assertEquals(0, state.lift());
+            var reduced = computeState(elapsed, true);
+            assertEquals(0, reduced.lift());
+            assertEquals(1, reduced.titleScale());
+            assertEquals(0, reduced.pulse());
+            assertEquals(-1, reduced.shine());
+            assertEquals(state.title(), reduced.title());
+            assertEquals(state.goal(), reduced.goal());
+            assertEquals(state.premise(), reduced.premise());
+            assertEquals(state.jump(), reduced.jump());
+            if (elapsed >= DURATION) {
+                assertEquals(0, state.metal());
+                assertEquals(0, state.shade());
+                assertEquals(0, state.header());
+                assertEquals(0, state.title());
+                assertEquals(0, state.goal());
+                assertEquals(0, state.premise());
+                assertEquals(0, state.jump());
+            }
+        }
+        assertEquals(0, computeState(DURATION - 1, false).metal());
     }
 
     @Test
-    void stage1BuildupBrightensCenterDotAndConvergesLinesWithoutText() {
-        WelcomeAnimState early = RoundWelcomeHudRenderer.computeState(199, 80, 120);
-        WelcomeAnimState late = RoundWelcomeHudRenderer.computeState(181, 80, 120);
-
-        assertTrue(early.buildupActive());
-        assertFalse(early.titleVisible());
-        assertFalse(early.premiseVisible());
-        assertFalse(early.goalVisible());
-        assertFalse(early.jumpVisible());
-
-        assertTrue(late.buildupActive());
-        assertTrue(late.buildupDotAlpha() > early.buildupDotAlpha());
-        assertTrue(late.buildupLineAlpha() > early.buildupLineAlpha());
-        assertTrue(late.buildupLineInnerGap() < early.buildupLineInnerGap());
+    void wrapsChineseAndEnglishWithinTwoLinesAtDifferentGuiScales() {
+        StringSplitter splitter = new StringSplitter((codePoint, style) -> codePoint < 128 ? 6 : 9);
+        for (int screen : new int[]{320, 640, 1280}) {
+            int width = goalWidth(screen);
+            assertTrue(width <= screen - 32);
+            assertEquals(1, wrapGoal(splitter, "用灭火栓扑灭火焰、驱散黑影，用消防斧破门。", width).size());
+            String medium = "保护车上旅客".repeat(8);
+            var balanced = wrapGoal(splitter, medium, width);
+            assertEquals(2, balanced.size());
+            assertEquals(medium, balanced.getFirst().getString() + balanced.getLast().getString());
+            for (String text : new String[]{"乘".repeat(278), "Protect the passengers. ".repeat(20)}) {
+                var lines = wrapGoal(splitter, text, width);
+                assertEquals(2, lines.size());
+                assertTrue(lines.getLast().getString().endsWith("…"));
+                for (var line : lines) assertTrue(splitter.stringWidth(line.getString()) <= width);
+            }
+        }
     }
 
     @Test
-    void stage2Beat1ConvergesTitleExpandsGhostEchoAndDivider() {
-        WelcomeAnimState strike = RoundWelcomeHudRenderer.computeState(179, 80, 120);
-        WelcomeAnimState mid = RoundWelcomeHudRenderer.computeState(175, 80, 120);
-        WelcomeAnimState settled = RoundWelcomeHudRenderer.computeState(168, 80, 120);
+    void boardingUsesOnlyTheAnnouncedFactionAndKeepsLooseEndsAnonymous() throws Exception {
+        var roles = Map.of(
+                "innocent", role("magician", true, false).setNeutralForKiller(true),
+                "vigilante", role("sheriff", true, false).setVigilanteTeam(true),
+                "killer", role("assassin", false, true),
+                "mafia", role("godfather", false, false).setMafiaTeam(true).setNeutrals(true),
+                "neutral", role("arsonist", false, false).setNeutrals(true),
+                "neutral_innocent", role("amnesiac", false, false).setNeutralForInnocent(true),
+                "neutral_killer", role("drone_operator", false, false).setNeutralForKiller(true));
+        var sounds = json("sounds.json");
+        var recordings = new HashSet<Long>();
+        recordings.add(checkRecording(sounds, "round_boarding"));
+        for (var entry : roles.entrySet()) {
+            var id = entry.getValue().identifier();
+            var lookup = new MapRoleLookup(Map.of(id, entry.getValue()));
+            String track = RoundWelcomeAudio.trackFor(id, false, lookup);
+            assertEquals("round_boarding_" + entry.getKey(), track);
+            assertEquals("round_boarding", RoundWelcomeAudio.trackFor(id, true, lookup));
+            assertTrue(recordings.add(checkRecording(sounds, track)), track);
+        }
+        var empty = new MapRoleLookup(Map.of());
+        assertEquals("round_boarding", RoundWelcomeAudio.trackFor(null, false, empty));
+        assertEquals("round_boarding", RoundWelcomeAudio.trackFor(ResourceLocation.parse("test:unknown"), false, empty));
+    }
 
-        assertFalse(strike.buildupActive());
-        assertTrue(strike.titleVisible());
-        assertTrue(strike.ghostVisible());
-        assertTrue(strike.dividerVisible());
-        assertFalse(strike.premiseVisible());
-        assertFalse(strike.jumpVisible());
-
-        // Title converges from 2.75f to 2.45f
-        assertTrue(strike.titleScale() < 2.75f && strike.titleScale() > 2.45f);
-        assertTrue(mid.titleScale() < strike.titleScale());
-        assertEquals(2.45f, settled.titleScale(), 1e-4f);
-        assertEquals(1.0f, settled.titleAlpha(), 1e-4f);
-
-        // Ghost echo expands from 2.45f to 2.85f and fades from 0.35 to 0 over 10 ticks
-        assertEquals(2.45f, strike.ghostScale(), 1e-4f);
-        assertEquals(0.35f, strike.ghostAlpha(), 1e-4f);
-        assertTrue(mid.ghostScale() > strike.ghostScale());
-        assertTrue(mid.ghostAlpha() < strike.ghostAlpha());
-        assertFalse(settled.ghostVisible());
-
-        // Divider expands to max(100, welcomeWidth * 1.6f)
-        assertTrue(strike.dividerWidth() > 0f && strike.dividerWidth() < 128f);
-        assertEquals(128f, settled.dividerWidth(), 1e-4f);
-        assertEquals(100f, RoundWelcomeHudRenderer.computeState(168, 40, 120).dividerWidth(), 1e-4f);
+    private static NormalRole role(String path, boolean innocent, boolean killer) {
+        return new NormalRole(ResourceLocation.fromNamespaceAndPath("test", path), 0xFFFFFF,
+                innocent, killer, SRERole.MoodType.REAL, 200, false);
     }
 
     @Test
-    void stage3Beat2SlidesPremisePulsesDividerAndKeepsJumpHidden() {
-        WelcomeAnimState strike = RoundWelcomeHudRenderer.computeState(119, 80, 120);
-        WelcomeAnimState settled = RoundWelcomeHudRenderer.computeState(112, 80, 120);
-
-        assertTrue(strike.premiseVisible());
-        assertTrue(strike.premiseY() > 7f && strike.premiseY() < 11f);
-        assertEquals(0.25f, strike.dividerPulseBoost(), 1e-4f);
-        assertFalse(strike.goalVisible());
-        assertFalse(strike.jumpVisible());
-
-        assertEquals(11f, settled.premiseY(), 1e-4f);
-        assertEquals(1.0f, settled.premiseAlpha(), 1e-4f);
-        assertEquals(0f, settled.dividerPulseBoost(), 1e-4f);
-        assertFalse(settled.jumpVisible());
+    void boardingSubtitlesAndHudAreLocalized() throws Exception {
+        for (String language : new String[]{"zh_cn", "en_us"}) {
+            var dictionary = json("lang/" + language + ".json");
+            assertTrue(dictionary.has("subtitles.habitrain_core.round_boarding"));
+            for (String key : new String[]{"welcome", "killer", "killers", "jump", "no_jump", "goal.firefighter", "goal.fallback"}) {
+                assertFalse(dictionary.get("hud.habitrain_core.boarding." + key).getAsString().isBlank());
+            }
+        }
     }
 
-    @Test
-    void stage4Beat3LocksGoalWithBracketsAndDelaysJumpTipBy4Ticks() {
-        WelcomeAnimState goalStrike = RoundWelcomeHudRenderer.computeState(59, 80, 120);
-        WelcomeAnimState goalMid = RoundWelcomeHudRenderer.computeState(56, 80, 120);
-        WelcomeAnimState jumpStrike = RoundWelcomeHudRenderer.computeState(55, 80, 120);
-        WelcomeAnimState settled = RoundWelcomeHudRenderer.computeState(48, 80, 120);
-
-        assertTrue(goalStrike.goalVisible());
-        assertTrue(goalStrike.goalScale() < 1.12f && goalStrike.goalScale() > 1.0f);
-        assertTrue(goalStrike.bracketGap() < 14f && goalStrike.bracketGap() > 6f);
-        assertFalse(goalStrike.jumpVisible());
-        assertFalse(goalMid.jumpVisible());
-
-        assertTrue(jumpStrike.jumpVisible());
-        assertTrue(jumpStrike.jumpY() < 41f && jumpStrike.jumpY() > 38f);
-
-        assertEquals(1.0f, settled.goalScale(), 1e-4f);
-        assertEquals(6f, settled.bracketGap(), 1e-4f);
-        assertEquals(38f, settled.jumpY(), 1e-4f);
-        assertEquals(0.80f, settled.jumpAlpha(), 1e-4f);
+    private long checkRecording(JsonObject sounds, String track) throws Exception {
+        var sound = sounds.getAsJsonObject(track);
+        assertEquals("subtitles.habitrain_core.round_boarding", sound.get("subtitle").getAsString());
+        var choices = sound.getAsJsonArray("sounds");
+        assertEquals(1, choices.size());
+        var entry = choices.get(0).getAsJsonObject();
+        assertTrue(entry.get("preload").getAsBoolean());
+        assertEquals("habitrain_core:" + track, entry.get("name").getAsString());
+        try (var raw = getClass().getResourceAsStream("/assets/habitrain_core/sounds/" + track + ".ogg");
+             var vorbis = new JOrbisAudioStream(raw)) {
+            var format = vorbis.getFormat();
+            assertEquals(2, format.getChannels());
+            assertEquals(48000, format.getSampleRate());
+            var samples = vorbis.readAll();
+            double duration = samples.remaining() / format.getFrameSize() / (double) format.getSampleRate();
+            assertEquals(DURATION / 20.0, duration, 0.05);
+            var checksum = new CRC32();
+            checksum.update(samples);
+            return checksum.getValue();
+        }
     }
 
-    @Test
-    void stage5ExitRetractsDividerLiftsTextAndFadesSmoothlyWithoutFlash() {
-        WelcomeAnimState start = RoundWelcomeHudRenderer.computeState(18, 80, 120);
-        WelcomeAnimState mid = RoundWelcomeHudRenderer.computeState(9, 80, 120);
-        WelcomeAnimState end = RoundWelcomeHudRenderer.computeState(1, 80, 120);
-
-        assertEquals(1.0f, start.globalAlpha(), 1e-4f);
-        assertEquals(0f, start.exitOffsetY(), 1e-4f);
-        assertEquals(128f, start.dividerWidth(), 1e-4f);
-
-        assertEquals(0.5f, mid.globalAlpha(), 1e-4f);
-        assertTrue(mid.exitOffsetY() < 0f && mid.exitOffsetY() > -3f);
-        assertTrue(mid.dividerWidth() < start.dividerWidth() && mid.dividerWidth() > 0f);
-
-        assertEquals(1f / 18f, end.globalAlpha(), 1e-4f);
-        assertTrue(end.exitOffsetY() < -2.9f && end.exitOffsetY() >= -3f);
-        assertTrue(end.dividerWidth() < 1f);
-        // Ensure final visible frame still has alphaInt >= 4 (no Font 0xFF flash)
-        int finalTitleArgb = RoundWelcomeHudRenderer.withAlpha(0xFFFFFF, end.titleAlpha());
-        assertNotEquals(0, finalTitleArgb);
-        assertEquals(14, (finalTitleArgb >>> 24) & 0xFF);
+    private JsonObject json(String path) throws Exception {
+        try (var stream = getClass().getResourceAsStream("/assets/habitrain_core/" + path)) {
+            assertNotNull(stream);
+            return JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+        }
     }
 }

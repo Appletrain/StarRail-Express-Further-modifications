@@ -1,5 +1,6 @@
 package com.habitrain.core.client.gui;
 
+import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.network.OptionVotePayload;
 import com.mojang.math.Axis;
 import net.minecraft.ChatFormatting;
@@ -113,6 +114,8 @@ public final class VoteLaunchTransitionScreen extends Screen {
     private final boolean skipEnterAnimation;
 
     private final List<FlyTicket> pile = new ArrayList<>();
+    private final List<GuiGeo.CachedMesh> pileMeshes = new ArrayList<>();
+    private boolean reducedMotion;
     /** 音效只播一次；首帧把开屏前就已发生的节点标记为已播，避免保险开屏时补放一串。 */
     private boolean[] pileSounded = new boolean[0];
     private boolean soundsPrimed;
@@ -167,11 +170,16 @@ public final class VoteLaunchTransitionScreen extends Screen {
 
     @Override
     public void removed() {
+        releasePile();
         super.removed();
         if (!completed) {
-            VoteLaunchOverlayState.setActive(false);
-            VoteLaunchOverlayState.scheduleGrace(0L);
+            VoteLaunchOverlayState.clear();
         }
+    }
+
+    private void releasePile() {
+        pileMeshes.forEach(GuiGeo.CachedMesh::close);
+        pileMeshes.clear();
     }
 
     /** 服务端加载进度更新（MapVoteProgressPayload / Session）。 */
@@ -224,9 +232,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
 
     /** 服务端确认开局中止（如参与人数不足）后由接收器调用：立即交还画面，不再等待 ACTIVE。 */
     public void markGameAborted() {
-        if (!completed) {
-            completeTransition();
-        }
+        completeTransition(false);
     }
 
     @Override
@@ -242,7 +248,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
             // 本屏在判定点 A 才打开，之后的传送 + 角色分配（trueStartGame → ACTIVE）可能要 30 多秒，
             // 兜底必须同样宽松，否则会在玩家还没进入对局时提前交还画面。
             if (now - startedAtMillis >= GAME_ACTIVE_FALLBACK_MILLIS) {
-                completeTransition();
+                completeTransition(true);
             }
             return;
         }
@@ -253,7 +259,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
                 startExit(now);
             }
         } else if (exitProgress() >= 1.0f) {
-            completeTransition();
+            completeTransition(true);
         }
     }
 
@@ -297,7 +303,10 @@ public final class VoteLaunchTransitionScreen extends Screen {
      * 最后是正中的登车凭证。种子固定，同一屏尺寸下编排稳定。
      */
     private void layoutTickets() {
+        releasePile();
         pile.clear();
+        reducedMotion = ClientVisualPreferences.isLightweightInventory()
+                || minecraft.options.screenEffectScale().get() <= 0.01;
         int safeW = Math.max(1, width);
         int safeH = Math.max(1, height);
         Rng rng = new Rng(0x5EED_1234L + safeW * 31L + safeH * 17L);
@@ -336,6 +345,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
         for (int i = 0; i < pile.size(); i++) {
             FlyTicket t = pile.get(i);
             pile.set(i, t.withTiming(delay, Math.round(rng.range(640.0f, 780.0f))));
+            pileMeshes.add(new GuiGeo.CachedMesh());
             delay += TICKET_STAGGER;
         }
         // 退场：离中心越远越早被吹走
@@ -349,7 +359,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
             pile.set(i, t.withExitDelay(exitDelay));
         }
 
-        float heroW = Math.max(60.0f, Math.min(Math.min(safeW * 0.74f, 470.0f), safeH * 0.8f * 2.05f));
+        float heroW = Math.max(60.0f, Math.min(Math.min(safeW * 0.86f, 470.0f), safeH * 0.8f * 2.05f));
         float heroH = Math.max(30.0f, heroW / 2.05f);
         heroShape = TicketArt.Shape.of(heroW, heroH, 0.78f);
         float diag = Math.max(1.0f, Mth.sqrt(safeW * safeW + safeH * safeH));
@@ -408,7 +418,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
             }
         }
         if (names.isEmpty()) {
-            names.add(winnerLabel().getString());
+            names.add(Component.translatable("vote.habitrain_core.transition.line").getString());
         }
         return names;
     }
@@ -422,7 +432,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
         }
         advanceDisplayedProgress();
         long now = Util.getMillis();
-        float clock = enterClock(now);
+        float clock = reducedMotion ? ENTER_MILLIS + 10_000 : enterClock(now);
         float exitClock = exitStarted ? now - exitStartAtMillis : -1.0f;
         playSounds(clock, now, exitClock);
 
@@ -442,14 +452,24 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float shake = landAge >= 0.0f && landAge < 200.0f ? (1.0f - landAge / 200.0f) * 1.6f : 0.0f;
         g.pose().pushPose();
         try {
-            g.pose().translate(shake * Mth.sin(landAge * 0.11f), shake * Mth.cos(landAge * 0.13f) * 0.6f, LAYER_Z);
-
+            g.pose().translate(0, 0, LAYER_Z);
+            if (reducedMotion) {
+                renderBackdrop(g, 1 - TransitionFx.easeInOutCubic((exitClock - 400) / 650));
+                if (exitClock < 400) {
+                    renderHero(g, clock, -1, now);
+                    if (exitClock >= 0) {
+                        renderBackdrop(g, TransitionFx.easeInOutCubic(exitClock / 400.0f));
+                    }
+                }
+                return;
+            }
             renderBackdrop(g, cover);
+            g.pose().translate(shake * Mth.sin(landAge * 0.11f), shake * Mth.cos(landAge * 0.13f) * 0.6f, 0);
             for (int i = 0; i < pile.size(); i++) {
                 g.pose().pushPose();
                 try {
                     g.pose().translate(0.0f, 0.0f, i * 2.0f);
-                    renderPileTicket(g, pile.get(i), clock, exitClock);
+                    renderPileTicket(g, pile.get(i), pileMeshes.get(i), clock, exitClock);
                 } finally {
                     g.pose().popPose();
                 }
@@ -462,10 +482,14 @@ public final class VoteLaunchTransitionScreen extends Screen {
             }
             if (focus > 0.01f) {
                 GuiGeo dim = GuiGeo.begin(g);
-                dim.rect(0, 0, width, height, RailArt.a(VOID, 0.42f * focus));
+                dim.rect(-2, -2, width + 2, height + 2, RailArt.a(VOID, 0.58f * focus));
+                int shade = RailArt.a(VOID, 0.52f * focus);
+                dim.rectV(-2, -2, width + 2, height * 0.35f, shade, 0x0004060D);
+                dim.rectV(-2, height * 0.65f, width + 2, height + 2, 0x0004060D, shade);
                 dim.end();
                 GuiGeo glow = GuiGeo.glow(g);
-                glow.softGlow(hero.tx, hero.ty, hero.w * 0.85f, hero.h * 1.1f, GOLD_DARK, Math.round(60 * focus));
+                glow.softGlow(hero.tx - hero.w * 0.32f, hero.ty - hero.h * 0.32f,
+                        hero.w * 0.62f, hero.h, GOLD_DARK, Math.round(76 * focus));
                 glow.end();
             }
 
@@ -514,7 +538,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
             stampSounded = true;
             TicketSounds.stamp();
         }
-        if (!tearSounded && exitClock >= 400.0f) {
+        if (!reducedMotion && !tearSounded && exitClock >= 400.0f) {
             tearSounded = true;
             TicketSounds.tear(0.6f);
         }
@@ -532,8 +556,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
         warm.end();
     }
 
-    /** 一张飘落中的票堆车票：贝塞尔弧线 + 打旋 + 纸片翻飘（横纵向轻微压扁）。 */
-    private void renderPileTicket(GuiGraphics g, FlyTicket t, float clock, float exitClock) {
+    private void renderPileTicket(GuiGraphics g, FlyTicket t, GuiGeo.CachedMesh mesh, float clock, float exitClock) {
         float p = TransitionFx.clamp01((clock - t.delay) / t.duration);
         if (p <= 0.0f) {
             return;
@@ -543,53 +566,56 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float x = bezier(t.sx, t.ctrlX, t.tx, e);
         float y = bezier(t.sy, t.ctrlY, t.ty, e);
         float rot = Mth.lerp(e, t.startRot, t.rot) + Mth.sin(p * 9.0f * t.flutter + t.phase) * 14.0f * air * air;
-        float flipX = 1.0f - 0.55f * air * Math.abs(Mth.sin(p * Mth.PI * 1.7f * t.flutter + t.phase));
-        float flipY = 1.0f - 0.22f * air * Math.abs(Mth.cos(p * Mth.PI * 1.3f + t.phase * 0.7f));
         float lift = air;
+        float departure = TransitionFx.clamp01((exitClock - t.exitDelay) / 620.0f);
         if (exitClock >= 0.0f) {
-            float q = TransitionFx.clamp01((exitClock - t.exitDelay) / 620.0f);
-            if (q >= 1.0f) {
+            if (departure >= 1.0f) {
                 return;
             }
-            float qe = TransitionFx.easeInCubic(q);
+            float qe = TransitionFx.easeInCubic(departure);
             float reach = Mth.sqrt(width * width + height * height) * 0.95f + t.w;
             x += t.exDirX * reach * qe;
-            y += t.exDirY * reach * qe - 30.0f * Mth.sin(q * Mth.PI);
+            y += t.exDirY * reach * qe - 30.0f * Mth.sin(departure * Mth.PI);
             rot += t.exSpin * qe;
-            flipX *= 1.0f - 0.35f * Math.abs(Mth.sin(q * Mth.PI * 2.2f + t.phase));
-            lift = Math.max(lift, qe);
+            lift = Math.max(lift, departure * departure);
         }
         float scale = 1.0f + 0.12f * lift;
         TicketArt.Shape shape = TicketArt.Shape.of(t.w, t.h, 0.76f);
-        drawShadow(g, shape, x, y, rot, scale * flipX, scale * flipY, lift);
+        var tilt = TicketUiGeometry.Tilt.flight(p, departure, t.phase, t.flutter);
+        drawShadow(g, shape, TicketArt.Part.WHOLE, x, y, rot, scale, tilt, lift);
         g.pose().pushPose();
         try {
-        g.pose().translate(x, y, 0.0f);
-        g.pose().mulPose(Axis.ZP.rotationDegrees(rot));
-        g.pose().scale(scale * flipX, scale * flipY, 1.0f);
-        g.pose().translate(-t.w / 2.0f, -t.h / 2.0f, 0.0f);
-        TicketArt.paper(g, shape, t.palette, TicketArt.Part.WHOLE, 1.0f);
-        TicketArt.details(g, shape, t.palette, TicketArt.Part.WHOLE, 1.0f, t.seed, true);
-        renderPileFace(g, shape, t);
+            poseTicket(g, shape, TicketArt.Part.WHOLE, x, y, rot, scale, tilt);
+            if (!mesh.ready()) {
+                GuiGeo paper = GuiGeo.record();
+                TicketArt.paper(paper, shape, t.palette, TicketArt.Part.WHOLE, 1);
+                TicketArt.details(paper, shape, t.palette, TicketArt.Part.WHOLE, 0.8f, t.seed, false);
+                TicketRelief.surface(paper, shape, TicketArt.Part.WHOLE, t.palette == TicketArt.IVORY);
+                mesh.upload(paper);
+            }
+            mesh.draw(g, 1, false);
+            renderPileFace(g, shape, t);
         } finally {
             g.pose().popPose();
         }
     }
 
-    private void drawShadow(GuiGraphics g, TicketArt.Shape shape, float x, float y, float rot,
-                            float sx, float sy, float lift) {
-        drawShadow(g, shape, TicketArt.Part.WHOLE, x, y, rot, sx, sy, lift);
+    private static void poseTicket(GuiGraphics graphics, TicketArt.Shape shape, TicketArt.Part part,
+                                   float centerX, float centerY, float roll, float scale, TicketUiGeometry.Tilt tilt) {
+        float pivot = part == TicketArt.Part.STUB ? (shape.stubX() + shape.w()) / 2 : shape.w() / 2;
+        graphics.pose().translate(centerX, centerY, 0);
+        graphics.pose().mulPose(Axis.ZP.rotationDegrees(roll));
+        graphics.pose().scale(scale, scale, 1);
+        TicketRelief.tilt(graphics, tilt);
+        graphics.pose().translate(-pivot, -shape.h() / 2, 0);
     }
 
     private void drawShadow(GuiGraphics g, TicketArt.Shape shape, TicketArt.Part part, float x, float y, float rot,
-                            float sx, float sy, float lift) {
+                            float scale, TicketUiGeometry.Tilt tilt, float lift) {
         g.pose().pushPose();
         try {
-        g.pose().translate(x + 2.0f + 16.0f * lift, y + 3.0f + 22.0f * lift, 0.0f);
-        g.pose().mulPose(Axis.ZP.rotationDegrees(rot));
-        g.pose().scale(sx, sy, 1.0f);
-        g.pose().translate(-shape.w() / 2.0f, -shape.h() / 2.0f, 0.0f);
-        TicketArt.shadow(g, shape, part, 2.5f + 9.0f * lift, 0.62f - 0.32f * lift);
+            poseTicket(g, shape, part, x + 2 + 16 * lift, y + 4 + 22 * lift, rot, scale, tilt);
+            TicketArt.shadow(g, shape, part, 3 + 9 * lift, 0.8f - 0.36f * lift);
         } finally {
             g.pose().popPose();
         }
@@ -600,14 +626,15 @@ public final class VoteLaunchTransitionScreen extends Screen {
         TicketArt.Palette p = t.palette;
         float b = s.band();
         float in = s.inset();
-        float emblemR = b * 0.26f;
-        RailArt.drawWingedWheel(g, in + 4.0f + emblemR * 3.1f, b / 2.0f, emblemR, 0.0f, 1.0f, 1.0f);
+        float emblemSlot = b * 0.26f;
+        RailArt.drawEmbossedWheel(g, in + 4.5f + emblemSlot * 3.1f, s.headerCenterY(), emblemSlot * 0.88f, 0.0f, 1.0f);
         float bandScale = TicketArt.crisp(Math.max(0.5f, b / 24.0f));
-        float textX = in + 8.0f + emblemR * 6.2f;
+        float textX = in + 8.0f + emblemSlot * 6.2f;
+        float textY = s.headerCenterY() - 4.0f * bandScale;
         TicketArt.drawScaled(g, font, Component.translatable("vote.habitrain_core.transition.line"),
-                textX, (b - 8.0f * bandScale) / 2.0f + 0.5f, bandScale, p.bandInk());
+                textX, textY, bandScale, p.bandInk());
         TicketArt.drawRight(g, font, Component.literal(String.format(Locale.ROOT, "No.%05d", t.seed)),
-                s.bodyRight() - 3.0f, (b - 8.0f * bandScale) / 2.0f + 0.5f, bandScale, fadeTo(p.bandInk(), 0.75f));
+                s.bodyRight() - 3.0f, textY, bandScale, fadeTo(p.bandInk(), 0.75f));
 
         float bodyTop = b + 4.0f;
         float bodyH = s.h() - b - in;
@@ -641,6 +668,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float codeH = Math.max(5.0f, s.h() * 0.16f);
         TicketArt.barcode(code, stubL + 1.0f, s.h() - in - 3.0f - codeH, stubR - stubL - 2.0f, codeH, t.seed,
                 fadeTo(p.ink(), 0.85f));
+        TicketRelief.light(g, code, s, TicketArt.Part.WHOLE);
         code.end();
     }
 
@@ -659,7 +687,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float x = bezier(t.sx, t.ctrlX, t.tx, e);
         float y = bezier(t.sy, t.ctrlY, t.ty, e);
         float rot = Mth.lerp(e, t.startRot, t.rot) + Mth.sin(p * 7.0f + t.phase) * 9.0f * air * air;
-        float flipX = 1.0f - 0.4f * air * Math.abs(Mth.sin(p * Mth.PI * 1.5f + t.phase));
+        var tilt = TicketUiGeometry.Tilt.flight(p, 0, t.phase, t.flutter);
         float scale = 1.0f + 0.16f * air;
         if (p >= 1.0f) {
             x = TicketArt.snap(x - s.w() / 2.0f) + s.w() / 2.0f;
@@ -674,6 +702,8 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float stubDx = 0.0f;
         float stubDy = 0.0f;
         float stubRot = 0.0f;
+        float fall = 0;
+        float fly = 0;
         boolean torn = false;
         if (exitClock >= 0.0f) {
             float tug = TransitionFx.clamp01((exitClock - 260.0f) / 140.0f);
@@ -681,11 +711,11 @@ public final class VoteLaunchTransitionScreen extends Screen {
             stubRot = 2.5f * Mth.sin(tug * Mth.PI);
             if (exitClock > 400.0f) {
                 torn = true;
-                float fall = TransitionFx.clamp01((exitClock - 400.0f) / 760.0f);
+                fall = TransitionFx.clamp01((exitClock - 400.0f) / 760.0f);
                 stubDx = 46.0f * fall;
                 stubDy = (height * 0.85f + s.h()) * fall * fall;
                 stubRot = 32.0f * TransitionFx.easeInCubic(fall);
-                float fly = TransitionFx.clamp01((exitClock - 470.0f) / 760.0f);
+                fly = TransitionFx.clamp01((exitClock - 470.0f) / 760.0f);
                 float fe = TransitionFx.easeInCubic(fly);
                 bodyDx = -width * 0.32f * fe;
                 bodyDy = -(height * 0.75f + s.h()) * fe;
@@ -695,13 +725,10 @@ public final class VoteLaunchTransitionScreen extends Screen {
         }
 
         if (!torn) {
-            drawShadow(g, s, x, y, rot, scale * flipX, scale, Math.max(air, bodyLift));
+            drawShadow(g, s, TicketArt.Part.WHOLE, x, y, rot, scale, tilt, 1 - p);
             g.pose().pushPose();
             try {
-            g.pose().translate(x, y, 0.0f);
-            g.pose().mulPose(Axis.ZP.rotationDegrees(rot));
-            g.pose().scale(scale * flipX, scale, 1.0f);
-            g.pose().translate(-s.w() / 2.0f, -s.h() / 2.0f, 0.0f);
+            poseTicket(g, s, TicketArt.Part.WHOLE, x, y, rot, scale, tilt);
             if (stubDx != 0.0f) {
                 renderHeroPart(g, s, TicketArt.Part.BODY, now, clock);
                 g.pose().pushPose();
@@ -725,35 +752,24 @@ public final class VoteLaunchTransitionScreen extends Screen {
         // 票根（先画，被票身压在下面）
         float stubCx = x - s.w() / 2.0f + (s.stubX() + s.w()) / 2.0f + stubDx;
         float stubCy = y + stubDy;
-        float stubLift = TransitionFx.clamp01(stubDy / (height * 0.3f));
+        var stubTilt = new TicketUiGeometry.Tilt(-0.75f * Mth.sin(fall * Mth.PI), fall * 1.45f);
+        drawShadow(g, s, TicketArt.Part.STUB, stubCx, stubCy, stubRot, 1, stubTilt, fall);
         g.pose().pushPose();
         try {
-        g.pose().translate(stubCx + 2.0f + 10.0f * stubLift, stubCy + 3.0f + 14.0f * stubLift, 0.0f);
-        g.pose().mulPose(Axis.ZP.rotationDegrees(stubRot));
-        g.pose().translate(-(s.stubX() + s.w()) / 2.0f, -s.h() / 2.0f, 0.0f);
-        TicketArt.shadow(g, s, TicketArt.Part.STUB, 2.5f + 6.0f * stubLift, 0.55f - 0.25f * stubLift);
-        } finally {
-            g.pose().popPose();
-        }
-        g.pose().pushPose();
-        try {
-        g.pose().translate(stubCx, stubCy, 0.0f);
-        g.pose().mulPose(Axis.ZP.rotationDegrees(stubRot));
-        g.pose().translate(-(s.stubX() + s.w()) / 2.0f, -s.h() / 2.0f, 0.0f);
-        renderHeroPart(g, s, TicketArt.Part.STUB, now, clock);
+            poseTicket(g, s, TicketArt.Part.STUB, stubCx, stubCy, stubRot, 1, stubTilt);
+            renderHeroPart(g, s, TicketArt.Part.STUB, now, clock);
         } finally {
             g.pose().popPose();
         }
 
         float bodyScale = 1.0f + 0.08f * bodyLift;
-        drawShadow(g, s, TicketArt.Part.BODY, x + bodyDx, y + bodyDy, bodyRot, bodyScale, bodyScale, bodyLift);
+        var bodyTilt = new TicketUiGeometry.Tilt(0.38f * fly, -1.1f * fly * fly);
+        drawShadow(g, s, TicketArt.Part.BODY, x + bodyDx, y + bodyDy, bodyRot, bodyScale, bodyTilt, fly);
         g.pose().pushPose();
         try {
-        g.pose().translate(x + bodyDx, y + bodyDy, 2.0f);
-        g.pose().mulPose(Axis.ZP.rotationDegrees(bodyRot));
-        g.pose().scale(bodyScale, bodyScale, 1.0f);
-        g.pose().translate(-s.w() / 2.0f, -s.h() / 2.0f, 0.0f);
-        renderHeroPart(g, s, TicketArt.Part.BODY, now, clock);
+            g.pose().translate(0, 0, 2);
+            poseTicket(g, s, TicketArt.Part.BODY, x + bodyDx, y + bodyDy, bodyRot, bodyScale, bodyTilt);
+            renderHeroPart(g, s, TicketArt.Part.BODY, now, clock);
         } finally {
             g.pose().popPose();
         }
@@ -762,13 +778,19 @@ public final class VoteLaunchTransitionScreen extends Screen {
     /** 登车凭证的一部分（票纸 + 票面内容），在票面局部坐标系中绘制。 */
     private void renderHeroPart(GuiGraphics g, TicketArt.Shape s, TicketArt.Part part, long now, float clock) {
         TicketArt.Palette p = TicketArt.IVORY;
-        TicketArt.paper(g, s, p, part, 1.0f);
-        TicketArt.details(g, s, p, part, 1.0f, 4242, true);
+        GuiGeo paper = GuiGeo.begin(g);
+        TicketArt.paper(paper, s, p, part, 1);
+        TicketArt.details(paper, s, p, part, 0.85f, 4242, !reducedMotion);
+        TicketRelief.surface(paper, s, part, true);
+        TicketRelief.light(g, paper, s, part);
+        float tilt = g.pose().last().pose().m20();
+        TicketRelief.brassCorners(paper, s, part, tilt, 1);
+        paper.end();
         if (part != TicketArt.Part.STUB) {
-            renderHeroBody(g, s, p, now);
             // 落定后一道金色光泽扫过票面
             float sheen = (clock - HERO_DELAY - HERO_FLIGHT - 60.0f) / 760.0f;
-            TicketArt.sheen(g, s, sheen, 1.0f);
+            if (part == TicketArt.Part.WHOLE) TicketArt.sheen(g, s, sheen, 0.68f);
+            renderHeroBody(g, s, p, now);
         }
         if (part != TicketArt.Part.BODY) {
             renderHeroStub(g, s, p, now);
@@ -787,13 +809,13 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float small = TicketArt.crisp(0.5f * unit);
 
         // 票头：路徽 + 线路名 ／ 登车凭证
-        float emblemR = b * 0.27f;
-        float emblemX = in + 5.0f + emblemR * 3.1f;
-        RailArt.drawWingedWheel(g, emblemX, b / 2.0f, emblemR, 0.0f, 1.0f, 1.0f);
+        float emblemSlot = b * 0.27f;
+        float emblemX = in + 5.5f + emblemSlot * 3.1f;
+        RailArt.drawEmbossedWheel(g, emblemX, s.headerCenterY(), emblemSlot * 0.88f, 0.0f, 1.0f);
         float bandText = TicketArt.crisp(0.75f * unit);
-        float bandY = TicketArt.snap((b - 8.0f * bandText) / 2.0f + 0.5f);
+        float bandY = TicketArt.snap(s.headerCenterY() - 4.0f * bandText);
         Component line = Component.translatable("vote.habitrain_core.transition.line").withStyle(ChatFormatting.BOLD);
-        float lineX = emblemX + emblemR * 3.3f + 3.0f;
+        float lineX = in + 8.0f + emblemSlot * 6.4f;
         Component pass = Component.translatable("vote.habitrain_core.transition.boarding_pass");
         String lineSub = OptionVoteTexts.subtitle("vote.habitrain_core.transition.line");
         String passSub = OptionVoteTexts.subtitle("vote.habitrain_core.transition.boarding_pass");
@@ -815,23 +837,29 @@ public final class VoteLaunchTransitionScreen extends Screen {
         TicketArt.drawRight(g, font, pass, right - passSubW, bandY, bandText, p.bandInk());
 
         // 终点站
-        float labelY = TicketArt.snap(top + area * 0.07f);
-        drawLabel(g, "vote.habitrain_core.transition.destination_label", left, labelY, 0.5f * unit, p, span);
+        Component stampTitle = Component.translatable("vote.habitrain_core.transition.go_title");
+        String stampSub = OptionVoteTexts.subtitle("vote.habitrain_core.transition.go_title");
+        float stampText = TicketArt.crisp(1.25f * unit);
+        float stampAngle = -9;
+        float[] stampBox = TicketArt.stampBox(font, stampTitle, stampSub, stampText);
+        var stamp = TicketUiGeometry.launchStamp(left, right, top, area, stampBox[0], stampBox[1], stampAngle);
+        float labelY = TicketArt.snap(top + area * 0.08f);
+        drawLabel(g, "vote.habitrain_core.transition.destination_label", left, labelY, 0.5f * unit, p, stamp.nameWidth());
         float nameScale = TicketArt.crisp(2.0f * unit);
         Component winner = winnerLabel().copy().withStyle(ChatFormatting.BOLD);
-        while (nameScale > TicketArt.crisp(1.0f) && font.width(winner) * nameScale > span * 0.92f) {
+        while (nameScale > TicketArt.crisp(1.0f) && font.width(winner) * nameScale > stamp.nameWidth()) {
             nameScale = TicketArt.smallerCrisp(nameScale);
         }
-        Component fittedName = TicketArt.fit(font, winner, span / nameScale);
+        Component fittedName = TicketArt.fit(font, winner, stamp.nameWidth() / nameScale);
         float nameY = TicketArt.snap(labelY + 8.0f * small + 3.0f);
         TicketArt.drawScaled(g, font, fittedName, left, nameY, nameScale, p.ink());
-        float ruleY = TicketArt.snap(nameY + 8.0f * nameScale + 4.0f);
+        float ruleY = TicketArt.snap(Math.max(nameY + 8 * nameScale + 3, top + area * 0.36f));
         GuiGeo rule = GuiGeo.begin(g);
-        rule.rectH(left, ruleY, left + span * 0.62f, ruleY + 0.8f, RailArt.a(p.trim(), 1.0f), RailArt.a(p.trim(), 0));
+        rule.rectH(left, ruleY, left + stamp.nameWidth(), ruleY + 0.8f, RailArt.a(p.trim(), 1.0f), RailArt.a(p.trim(), 0));
         rule.end();
 
         // 信息栏：模式 / 人数 / 杀手
-        float fieldY = TicketArt.snap(ruleY + 5.0f);
+        float fieldY = TicketArt.snap(ruleY + area * 0.05f);
         String[] keys = {
                 "vote.habitrain_core.transition.mode",
                 "vote.habitrain_core.transition.players",
@@ -860,8 +888,17 @@ public final class VoteLaunchTransitionScreen extends Screen {
         // 线路进度：五站，小火车沿线驶向终点
         boolean stamped = launchConfirmed && now >= stampAtMillis();
         float shown = stamped ? 1.0f : Math.max(0.0f, displayedProgress) / 100.0f;
-        float railY = TicketArt.snap(top + area * 0.80f);
-        float statusY = TicketArt.snap(railY - 12.0f - 8.0f * small);
+        if (!reducedMotion && !stamped) {
+            float remaining = launchConfirmed ? TransitionFx.easeInOutCubic((stampAtMillis() - now) / 90.0f) : 1;
+            float radius = Math.min(area * 0.143f, (span - stamp.nameWidth() - 6) * 0.39f) * remaining;
+            if (radius >= 4) {
+                GuiGeo compass = GuiGeo.begin(g);
+                TicketRelief.compass(compass, stamp.centerX(), stamp.centerY(), radius, shown);
+                compass.end();
+            }
+        }
+        float railY = TicketArt.snap(top + area * 0.81f);
+        float statusY = TicketArt.snap(railY - 9.0f * unit - 8.0f * small);
         String statusKey = stamped ? "vote.habitrain_core.transition.boarding" : "vote.habitrain_core.transition.loading";
         drawLabel(g, statusKey, left, statusY, 0.5f * unit, p, span * 0.75f);
         Component percent = Component.literal(Math.round(shown * 100.0f) + "%").withStyle(ChatFormatting.BOLD);
@@ -888,40 +925,39 @@ public final class VoteLaunchTransitionScreen extends Screen {
             }
         }
         route.end();
-        float time = (now - startedAtMillis) / 1000.0f;
-        RailArt.drawTrain(g, Math.max(railL + 20.0f, headX), railY, 0.62f * unit, time, 1.0f, time * 9.0f);
+        float time = reducedMotion ? 0 : (now - startedAtMillis) / 1000.0f;
+        float trainScale = 0.62f * unit;
+        RailArt.drawTrain(g, Math.max(railL + 52 * trainScale, headX), railY, trainScale, time, 1.0f, time * 9.0f);
 
         // 底部小字：加载期是票面说明，开局确认后换成等待提示
         float fineY = TicketArt.snap(s.h() - in - 4.0f - 8.0f * small);
         float cruise = 0.0f;
         if (stamped) {
-            cruise = TransitionFx.easeOutCubic((now - stampAtMillis() - CONTENT_SWITCH_MILLIS - TITLE_HOLD_MILLIS)
+            long readingTime = exitStarted ? exitStartAtMillis : now;
+            cruise = TransitionFx.easeOutCubic((readingTime - stampAtMillis() - CONTENT_SWITCH_MILLIS - TITLE_HOLD_MILLIS)
                     / (float) CRUISE_TRANSITION_MILLIS);
         }
-        if (cruise > 0.02f && !exitStarted) {
-            Component wait = waitStatusLine(now - launchConfirmedAtMillis);
-            TicketArt.drawScaled(g, font, TicketArt.fit(font, wait, span / small), left, fineY, small,
-                    fadeTo(p.ink(), cruise));
-        } else {
+        if (cruise < 1) {
             Component fine = Component.translatable("vote.habitrain_core.transition.fine_print");
             TicketArt.drawScaled(g, font, TicketArt.fit(font, fine, span / small), left, fineY, small,
-                    fadeTo(p.inkSoft(), 1.0f - cruise));
+                    fadeTo(p.inkSoft(), Math.max(0, 1 - 2 * cruise)));
+        }
+        if (cruise > 0.5f) {
+            Component wait = waitStatusLine(now - launchConfirmedAtMillis);
+            TicketArt.drawScaled(g, font, TicketArt.fit(font, wait, span / small), left, fineY, small,
+                    fadeTo(p.ink(), 2 * cruise - 1));
         }
 
         // 「对局开始」章
         if (launchConfirmed) {
             float slam = TransitionFx.clamp01((now - stampAtMillis()) / (float) STAMP_SLAM_MILLIS);
             if (slam > 0.0f) {
-                float sc = Mth.lerp(slam * slam, 2.3f, 1.0f);
-                // 盖在终点站名右侧的空白处，尽量不压住人数/杀手等数值
-                float stampX = left + span * 0.73f;
-                float stampY = top + area * 0.2f;
-                TicketArt.stamp(g, font, stampX, stampY,
-                        Component.translatable("vote.habitrain_core.transition.go_title"),
-                        OptionVoteTexts.subtitle("vote.habitrain_core.transition.go_title"),
-                        TicketArt.crisp(1.25f * unit), sc, -9.0f, p.serial(), Math.min(1.0f, slam * 1.4f), p.paperTop(), 77);
+                float impact = reducedMotion ? 1 : Mth.lerp(slam * slam, 1.38f, 1);
+                TicketArt.stamp(g, font, stamp.centerX(), stamp.centerY(), stampTitle, stampSub,
+                        stampText, stamp.scale() * impact, stampAngle, p.serial(),
+                        Math.min(1.0f, slam * 1.4f), p.paperTop(), 77);
                 float splash = (now - stampAtMillis() - STAMP_SLAM_MILLIS) / 420.0f;
-                TicketArt.inkSplash(g, stampX, stampY, s.h() * 0.32f, p.serial(), splash, 91);
+                if (!reducedMotion) TicketArt.inkSplash(g, stamp.centerX(), stamp.centerY(), s.h() * 0.25f, p.serial(), splash, 91);
             }
         }
     }
@@ -936,13 +972,14 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float small = TicketArt.crisp(0.5f * unit);
         float bandText = TicketArt.crisp(0.75f * unit);
         TicketArt.drawCentered(g, font, Component.translatable("vote.habitrain_core.transition.gate"),
-                cx, TicketArt.snap((b - 8.0f * bandText) / 2.0f + 0.5f), bandText, p.bandInk());
+                cx, TicketArt.snap(s.headerCenterY() - 4.0f * bandText), bandText, p.bandInk());
 
         float area = s.h() - in - b;
         float y = TicketArt.snap(b + area * 0.08f);
         TicketArt.drawCentered(g, font, Component.literal("No."), cx, y, small, p.inkSoft());
-        float serialScale = TicketArt.crisp(0.75f * unit);
-        TicketArt.drawCentered(g, font, Component.literal(String.format(Locale.ROOT, "%06d", serial)).withStyle(ChatFormatting.BOLD),
+        Component serialText = Component.literal(String.format(Locale.ROOT, "%06d", serial)).withStyle(ChatFormatting.BOLD);
+        float serialScale = Math.min(TicketArt.crispAscii(0.75f * unit), (right - left - 2) / font.width(serialText));
+        TicketArt.drawCentered(g, font, serialText,
                 cx, TicketArt.snap(y + 8.0f * small + 2.0f), serialScale, p.serial());
         float classY = TicketArt.snap(b + area * 0.36f);
         drawLabelCentered(g, "vote.habitrain_core.transition.class", cx, classY, small, p);
@@ -1022,15 +1059,17 @@ public final class VoteLaunchTransitionScreen extends Screen {
         return Component.literal(shortOptionId(winningMapId));
     }
 
-    private void completeTransition() {
+    private void completeTransition(boolean keepGrace) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen == this && !completed) {
             completed = true;
             VoteLaunchSession.clear();
-            // 交还后仍需屏蔽 SRE 相机 intro（ACTIVE 后立刻触发，默认 100 tick=5s），故用较长宽限期。
-            VoteLaunchOverlayState.scheduleGrace(CAMERA_BLOCK_GRACE_MILLIS);
-            // 相机需要覆盖完整 intro；场景音只需等待客户端传送位置/区块判定稳定。
-            VoteLaunchOverlayState.scheduleAmbientSoundGrace(AMBIENT_SOUND_GRACE_MILLIS);
+            if (keepGrace) {
+                VoteLaunchOverlayState.scheduleGrace(CAMERA_BLOCK_GRACE_MILLIS);
+                VoteLaunchOverlayState.scheduleAmbientSoundGrace(AMBIENT_SOUND_GRACE_MILLIS);
+            } else {
+                VoteLaunchOverlayState.clear();
+            }
             mc.setScreen(closeRequested ? null : destination);
         }
     }

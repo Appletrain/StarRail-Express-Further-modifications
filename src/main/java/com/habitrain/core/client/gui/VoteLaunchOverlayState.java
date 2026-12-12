@@ -37,6 +37,12 @@ public final class VoteLaunchOverlayState {
         active = value;
     }
 
+    public static void clear() {
+        active = false;
+        blockUntilMillis = Long.MIN_VALUE;
+        ambientSoundBlockUntilMillis = Long.MIN_VALUE;
+    }
+
     /** 覆盖层关闭时调用：开启宽限期，期间仍屏蔽原版开局动画。 */
     public static void scheduleGrace(long graceMillis) {
         blockUntilMillis = Util.getMillis() + Math.max(0, graceMillis);

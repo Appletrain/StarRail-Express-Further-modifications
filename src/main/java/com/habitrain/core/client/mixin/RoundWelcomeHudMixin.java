@@ -1,19 +1,25 @@
 package com.habitrain.core.client.mixin;
 
+import com.habitrain.core.client.gui.GameEndTransitionScreen;
+import com.habitrain.core.client.gui.RoundWelcomeAudio;
 import com.habitrain.core.client.gui.RoundWelcomeHudRenderer;
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import io.wifi.starrailexpress.api.GameMode;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
-import io.wifi.starrailexpress.client.SREClient;
 import io.wifi.starrailexpress.client.gui.MapDetailsRenderer;
 import io.wifi.starrailexpress.client.gui.RoleAnnouncementTexts;
 import io.wifi.starrailexpress.client.gui.RoundTextRenderer;
 import io.wifi.starrailexpress.game.GameConstants;
+import io.wifi.starrailexpress.index.TMMSounds;
 import io.wifi.utils.client.betterrender.FakeGuiGraphics;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -28,7 +34,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *
  * <p>严格保留上游 {@code OptimizedTextRenderer.INSTANCE.isTickDirty()} 节流、
  * {@link MapDetailsRenderer#renderHud} 调用时机、{@code isLooseEnds} 分支，
- * 以及对局结束（{@code endTime > 0}）全部原有逻辑。</p>
+ * 以及对局结束（{@code endTime > 0}）的原有 HUD；仅在结算转场接管时跳过旧胜负钢琴。</p>
  */
 @Mixin(value = RoundTextRenderer.class, remap = false)
 public abstract class RoundWelcomeHudMixin {
@@ -50,43 +56,28 @@ public abstract class RoundWelcomeHudMixin {
     public static int targets;
 
     @Shadow
-    private static Component cachedWelcomeText;
-
-    @Shadow
-    private static Component cachedPremiseText;
-
-    @Shadow
-    private static Component cachedGoalText;
-
-    @Shadow
-    private static Component cachedCanJumpTip;
-
-    @Shadow
-    private static int cachedWelcomeWidth;
-
-    @Shadow
-    private static int cachedPremiseWidth;
-
-    @Shadow
-    private static int cachedGoalWidth;
-
-    @Shadow
-    private static int cachedCanJumpWidth;
-
-    @Shadow
-    private static int lastKillers;
-
-    @Shadow
-    private static int lastTargets;
-
-    @Shadow
-    private static boolean lastCanJump;
-
-    @Shadow
     private static Component copyright;
 
     @Shadow
     private static int copyrightWidth;
+
+    @Inject(method = {"startWelcome", "startEnd"}, at = @At("HEAD"))
+    private static void habitrain$stopPreviousBoarding(CallbackInfo ci) {
+        RoundWelcomeAudio.stop();
+        RoundWelcomeHudRenderer.clear();
+    }
+
+    @WrapWithCondition(method = "tick", at = @At(value = "INVOKE", remap = true,
+            target = "Lnet/minecraft/world/level/Level;playSeededSound(Lnet/minecraft/world/entity/player/Player;DDDLnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFJ)V"))
+    private static boolean habitrain$replaceBoardingSounds(Level level, Player player, double posX, double posY,
+            double posZ, SoundEvent sound, SoundSource source, float volume, float pitch, long seed) {
+        if ((sound == TMMSounds.UI_PIANO_WIN || sound == TMMSounds.UI_PIANO_LOSE)
+                && Minecraft.getInstance().screen instanceof GameEndTransitionScreen transition
+                && transition.hasSettlementAudio()) {
+            return false;
+        }
+        return RoundWelcomeAudio.allowOriginal(sound, level, roleTexts);
+    }
 
     @Inject(
             method = "renderHud",
@@ -113,54 +104,8 @@ public abstract class RoundWelcomeHudMixin {
         }
 
         GameMode gamemode = SREGameWorldComponent.KEY.get(player.level()).getGameMode();
-        boolean isLooseEnds = gamemode.isLooseEndMode();
-
-        if (lastKillers != killers || lastTargets != targets || cachedWelcomeText == null) {
-            cachedWelcomeText = isLooseEnds
-                    ? Component.translatable("announcement.star.loose_ends.welcome")
-                    : roleTexts.welcomeText;
-            cachedPremiseText = isLooseEnds
-                    ? Component.translatable("announcement.star.loose_ends.premise")
-                    : roleTexts.premiseText.apply(killers);
-            cachedGoalText = isLooseEnds
-                    ? Component.translatable("announcement.star.loose_ends.goal")
-                    : roleTexts.goalText.apply(targets);
-            cachedWelcomeWidth = renderer.width(cachedWelcomeText);
-            cachedPremiseWidth = renderer.width(cachedPremiseText);
-            cachedGoalWidth = renderer.width(cachedGoalText);
-            lastKillers = killers;
-            lastTargets = targets;
-        }
-
-        boolean canJump = SREClient.gameComponent != null && SREClient.gameComponent.isJumpAvailable();
-        if (lastCanJump != canJump || cachedCanJumpTip == null) {
-            cachedCanJumpTip = canJump
-                    ? Component.translatable("announcement.star.tip.can_jump").withStyle(ChatFormatting.GREEN)
-                    : Component.translatable("announcement.star.tip.cant_jump").withStyle(ChatFormatting.YELLOW);
-            cachedCanJumpWidth = renderer.width(cachedCanJumpTip);
-            lastCanJump = canJump;
-        }
-
-        int accentRgb = RoundWelcomeHudRenderer.resolveAccentRgb(isLooseEnds, roleTexts.colour);
-        int baseTextRgb = RoundWelcomeHudRenderer.resolveBaseTextRgb(isLooseEnds);
-
-        RoundWelcomeHudRenderer.renderWelcomeHud(
-                renderer,
-                context,
-                welcomeTime,
-                cachedWelcomeText,
-                cachedWelcomeWidth,
-                cachedPremiseText,
-                cachedPremiseWidth,
-                cachedGoalText,
-                cachedGoalWidth,
-                cachedCanJumpTip,
-                cachedCanJumpWidth,
-                null,
-                0,
-                accentRgb,
-                baseTextRgb
-        );
+        RoundWelcomeHudRenderer.renderWelcomeHud(renderer, context, welcomeTime, roleTexts,
+                gamemode.isLooseEndMode(), killers, targets, client.options.screenEffectScale().get() <= 0.01);
     }
 
     @Redirect(

@@ -198,6 +198,15 @@ final class RailArt {
 
     /** 带翼车轮——铁路路徽。spin 驱动车轮辐条旋转，spread 控制翅膀展开（0..1）。 */
     static void drawWingedWheel(GuiGraphics g, float cx, float cy, float r, float spin, float spread, float alpha) {
+        drawWingedWheel(g, cx, cy, r, spin, spread, alpha, false);
+    }
+
+    static void drawEmbossedWheel(GuiGraphics graphics, float cx, float cy, float radius, float spin, float alpha) {
+        drawWingedWheel(graphics, cx, cy, radius, spin, 1.0f, alpha, true);
+    }
+
+    private static void drawWingedWheel(GuiGraphics g, float cx, float cy, float r, float spin, float spread,
+                                        float alpha, boolean embossed) {
         if (alpha <= 0.01f) {
             return;
         }
@@ -207,6 +216,10 @@ final class RailArt {
 
         GuiGeo geo = GuiGeo.begin(g);
         float open = TransitionFx.easeOutCubic(spread);
+        float depth = Mth.clamp(r * 0.12f, 0.45f, 0.9f);
+        int shadow = a(NIGHT_0, alpha * 0.85f);
+        int bronze = a(0xFF805025, alpha);
+        int glint = a(CHAMPAGNE, alpha);
         for (int side = -1; side <= 1; side += 2) {
             for (int k = 0; k < 5; k++) {
                 float rootX = cx + side * r * 0.82f;
@@ -217,6 +230,18 @@ final class RailArt {
                 }
                 float tipX = rootX + side * len;
                 float tipLift = -r * (0.38f - k * 0.07f) * open;
+                if (embossed) {
+                    float top = rowY - r * 0.12f;
+                    float bottom = rowY + r * 0.10f;
+                    float tipY = rowY + tipLift;
+                    float bevelX = tipX - side * r * 0.22f;
+                    geo.line(rootX, bottom + depth, bevelX, tipY + r * 0.1f + depth, depth, shadow);
+                    geo.quad(rootX, top, a(BRASS_LIGHT, alpha), tipX, tipY - r * 0.1f, glint,
+                            bevelX, tipY + r * 0.1f, a(BRASS, alpha), rootX, bottom, bronze);
+                    geo.line(rootX, top, tipX, tipY - r * 0.1f, depth * 0.55f,
+                            a(BRASS_LIGHT, alpha), side < 0 || k == 0 ? glint : a(BRASS, alpha));
+                    continue;
+                }
                 float rootH = r * 0.13f;
                 int root = a(k == 0 ? BRASS_LIGHT : BRASS, alpha);
                 int tip = a(k == 0 ? CHAMPAGNE : BRASS_LIGHT, alpha * 0.85f);
@@ -224,17 +249,30 @@ final class RailArt {
                         tipX - side * 1.4f, rowY + tipLift + 0.9f, tip, rootX, rowY + rootH, root);
             }
         }
+        if (embossed) {
+            geo.disc(cx + depth, cy + depth * 1.5f, r, shadow);
+            geo.disc(cx + depth * 0.5f, cy + depth, r, bronze);
+        }
         geo.disc(cx, cy, r, r, a(BRASS_LIGHT, alpha), a(BRASS, alpha));
         geo.disc(cx, cy, r * 0.86f, r * 0.86f, a(NIGHT_2, alpha), a(NIGHT_1, alpha));
         geo.ring(cx, cy, r * 0.62f, r * 0.72f, a(BRASS, alpha));
+        if (embossed) {
+            geo.arc(cx, cy, r * 0.84f, r, 1, Mth.PI * 0.8f, Mth.PI * 1.7f, a(BRASS, alpha), glint);
+            geo.arc(cx, cy, r * 0.84f, r, 1, -Mth.PI * 0.2f, Mth.PI * 0.7f, bronze, a(BRASS, alpha));
+        }
+        float spokeWidth = embossed ? Math.max(0.55f, r * 0.12f) : Math.max(1.0f, r * 0.08f);
         for (int i = 0; i < 8; i++) {
             float ang = spin + i * Mth.TWO_PI / 8.0f;
             geo.line(cx + Mth.cos(ang) * r * 0.2f, cy + Mth.sin(ang) * r * 0.2f,
                     cx + Mth.cos(ang) * r * 0.66f, cy + Mth.sin(ang) * r * 0.66f,
-                    Math.max(1.0f, r * 0.08f), a(BRASS_LIGHT, alpha));
+                    spokeWidth, a(BRASS_LIGHT, alpha));
         }
-        geo.disc(cx, cy, r * 0.24f, r * 0.24f, a(CHAMPAGNE, alpha), a(BRASS, alpha));
-        geo.disc(cx, cy, r * 0.09f, a(NIGHT_1, alpha));
+        geo.disc(cx, cy, r * 0.24f, r * 0.24f, glint, embossed ? bronze : a(BRASS, alpha));
+        if (embossed) {
+            geo.disc(cx - r * 0.07f, cy - r * 0.07f, r * 0.12f, glint);
+        } else {
+            geo.disc(cx, cy, r * 0.09f, a(NIGHT_1, alpha));
+        }
         geo.end();
     }
 

@@ -2,15 +2,19 @@ package com.habitrain.core.client;
 
 import com.habitrain.core.client.cache.ActiveTaskCache;
 import com.habitrain.core.client.cache.ClientMapIntroCache;
+import com.habitrain.core.client.gui.GameEndTransitionScreen;
 import com.habitrain.core.client.gui.MapVotePreviewCache;
 import com.habitrain.core.client.gui.OptionVoteState;
 import com.habitrain.core.client.gui.PassengerManifestController;
+import com.habitrain.core.client.gui.RoundWelcomeAudio;
+import com.habitrain.core.client.gui.RoundWelcomeHudRenderer;
 import com.habitrain.core.client.gui.VoteLaunchSession;
 import com.habitrain.core.client.gui.menu.ConfigUpdateContext;
 import com.habitrain.core.client.menu.MenuAccessGuard;
 import com.habitrain.core.client.render.GameRunningCache;
 import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.client.cache.ClientTaskBlockCache;
+import io.wifi.starrailexpress.client.gui.RoundTextRenderer;
 import io.wifi.starrailexpress.event.client.OnGameFinishedClient;
 import io.wifi.starrailexpress.event.client.OnGameStartedClient;
 import net.fabricmc.api.EnvType;
@@ -18,6 +22,7 @@ import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
+import org.agmas.noellesroles.client.event.CommonHudRenderCallback;
 
 /**
  * 客户端生命周期事件处理。
@@ -34,6 +39,7 @@ public class ClientLifecycleHandler {
 
 
     public ClientLifecycleHandler(ShaderMonitor shaderMonitor) {
+        CommonHudRenderCallback.EVENT.register((graphics, delta) -> RoundWelcomeHudRenderer.renderMapRule(graphics));
 
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             com.habitrain.core.client.config.ClientVisualPreferences.flushAndShutdown();
@@ -140,7 +146,12 @@ public class ClientLifecycleHandler {
 
         // 监听 SRE 游戏开始事件 → 刷新游戏运行缓存 + 交还开局转场（游戏进入 ACTIVE）+ 重置上一局乘员舱单会话
         OnGameStartedClient.EVENT.register(() -> {
+            var expected = Minecraft.getInstance().getConnection();
             Minecraft.getInstance().execute(() -> {
+                if (expected != null && ClientConnectionSession.isCurrent(expected)
+                        && Minecraft.getInstance().screen instanceof GameEndTransitionScreen transition) {
+                    transition.stopSettlementAudio();
+                }
                 PassengerManifestController.closeIfActive(Minecraft.getInstance());
                 // 正式状态必须接管渲染，不能继续被设置页 preview 覆盖。
                 com.habitrain.core.scene.client.SceneRenderRuntime.getInstance().stopPreview();
@@ -168,6 +179,12 @@ public class ClientLifecycleHandler {
     }
 
     private static void resetState(boolean clearEspCaches, boolean reloadLocalConfig, boolean matchFinished, boolean clearMapCaches) {
+        if (!matchFinished && Minecraft.getInstance().screen instanceof GameEndTransitionScreen transition) {
+            transition.stopSettlementAudio();
+        }
+        RoundWelcomeAudio.stop();
+        RoundWelcomeHudRenderer.clear();
+        RoundTextRenderer.welcomeTime = 0;
         GameRunningCache.invalidate();
         ConfigUpdateContext.reset();
         RepairModeClientState.reset();
@@ -191,8 +208,7 @@ public class ClientLifecycleHandler {
             InstinctColorHelper.markDirty();
         }
         // 开局转场覆盖层在换世界/断线时释放，避免阻塞残留到下一局。
-        com.habitrain.core.client.gui.VoteLaunchOverlayState.setActive(false);
-        com.habitrain.core.client.gui.VoteLaunchOverlayState.scheduleGrace(0L);
+        com.habitrain.core.client.gui.VoteLaunchOverlayState.clear();
         // 角色状态同步镜像与角色动作回调在断线/换世界时清空，防止陈旧数据泄漏到下一服务器。
         if (ClientSessionResetPolicy.clearConnectionState(matchFinished)) {
             com.habitrain.core.client.role.RoleStateClientCache.clear();

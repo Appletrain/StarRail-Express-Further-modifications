@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.ShaderInstance;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Matrix4f;
 
 /** Analytic PBR surfaces in archive_material.fsh illuminated by the live 3D desk lamp. */
@@ -45,6 +46,7 @@ enum ArchiveMaterial {
     DOSSIER_FRAME_CLIP_MASK(30);
 
     static final int VARIANT_FAST_BIT = 0x10000;
+    private static final int VARIANT_DOCKET_BIT = 0x20000;
 
     private final int shape;
     private static int screenW = 960;
@@ -205,7 +207,7 @@ enum ArchiveMaterial {
     }
 
     static void tinted(GuiGraphics g, ArchiveMaterial shape, float x, float y, float w, float h, int tint, float alpha) {
-        paint(g, shape, 0, x, y, w, h, 0.72f, 0.0f, DecoArt.a(tint, alpha));
+        paint(g, shape, 0, x, y, w, h, 0.72f, 0.0f, DecoArt.a(tint, alpha), null);
     }
 
     static void lit(GuiGraphics g, ArchiveMaterial shape, float x, float y, float w, float h,
@@ -216,15 +218,23 @@ enum ArchiveMaterial {
     static void litVariant(GuiGraphics g, ArchiveMaterial shape, int variant,
                            float x, float y, float w, float h,
                            float light, float hover, float alpha) {
-        paint(g, shape, variant, x, y, w, h, light, hover, DecoArt.a(0xFFFFFFFF, alpha));
+        paint(g, shape, variant, x, y, w, h, light, hover, DecoArt.a(0xFFFFFFFF, alpha), null);
+    }
+
+    record DocketLight(int width, int height, float power) {
+        void draw(GuiGraphics graphics, ArchiveMaterial material, float x, float y, float w, float h,
+                  float fold, int tint) {
+            paint(graphics, material, 0, x, y, w, h, power, fold, tint, this);
+        }
     }
 
     private static void paint(GuiGraphics g, ArchiveMaterial material, int variant,
                               float x, float y, float w, float h,
-                              float light, float hover, int tint) {
+                              float light, float hover, int tint, @Nullable DocketLight docket) {
         ShaderInstance shader = TicketShaders.archiveMaterial();
         if (shader == null || (tint >>> 24) == 0 || w <= 0 || h <= 0) return;
-        int packedVariant = (variant & 0xFFFF) | (lightweightMode ? VARIANT_FAST_BIT : 0);
+        int packedVariant = docket != null ? VARIANT_DOCKET_BIT
+                : (variant & 0xFFFF) | (lightweightMode ? VARIANT_FAST_BIT : 0);
         g.flush();
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
@@ -235,7 +245,8 @@ enum ArchiveMaterial {
             shader.safeGetUniform("Shape").set(material.shape);
             shader.safeGetUniform("Variant").set(packedVariant);
             shader.safeGetUniform("Bounds").set(x, y, w, h);
-            shader.safeGetUniform("Scene").set((float) screenW, (float) screenH, light, hover);
+            shader.safeGetUniform("Scene").set((float) (docket != null ? docket.width() : screenW),
+                    (float) (docket != null ? docket.height() : screenH), light, hover);
             shader.safeGetUniform("LampState").set(lampX, lampY, lampIntensity, lampWarmth);
             shader.safeGetUniform("BeamDir").set(beamDirX, beamDirY, baseDesignX, baseDesignY);
             shader.safeGetUniform("NightWindow").set(lampDarkness, windowPhase, windowBogieSway, windowLampPitch);

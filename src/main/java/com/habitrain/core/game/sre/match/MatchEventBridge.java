@@ -2,10 +2,13 @@ package com.habitrain.core.game.sre.match;
 
 import com.habitrain.core.api.match.MatchEvents;
 import com.habitrain.core.api.match.MatchSettlement;
+import com.habitrain.core.game.sre.map.MapVoteLoadCoordinator;
+import com.habitrain.core.game.sre.mode.ForcedReadyJoinGate;
 import com.habitrain.core.internal.FailurePolicy;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.event.OnGameEnd;
 import io.wifi.starrailexpress.event.OnGameStarted;
+import io.wifi.starrailexpress.game.GameUtils;
 import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.EventFactory;
 import net.minecraft.resources.ResourceKey;
@@ -87,19 +90,30 @@ public final class MatchEventBridge {
     public static void finalizeNativeRound(ServerLevel level, Runnable upstream) {
         var dimension = level.dimension();
         var reservation = ServerMatchContext.nativeReservation(level);
+        boolean initializing = reservation != null && reservation.phase() == SingleMatchGate.Phase.STARTING
+                && !GameUtils.isGameStarted;
         if (!FINALIZING_LEVELS.add(dimension)) return;
         if (reservation != null) {
             ServerMatchContext.GATE.transition(reservation.dimension(), SingleMatchGate.Phase.SETTLING);
         }
         runFinalization(upstream, completed -> {
-            FINALIZING_LEVELS.remove(dimension);
-            boolean pending = PENDING_ROUND_END.remove(dimension);
+            boolean ended = PENDING_ROUND_END.remove(dimension);
             try {
-                if (pending && completed) dispatchRoundEnded(level, null);
-                else if ((pending || reservation != null) && DELIVERED_ROUND_END.add(dimension)) {
-                    CLEANUP.invoker().run(level, false);
+                if (reservation != null && !ServerMatchContext.GATE.isCurrent(reservation)) return;
+                boolean aborted = initializing && !ended;
+                try {
+                    if (reservation != null) {
+                        ForcedReadyJoinGate.clear();
+                        MapVoteLoadCoordinator.finishNativeRound(level, aborted);
+                    }
+                } finally {
+                    if (ended && completed) dispatchRoundEnded(level, null);
+                    else if ((ended || reservation != null) && (DELIVERED_ROUND_END.add(dimension) || aborted)) {
+                        CLEANUP.invoker().run(level, false);
+                    }
                 }
             } finally {
+                FINALIZING_LEVELS.remove(dimension);
                 ServerMatchContext.GATE.release(reservation);
             }
         });
@@ -122,7 +136,7 @@ public final class MatchEventBridge {
     }
 
     public static void onAfterRecordWinStats(ServerLevel level) {
-        if (PENDING_ROUND_END.remove(level.dimension())) dispatchRoundEnded(level, null);
+        if (PENDING_ROUND_END.contains(level.dimension())) dispatchRoundEnded(level, null);
     }
 
     private static void dispatchRoundEnded(ServerLevel level, @Nullable SREGameWorldComponent game) {

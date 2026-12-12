@@ -504,6 +504,17 @@ public final class AppleInventoryCrewDocket {
         return Mth.clamp(rawSlide, 0.0f, 1.02f);
     }
 
+    private static boolean isPaperSettled(float slide, float velocity) {
+        return slide >= 0.997f && Math.abs(velocity) < 0.02f;
+    }
+
+    static float stepReadingLight(float power, float slide, float velocity, boolean wantOpen, float dt, boolean animated) {
+        if (!wantOpen || !isPaperSettled(slide, velocity)) {
+            return 0.0f;
+        }
+        return animated ? Math.min(1.0f, power + dt / 0.18f) : 1.0f;
+    }
+
     /**
      * 求解身份信笺在任意抽出进度 {@code slidePos} 与速度 {@code slideVel} 下的实时屏幕位姿：
      * 静止时斜靠左缘 {@code (peekCornerX, peekCornerY, +restTiltDeg)}；
@@ -528,7 +539,7 @@ public final class AppleInventoryCrewDocket {
         float trY = Mth.lerp(p01, geo.peekCornerY(), targetTrY) + wristArc;
 
         float angleDeg;
-        if (p01 >= 0.997f && Math.abs(slideVel) < 0.02f) {
+        if (isPaperSettled(p01, slideVel)) {
             angleDeg = 0.0f;
         } else {
             float straighten = (float) Math.pow(1.0 - p01, 1.16);
@@ -742,7 +753,7 @@ public final class AppleInventoryCrewDocket {
     private final Map<String, Float> tagHoverMap = new HashMap<>();
 
     private float roleHover;
-    private float cornerHover;
+    private float readingLight;
     private float drawerSlide;
     private float drawerSlideVel;
     private boolean drawerOpeningDirection = true;
@@ -780,7 +791,7 @@ public final class AppleInventoryCrewDocket {
         this.drawerPinned = false;
         this.hoverExitSinceMs = -1L;
         this.roleHover = 0.0f;
-        this.cornerHover = 0.0f;
+        this.readingLight = 0.0f;
         this.pressingRole = false;
         this.pressingTagIndex = -1;
         this.pressAnim = 0.0f;
@@ -806,6 +817,7 @@ public final class AppleInventoryCrewDocket {
         this.drawerPinned = false;
         this.drawerSlide = 0.0f;
         this.drawerSlideVel = 0.0f;
+        this.readingLight = 0.0f;
         this.hoverExitSinceMs = -1L;
         this.draggingScrollbar = false;
         this.pressingRole = false;
@@ -816,7 +828,6 @@ public final class AppleInventoryCrewDocket {
     public void onRemoved() {
         setInactive();
         this.roleHover = 0.0f;
-        this.cornerHover = 0.0f;
         this.pressAnim = 0.0f;
         this.tagHoverMap.clear();
         this.modScroll = 0.0f;
@@ -1050,8 +1061,6 @@ public final class AppleInventoryCrewDocket {
     private void stepAndRenderDocket(GuiGraphics g, int mouseX, int mouseY, boolean overlayPass) {
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
-        int sw = g.guiWidth();
-        int sh = g.guiHeight();
         float sc = geometry.uiScale();
         boolean lightweight = ClientVisualPreferences.isLightweightInventory();
         boolean anim = !lightweight && mc.options.screenEffectScale().get() > 0.01;
@@ -1106,17 +1115,11 @@ public final class AppleInventoryCrewDocket {
         float[] nextSpring = stepSlideSpring(drawerSlide, drawerSlideVel, wantOpen, dt, anim);
         drawerSlide = nextSpring[0];
         drawerSlideVel = nextSpring[1];
+        readingLight = stepReadingLight(readingLight, drawerSlide, drawerSlideVel, wantOpen, dt, anim);
 
         PaperPose pose = solvePaperPose(geometry, drawerSlide, drawerSlideVel, anim);
         int dw = geometry.docketW();
         int dh = geometry.docketH();
-
-        // 接近斜露纸角时的轻柔光泽响应（不会误触发拉出，但给纸边与火漆带来呼吸感）
-        PaperPose restPose = solvePaperPose(geometry, 0.0f, 0.0f, false);
-        boolean nearCorner = !trayBlockingPointer
-                && isPointOnPaper(restPose, dw, dh, mouseX, mouseY, 10.0f * sc);
-        float targetCornerGlow = (pointerEngaged || nearCorner) ? 1.0f : 0.0f;
-        cornerHover = anim ? DecoArt.approach(cornerHover, targetCornerGlow, dt, 10.0f) : targetCornerGlow;
 
         boolean activePress = pressingRole || pressingTagIndex >= 0 || pendingLaunchActive;
         pressAnim = anim ? DecoArt.approach(pressAnim, activePress ? 1.0f : 0.0f, dt, 26.0f)
@@ -1127,18 +1130,6 @@ public final class AppleInventoryCrewDocket {
                 : this.targetModScroll;
 
         boolean canUseArchiveShader = !lightweight && TicketShaders.archiveMaterial() != null;
-        if (canUseArchiveShader) {
-            ArchiveMaterial.beginFrame(sw, sh, false);
-            float slide01 = Mth.clamp(drawerSlide, 0.0f, 1.0f);
-            float lampSweepX = Mth.lerp(slide01, 22.0f * sc, geometry.docketX() + dw * 0.44f);
-            float lampSweepY = Mth.lerp(slide01, pose.trY() + 14.0f * sc, geometry.docketY() + 18.0f * sc);
-            ArchiveMaterial.updateLampState(
-                    lampSweepX, lampSweepY,
-                    1.0f, 1.0f,
-                    0.82f, 0.57f,
-                    12.0f, 61.0f,
-                    0.0f, 0.0f);
-        }
 
         int currentHoveredTarget = Integer.MIN_VALUE;
         boolean interactiveContent = !trayBlockingPointer && drawerSlide >= 0.42f;
@@ -1163,7 +1154,7 @@ public final class AppleInventoryCrewDocket {
             renderIdentityPaperSheet(
                     g, font, dw, dh, sc, pose,
                     Mth.clamp(drawerSlide, 0.0f, 1.0f),
-                    cornerHover, drawerPinned, anim, canUseArchiveShader);
+                    DecoArt.easeInOutCubic(readingLight), drawerPinned, canUseArchiveShader);
 
             float textReveal = anim
                     ? DecoArt.easeOutCubic(Mth.clamp((drawerSlide - 0.05f) / 0.36f, 0.0f, 1.0f))
@@ -1284,9 +1275,8 @@ public final class AppleInventoryCrewDocket {
             float sc,
             PaperPose pose,
             float slide01,
-            float cornerGlow,
+            float lightPower,
             boolean pinned,
-            boolean anim,
             boolean useArchiveShader
     ) {
         int primaryWax = currentRole != null
@@ -1338,9 +1328,9 @@ public final class AppleInventoryCrewDocket {
             int modWax = RoleArchiveCatalog.waxColorOnPaper(currentModifiers.getFirst());
             float ribY = Math.min(h - 14.0f * sc, 27.5f * sc);
             float ribH = 6.2f * sc;
-            float ribOut = (2.8f + 0.8f * cornerGlow) * sc;
+            float ribOut = (2.8f + 0.8f * lightPower) * sc;
             GuiGeo ribGeo = GuiGeo.begin(g);
-            int ribTop = DecoArt.mix(modWax, 0xFFFFEAB8, 0.16f + 0.18f * cornerGlow);
+            int ribTop = DecoArt.mix(modWax, 0xFFFFEAB8, 0.16f + 0.18f * lightPower);
             int ribBot = DecoArt.mix(modWax, 0xFF1A0F0A, 0.28f);
             float[] ribbon = {
                     w - 1.5f * sc, ribY,
@@ -1350,19 +1340,20 @@ public final class AppleInventoryCrewDocket {
                     w - 1.5f * sc, ribY + ribH
             };
             ribGeo.convexV(ribbon, ribY, ribY + ribH, DecoArt.a(ribTop, 0.95f), DecoArt.a(ribBot, 0.96f));
-            ribGeo.outline(ribbon, 0.55f, DecoArt.a(DecoArt.BRASS_HI, 0.55f + 0.30f * cornerGlow));
+            ribGeo.outline(ribbon, 0.55f, DecoArt.a(DecoArt.BRASS_HI, 0.55f + 0.30f * lightPower));
             ribGeo.end();
         }
 
         // 主棉浆身份信笺（Shape 20: DOSSIER_SHEET，foldT = 0.28f 时精确对齐 faceMargin = 2.8px 并呈现 Cove-Fillet 装饰细框）
-        if (useArchiveShader) {
-            ArchiveMaterial.lit(g, ArchiveMaterial.DOSSIER_SHEET,
+        ArchiveMaterial.DocketLight light = useArchiveShader ? new ArchiveMaterial.DocketLight(w, h, lightPower) : null;
+        if (light != null) {
+            light.draw(g, ArchiveMaterial.DOSSIER_SHEET,
                     -2.8f, -2.8f, w + 5.6f, h + 5.6f,
-                    0.82f + 0.05f * cornerGlow, 0.28f, 0.99f);
+                    0.28f, DecoArt.a(0xFFFFFFFF, 0.99f));
         } else {
             GuiGeo sheetGeo = GuiGeo.begin(g);
-            int topPaper = DecoArt.mix(DecoArt.PAPER_TOP, 0xFFFFFAF0, cornerGlow * 0.35f);
-            int botPaper = DecoArt.mix(DecoArt.PAPER_BOT, 0xFFEDE0C4, cornerGlow * 0.25f);
+            int topPaper = DecoArt.mix(0xFFCEC3B0, DecoArt.PAPER_TOP, lightPower);
+            int botPaper = DecoArt.mix(0xFFC3B6A1, DecoArt.PAPER_BOT, lightPower);
             DecoArt.softChamferBox(sheetGeo, 0.0f, 0.0f, w, h, 1.6f * sc,
                     DecoArt.a(topPaper, 0.98f),
                     DecoArt.a(botPaper, 0.99f),
@@ -1393,28 +1384,20 @@ public final class AppleInventoryCrewDocket {
                 DecoArt.a(0xFF6B5332, 0.0f), DecoArt.a(0xFF564023, 0.085f));
         creaseGeo.rectV(3.5f * sc, foldY, w - 3.5f * sc, foldY + 1.5f * sc,
                 DecoArt.a(0xFFFFFCF4, 0.22f), DecoArt.a(0xFFFFFCF4, 0.0f));
-        if (cornerGlow > 0.02f && slide01 < 0.85f) {
-            // 静止露角态的柔和香槟纸边迎光微亮
-            float edgeGlowA = cornerGlow * (1.0f - slide01 * 0.85f) * 0.42f;
-            creaseGeo.line(w - 28.0f * sc, 0.7f, w - 0.7f, 0.7f, 0.9f,
-                    DecoArt.a(0xFFFFF6DC, 0.0f), DecoArt.a(0xFFFFF6DC, edgeGlowA));
-            creaseGeo.line(w - 0.7f, 0.7f, w - 0.7f, Math.min(h - 2.0f, 44.0f * sc), 0.9f,
-                    DecoArt.a(0xFFFFF6DC, edgeGlowA), DecoArt.a(0xFFFFF6DC, 0.0f));
-        }
         creaseGeo.end();
 
         // 右上角拉丝黄铜回形曲别针 + 立体阵营火漆印鉴（在露角态与展开态全程物理连续锚定于纸张右上角！）
         float clipCx = w - 26.5f * sc;
-        drawBrassWirePaperclip(g, clipCx, -1.1f * sc, sc, pinned, cornerGlow);
+        drawBrassWirePaperclip(g, clipCx, -1.1f * sc, sc, pinned, lightPower);
 
         float sealDia = Mth.clamp(16.2f * sc, 12.5f, 23.5f);
         float sealCx = w - 13.6f * sc;
         float sealCy = 13.8f * sc;
-        int litWax = DecoArt.mix(primaryWax, DecoArt.BRASS_HI, cornerGlow * 0.16f);
-        if (useArchiveShader) {
-            ArchiveMaterial.tinted(g, ArchiveMaterial.WAX_SEAL,
+        int litWax = DecoArt.mix(primaryWax, DecoArt.BRASS_HI, lightPower * 0.16f);
+        if (light != null) {
+            light.draw(g, ArchiveMaterial.WAX_SEAL,
                     sealCx - sealDia * 0.5f, sealCy - sealDia * 0.5f,
-                    sealDia, sealDia, litWax, 0.98f);
+                    sealDia, sealDia, 0.0f, DecoArt.a(litWax, 0.98f));
         } else {
             GuiGeo sg = GuiGeo.begin(g);
             sg.disc(sealCx + 0.6f * sc, sealCy + 0.8f * sc, sealDia * 0.48f, DecoArt.a(0xFF1A0F08, 0.35f));

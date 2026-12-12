@@ -66,7 +66,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     // ---- 邮票（DU）----
     private static final float STAMP_W = 48.0f;
     private static final float STAMP_H = 60.0f;
-    private static final float PEEK = 36.0f;
+    private static final float PEEK = 46.0f;
     private static final float PEEK_HOVER = 54.0f;
     private static final float ROW_MARGIN = 14.0f;
     private static final float REST_GAP = 7.0f;
@@ -128,6 +128,8 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private int width;
     private int height;
     private float k = 1.0f;
+    private float viewX;
+    private float viewY;
     private float centerX;
     private float centerY;
     private int ticketX;
@@ -347,6 +349,9 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         lastFrameAt = now;
         Font font = mc.font;
         motionScale = lightweight ? 0 : mc.options.screenEffectScale().get().floatValue();
+        float follow = 1 - (float) Math.exp(-dt * 10);
+        viewX += (Mth.clamp((mouseX - centerX) / (160 * k), -1, 1) - viewX) * follow;
+        viewY += (Mth.clamp((mouseY - centerY) / (100 * k), -1, 1) - viewY) * follow;
         clockText.update(System.currentTimeMillis());
         if (texts.refreshLanguage()) {
             for (Stamp stamp : stamps) {
@@ -431,18 +436,22 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
     // ---------- 背景 ----------
 
-    /** Two stationary paper layers bridge the ticket and the stamps. */
     private void drawBackingSheets(GuiGraphics g, long now) {
         float enter = motionScale <= 0.01f ? 1.0f
                 : TransitionFx.easeOutCubic(TransitionFx.clamp01((now - openedAt) / 500.0f));
         for (int layer = 0; layer < 2; layer++) {
             float direction = layer == 0 ? -1.0f : 1.0f;
-            float x = ticketX + direction * 4.0f * k;
-            float y = ticketY + direction * (5.0f + 3.0f * enter) * k;
+            float depth = (2 - layer) * motionScale;
+            float x = ticketX + (direction * 5 - viewX * 3 * depth) * k;
+            float y = ticketY + (direction * (4 + 2 * enter) - viewY * 1.8f * depth) * k;
             g.pose().pushPose();
             try {
             g.pose().translate(x, y, 0);
             g.pose().scale(k, k, 1);
+            g.pose().translate(TICKET_W / 2, TICKET_H / 2, 0);
+            g.pose().mulPose(Axis.ZP.rotationDegrees(direction * (1.4f + 3 * (1 - enter)) * motionScale));
+            TicketRelief.tilt(g, new TicketUiGeometry.Tilt(viewX * depth * 0.08f, -viewY * depth * 0.09f));
+            g.pose().translate(-TICKET_W / 2, -TICKET_H / 2, 0);
             GuiGeo geo = GuiGeo.begin(g);
             float[] paper = RailArt.chamfer(0, 0, TICKET_W, TICKET_H, 6.0f);
             geo.convexV(paper, 0, TICKET_H, RailArt.a(layer == 0 ? 0xFF20374D : 0xFF352B40, ticketAlpha),
@@ -486,8 +495,8 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         // 星空：用大小与亮度区分远近，位置保持固定
         for (int i = 0; i < 96; i++) {
             float depth = 0.3f + TicketArt.hash(i * 71 + 5) * 0.7f;
-            float sx = (TicketArt.hash(i * 13 + 1) * 2.0f - 1.0f) * hw;
-            float sy = (TicketArt.hash(i * 29 + 7) * 2.0f - 1.0f) * hh;
+            float sx = (TicketArt.hash(i * 13 + 1) * 2.0f - 1.0f) * hw - viewX * depth * 9 * motionScale;
+            float sy = (TicketArt.hash(i * 29 + 7) * 2.0f - 1.0f) * hh - viewY * depth * 6 * motionScale;
             float twinkle = 0.55f + 0.45f * Mth.sin(time * (0.8f + TicketArt.hash(i * 3) * 2.2f) + i);
             float size = 0.35f + depth * 0.65f;
             float a = fade * twinkle * (0.25f + 0.55f * depth);
@@ -578,13 +587,13 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             float rowW = STAMP_W + pitch * (rowCount - 1);
             float x = (TICKET_W - rowW) / 2.0f + rowIndex * pitch;
             // 悬停的邮票把同排邻居轻轻推开
-            if (hoveredOrder >= 0 && hoveredOrder != order) {
+            if (motionScale > 0.01f && hoveredOrder >= 0 && hoveredOrder != order) {
                 boolean sameRow = (hoveredOrder < topCount) == top;
                 if (sameRow) {
                     int hoveredRow = top ? hoveredOrder : hoveredOrder - topCount;
                     int d = rowIndex - hoveredRow;
                     float push = Math.max(0.0f, (STAMP_W + 4.0f - pitch)) * 0.55f + 3.0f;
-                    x += Math.signum(d) * push * hoveredAmount / Math.max(1, Math.abs(d));
+                    x += Math.signum(d) * push * hoveredAmount * motionScale / Math.max(1, Math.abs(d));
                 }
             }
             float intro = motionScale <= 0.01f ? 1.0f : TransitionFx.clamp01((now - stampIntroAt - order * (reentryAt >= 0L ? 22L : STAMP_STAGGER_MS))
@@ -592,11 +601,11 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             float target = i == selected ? 1.0f : 0.0f;
             s.hover += (target - s.hover) * (dt <= 0.0f ? 1.0f : 1.0f - (float) Math.exp(-dt * 15.0f));
             s.yaw += dt * 3.0f * s.hover * motionScale;
-            float out = lightweight ? PEEK : PEEK * easeOutBack(intro) + (PEEK_HOVER - PEEK) * s.hover;
+            float out = PEEK * easeOutBack(intro) + (PEEK_HOVER - PEEK) * s.hover * motionScale;
             if (s.clickedAt >= 0L) {
                 float c = (now - s.clickedAt) / 260.0f;
                 if (c >= 0.0f && c < 1.0f) {
-                    out += Mth.sin(c * Mth.PI) * 5.0f;
+                    out += Mth.sin(c * Mth.PI) * 5.0f * motionScale;
                 }
             }
             float shake = 0.0f;
@@ -608,7 +617,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             }
             float yDu = top ? -out : TICKET_H + out - STAMP_H;
             s.top = top;
-            s.gx = ticketX + (x + shake) * k;
+            s.gx = ticketX + (x + shake * motionScale) * k;
             s.gy = ticketY + yDu * k;
             s.intro = intro;
         }
@@ -649,9 +658,17 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         if (!s.shown || s.intro < 0.6f || ticketRot != 0.0f) {
             return false;
         }
-        if (s.top ? my >= ticketY : my < ticketY + TICKET_H * k) return false;
+        if (s.top ? my >= ticketY : my < Mth.ceil(ticketY + TICKET_H * k)) return false;
         return TicketUiGeometry.contains(mx, my, s.gx, s.gy, STAMP_W * k, STAMP_H * k,
-                lightweight ? 1 : 1.0f + 0.05f * s.hover, lightweight ? 0 : s.tilt * (1.0f - s.hover));
+                stampScale(s), stampTilt(s));
+    }
+
+    private float stampScale(Stamp stamp) {
+        return 1 + 0.05f * stamp.hover * motionScale;
+    }
+
+    private float stampTilt(Stamp stamp) {
+        return stamp.tilt * (1 - stamp.hover) * motionScale;
     }
 
     private void drawStamps(GuiGraphics g, Font font, long now) {
@@ -692,9 +709,9 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
         StampArt.Face face = s.face;
 
-        float scale = lightweight ? 1 : 1.0f + 0.05f * s.hover;
+        float scale = stampScale(s);
 
-        float tilt = lightweight ? 0 : s.tilt * (1.0f - s.hover);
+        float tilt = stampTilt(s);
 
         // The buried part of a stamp is not interactive and must not render either. In particular,
 
@@ -728,7 +745,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
             if (s.clickedAt >= 0L || visited.contains(s.key)) {
 
-                float slam = lightweight || s.clickedAt < 0L ? 1.0f : TransitionFx.clamp01((now - s.clickedAt) / 150.0f);
+                float slam = motionScale <= 0.01f || s.clickedAt < 0L ? 1.0f : TransitionFx.clamp01((now - s.clickedAt) / 150.0f);
 
                 float markY = s.top ? STAMP_H * 0.34f : STAMP_H * 0.6f;
 
@@ -865,19 +882,30 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
         g.pose().pushPose();
         try {
-        g.pose().translate(2.5f, 4.0f, 0.0f);
-        if (!lightweight) TicketArt.shadow(g, shape, 5.0f, alpha);
+        g.pose().translate(2.5f - viewX * motionScale, 3.5f - viewY * motionScale, 0.0f);
+        if (!lightweight) TicketArt.shadow(g, shape, 4.0f, alpha);
         } finally {
             g.pose().popPose();
         }
         if (!paperMesh.ready()) {
             GuiGeo paper = GuiGeo.record();
             TicketArt.paper(paper, shape, PALETTE, TicketArt.Part.WHOLE, 1);
-            if (!lightweight) TicketArt.details(paper, shape, PALETTE, TicketArt.Part.WHOLE, 0.85f, 7, true);
-            else paper.rectOutline(5, 5, TICKET_W - 5, TICKET_H - 5, 0.8f, PALETTE.trim());
+            if (!lightweight) {
+                TicketArt.details(paper, shape, PALETTE, TicketArt.Part.WHOLE, 0.68f, 7, true);
+                TicketRelief.surface(paper, shape, TicketArt.Part.WHOLE, false);
+            } else paper.rectOutline(5, 5, TICKET_W - 5, TICKET_H - 5, 0.8f, PALETTE.trim());
             paperMesh.upload(paper);
         }
         paperMesh.draw(g, alpha, false);
+        if (!lightweight) {
+            GuiGeo foil = GuiGeo.begin(g);
+            TicketRelief.brassCorners(foil, shape, TicketArt.Part.WHOLE, viewX * motionScale, alpha);
+            float glint = 112 + 58 * viewX * motionScale;
+            int bright = RailArt.a(RailArt.CHAMPAGNE, 0.88f * alpha);
+            foil.rectH(glint - 44, 4.5f, glint, 5.5f, 0x00FFDB92, bright);
+            foil.rectH(glint, 4.5f, glint + 44, 5.5f, bright, 0x00FFDB92);
+            foil.end();
+        }
 
         drawHeader(g, font, time, alpha);
         drawPhoto(g, mouseX, mouseY, time, alpha);
@@ -897,21 +925,23 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     }
 
     private void drawHeader(GuiGraphics g, Font font, float time, float alpha) {
-        float band = shape.band();
-        if (!lightweight) RailArt.drawWingedWheel(g, 15.0f, band / 2.0f, 3.4f, time * 1.6f, 1.0f, alpha);
+        float centerY = shape.headerCenterY();
+        float titleX = lightweight ? 30.0f : 39.0f;
+        if (!lightweight) RailArt.drawEmbossedWheel(g, 24.0f, centerY, 3.4f, time * 1.6f, alpha);
         Component title = texts.label("inventory.habitrain_core.ticket.title");
         float s = cs(title.getString(), 1.0f);
-        float ty = snap((band - 8.0f * s) / 2.0f);
-        TicketArt.drawScaled(g, font, title, 30.0f, ty, s, RailArt.a(PALETTE.bandInk(), alpha));
+        float ty = snap(centerY - 4.0f * s);
         Component serial = serialLabel;
         float ss = cs("No.", 0.75f);
+        float titleRight = shape.bodyRight() - font.width(serial) * ss - 6.0f;
+        title = TicketArt.fit(font, title, (titleRight - titleX) / s);
+        TicketArt.drawScaled(g, font, title, titleX, ty, s, RailArt.a(PALETTE.bandInk(), alpha));
         String subtitle = texts.subtitle("inventory.habitrain_core.ticket.title");
-        float subX = 30.0f + font.width(title) * s + 5.0f;
-        if (subX + TicketArt.trackedWidth(font, subtitle, cs(subtitle, 0.5f))
-                < shape.bodyRight() - font.width(serial) * ss - 6.0f) {
+        float subX = titleX + font.width(title) * s + 5.0f;
+        if (subX + TicketArt.trackedWidth(font, subtitle, cs(subtitle, 0.5f)) < titleRight) {
             drawSub(g, font, subtitle, subX, ty, s, 0.5f, RailArt.a(PALETTE.inkSoft(), alpha * 0.9f));
         }
-        TicketArt.drawRight(g, font, serial, shape.bodyRight() - 2.0f, snap((band - 8.0f * ss) / 2.0f), ss,
+        TicketArt.drawRight(g, font, serial, shape.bodyRight() - 2.0f, snap(centerY - 4.0f * ss), ss,
                 RailArt.a(PALETTE.serial(), alpha));
         // 副券票头
         Component stub = texts.label("inventory.habitrain_core.ticket.stub");
@@ -933,8 +963,18 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         GuiGeo geo = GuiGeo.begin(g);
         geo.convexV(RailArt.chamfer(x0, y0, PHOTO_W, PHOTO_H, 3.0f), y0, y1, RailArt.a(0xFF34528F, alpha),
                 RailArt.a(0xFF15244A, alpha));
-        for (float y = y0 + 2.0f; !lightweight && y < y1 - 1.0f; y += 2.0f) {
-            geo.rect(x0 + 1.0f, y, x1 - 1.0f, y + 0.3f, RailArt.a(0xFFFFFFFF, 0.035f * alpha));
+        if (!lightweight) {
+            float middle = (x0 + x1) / 2;
+            float horizon = y1 - 10;
+            for (int ray = -5; ray <= 5; ray++) {
+                float end = middle + ray * 4;
+                geo.tri(middle, horizon, 0, end - 1.1f, y0 + 3, RailArt.a(0xFFA8D6FF, 0.16f * alpha),
+                        end + 1.1f, y0 + 3, RailArt.a(0xFFA8D6FF, 0.05f * alpha));
+            }
+            geo.rectV(x0 + 3, y0, x1 - 3, y0 + 7, RailArt.a(RailArt.NIGHT_0, 0.82f * alpha), 0x0004060D);
+            geo.rectH(x0, y0 + 3, x0 + 5, y1 - 3, RailArt.a(RailArt.NIGHT_0, 0.66f * alpha), 0x0004060D);
+            geo.disc(middle, horizon, 19, 4, RailArt.a(RailArt.NIGHT_0, alpha), 0x0004060D);
+            geo.line(x0 + 3, y1 + 1, x1 - 3, y1 + 1, 0.8f, RailArt.a(RailArt.CHAMPAGNE, alpha));
         }
         geo.end();
         if (!lightweight) {
@@ -951,6 +991,12 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         }
 
         GuiGeo frame = GuiGeo.begin(g);
+        if (!lightweight) {
+            float reflection = x0 + 10 + 5 * viewX * motionScale;
+            int glass = RailArt.a(0xFFE6F6FF, 0.14f * alpha);
+            frame.quad(reflection + 16, y0 + 1, glass, reflection, y1 - 1, 0x00E6F6FF,
+                    reflection + 11, y1 - 1, 0x00E6F6FF, reflection + 27, y0 + 1, 0x00E6F6FF);
+        }
         int trim = RailArt.a(PALETTE.trim(), alpha);
         frame.outline(RailArt.chamfer(x0, y0, PHOTO_W, PHOTO_H, 3.0f), 0.9f, trim);
         // 相角
@@ -1017,7 +1063,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         int soft = RailArt.a(PALETTE.inkSoft(), alpha * 0.9f);
         labelPair(g, font, "inventory.habitrain_core.ticket.passenger", INFO_X, 28.0f, soft, alpha);
         // 姓名：打字机逐字印出
-        long since = lightweight || reentryAt >= 0L ? Long.MAX_VALUE : now - openedAt - NAME_START_MS;
+        long since = motionScale <= 0.01f || reentryAt >= 0L ? Long.MAX_VALUE : now - openedAt - NAME_START_MS;
         int chars = since == Long.MAX_VALUE ? name.length() : (int) Mth.clamp(since / 32L, 0L, name.length());
         float maxW = BODY_RIGHT - INFO_X;
         Component fullName = nameLabel;
@@ -1035,23 +1081,24 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             geo.end();
         }
         // 车厢 · 座位 · 席别
-        float x = INFO_X;
-        float y = 60.0f;
-        x = field(g, font, "inventory.habitrain_core.ticket.car", carLabel, x, y, alpha) + 9.0f;
-        x = field(g, font, "inventory.habitrain_core.ticket.seat", seatLabel, x, y, alpha) + 9.0f;
-        field(g, font, "inventory.habitrain_core.ticket.class",
-                texts.label("inventory.habitrain_core.ticket.class.first"), x, y, alpha);
+        Component car = texts.label("inventory.habitrain_core.ticket.car");
+        Component seat = texts.label("inventory.habitrain_core.ticket.seat");
+        Component cabin = texts.label("inventory.habitrain_core.ticket.class");
+        Component first = texts.label("inventory.habitrain_core.ticket.class.first");
+        int textWidth = font.width(car) + font.width(carLabel) + font.width(seat)
+                + font.width(seatLabel) + font.width(cabin) + font.width(first);
+        float rowScale = Math.min(cs(car.getString(), 1), (maxW - 39) / Math.max(1, textWidth));
+        float next = field(g, font, car, carLabel, INFO_X, rowScale, alpha) + 9;
+        next = field(g, font, seat, seatLabel, next, rowScale, alpha) + 9;
+        field(g, font, cabin, first, next, rowScale, alpha);
     }
 
     /** 「标签 值」一组，返回结束 x。 */
-    private float field(GuiGraphics g, Font font, String key, Component value, float x, float y, float alpha) {
-        Component label = texts.label(key);
-        float s = cs(label.getString(), 1.0f);
-        TicketArt.drawScaled(g, font, label, x, y, s, RailArt.a(PALETTE.inkSoft(), alpha * 0.85f));
-        float vx = x + font.width(label) * s + 3.0f;
-        float vs = cs(value.getString(), 1.0f);
-        TicketArt.drawScaled(g, font, value, vx, y, vs, RailArt.a(RailArt.BRASS_LIGHT, alpha));
-        return vx + font.width(value) * vs;
+    private float field(GuiGraphics graphics, Font font, Component label, Component value, float left, float scale, float alpha) {
+        TicketArt.drawScaled(graphics, font, label, left, 60, scale, RailArt.a(PALETTE.inkSoft(), alpha));
+        float valueLeft = left + font.width(label) * scale + 3;
+        TicketArt.drawScaled(graphics, font, value, valueLeft, 60, scale, RailArt.a(RailArt.BRASS_LIGHT, alpha));
+        return valueLeft + font.width(value) * scale;
     }
 
     private void drawRoute(GuiGraphics g, Font font, float time, float alpha) {
@@ -1081,16 +1128,28 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
     private void drawParticipation(GuiGraphics g, Font font, long now, float alpha) {
         float y = 98.0f;
-        labelPair(g, font, "inventory.habitrain_core.ticket.this_run", INFO_X, y + 3.0f,
-                RailArt.a(PALETTE.inkSoft(), alpha * 0.9f), alpha);
         Component join = texts.label("inventory.habitrain_core.ticket.join");
         Component out = texts.label("inventory.habitrain_core.ticket.sit_out");
         float s = cs(join.getString() + out.getString(), 1.0f);
+        String key = "inventory.habitrain_core.ticket.this_run";
+        Component label = texts.label(key);
+        float labelScale = Math.min(cs(label.getString(), 1), 49.0f / Math.max(1, font.width(label)));
+        float labelEnd = INFO_X + font.width(label) * labelScale;
+        float available = BODY_RIGHT - labelEnd - 49;
+        int longest = Math.max(font.width(join), font.width(out));
+        s = Math.min(s, Math.min(available / Math.max(1, font.width(join) + font.width(out)),
+                (available - 20) / Math.max(1, longest)));
         float boxH = 14.0f;
         float joinW = Math.max(40.0f, font.width(join) * s + 20.0f);
         float outW = Math.max(40.0f, font.width(out) * s + 20.0f);
         float x1 = BODY_RIGHT - outW;
         float x0 = x1 - 5.0f - joinW;
+        TicketArt.drawScaled(g, font, label, INFO_X, y + 3, labelScale, RailArt.a(PALETTE.inkSoft(), alpha));
+        String subtitle = texts.subtitle(key);
+        if (labelEnd + 6 + TicketArt.trackedWidth(font, subtitle, cs(subtitle, 0.5f)) <= x0) {
+            drawSub(g, font, subtitle, labelEnd + 3, y + 3, labelScale, 0.5f,
+                    RailArt.a(PALETTE.inkSoft(), alpha * 0.6f));
+        }
         boolean on = participating == null || participating;
         drawFareBox(g, font, join, x0, y, joinW, boxH, s, on, participationHover == 0, now, alpha, 0);
         drawFareBox(g, font, out, x1, y, outW, boxH, s, !on, participationHover == 1, now, alpha, 1);
@@ -1106,7 +1165,13 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         boolean waiting = participationRequestedAt >= 0L && !active;
         float pulse = waiting ? 0.5f + 0.5f * Mth.sin((now - participationRequestedAt) / 90.0f) : 0.0f;
         GuiGeo geo = GuiGeo.begin(g);
-        if (active) {
+        if (active && !lightweight) {
+            geo.convexV(RailArt.chamfer(x, y + 1.4f, w, h, 2.5f), y, y + h,
+                    RailArt.a(0xFF71441E, alpha), RailArt.a(0xFF2C1B14, alpha));
+            geo.convexV(RailArt.chamfer(x, y, w, h, 2.5f), y, y + h,
+                    RailArt.a(hover ? 0xFFFFF6CF : 0xFFFFE1A0, alpha), RailArt.a(0xFFBD863E, alpha));
+            geo.line(x + 2.5f, y + 0.8f, x + w - 2.5f, y + 0.8f, 0.8f, RailArt.a(RailArt.CHAMPAGNE, alpha));
+        } else if (active) {
             geo.convexV(RailArt.chamfer(x, y, w, h, 2.5f), y, y + h, RailArt.a(RailArt.BRASS, 0.28f * alpha),
                     RailArt.a(RailArt.BRASS_DIM, 0.18f * alpha));
         } else if (hover || waiting) {
@@ -1120,7 +1185,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         float hx = x + 6.5f;
         float hy = y + h / 2.0f;
         if (active) {
-            float p = lightweight || participationChangedAt < 0L ? 1.0f
+            float p = motionScale <= 0.01f || participationChangedAt < 0L ? 1.0f
                     : TransitionFx.clamp01((now - participationChangedAt) / (float) PUNCH_MS);
             float r = 2.6f * (p >= 1.0f ? 1.0f : easeOutBack(Math.min(1.0f, p * 2.2f)));
             TicketArt.punchHole(geo, hx, hy, r, RailArt.a(RailArt.NIGHT_0, alpha), RailArt.a(RailArt.BRASS_DIM, alpha));
@@ -1134,8 +1199,8 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             geo.ring(hx, hy, 2.2f, 2.7f, RailArt.a(RailArt.TEXT_FAINT, alpha * 0.7f));
         }
         geo.end();
-        int color = active ? RailArt.a(RailArt.CHAMPAGNE, alpha)
-                : RailArt.a(hover ? RailArt.TEXT : RailArt.TEXT_MUTED, alpha);
+        int color = active ? RailArt.a(lightweight ? RailArt.CHAMPAGNE : RailArt.NIGHT_1, alpha)
+                : RailArt.a(hover ? RailArt.TEXT : PALETTE.inkSoft(), alpha);
         TicketArt.drawScaled(g, font, text, snap(x + 12.0f), snap(y + (h - 8.0f * s) / 2.0f), s, color);
     }
 
@@ -1147,6 +1212,13 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         float y = SLOT_Y + 9.0f;
         int brass = RailArt.a(RailArt.BRASS_DIM, alpha * 0.8f);
         float rowRight = SLOT_X0 + SLOT_PITCH * 9.0f - 2.0f;
+        if (!lightweight) {
+            float[] rack = RailArt.chamfer(SLOT_X0 - 3, SLOT_Y - 2, rowRight - SLOT_X0 + 6, 22, 2);
+            geo.convexV(rack, SLOT_Y - 2, SLOT_Y + 20, RailArt.a(0xFF03081A, alpha), RailArt.a(0xFF253554, alpha));
+            geo.outline(rack, 0.7f, brass);
+            geo.line(SLOT_X0 - 1, SLOT_Y + 20, rowRight + 1, SLOT_Y + 20, 0.8f,
+                    RailArt.a(RailArt.BRASS_LIGHT, 0.84f * alpha), brass);
+        }
         geo.rect(PHOTO_X, y - 0.4f, SLOT_X0 - 3.0f, y + 0.4f, brass);
         geo.rect(rowRight + 3.0f, y - 0.4f, BODY_RIGHT, y + 0.4f, brass);
         geo.diamond(PHOTO_X, y, 1.4f, 1.4f, brass);
@@ -1193,7 +1265,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     /** 副券上的检票戳：参与本局时是红色圆戳「已检票」，旁观时是灰蓝色虚线圈。切换时重新盖下。 */
     private void drawCheckStamp(GuiGraphics g, Font font, float cx, float cy, long now, float alpha) {
         boolean on = participating == null || participating;
-        long since = lightweight ? Long.MAX_VALUE : participationChangedAt >= 0L ? now - participationChangedAt
+        long since = motionScale <= 0.01f ? Long.MAX_VALUE : participationChangedAt >= 0L ? now - participationChangedAt
                 : reentryAt >= 0L ? Long.MAX_VALUE : now - openedAt - CHECK_AT_MS;
         if (since < 0L) {
             return;
@@ -1253,7 +1325,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             return;
         }
         boolean due = reentryAt >= 0L || now - openedAt >= CLOCK_AT_MS;
-        clock.set(due || lightweight ? clockText.time() : "");
+        clock.set(due || motionScale <= 0.01f ? clockText.time() : "");
         int tileH = Math.max(5, Math.round(11.0f * k));
         int tileW = Math.round(tileH * 0.78f);
         int gap = Math.max(1, Math.round(k));
@@ -1283,6 +1355,11 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             geo.rectV(x - pad, y - pad, x + size + pad, y + size + pad, RailArt.a(RailArt.NIGHT_0, 0.62f * ticketAlpha),
                     RailArt.a(RailArt.NIGHT_1, 0.5f * ticketAlpha));
             geo.rect(x - pad, y - pad, x + size + pad, y - pad + 1.5f * k, RailArt.a(0xFF000000, 0.35f * ticketAlpha));
+            if (!lightweight) {
+                geo.rectV(x, y, x + size, y + size, RailArt.a(0xFF000005, 0.6f * ticketAlpha),
+                        RailArt.a(hover || sel ? RailArt.BRASS : 0xFF849ECB, (hover || sel ? 0.35f : 0.14f) * ticketAlpha));
+                geo.line(x, y + size, x + size, y + size, 0.65f * k, RailArt.a(RailArt.CHAMPAGNE, 0.4f * ticketAlpha));
+            }
             int edge = sel ? RailArt.a(RailArt.BRASS_LIGHT, ticketAlpha)
                     : RailArt.a(hover ? RailArt.BRASS : RailArt.BRASS_DIM, ticketAlpha * (hover ? 1.0f : 0.75f));
             geo.rectOutline(x - pad, y - pad, x + size + pad, y + size + pad, (sel ? 0.9f : 0.5f) * k, edge);
@@ -1304,7 +1381,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             glow = GuiGeo.glow(g);
             float x = ticketX + Math.round((SLOT_X0 + 1.0f + selected * SLOT_PITCH) * k);
             float y = ticketY + Math.round((SLOT_Y + 1.0f) * k);
-            float breathe = 0.75f + 0.25f * Mth.sin((now - openedAt) / 420.0f);
+            float breathe = 0.75f + 0.25f * Mth.sin((now - openedAt) / 420.0f * motionScale);
             glow.softGlow(x + size / 2.0f, y + size / 2.0f, size * 0.9f, size * 0.9f, RailArt.BRASS_LIGHT,
                     Math.round(46 * breathe * ticketAlpha));
             glow.end();

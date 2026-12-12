@@ -29,7 +29,21 @@ class SceneAmbientLifecycleTest {
     @AfterEach
     void reset() {
         RepairModeClientState.reset();
-        VoteLaunchOverlayState.setActive(false);
+        VoteLaunchOverlayState.clear();
+    }
+
+    @Test
+    void cancelledTransitionDropsBothGracePeriodsImmediately() throws Exception {
+        VoteLaunchOverlayState.scheduleGrace(7000L);
+        VoteLaunchOverlayState.scheduleAmbientSoundGrace(7000L);
+        assertTrue(VoteLaunchOverlayState.isBlockingNow());
+        assertTrue(VoteLaunchOverlayState.isAmbientSoundBlockingNow());
+        VoteLaunchOverlayState.setActive(true);
+        VoteLaunchOverlayState.clear();
+        VoteLaunchOverlayState.clear();
+        assertFalse(VoteLaunchOverlayState.isBlockingNow());
+        assertFalse(VoteLaunchOverlayState.isAmbientSoundBlockingNow());
+        assertFalse(invoke(new Loop(), "habitrain$stopSceneAmbienceForRepairer").isCancelled());
     }
 
     @Test

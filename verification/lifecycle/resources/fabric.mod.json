@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "core_vote_probe",
+  "version": "1.0.0",
+  "environment": "server",
+  "entrypoints": {
+    "fabric-gametest": ["io.wifi.starrailexpress.game.CoreVoteProbe"],
+    "main": ["io.wifi.starrailexpress.game.CoreVoteProbe"]
+  },
+  "depends": {"habitrain_core": "*", "starrailexpress": "*"}
+}

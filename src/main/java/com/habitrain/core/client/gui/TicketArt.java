@@ -85,6 +85,10 @@ final class TicketArt {
         float stubLeft() {
             return stubX + notch + inset;
         }
+
+        float headerCenterY() {
+            return (inset + band) * 0.5f;
+        }
     }
 
     // ==================== 票纸 ====================
@@ -97,22 +101,12 @@ final class TicketArt {
     }
 
     static void paper(GuiGeo geo, Shape s, Palette p, Part part, float alpha) {
+        stock(geo, s, part, fade(p.paperTop, alpha), fade(p.paperBottom, alpha));
         float w = s.w;
-        float h = s.h;
         float px = s.stubX;
         float r = s.notch;
         float c = s.corner;
         float b = s.band;
-        int top = fade(p.paperTop, alpha);
-        int bottom = fade(p.paperBottom, alpha);
-        if (part != Part.STUB) {
-            geo.convexV(new float[] {c, 0, px - r, 0, px - r, h, c, h, 0, h - c, 0, c}, 0, h, top, bottom);
-            notchColumn(geo, px - r, px, px, r, h, top, bottom);
-        }
-        if (part != Part.BODY) {
-            notchColumn(geo, px, px + r, px, r, h, top, bottom);
-            geo.convexV(new float[] {px + r, 0, w - c, 0, w, c, w, h - c, w - c, h, px + r, h}, 0, h, top, bottom);
-        }
         int band = fade(p.band, alpha);
         int bandLow = GuiGeo.lerpColor(band, fade(0xFF000000, alpha), 0.18f);
         if (part != Part.STUB) {
@@ -120,6 +114,22 @@ final class TicketArt {
         }
         if (part != Part.BODY) {
             geo.convexV(new float[] {px + r, 0, w - c, 0, w, c, w, b, px + r, b}, 0, b, band, bandLow);
+        }
+    }
+
+    static void stock(GuiGeo geo, Shape s, Part part, int top, int bottom) {
+        float w = s.w;
+        float h = s.h;
+        float px = s.stubX;
+        float r = s.notch;
+        float c = s.corner;
+        if (part != Part.STUB) {
+            geo.convexV(new float[] {c, 0, px - r, 0, px - r, h, c, h, 0, h - c, 0, c}, 0, h, top, bottom);
+            notchColumn(geo, px - r, px, px, r, h, top, bottom);
+        }
+        if (part != Part.BODY) {
+            notchColumn(geo, px, px + r, px, r, h, top, bottom);
+            geo.convexV(new float[] {px + r, 0, w - c, 0, w, c, w, h - c, w - c, h, px + r, h}, 0, h, top, bottom);
         }
     }
 
@@ -554,7 +564,9 @@ final class TicketArt {
         if (font.width(text) <= maxWidth) {
             return text;
         }
-        String plain = font.plainSubstrByWidth(text.getString(), Math.max(0, Math.round(maxWidth) - font.width("…")));
+        int ellipsis = font.width(Component.literal("…").withStyle(text.getStyle()));
+        if (maxWidth < ellipsis) return Component.empty();
+        String plain = font.getSplitter().plainHeadByWidth(text.getString(), (int) maxWidth - ellipsis, text.getStyle());
         return Component.literal(plain + "…").withStyle(text.getStyle());
     }
 

@@ -1,6 +1,8 @@
 package com.habitrain.core.game.sre.map;
 
 
+import com.habitrain.core.game.sre.match.ServerMatchContext;
+import com.habitrain.core.game.sre.match.SingleMatchGate;
 import com.habitrain.core.game.sre.mode.RepairModeManager;
 import com.habitrain.core.game.sre.task.CustomTaskBlockScanner;
 import com.habitrain.core.api.GameModeRegistry;
@@ -56,6 +58,7 @@ public final class MapVoteLoadCoordinator {
     private MapVoteLoadCoordinator() {}
 
     private static final class LoadState {
+        final SingleMatchGate.Snapshot reservation = ServerMatchContext.GATE.snapshot();
         String mapId = "";
         String modeId = "";
         int lastProgress = -1;
@@ -72,9 +75,9 @@ public final class MapVoteLoadCoordinator {
 
     /** 地图投票选定后、SRE startGame 开始地图重置前调用。 */
     public static void beginLoad(ServerLevel level, String mapId, String modeId) {
-        if (level != null && !com.habitrain.core.game.sre.match.ServerMatchContext.GATE.load(com.habitrain.core.game.sre.match.ServerMatchContext.dimension(level)))
-            throw new IllegalStateException("Another match already owns this server");
         if (level == null) return;
+        if (!ServerMatchContext.GATE.load(ServerMatchContext.dimension(level)))
+            throw new IllegalStateException("Another match already owns this server");
         LoadState st = new LoadState();
         st.mapId = mapId == null ? "" : mapId;
         st.modeId = modeId == null ? "" : modeId;
@@ -97,7 +100,7 @@ public final class MapVoteLoadCoordinator {
                 if (!st.settled && !st.startConfirmed) {
                     onGameStartConfirmed(level, false);
                 } else if (st.settled) {
-                    LOADS.remove(level.dimension());
+                    LOADS.remove(level.dimension(), st);
                 }
                 continue;
             }
@@ -159,17 +162,31 @@ public final class MapVoteLoadCoordinator {
             MapVoteStartConfirmedPayload.broadcastToLevel(level, st.mapId);
             LOGGER.info("[MapVoteLoad] game start confirmed dim={} map={} → waiting for environment",
                     level.dimension().location(), st.mapId);
-        } else {
-            st.settled = true;
-            ScenePreloadCoordinator.getInstance().reset(level);
-            LOGGER.info("[MapVoteLoad] game start ABORTED dim={} (not enough players?) → sending launch abort",
-                    level.dimension().location());
-            MapVoteLaunchAbortPayload.broadcastToLevel(level);
-            LOADS.remove(level.dimension());
-            if (GameModeRegistry.isActiveInLevel(level)) {
-                GameModeRegistry.stop(level, WinResult.forceEnd("开局中止"));
-            }
+        } else if (finishLoad(level, st, true) && GameModeRegistry.hasExplicitActiveMode(level)) {
+            GameModeRegistry.stop(level, WinResult.forceEnd("开局中止"));
         }
+    }
+
+    public static void finishNativeRound(ServerLevel level, boolean aborted) {
+        LoadState state = LOADS.get(level.dimension());
+        try {
+            if (state != null && ServerMatchContext.GATE.isCurrent(state.reservation)) {
+                finishLoad(level, state, aborted);
+            }
+        } finally {
+            if (aborted) CustomTaskBlockScanner.cancelPending(level);
+        }
+    }
+
+    private static boolean finishLoad(ServerLevel level, LoadState state, boolean aborted) {
+        if (state.settled || !LOADS.remove(level.dimension(), state)) return false;
+        state.settled = true;
+        ScenePreloadCoordinator.getInstance().reset(level);
+        if (aborted) {
+            LOGGER.info("[MapVoteLoad] game start ABORTED dim={} → sending launch abort", level.dimension().location());
+            MapVoteLaunchAbortPayload.broadcastToLevel(level);
+        }
+        return true;
     }
 
     /**

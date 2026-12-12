@@ -202,6 +202,34 @@ class AppleInventoryCrewDocketTest {
     }
 
     @Test
+    void readingLightWaitsForPaperToSettleAndSwitchesOffOnRetraction() {
+        float dt = 1.0f / 60.0f;
+        float slide = 0.0f;
+        float velocity = 0.0f;
+        float light = 0.0f;
+        boolean sawFade = false;
+        for (int frame = 0; frame < 90; frame++) {
+            float[] spring = AppleInventoryCrewDocket.stepSlideSpring(slide, velocity, true, dt, true);
+            slide = spring[0];
+            velocity = spring[1];
+            float next = AppleInventoryCrewDocket.stepReadingLight(light, slide, velocity, true, dt, true);
+            if (slide < 0.997f || Math.abs(velocity) >= 0.02f) {
+                assertEquals(0.0f, next);
+            }
+            assertTrue(next >= light && next <= 1.0f);
+            sawFade |= next > 0.0f && next < 1.0f;
+            light = next;
+        }
+        assertTrue(sawFade);
+        assertEquals(1.0f, light);
+        assertEquals(0.0f, AppleInventoryCrewDocket.stepReadingLight(light, slide, velocity, false, dt, true));
+        assertEquals(0.0f, AppleInventoryCrewDocket.stepReadingLight(0.0f, 0.8f, 0.0f, true, dt, true));
+        assertEquals(0.0f, AppleInventoryCrewDocket.stepReadingLight(0.0f, 1.0f, 0.1f, true, dt, true));
+        assertEquals(1.0f, AppleInventoryCrewDocket.stepReadingLight(0.0f, 1.0f, 0.0f, true, dt, false));
+        assertEquals(0.0f, AppleInventoryCrewDocket.stepReadingLight(1.0f, 0.0f, 0.0f, false, dt, false));
+    }
+
+    @Test
     void secondOrderSilkSpringEliminatesAbruptSnapAndPreservesContinuousMomentum() {
         float pos = 0.0f;
         float vel = 0.0f;

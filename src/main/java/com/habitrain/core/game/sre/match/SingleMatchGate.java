@@ -83,7 +83,7 @@ public final class SingleMatchGate {
     public synchronized void release(Snapshot reservation) {
         if (isCurrent(reservation)) release(reservation.dimension());
     }
-    private boolean isCurrent(Snapshot reservation) {
+    public synchronized boolean isCurrent(Snapshot reservation) {
         return reservation != null && snapshot.serverId().equals(reservation.serverId())
                 && snapshot.roundId() == reservation.roundId() && owns(reservation.dimension());
     }

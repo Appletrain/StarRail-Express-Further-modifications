@@ -1,0 +1,247 @@
+package com.habitrain.core.client.gui;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import net.minecraft.Util;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.resources.sounds.TickableSoundInstance;
+import net.minecraft.client.sounds.JOrbisAudioStream;
+import net.minecraft.sounds.SoundSource;
+import org.junit.jupiter.api.Test;
+
+import static com.habitrain.core.client.gui.GameEndAudio.Theme;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class GameEndAudioTest {
+    private static final String ASSETS = "/assets/habitrain_core/";
+
+    @Test
+    void mapsPublicWinStatusAndKnownCustomIdsWithoutGuessingUnknownRoles() {
+        assertEquals(Theme.PASSENGERS, GameEndAudio.themeFor("PASSENGERS", ""));
+        assertEquals(Theme.PASSENGERS, GameEndAudio.themeFor("TIME", ""));
+        assertEquals(Theme.KILLERS, GameEndAudio.themeFor("KILLERS", "recorder"));
+        assertEquals(Theme.GAMBLER, GameEndAudio.themeFor("GAMBLER", ""));
+        assertEquals(Theme.RECORDER, GameEndAudio.themeFor("RECORDER", ""));
+        assertEquals(Theme.NIAN_SHOU, GameEndAudio.themeFor("NIAN_SHOU", ""));
+        assertEquals(Theme.RECORDER, GameEndAudio.themeFor("CUSTOM", "recorder"));
+        assertEquals(Theme.RECORDER, GameEndAudio.themeFor("CUSTOM", "noellesroles:recorder"));
+        assertEquals(Theme.GREED, GameEndAudio.themeFor("CUSTOM", "sin_greed"));
+        assertEquals(Theme.GREED, GameEndAudio.themeFor("CUSTOM", "habitrain_core:sin_greed"));
+        assertEquals(Theme.SLOTH, GameEndAudio.themeFor("CUSTOM", "sin_sloth"));
+        assertEquals(Theme.SLOTH, GameEndAudio.themeFor("CUSTOM", "habitrain_core:sin_sloth"));
+        assertEquals(Theme.DEFAULT, GameEndAudio.themeFor("CUSTOM", "other:sin_greed"));
+        assertEquals(Theme.DEFAULT, GameEndAudio.themeFor("CUSTOM", "habitrain_core:recorder"));
+        assertEquals(Theme.DEFAULT, GameEndAudio.themeFor("CUSTOM", "unlisted"));
+        assertEquals(Theme.DEFAULT, GameEndAudio.themeFor("CUSTOM", null));
+        assertEquals(Theme.DEFAULT, GameEndAudio.themeFor("CUSTOM_COMPONENT", "recorder"));
+        assertEquals(Theme.DEFAULT, GameEndAudio.themeFor("NO_PLAYER", ""));
+        assertEquals(Theme.DEFAULT, GameEndAudio.themeFor("UNKNOWN", ""));
+        assertEquals(Theme.DEFAULT, GameEndAudio.themeFor(null, null));
+    }
+
+    @Test
+    void playsIntroAndThemeOnceAndStopsEveryOwnedSoundOnClose() {
+        List<SoundInstance> played = new ArrayList<>();
+        List<SoundInstance> stopped = new ArrayList<>();
+        GameEndAudio audio = new GameEndAudio(Theme.GAMBLER, true, played::add, stopped::add);
+        assertFalse(audio.isClaiming());
+
+        audio.reveal();
+        assertTrue(played.isEmpty());
+        audio.start();
+        audio.start();
+        assertTrue(audio.isClaiming());
+        assertEquals(List.of(GameEndAudio.INTRO_EVENT, "last_stop.sfx.brake"), eventPaths(played));
+        audio.reveal();
+        audio.reveal();
+        assertEquals(List.of(GameEndAudio.INTRO_EVENT, "last_stop.sfx.brake", Theme.GAMBLER.event()),
+                eventPaths(played));
+        for (SoundInstance sound : played) {
+            assertEquals(SoundSource.MASTER, sound.getSource());
+            assertEquals(SoundInstance.Attenuation.NONE, sound.getAttenuation());
+            assertTrue(sound.isRelative());
+            assertFalse(sound.isLooping());
+        }
+
+        audio.close();
+        audio.close();
+        audio.start();
+        audio.reveal();
+        audio.effect(GameEndAudio.Effect.EMBER, 1.0f, 0.5f);
+        assertFalse(audio.isClaiming());
+        assertEquals(3, played.size());
+        assertEquals(played, stopped);
+    }
+
+    @Test
+    void figureReplacesThemeOnceWithoutEndingAudioOwnership() {
+        List<SoundInstance> played = new ArrayList<>();
+        List<SoundInstance> stopped = new ArrayList<>();
+        GameEndAudio audio = new GameEndAudio(Theme.DEFAULT, true, played::add, stopped::add);
+        audio.start();
+        long now = Util.getMillis();
+        audio.beginFigure(now);
+        assertEquals(2, played.size());
+        audio.reveal();
+        audio.beginFigure(now - 10_000L);
+        audio.beginFigure(now);
+        audio.reveal();
+
+        assertEquals(List.of(GameEndAudio.INTRO_EVENT, GameEndAudio.Effect.BRAKE.event(), Theme.DEFAULT.event(),
+                GameEndAudio.Effect.BELL.event()), eventPaths(played));
+        for (SoundInstance sound : List.of(played.getFirst(), played.get(2))) {
+            TickableSoundInstance track = (TickableSoundInstance) sound;
+            track.tick();
+            assertTrue(track.isStopped());
+        }
+        TickableSoundInstance figure = (TickableSoundInstance) played.getLast();
+        figure.tick();
+        assertFalse(figure.isStopped());
+        assertTrue(audio.isClaiming());
+        audio.beginExit(now - 10_000L, GameEndTransitionScreen.BURN_AT);
+        figure.tick();
+        assertTrue(figure.isStopped());
+        audio.close();
+        assertEquals(played, stopped);
+    }
+
+    @Test
+    void noMvpExitFadesThemeAndPlaysOneIgnitionSound() {
+        List<SoundInstance> played = new ArrayList<>();
+        List<SoundInstance> stopped = new ArrayList<>();
+        GameEndAudio audio = new GameEndAudio(Theme.DEFAULT, true, played::add, stopped::add);
+        audio.start();
+        audio.reveal();
+        long now = Util.getMillis();
+        audio.ignite();
+        assertEquals(3, played.size());
+        audio.beginExit(now - 10_000L, GameEndTransitionScreen.BURN_AT);
+        audio.beginExit(now, GameEndTransitionScreen.BURN_AT);
+        audio.beginFigure(now);
+        audio.reveal();
+        for (SoundInstance sound : List.of(played.getFirst(), played.getLast())) {
+            TickableSoundInstance track = (TickableSoundInstance) sound;
+            track.tick();
+            assertTrue(track.isStopped());
+        }
+        assertTrue(stopped.isEmpty());
+        audio.ignite();
+        audio.ignite();
+        assertEquals(List.of(GameEndAudio.INTRO_EVENT, GameEndAudio.Effect.BRAKE.event(), Theme.DEFAULT.event(),
+                GameEndAudio.Effect.EMBER.event()), eventPaths(played));
+        assertEquals(played.subList(0, 3), stopped);
+        assertFalse(played.getLast().isLooping());
+        assertTrue(audio.isClaiming());
+        audio.close();
+        assertEquals(played, stopped);
+    }
+
+    @Test
+    void ignitionStopsAllEarlierCuesBeforeStartingEvenWithoutASoundTick() {
+        List<SoundInstance> played = new ArrayList<>();
+        List<SoundInstance> stopped = new ArrayList<>();
+        GameEndAudio audio = new GameEndAudio(Theme.DEFAULT, true, sound -> {
+            if (sound.getLocation().getPath().equals(GameEndAudio.Effect.EMBER.event())) {
+                assertEquals(played, stopped);
+            }
+            played.add(sound);
+        }, stopped::add);
+        audio.start();
+        audio.reveal();
+        long now = Util.getMillis();
+        audio.beginFigure(now);
+        audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.70f);
+        audio.beginExit(now, GameEndTransitionScreen.BURN_AT);
+        audio.ignite();
+        assertEquals(GameEndAudio.Effect.EMBER.event(), played.getLast().getLocation().getPath());
+        for (SoundInstance sound : stopped) {
+            if (sound instanceof TickableSoundInstance track) {
+                assertTrue(track.isStopped());
+            }
+        }
+    }
+
+    @Test
+    void decodedIgnitionIsAShortOneShotWithNoSustainedTail() throws IOException {
+        try (var input = GameEndAudioTest.class.getResourceAsStream(ASSETS + "sounds/last_stop/sfx_ember.ogg")) {
+            assertNotNull(input);
+            try (var vorbis = new JOrbisAudioStream(input)) {
+                var format = vorbis.getFormat();
+                assertEquals(48_000, format.getSampleRate());
+                assertEquals(2, format.getChannels());
+                var samples = vorbis.readAll();
+                double millis = 1000.0 * samples.remaining() / format.getFrameSize() / format.getSampleRate();
+                assertTrue(millis >= 450.0 && millis <= 600.0, "Ignition duration: " + millis + " ms");
+            }
+        }
+    }
+
+    @Test
+    void followupOnlyScreenDoesNotClaimOrRestartSettlementAudio() {
+        List<SoundInstance> played = new ArrayList<>();
+        GameEndAudio audio = new GameEndAudio(Theme.SLOTH, false, played::add, played::remove);
+        audio.start();
+        audio.reveal();
+        long now = Util.getMillis();
+        audio.beginFigure(now);
+        audio.beginExit(now, GameEndTransitionScreen.BURN_AT);
+        audio.ignite();
+        assertFalse(audio.isClaiming());
+        assertTrue(played.isEmpty());
+    }
+
+    @Test
+    void registeredEventsResolveToStereoVorbisAssets() throws IOException {
+        JsonObject sounds;
+        try (var input = GameEndAudioTest.class.getResourceAsStream(ASSETS + "sounds.json")) {
+            assertNotNull(input);
+            sounds = JsonParser.parseReader(new InputStreamReader(input, StandardCharsets.UTF_8)).getAsJsonObject();
+        }
+
+        assertAsset(sounds, GameEndAudio.INTRO_EVENT, "intro", false);
+        assertEquals(8, Theme.values().length);
+        for (Theme theme : Theme.values()) {
+            String event = theme.event();
+            assertAsset(sounds, event, "theme_" + event.substring("last_stop.theme.".length()), true);
+        }
+        for (GameEndAudio.Effect effect : GameEndAudio.Effect.values()) {
+            String event = effect.event();
+            assertAsset(sounds, event, "sfx_" + event.substring("last_stop.sfx.".length()), false);
+        }
+    }
+
+    private static List<String> eventPaths(List<SoundInstance> sounds) {
+        return sounds.stream().map(sound -> sound.getLocation().getPath()).toList();
+    }
+
+    private static void assertAsset(JsonObject sounds, String event, String filename, boolean stream)
+            throws IOException {
+        assertTrue(sounds.has(event), event);
+        var entries = sounds.getAsJsonObject(event).getAsJsonArray("sounds");
+        assertEquals(1, entries.size(), event);
+        JsonObject entry = entries.get(0).getAsJsonObject();
+        assertEquals("habitrain_core:last_stop/" + filename, entry.get("name").getAsString());
+        assertTrue(entry.get(stream ? "stream" : "preload").getAsBoolean(), event);
+        try (var input = GameEndAudioTest.class.getResourceAsStream(ASSETS + "sounds/last_stop/" + filename + ".ogg")) {
+            assertNotNull(input, filename);
+            byte[] header = input.readNBytes(27 + 255 + 12);
+            assertTrue(header.length >= 27, filename);
+            assertArrayEquals("OggS".getBytes(StandardCharsets.US_ASCII), Arrays.copyOf(header, 4), filename);
+            int packet = 27 + Byte.toUnsignedInt(header[26]);
+            assertTrue(header.length >= packet + 12, filename);
+            assertArrayEquals("\u0001vorbis".getBytes(StandardCharsets.US_ASCII),
+                    Arrays.copyOfRange(header, packet, packet + 7), filename);
+            assertEquals(2, header[packet + 11], filename);
+        }
+    }
+}

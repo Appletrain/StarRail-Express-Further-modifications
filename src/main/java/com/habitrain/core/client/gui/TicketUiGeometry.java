@@ -8,6 +8,37 @@ import java.util.function.Predicate;
 final class TicketUiGeometry {
     private TicketUiGeometry() { }
 
+    record StampLayout(float centerX, float centerY, float scale, float nameWidth) {}
+
+    static StampLayout launchStamp(float left, float right, float top, float area, float boxWidth, float boxHeight,
+                                   float degrees) {
+        double radians = Math.toRadians(degrees);
+        float cosine = (float) Math.abs(Math.cos(radians));
+        float sine = (float) Math.abs(Math.sin(radians));
+        float span = right - left;
+        float rotatedWidth = boxWidth * cosine + boxHeight * sine;
+        float rotatedHeight = boxHeight * cosine + boxWidth * sine;
+        float scale = Math.min(1, Math.min(span * 0.38f / rotatedWidth, area * 0.31f / rotatedHeight));
+        float width = rotatedWidth * scale;
+        return new StampLayout(right - width / 2, top + area * 0.21f, scale, span - width - 6);
+    }
+
+    record Tilt(float yaw, float pitch) {
+        static final Tilt FLAT = new Tilt(0, 0);
+
+        static Tilt flight(float arrival, float departure, float phase, float flutter) {
+            if (arrival >= 1 && departure <= 0) return FLAT;
+            float remaining = 1 - arrival;
+            float flutterAngle = phase + arrival * flutter * 4.2f;
+            float lift = departure * departure * (3 - 2 * departure);
+            float yaw = 0.94f * remaining * (float) Math.sin(flutterAngle)
+                    + 0.96f * lift * (float) Math.sin(phase + departure * 4.6f);
+            float pitch = 0.65f * remaining * (float) Math.cos(flutterAngle * 0.68f)
+                    + 0.75f * lift * (float) Math.cos(phase + departure * 3);
+            return new Tilt(yaw, pitch);
+        }
+    }
+
     /** Includes both fully lifted stamp rows and the navigation footer. */
     static float scale(int width, int height, double guiScale, float cap) {
         double pixels = Math.max(1.0, guiScale);

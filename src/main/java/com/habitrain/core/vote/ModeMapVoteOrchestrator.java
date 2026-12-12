@@ -13,7 +13,9 @@ import com.habitrain.core.config.ModeVoteEntry;
 import com.habitrain.core.game.sre.config.SREIntegration;
 import com.habitrain.core.game.sre.mode.SREModeStartAdapter;
 import com.habitrain.core.game.sre.map.MapVoteLoadCoordinator;
+import com.habitrain.core.game.sre.match.ServerMatchContext;
 import com.habitrain.core.game.sre.mode.RepairModeManager;
+import com.habitrain.core.network.MapVoteLaunchAbortPayload;
 import io.wifi.starrailexpress.game.GameUtils;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -454,6 +456,7 @@ public final class ModeMapVoteOrchestrator {
 
         LOGGER.info("[ModeMapVote] map selected={} randomPick={}",
                 winnerId, result != null && result.randomPick());
+        session.selectedMapId = winnerId;
         finishWithMap(level, session, winnerId, result != null && result.randomPick());
     }
 
@@ -491,7 +494,6 @@ public final class ModeMapVoteOrchestrator {
             return;
         }
 
-        session.selectedMapId = mapId;
         session.phase = Phase.SWITCHING_MAP;
         session.phaseDurationSeconds = 0;
 
@@ -635,8 +637,11 @@ public final class ModeMapVoteOrchestrator {
         if (level == null) return;
         if (expected != null) {
             if (SESSIONS.remove(level.dimension(), expected)) {
-                com.habitrain.core.game.sre.match.ServerMatchContext.GATE.releaseVote(
-                        expected.reservation);
+                var gate = ServerMatchContext.GATE;
+                boolean resolvedWithoutHandoff = expected.selectedMapId != null
+                        && gate.snapshot().equals(expected.reservation);
+                gate.releaseVote(expected.reservation);
+                if (resolvedWithoutHandoff) MapVoteLaunchAbortPayload.broadcastToLevel(level);
             }
         } else {
             com.habitrain.core.game.sre.match.ServerMatchContext.GATE.releaseVote(com.habitrain.core.game.sre.match.ServerMatchContext.dimension(level));

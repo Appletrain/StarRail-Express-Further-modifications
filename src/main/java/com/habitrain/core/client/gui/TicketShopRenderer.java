@@ -5,7 +5,6 @@ import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.wifi.starrailexpress.api.SRERole;
-import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
 import io.wifi.starrailexpress.client.SREClient;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen.StoreItemWidget;
 import io.wifi.starrailexpress.shop.client.ShopPriceClientCache;
@@ -35,8 +34,7 @@ import java.util.function.BooleanSupplier;
  * preserving 100% of original purchase callbacks, indices, and {@link AppleShopPriceDisplay} offers:</p>
  * <ul>
  *   <li><b>Level 0 (Outer Case)</b>: Deep Morocco leather gradient ({@code 0xF2111A30 -> 0xF5090E1C}),
- *       4px chamfered double brushed-brass border, corner micro-rivets, and 22px dark nameplate header
- *       with embedded live integer-pixel coin balance pill;</li>
+ *       4px chamfered double brushed-brass border, corner micro-rivets, and 22px dark nameplate header;</li>
  *   <li><b>Level -1 (Recessed Velvet Tray)</b>: 5px inset sunken dark well ({@code 0x8A04070E}) with top inner
  *       shadow, faint {@link TicketArt} sinusoidal guilloche security waves, last-row Art Deco guide-rail
  *       filigree, and a 2px vertical brass scroll bar when clamped to {@code 1..3} visible rows;</li>
@@ -364,33 +362,17 @@ public final class TicketShopRenderer {
             drawVerticalScrollbar(geo, layout);
         }
 
-        // Header left role-faction diamond crest & right coin balance pill background
         Font font = mc.font;
-        int roleAccent = resolveRoleFactionAccent();
-        float crestCx = x + 11.5f;
-        float crestCy = y + 10.5f;
-        geo.diamondOutline(crestCx, crestCy, 4.2f, 4.2f, 0.7f, RailArt.a(RailArt.BRASS, 0.88f));
-        geo.diamond(crestCx, crestCy, 2.1f, 2.1f, roleAccent);
-
-        BalanceBadge balanceBadge = resolveBalanceBadge();
-        int badgePillW = 0;
-        float badgePillX = 0.0f;
-        float badgePillY = y + 4.0f;
-        float badgePillH = 13.0f;
-        if (balanceBadge != null) {
-            int textW = font.width(balanceBadge.label());
-            badgePillW = textW + 10;
-            badgePillX = x + w - 7.0f - badgePillW;
-            geo.convexV(RailArt.chamfer(badgePillX, badgePillY, badgePillW, badgePillH, 2.2f),
-                    badgePillY, badgePillY + badgePillH, 0xCC04070F, 0xDC070C18);
-            geo.outline(RailArt.chamfer(badgePillX, badgePillY, badgePillW, badgePillH, 2.2f),
-                    0.55f, RailArt.a(RailArt.BRASS_DIM, 0.85f));
-        }
-
-        Component title = Component.translatable("inventory.habitrain_core.ticket.shop");
+        Component title = TicketArt.fit(font, Component.translatable("inventory.habitrain_core.ticket.shop"), w - 10.0f);
         int titleW = font.width(title);
-        float maxSideUsed = Math.max(24.0f, badgePillW + 14.0f);
-        float availWingHalf = (w * 0.5f) - (titleW * 0.5f) - maxSideUsed - 6.0f;
+        float sideSpace = (w - titleW) * 0.5f;
+        if (sideSpace >= 18.0f) {
+            float crestCx = x + 11.5f;
+            float crestCy = y + 10.5f;
+            geo.diamondOutline(crestCx, crestCy, 4.2f, 4.2f, 0.7f, RailArt.a(RailArt.BRASS, 0.88f));
+            geo.diamond(crestCx, crestCy, 2.1f, 2.1f, resolveRoleFactionAccent());
+        }
+        float availWingHalf = sideSpace - 24.0f - 6.0f;
         if (!lightweight && availWingHalf >= 12.0f) {
             RailArt.drawTitleWings(geo, x + w * 0.5f, y + 10.5f,
                     titleW * 0.5f + 6.0f, Math.min(26.0f, availWingHalf), RailArt.BRASS, 0.65f);
@@ -399,7 +381,7 @@ public final class TicketShopRenderer {
         geo.end();
 
         // Crisp 1.0f native integer-pixel header typography
-        int titleX = Math.round(x + (w - titleW) * 0.5f);
+        int titleX = Math.round(x + sideSpace);
         int titleY = Math.round(y + (headerH - 1.0f - font.lineHeight) * 0.5f);
         g.drawString(font, title, titleX, titleY, HEADER_TITLE_INK, false);
 
@@ -412,12 +394,6 @@ public final class TicketShopRenderer {
                 TicketArt.drawScaled(g, font, Component.literal(countTag),
                         x + 18.5f, y + 7.5f, tagScale, RailArt.a(RailArt.TEXT_MUTED, 0.82f));
             }
-        }
-
-        if (balanceBadge != null) {
-            int bx = Math.round(badgePillX + 5.0f);
-            int by = Math.round(badgePillY + (badgePillH - font.lineHeight) * 0.5f) + 1;
-            g.drawString(font, balanceBadge.label(), bx, by, balanceBadge.color(), false);
         }
 
         g.flush();
@@ -837,25 +813,6 @@ public final class TicketShopRenderer {
         }
     }
 
-    private @Nullable BalanceBadge resolveBalanceBadge() {
-        if (mc.player == null) {
-            return null;
-        }
-        try {
-            ShopEntry.Currency currency = !liveEntries.isEmpty()
-                    ? liveEntries.getFirst().currency()
-                    : ShopEntry.Currency.MONEY;
-            if (currency == ShopEntry.Currency.MINIGAME_TOKEN) {
-                int tokens = currency.getBalance(mc.player);
-                return new BalanceBadge(tokens + "◆", 0xFF8CE6B5);
-            }
-            int coins = SREPlayerShopComponent.KEY.get(mc.player).balance;
-            return new BalanceBadge(coins + "\uE781", RailArt.BRASS_LIGHT);
-        } catch (RuntimeException ignored) {
-            return null;
-        }
-    }
-
     private Price priceOf(StoreItemWidget widget, ShopEntry entry) {
         int base = ShopPriceClientCache.overrideBasePrice(widget.index, entry.stack(), entry.price());
         int effective = mc.player == null ? base
@@ -899,9 +856,6 @@ public final class TicketShopRenderer {
     }
 
     private record Price(int base, int effective, boolean apple) {
-    }
-
-    private record BalanceBadge(String label, int color) {
     }
 
     public static final class PageButton extends Button {
