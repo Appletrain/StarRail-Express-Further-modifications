@@ -147,13 +147,21 @@ final class PaperCanvas {
 
     /** GUI 横坐标 → 画布纹理 u。 */
     static float u(float guiX) {
-        Window window = Minecraft.getInstance().getWindow();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getWindow() == null) {
+            return guiX;
+        }
+        Window window = mc.getWindow();
         return (float) (guiX * window.getGuiScale() / Math.max(1, window.getWidth()));
     }
 
     /** GUI 纵坐标 → 画布纹理 v（纹理原点在左下）。 */
     static float v(float guiY) {
-        Window window = Minecraft.getInstance().getWindow();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.getWindow() == null) {
+            return guiY;
+        }
+        Window window = mc.getWindow();
         return 1.0f - (float) (guiY * window.getGuiScale() / Math.max(1, window.getHeight()));
     }
 }

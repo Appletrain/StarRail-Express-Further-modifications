@@ -97,14 +97,16 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class AppleInventoryPlayerStrip {
     public static final int STRIP_HEIGHT = TicketShopLayout.PLAYER_STRIP_HEIGHT; // 50px
     public static final int HEADER_HEIGHT = 12;
-    public static final int CARD_WIDTH = 28;
+    public static final int CARD_WIDTH = 34;
     public static final int CARD_HEIGHT = 34;
     public static final int CARD_GAP = 4;
-    public static final int CARD_PITCH = CARD_WIDTH + CARD_GAP; // 32px
+    public static final int CARD_PITCH = CARD_WIDTH + CARD_GAP; // 38px
     public static final int MAX_FULL_SLOTS = 7;
     public static final int MIN_FULL_SLOTS = 3;
-    public static final int PAD_X = 8;
-    public static final int EDGE_FADE_WIDTH = 14;
+    public static final int PAD_X = 7;
+    public static final int ARROW_GUTTER_WIDTH = 12;
+    public static final int SCROLL_PAD_X = ARROW_GUTTER_WIDTH + 1;
+    public static final int EDGE_FADE_WIDTH = 16;
     public static final long SNAP_IDLE_MS = 120L;
 
     private static final float SCROLL_DAMP_RATE = 18.0f;
@@ -228,7 +230,7 @@ public final class AppleInventoryPlayerStrip {
 
         int trayTopThreshold = screenH - Math.round(34.0f * cleanTrayScale);
         boolean sharesRowWithTray = (top + STRIP_HEIGHT) >= trayTopThreshold;
-        int rightReserve = sharesRowWithTray ? Math.round(86.0f * cleanTrayScale) : 10;
+        int rightReserve = sharesRowWithTray ? Math.round(88.0f * cleanTrayScale) : 10;
 
         // Centered strip: left = (screenW - width)/2, right = (screenW + width)/2 <= screenW - rightReserve
         int maxByTraySymmetry = 2 * Math.max(64, (screenW / 2) - rightReserve);
@@ -236,7 +238,7 @@ public final class AppleInventoryPlayerStrip {
 
         int maxFullSlots = MAX_FULL_SLOTS;
         while (maxFullSlots > MIN_FULL_SLOTS) {
-            int neededOverflowOuter = 2 * PAD_X + maxFullSlots * CARD_PITCH + (CARD_WIDTH / 2);
+            int neededOverflowOuter = 2 * SCROLL_PAD_X + maxFullSlots * CARD_PITCH + (CARD_WIDTH / 2);
             if (neededOverflowOuter <= maxOuterWidth) {
                 break;
             }
@@ -249,12 +251,12 @@ public final class AppleInventoryPlayerStrip {
         int outerWidth;
         int viewportWidth;
         if (scrollable) {
-            // N + 0.5 seat widths so the next plaque naturally exposes half its width
+            // N + 0.5 seat widths inside viewport, flanked by dedicated 12px arrow gutters outside scissor bounds
             int desiredViewportW = maxFullSlots * CARD_PITCH + (CARD_WIDTH / 2);
-            outerWidth = Math.min(maxOuterWidth, desiredViewportW + 2 * PAD_X);
-            viewportWidth = Math.max(CARD_WIDTH + 8, outerWidth - 2 * PAD_X);
+            outerWidth = Math.min(maxOuterWidth, desiredViewportW + 2 * SCROLL_PAD_X);
+            viewportWidth = Math.max(CARD_WIDTH + 8, outerWidth - 2 * SCROLL_PAD_X);
         } else {
-            int minComfortableOuter = Math.min(maxOuterWidth, 156);
+            int minComfortableOuter = Math.min(maxOuterWidth, 164);
             outerWidth = Math.min(maxOuterWidth, Math.max(minComfortableOuter, fullSpan + 2 * PAD_X));
             viewportWidth = Math.max(fullSpan, outerWidth - 2 * PAD_X);
         }
@@ -268,7 +270,7 @@ public final class AppleInventoryPlayerStrip {
         }
 
         int trackLeft = vpLeft + 3;
-        int trackTop = top + STRIP_HEIGHT - 3;
+        int trackTop = top + STRIP_HEIGHT - 4;
         int trackWidth = Math.max(20, viewportWidth - 6);
 
         return new StripGeometry(
@@ -398,6 +400,7 @@ public final class AppleInventoryPlayerStrip {
     private boolean draggingTrack;
     private boolean draggingPan;
     private boolean panMoved;
+    private int pendingClickIndex = -1;
     private double panDownX;
     private float panStartScrollX;
 
@@ -405,6 +408,8 @@ public final class AppleInventoryPlayerStrip {
     private int hoveredIndex = -1;
     private @Nullable SeatPresentation hoveredSeat;
     private boolean pointerBlocked;
+    private int lastPointerX = Integer.MIN_VALUE;
+    private int lastPointerY = Integer.MIN_VALUE;
 
     public void onScreenInit() {
         adoptedWidgets.clear();
@@ -416,9 +421,12 @@ public final class AppleInventoryPlayerStrip {
         draggingTrack = false;
         draggingPan = false;
         panMoved = false;
+        pendingClickIndex = -1;
         hoveredIndex = -1;
         hoveredSeat = null;
         focusedIndex = -1;
+        lastPointerX = Integer.MIN_VALUE;
+        lastPointerY = Integer.MIN_VALUE;
         lastFrameMs = -1L;
     }
 
@@ -647,18 +655,30 @@ public final class AppleInventoryPlayerStrip {
         float vw = geometry.viewportWidth();
         float vh = geometry.viewportHeight();
 
+        if (lastPointerX != Integer.MIN_VALUE && (mouseX != lastPointerX || mouseY != lastPointerY)) {
+            focusedIndex = -1;
+        }
+        lastPointerX = mouseX;
+        lastPointerY = mouseY;
+
         GuiGeo geo = GuiGeo.begin(g);
 
-        // 1. Soft drop shadow
+        // 1. Three-layer soft drop shadow (flat 1px offset in lightweight mode)
         if (!lightweight) {
-            geo.convexV(RailArt.chamfer(x - 1.2f, y + 2.0f, w + 2.4f, h + 1.5f, 4.2f),
-                    y + 1.0f, y + h + 3.5f, 0x24000000, 0x42000000);
+            for (int i = 3; i >= 1; i--) {
+                float sp = i * 1.15f;
+                geo.convexV(RailArt.chamfer(x - sp * 0.45f, y + sp * 0.65f + 0.8f,
+                                w + sp * 0.9f, h + sp * 0.8f, 3.8f + i * 0.4f),
+                        y + 1.0f, y + h + sp + 1.5f,
+                        RailArt.a(0xFF000000, 0.14f - i * 0.03f),
+                        RailArt.a(0xFF000000, 0.24f - i * 0.04f));
+            }
         } else {
             geo.convexV(RailArt.chamfer(x + 1.0f, y + 1.5f, w, h, 3.5f),
                     y + 1.5f, y + h + 1.5f, 0x3E000000, 0x3E000000);
         }
 
-        // 2. Outer Midnight Morocco Leather Case
+        // 2. Outer Midnight Morocco Leather Case + Top Leather Catchlight
         geo.convexV(RailArt.chamfer(x, y, w, h, 3.5f), y, y + h, CASE_TOP, CASE_BOTTOM);
 
         // 3. Top 11.5px Nameplate Header Bar
@@ -671,39 +691,72 @@ public final class AppleInventoryPlayerStrip {
                 x, y + headH,
                 x, y + 3.5f
         }, y, y + headH, HEADER_TOP, HEADER_BOT);
+        if (!lightweight) {
+            geo.line(x + 4.2f, y + 0.9f, x + w - 4.2f, y + 0.9f, 0.55f, 0x26FFFFFF);
+        }
         geo.line(x + 4.0f, y + headH, x + w - 4.0f, y + headH, 0.65f, RailArt.a(RailArt.BRASS, 0.72f));
 
-        // 4. Double Brushed-Brass Border & Micro-Rivets
+        // 4. Double Brushed-Brass Border & Four Corner Micro-Rivets
         geo.outline(RailArt.chamfer(x + 0.4f, y + 0.4f, w - 0.8f, h - 0.8f, 3.5f), 0.9f, RailArt.BRASS_DIM);
-        geo.outline(RailArt.chamfer(x + 1.8f, y + 1.8f, w - 3.6f, h - 3.6f, 2.6f), 0.55f, CASE_INNER_TRIM);
+        if (!lightweight) {
+            geo.outline(RailArt.chamfer(x + 1.7f, y + 1.7f, w - 3.4f, h - 3.4f, 2.6f), 0.55f, CASE_INNER_TRIM);
+            float rInset = 3.8f;
+            for (float rx : new float[]{x + rInset, x + w - rInset}) {
+                for (float ry : new float[]{y + rInset, y + h - rInset}) {
+                    geo.disc(rx, ry, 0.95f, 0x88050811);
+                    geo.disc(rx, ry, 0.62f, RailArt.a(RailArt.BRASS_LIGHT, 0.78f));
+                }
+            }
+        }
 
-        // 5. Recessed Seat Rail Well
-        float wellX = x + 4.0f;
-        float wellY = vy - 0.5f;
-        float wellW = w - 8.0f;
-        float wellH = h - HEADER_HEIGHT - 3.5f;
+        // 5. Recessed Seat Rail Well (extends cleanly around the inner bottom scroll track without breaking outer trim)
+        float wellX = x + 3.2f;
+        float wellY = vy - 0.4f;
+        float wellW = w - 6.4f;
+        float wellH = h - HEADER_HEIGHT - 1.6f;
         geo.convexV(RailArt.chamfer(wellX, wellY, wellW, wellH, 2.0f), wellY, wellY + wellH, WELL_TOP, WELL_BOT);
-        geo.rectV(wellX + 1.5f, wellY, wellX + wellW - 1.5f, wellY + 1.8f, 0x5E000000, 0x00000000);
+        geo.rectV(wellX + 1.5f, wellY, wellX + wellW - 1.5f, wellY + 1.6f, 0x5E000000, 0x00000000);
         geo.outline(RailArt.chamfer(wellX + 0.25f, wellY + 0.25f, wellW - 0.5f, wellH - 0.5f, 2.0f),
                 0.5f, 0x368A6A35);
 
-        // 6. Bottom 2px Brushed-Brass Proportional Scroll Track (or subtle brass baseline when non-scrollable)
+        // Subtle Art Deco brass guide-rail filigree inside empty flanking pockets when candidateCount is small
+        if (!geometry.scrollable() && !adoptedWidgets.isEmpty() && !lightweight) {
+            float firstCardX = geometry.cardScreenX(0, 0);
+            float lastCardRight = geometry.cardScreenX(adoptedWidgets.size() - 1, 0) + CARD_WIDTH;
+            float railCy = vy + vh * 0.5f;
+            if (firstCardX - wellX >= 14.0f) {
+                float rl0 = wellX + 4.5f;
+                float rl1 = firstCardX - 4.5f;
+                geo.line(rl0, railCy - 2.2f, rl1, railCy - 2.2f, 0.45f, 0x2E8A6A35);
+                geo.line(rl0, railCy + 2.2f, rl1, railCy + 2.2f, 0.45f, 0x2E8A6A35);
+                geo.diamond((rl0 + rl1) * 0.5f, railCy, 1.8f, 1.1f, 0x42D0A658);
+            }
+            if ((wellX + wellW) - lastCardRight >= 14.0f) {
+                float rr0 = lastCardRight + 4.5f;
+                float rr1 = wellX + wellW - 4.5f;
+                geo.line(rr0, railCy - 2.2f, rr1, railCy - 2.2f, 0.45f, 0x2E8A6A35);
+                geo.line(rr0, railCy + 2.2f, rr1, railCy + 2.2f, 0.45f, 0x2E8A6A35);
+                geo.diamond((rr0 + rr1) * 0.5f, railCy, 1.8f, 1.1f, 0x42D0A658);
+            }
+        }
+
+        // 6. Recessed 1.6px Brushed-Brass Proportional Scroll Track inside well bottom (preserves outer brass frame)
         if (geometry.scrollable() && geometry.maxScrollPx() > 0) {
             float tx = geometry.trackLeft();
-            float ty = geometry.trackTop();
+            float ty = geometry.trackTop() + 0.2f;
             float tw = geometry.trackWidth();
-            geo.rect(tx, ty, tx + tw, ty + 2.0f, 0xB803050B);
+            geo.rect(tx, ty, tx + tw, ty + 1.5f, 0xC403050B);
             float totalSpan = Math.max(1.0f, geometry.candidateCount() * geometry.cardPitch() - geometry.cardGap());
             float thumbW = Mth.clamp(tw * (vw / totalSpan), 16.0f, tw);
             float travel = Math.max(0.0f, tw - thumbW);
             float ratio = Mth.clamp(scrollX / Math.max(1.0f, geometry.maxScrollPx()), 0.0f, 1.0f);
             float thumbX = tx + travel * ratio;
-            int cL = draggingTrack ? RailArt.CHAMPAGNE : RailArt.BRASS;
-            int cR = draggingTrack ? RailArt.BRASS_LIGHT : RailArt.BRASS_LIGHT;
-            geo.rectH(thumbX, ty, thumbX + thumbW, ty + 2.0f, cL, cR);
+            int cL = draggingTrack ? 0xFFFFF4D2 : RailArt.BRASS;
+            int cR = draggingTrack ? RailArt.CHAMPAGNE : RailArt.BRASS_LIGHT;
+            geo.rectH(thumbX, ty, thumbX + thumbW, ty + 1.5f, cL, cR);
         } else {
             float midX = x + w * 0.5f;
-            float baseLineY = y + h - 2.3f;
+            float baseLineY = y + h - 3.1f;
             geo.line(wellX + 10.0f, baseLineY, wellX + wellW - 10.0f, baseLineY, 0.45f, 0x2E8A6A35);
             geo.diamond(midX, baseLineY, 1.8f, 1.0f, 0x55D0A658);
         }
@@ -716,24 +769,27 @@ public final class AppleInventoryPlayerStrip {
         // 8. Empty-state prompt inside well when candidateCount == 0
         if (adoptedWidgets.isEmpty()) {
             if (activeHint != null) {
-                float emptyScale = TicketArt.crispFor(activeHint.getString(), 0.75f);
+                float emptyScale = TicketArt.crispFor(activeHint.getString(), 0.78f);
                 TicketArt.drawCentered(g, font, activeHint,
                         TicketArt.snap(x + w * 0.5f),
                         TicketArt.snap(vy + (vh - font.lineHeight * emptyScale) * 0.5f),
-                        emptyScale, activeHintColor);
+                        emptyScale, brightenHintInk(activeHintColor));
             }
             RenderSystem.enableDepthTest();
             return;
         }
 
-        // 9. Scissored 28x34 Brass Crew Seat Plaques
+        // 9. Scissored 34x34 Brass Crew Seat Plaques (disjoint from left/right 12px chevron gutters)
         int roundedScroll = Math.round(scrollX);
         int scLeft = geometry.viewportLeft();
-        int scTop = geometry.viewportTop() - 2; // +2px ceiling for hover lift
+        int scTop = geometry.viewportTop() - 1; // +1px ceiling for hover lift without piercing header divider
         int scRight = geometry.viewportRight();
-        int scBot = geometry.viewportBottom() + 1;
+        int scBot = geometry.viewportBottom();
 
-        boolean pointerInViewport = !pointerBlocked && geometry.containsInViewport(mouseX, mouseY);
+        boolean overArrowGutter = geometry.scrollable() && geometry.maxScrollPx() > 0
+                && ((scrollX > 1.0f && isOverLeftArrow(mouseX, mouseY))
+                || (scrollX < geometry.maxScrollPx() - 1.0f && isOverRightArrow(mouseX, mouseY)));
+        boolean pointerInViewport = !pointerBlocked && !overArrowGutter && geometry.containsInViewport(mouseX, mouseY);
         long nowMs = Util.getMillis();
         float pulse = lightweight ? 0.5f : (0.5f + 0.5f * Mth.sin(nowMs * 0.0055f));
 
@@ -786,31 +842,32 @@ public final class AppleInventoryPlayerStrip {
 
     private void renderHeaderTexts(GuiGraphics g, Font font, float x, float y, float w) {
         String counterStr = buildSeatCounterString();
-        float counterScale = TicketArt.crispAscii(0.75f);
+        float counterScale = TicketArt.crispFor(counterStr, 0.78f);
         float counterW = counterStr.isEmpty() ? 0.0f : font.width(counterStr) * counterScale;
         if (!counterStr.isEmpty()) {
             TicketArt.drawScaled(g, font, Component.literal(counterStr),
                     TicketArt.snap(x + w - 6.0f - counterW),
                     TicketArt.snap(y + (HEADER_HEIGHT - 0.5f - font.lineHeight * counterScale) * 0.5f + 0.5f),
-                    counterScale, RailArt.a(RailArt.BRASS_LIGHT, 0.88f));
+                    counterScale, RailArt.a(RailArt.BRASS_LIGHT, 0.90f));
         }
 
         Component prompt = resolveHeaderPrompt();
         if (prompt != null && !adoptedWidgets.isEmpty()) {
             String raw = cleanFormattingPrefix(prompt.getString());
-            float promptScale = TicketArt.crispFor(raw, 0.75f);
+            float promptScale = TicketArt.crispFor(raw, 0.78f);
             float availPromptW = Math.max(36.0f, w - 16.0f - (counterW > 0 ? counterW + 8.0f : 0.0f));
             int maxLogical = Math.max(12, (int) Math.floor(availPromptW / promptScale));
             String shown = raw;
             if (font.width(shown) > maxLogical) {
                 shown = font.plainSubstrByWidth(shown, Math.max(8, maxLogical - font.width("…"))) + "…";
             }
+            int promptInk = activeHint != null ? brightenHintInk(activeHintColor) : RailArt.CHAMPAGNE;
+            int pipColor = activeHint != null ? GuiGeo.lerpColor(promptInk, RailArt.BRASS, 0.35f) : RailArt.BRASS;
             // Small brass diamond pip + crisp prompt
             GuiGeo pip = GuiGeo.begin(g);
-            pip.diamond(x + 7.5f, y + 5.8f, 1.9f, 1.9f, activeHint != null ? activeHintColor : RailArt.BRASS);
+            pip.diamond(x + 7.5f, y + 5.8f, 1.9f, 1.9f, pipColor);
             pip.end();
 
-            int promptInk = activeHint != null ? brightenHintInk(activeHintColor) : RailArt.CHAMPAGNE;
             TicketArt.drawScaled(g, font, Component.literal(shown),
                     TicketArt.snap(x + 12.0f),
                     TicketArt.snap(y + (HEADER_HEIGHT - 0.5f - font.lineHeight * promptScale) * 0.5f + 0.5f),
@@ -875,11 +932,15 @@ public final class AppleInventoryPlayerStrip {
         int r = (argb >>> 16) & 0xFF;
         int g = (argb >>> 8) & 0xFF;
         int b = argb & 0xFF;
-        // Softly blend overly harsh raw gray/cyan toward warm readable railway parchment
-        if (r < 155 && g < 155 && b < 155) {
-            return GuiGeo.lerpColor(0xFF000000 | (argb & 0x00FFFFFF), RailArt.CHAMPAGNE, 0.55f);
+        int opaque = 0xFF000000 | (argb & 0x00FFFFFF);
+        // Converge harsh neon cyan (§b #55FFFF) or dim gray toward warm champagne-brass railway tone
+        if (r < 120 && g > 185 && b > 185) {
+            return GuiGeo.lerpColor(opaque, RailArt.CHAMPAGNE, 0.58f);
         }
-        return GuiGeo.lerpColor(0xFF000000 | (argb & 0x00FFFFFF), RailArt.CHAMPAGNE, 0.22f);
+        if (r < 155 && g < 155 && b < 155) {
+            return GuiGeo.lerpColor(opaque, RailArt.CHAMPAGNE, 0.55f);
+        }
+        return GuiGeo.lerpColor(opaque, RailArt.CHAMPAGNE, 0.28f);
     }
 
     private void renderSinglePlaque(
@@ -893,7 +954,7 @@ public final class AppleInventoryPlayerStrip {
             boolean highlighted,
             SeatPresentation seat
     ) {
-        float liftY = lightweight ? (highlighted ? -1.0f : 0.0f) : (-2.0f * hoverT);
+        float liftY = lightweight ? 0.0f : (-1.0f * hoverT);
         float w = CARD_WIDTH;
         float h = CARD_HEIGHT;
 
@@ -936,29 +997,39 @@ public final class AppleInventoryPlayerStrip {
                         RailArt.a(0xFF000000, 0.38f * hoverT));
             }
 
-            // Plaque body (28x34, 2.2px chamfer)
+            // Plaque body (34x34, 2.2px chamfer)
             geo.convexV(RailArt.chamfer(0.0f, 0.0f, w, h, 2.2f), 0.0f, h, topCol, botCol);
 
-            // Upper 18x18 Brushed-Brass Portrait Bezel (at x=5..23, y=2.5..20.5)
-            geo.rect(5.0f, 2.5f, 23.0f, 20.5f, 0xFF060A14);
+            // Upper 18x18 Brushed-Brass Portrait Bezel centered at y=2.0..20.0 (16x16 face centered at y=3..19)
+            float bezelX = (w - 18.0f) * 0.5f;
+            geo.rect(bezelX, 2.0f, bezelX + 18.0f, 20.0f, 0xFF060A14);
             int bezelCol = seat.dimmed() ? 0x6668738D
                     : (seat.badgeKind() == SeatBadgeKind.MARKED ? 0xCC74E6DF
                     : GuiGeo.lerpColor(0xAA8A6A35, RailArt.BRASS_LIGHT, hoverT));
-            geo.rectOutline(4.6f, 2.1f, 23.4f, 20.9f, 0.7f, bezelCol);
+            geo.rectOutline(bezelX - 0.4f, 1.6f, bezelX + 18.4f, 20.4f, 0.7f, bezelCol);
 
-            // Lower nameplate slot divider at y = 22.4f
-            geo.line(2.2f, 22.4f, w - 2.2f, 22.4f, 0.5f,
+            // Fallback brass passenger bust silhouette when neither item icon nor skin texture is present
+            boolean hasIcon = seat.iconStack() != null && !seat.iconStack().isEmpty();
+            if (!hasIcon && seat.skinTexture() == null) {
+                int silCol = RailArt.a(RailArt.BRASS_DIM, seat.dimmed() ? 0.36f : 0.58f);
+                geo.disc(w * 0.5f, 8.2f, 3.0f, silCol);
+                geo.convexV(RailArt.chamfer(w * 0.5f - 5.2f, 12.2f, 10.4f, 6.4f, 2.6f),
+                        12.2f, 18.6f, silCol, RailArt.a(silCol, 0.25f));
+            }
+
+            // Lower nameplate slot divider at y = 21.2f
+            geo.line(2.2f, 21.2f, w - 2.2f, 21.2f, 0.5f,
                     RailArt.a(seat.dimmed() ? 0xFF5D667D : RailArt.BRASS_DIM, 0.58f));
 
-            // Doll Tailor golden stitch progress bar along bottom edge when applicable
+            // Doll Tailor golden stitch progress bar along bottom edge with guaranteed vertical clearance from text
             if (seat.progress01() >= 0.0f) {
                 float barLeft = 3.0f;
                 float barW = w - 6.0f;
-                geo.rect(barLeft, h - 2.6f, barLeft + barW, h - 1.3f, 0x88050811);
+                geo.rect(barLeft, h - 2.3f, barLeft + barW, h - 1.1f, 0x88050811);
                 float fillW = barW * Mth.clamp(seat.progress01(), 0.0f, 1.0f);
                 if (fillW > 0.4f) {
                     int stitchCol = seat.progress01() >= 0.999f ? RailArt.BRASS_LIGHT : 0xFFC7A4D8;
-                    geo.rect(barLeft, h - 2.6f, barLeft + fillW, h - 1.3f, stitchCol);
+                    geo.rect(barLeft, h - 2.3f, barLeft + fillW, h - 1.1f, stitchCol);
                 }
             }
 
@@ -973,43 +1044,52 @@ public final class AppleInventoryPlayerStrip {
 
             geo.end();
 
-            // Crisp 16x16 face portrait or death-reason item inside the 18x18 bezel at (6, 3.5 -> 4)
-            if (seat.iconStack() != null && !seat.iconStack().isEmpty()) {
-                g.renderItem(seat.iconStack(), 6, 3);
+            // Crisp 16x16 face portrait or death-reason item centered inside the 18x18 bezel
+            int iconX = Math.round((w - 16.0f) * 0.5f);
+            int iconY = 3;
+            if (hasIcon) {
+                g.renderItem(seat.iconStack(), iconX, iconY);
             } else if (seat.skinTexture() != null) {
                 float bright = (seat.badgeKind() == SeatBadgeKind.DEAD) ? 0.38f : (seat.dimmed() ? 0.48f : 1.0f);
                 if (bright < 0.99f) {
                     g.setColor(bright, bright, bright, 1.0f);
                 }
-                PlayerFaceRenderer.draw(g, seat.skinTexture(), 6, 3, 16);
+                PlayerFaceRenderer.draw(g, seat.skinTexture(), iconX, iconY, 16);
                 if (bright < 0.99f) {
                     g.setColor(1.0f, 1.0f, 1.0f, 1.0f);
                 }
             }
 
-            // Dead / eliminated dark-red diagonal slash across portrait bezel
+            // Dead / eliminated dark-red diagonal slash centered across portrait bezel
             if (seat.badgeKind() == SeatBadgeKind.DEAD) {
                 GuiGeo slash = GuiGeo.begin(g);
-                slash.line(6.0f, 18.5f, 22.0f, 4.0f, 1.35f, 0xCC9E2E38);
-                slash.line(6.0f, 18.5f, 22.0f, 4.0f, 0.55f, 0xFFE07A7A);
+                slash.line(bezelX + 1.0f, 18.8f, bezelX + 17.0f, 3.2f, 1.35f, 0xCC9E2E38);
+                slash.line(bezelX + 1.0f, 18.8f, bezelX + 17.0f, 3.2f, 0.55f, 0xFFE07A7A);
                 slash.end();
             }
 
-            // Lower compact status tag OR crisp truncated passenger handle
+            // Lower compact status tag OR middle-ellipsis passenger handle (e.g. crew…01)
             String lowerText = seat.shortBadgeText();
+            boolean isPlayerName = (lowerText == null || lowerText.isEmpty());
             int lowerInk = resolveBadgeInk(seat.badgeKind(), highlighted, seat.dimmed());
-            if (lowerText == null || lowerText.isEmpty()) {
+            if (isPlayerName) {
                 lowerText = seat.playerName();
                 lowerInk = seat.dimmed() ? 0xFF7D869C : (highlighted ? RailArt.CHAMPAGNE : 0xFFD9D1C0);
             }
             if (lowerText != null && !lowerText.isEmpty()) {
-                float tagScale = TicketArt.crispFor(lowerText, 0.72f);
-                int maxW = Math.max(10, (int) Math.floor((w - 3.0f) / tagScale));
-                String clipped = font.width(lowerText) > maxW
-                        ? font.plainSubstrByWidth(lowerText, maxW)
-                        : lowerText;
-                float ty = seat.progress01() >= 0.0f ? 23.2f : 24.0f;
-                TicketArt.drawCentered(g, font, Component.literal(clipped),
+                float tagScale = TicketArt.crispFor(lowerText, 0.78f);
+                if (!isPlayerName && !TicketArt.hasWideCjkGlyph(lowerText)
+                        && font.width(lowerText) * tagScale > w - 2.4f) {
+                    tagScale = TicketArt.crispAscii(0.62f);
+                }
+                int maxW = Math.max(12, (int) Math.floor((w - 2.6f) / tagScale));
+                Component renderedLabel = isPlayerName
+                        ? Component.literal(TicketArt.fitMiddlePlain(font, lowerText, maxW))
+                        : TicketArt.fit(font, Component.literal(lowerText), maxW);
+                float ty = seat.progress01() >= 0.0f
+                        ? 21.8f
+                        : (21.4f + Math.max(0.0f, (11.8f - 8.0f * tagScale) * 0.5f));
+                TicketArt.drawCentered(g, font, renderedLabel,
                         TicketArt.snap(w * 0.5f), TicketArt.snap(ty), tagScale, lowerInk);
             }
         } finally {
@@ -1038,6 +1118,8 @@ public final class AppleInventoryPlayerStrip {
     ) {
         boolean canLeft = scrollX > 1.0f;
         boolean canRight = scrollX < geometry.maxScrollPx() - 1.0f;
+        float x = geometry.left();
+        float r = geometry.right();
         float vx = geometry.viewportLeft();
         float vy = geometry.viewportTop() - 1.0f;
         float vr = geometry.viewportRight();
@@ -1046,18 +1128,26 @@ public final class AppleInventoryPlayerStrip {
 
         GuiGeo geo = GuiGeo.begin(g);
         if (canLeft) {
-            geo.rectH(vx, vy, vx + EDGE_FADE_WIDTH, vb, 0xDF070C18, 0x00070C18);
+            geo.rectH(vx, vy, vx + EDGE_FADE_WIDTH, vb, 0xF2050914, 0x00050914);
+            geo.line(vx, vy + 1.0f, vx, vb - 1.0f, 0.5f, 0x448A6A35);
             boolean hoverLeft = !pointerBlocked && isOverLeftArrow(mouseX, mouseY);
-            float a = hoverLeft ? 1.0f : (lightweight ? 0.75f : (0.58f + 0.30f * pulse));
+            if (hoverLeft) {
+                geo.rect(x + 2.4f, vy + 1.0f, vx - 0.5f, vb - 1.0f, 0x441B2D52);
+            }
+            float a = hoverLeft ? 1.0f : (lightweight ? 0.78f : (0.62f + 0.28f * pulse));
             int col = RailArt.a(hoverLeft ? RailArt.CHAMPAGNE : RailArt.BRASS_LIGHT, a);
-            drawChevron(geo, vx + 4.8f, cy, -1.0f, col);
+            drawChevron(geo, (x + 2.2f + vx) * 0.5f, cy, -1.0f, col);
         }
         if (canRight) {
-            geo.rectH(vr - EDGE_FADE_WIDTH, vy, vr, vb, 0x00070C18, 0xDF070C18);
+            geo.rectH(vr - EDGE_FADE_WIDTH, vy, vr, vb, 0x00050914, 0xF2050914);
+            geo.line(vr, vy + 1.0f, vr, vb - 1.0f, 0.5f, 0x448A6A35);
             boolean hoverRight = !pointerBlocked && isOverRightArrow(mouseX, mouseY);
-            float a = hoverRight ? 1.0f : (lightweight ? 0.75f : (0.58f + 0.30f * pulse));
+            if (hoverRight) {
+                geo.rect(vr + 0.5f, vy + 1.0f, r - 2.4f, vb - 1.0f, 0x441B2D52);
+            }
+            float a = hoverRight ? 1.0f : (lightweight ? 0.78f : (0.62f + 0.28f * pulse));
             int col = RailArt.a(hoverRight ? RailArt.CHAMPAGNE : RailArt.BRASS_LIGHT, a);
-            drawChevron(geo, vr - 4.8f, cy, 1.0f, col);
+            drawChevron(geo, (vr + r - 2.2f) * 0.5f, cy, 1.0f, col);
         }
         geo.end();
     }
@@ -1065,13 +1155,14 @@ public final class AppleInventoryPlayerStrip {
     private static void drawChevron(GuiGeo geo, float cx, float cy, float dir, int color) {
         float tipX = cx + dir * 2.0f;
         float backX = cx - dir * 1.6f;
-        geo.line(backX, cy - 3.2f, tipX, cy, 0.95f, color);
-        geo.line(tipX, cy, backX, cy + 3.2f, 0.95f, color);
+        geo.line(backX, cy - 3.2f, tipX, cy, 1.0f, color);
+        geo.line(tipX, cy, backX, cy + 3.2f, 1.0f, color);
     }
 
     /**
-     * Unclipped overlay pass: renders the floating Midnight Express ticket name & status tag directly
-     * above the hovered/focused seat plaque so long player names are 100% readable without clipping.
+     * Unclipped overlay pass: renders the floating Midnight Express ticket name & status tag anchored
+     * below the seat strip (or as a compact single-line pill in the gap above the strip header on tight
+     * viewports so it never covers hotbar slots), with max-width clamping and Z below CrewDocket.
      */
     public void renderOverlay(GuiGraphics g) {
         if (!geometry.visible() || pointerBlocked || hoveredIndex < 0
@@ -1080,10 +1171,11 @@ public final class AppleInventoryPlayerStrip {
         }
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
+        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
         int roundedScroll = Math.round(scrollX);
         int cardX = geometry.cardScreenX(hoveredIndex, roundedScroll);
         float anchorCx = Mth.clamp(cardX + CARD_WIDTH * 0.5f,
-                geometry.viewportLeft() + 12.0f, geometry.viewportRight() - 12.0f);
+                geometry.viewportLeft() + 10.0f, geometry.viewportRight() - 10.0f);
 
         String primaryName = hoveredSeat.playerName();
         if (primaryName == null || primaryName.isEmpty()) {
@@ -1096,41 +1188,97 @@ public final class AppleInventoryPlayerStrip {
             subLine = "";
         }
 
-        int nameW = font.width(primaryName);
-        float subScale = TicketArt.crispFor(subLine, 0.75f);
-        int subW = subLine.isEmpty() ? 0 : Math.round(font.width(subLine) * subScale);
+        float maxTagW = Math.max(84.0f, Math.min(188.0f, g.guiWidth() - 16.0f));
+        float maxInnerW = maxTagW - 12.0f;
+        int roomBelow = g.guiHeight() - geometry.bottom();
+        float twoLineH = subLine.isEmpty() ? 14.0f : 23.0f;
+        boolean anchorBelow = roomBelow >= Math.round(twoLineH) + 3;
+        boolean compactSingleLine = !anchorBelow && !subLine.isEmpty();
 
-        float tagW = Math.max(nameW, subW) + 12.0f;
-        float tagH = subLine.isEmpty() ? 14.0f : 23.0f;
+        float tagW;
+        float tagH;
+        float tagY;
+        Component fittedPrimary;
+        Component fittedSub = Component.empty();
+        float subScale = TicketArt.crispFor(subLine, 0.78f);
+
+        if (compactSingleLine) {
+            String combined = primaryName + " · " + subLine;
+            float singleScale = TicketArt.crispFor(combined, 0.78f);
+            fittedPrimary = TicketArt.fit(font, Component.literal(combined), maxInnerW / singleScale);
+            float combinedW = font.width(fittedPrimary) * singleScale;
+            tagW = Math.min(maxTagW, combinedW + 11.0f);
+            tagH = 13.0f;
+            subScale = singleScale;
+            if (roomBelow >= 15) {
+                anchorBelow = true;
+                tagY = geometry.bottom() + 2.0f;
+            } else {
+                // Tucked strictly inside the 8px gap + top header rim so hotbar slots 1-9 stay 100% uncovered
+                tagY = Math.max(2.0f, geometry.top() - tagH + 4.0f);
+            }
+        } else {
+            fittedPrimary = TicketArt.fit(font, Component.literal(primaryName), maxInnerW);
+            int nameW = font.width(fittedPrimary);
+            int subW = 0;
+            if (!subLine.isEmpty()) {
+                fittedSub = TicketArt.fit(font, Component.literal(subLine), maxInnerW / subScale);
+                subW = Math.round(font.width(fittedSub) * subScale);
+            }
+            tagW = Math.min(maxTagW, Math.max(nameW, subW) + 12.0f);
+            tagH = twoLineH;
+            tagY = anchorBelow
+                    ? (geometry.bottom() + 2.4f)
+                    : Math.max(2.0f, geometry.top() - tagH + 4.0f);
+        }
+
         float tagX = Mth.clamp(anchorCx - tagW * 0.5f, 6.0f, g.guiWidth() - tagW - 6.0f);
-        float tagY = Math.max(4.0f, geometry.top() - tagH - 3.0f);
 
         g.pose().pushPose();
         try {
-            g.pose().translate(0.0f, 0.0f, 320.0f);
+            g.pose().translate(0.0f, 0.0f, 210.0f);
             GuiGeo geo = GuiGeo.begin(g);
-            geo.convexV(RailArt.chamfer(tagX - 1.0f, tagY + 1.5f, tagW + 2.0f, tagH + 1.0f, 2.5f),
-                    tagY, tagY + tagH + 2.5f, 0x55000000, 0x77000000);
+            if (!lightweight) {
+                geo.convexV(RailArt.chamfer(tagX - 1.4f, tagY + 1.6f, tagW + 2.8f, tagH + 1.4f, 2.8f),
+                        tagY, tagY + tagH + 3.0f, 0x38000000, 0x66000000);
+            }
             geo.convexV(RailArt.chamfer(tagX, tagY, tagW, tagH, 2.4f),
-                    tagY, tagY + tagH, 0xF6131E38, 0xF80A1020);
-            geo.outline(RailArt.chamfer(tagX + 0.3f, tagY + 0.3f, tagW - 0.6f, tagH - 0.6f, 2.4f),
-                    0.75f, RailArt.BRASS_LIGHT);
-            // Pointer caret pointing down to the hovered plaque
+                    tagY, tagY + tagH, CASE_TOP, CASE_BOTTOM);
+            geo.outline(RailArt.chamfer(tagX + 0.35f, tagY + 0.35f, tagW - 0.7f, tagH - 0.7f, 2.4f),
+                    0.8f, RailArt.BRASS_LIGHT);
+            if (!lightweight) {
+                geo.outline(RailArt.chamfer(tagX + 1.35f, tagY + 1.35f, tagW - 2.7f, tagH - 2.7f, 1.7f),
+                        0.45f, CASE_INNER_TRIM);
+            }
             float caretX = Mth.clamp(anchorCx, tagX + 6.0f, tagX + tagW - 6.0f);
-            geo.tri(caretX - 2.6f, tagY + tagH, RailArt.BRASS_LIGHT,
-                    caretX + 2.6f, tagY + tagH, RailArt.BRASS_LIGHT,
-                    caretX, tagY + tagH + 2.6f, RailArt.BRASS_LIGHT);
+            if (anchorBelow) {
+                geo.tri(caretX - 2.5f, tagY, RailArt.BRASS_LIGHT,
+                        caretX + 2.5f, tagY, RailArt.BRASS_LIGHT,
+                        caretX, tagY - 2.4f, RailArt.BRASS_LIGHT);
+            } else {
+                geo.tri(caretX - 2.5f, tagY + tagH, RailArt.BRASS_LIGHT,
+                        caretX + 2.5f, tagY + tagH, RailArt.BRASS_LIGHT,
+                        caretX, tagY + tagH + 2.4f, RailArt.BRASS_LIGHT);
+            }
             geo.end();
 
-            int nx = Math.round(tagX + (tagW - nameW) * 0.5f);
-            int ny = Math.round(tagY + 3.0f);
-            g.drawString(font, primaryName, nx, ny, RailArt.CHAMPAGNE, false);
+            if (compactSingleLine) {
+                TicketArt.drawCentered(g, font, fittedPrimary,
+                        TicketArt.snap(tagX + tagW * 0.5f),
+                        TicketArt.snap(tagY + (tagH - 8.0f * subScale) * 0.5f),
+                        subScale, RailArt.CHAMPAGNE);
+            } else {
+                int nameW = font.width(fittedPrimary);
+                int nx = Math.round(tagX + (tagW - nameW) * 0.5f);
+                int ny = Math.round(tagY + 3.0f);
+                g.drawString(font, fittedPrimary, nx, ny, RailArt.CHAMPAGNE, false);
 
-            if (!subLine.isEmpty()) {
-                int subColor = resolveBadgeInk(hoveredSeat.badgeKind(), true, hoveredSeat.dimmed());
-                TicketArt.drawCentered(g, font, Component.literal(subLine),
-                        TicketArt.snap(tagX + tagW * 0.5f), TicketArt.snap(tagY + 13.0f),
-                        subScale, subColor);
+                if (!subLine.isEmpty()) {
+                    int subColor = resolveBadgeInk(hoveredSeat.badgeKind(), true, hoveredSeat.dimmed());
+                    TicketArt.drawCentered(g, font, fittedSub,
+                            TicketArt.snap(tagX + tagW * 0.5f), TicketArt.snap(tagY + 13.0f),
+                            subScale, subColor);
+                }
             }
             g.flush();
         } finally {
@@ -1162,7 +1310,7 @@ public final class AppleInventoryPlayerStrip {
             }
         }
 
-        // 2. Seat plaque click (supports BOTH button == 0 LMB and button == 1 RMB, e.g. Kira detonate!)
+        // 2. Seat plaque click (supports BOTH button == 0 LMB and button == 1 RMB; defers LMB on scrollable strip until mouseReleased if !panMoved)
         if ((button == 0 || button == 1) && geometry.containsInViewport(mouseX, mouseY)) {
             int hitIdx = findPlaqueAt(mouseX, mouseY);
             if (hitIdx >= 0) {
@@ -1170,15 +1318,19 @@ public final class AppleInventoryPlayerStrip {
                 if (button == 0 && geometry.scrollable()) {
                     draggingPan = true;
                     panMoved = false;
+                    pendingClickIndex = hitIdx;
                     panDownX = mouseX;
                     panStartScrollX = targetScrollX;
+                    return true;
                 }
+                pendingClickIndex = -1;
                 dispatchClickToUnderlyingWidget(hitIdx, button);
                 return true;
             }
             if (button == 0 && geometry.scrollable()) {
                 draggingPan = true;
                 panMoved = false;
+                pendingClickIndex = -1;
                 panDownX = mouseX;
                 panStartScrollX = targetScrollX;
                 return true;
@@ -1199,6 +1351,7 @@ public final class AppleInventoryPlayerStrip {
             double dx = mouseX - panDownX;
             if (Math.abs(dx) > 3.0) {
                 panMoved = true;
+                pendingClickIndex = -1;
             }
             if (panMoved) {
                 targetScrollX = Mth.clamp(panStartScrollX - (float) dx, 0.0f, geometry.maxScrollPx());
@@ -1214,13 +1367,18 @@ public final class AppleInventoryPlayerStrip {
         if (button != 0) {
             return false;
         }
-        boolean handled = draggingTrack || (draggingPan && panMoved);
+        int deferredClick = (draggingPan && !panMoved) ? pendingClickIndex : -1;
+        boolean handled = draggingTrack || (draggingPan && panMoved) || deferredClick >= 0;
         if (draggingPan && panMoved && geometry.scrollable()) {
             lastScrollInputMs = Util.getMillis();
         }
         draggingTrack = false;
         draggingPan = false;
         panMoved = false;
+        pendingClickIndex = -1;
+        if (deferredClick >= 0) {
+            dispatchClickToUnderlyingWidget(deferredClick, 0);
+        }
         return handled;
     }
 
@@ -1342,13 +1500,13 @@ public final class AppleInventoryPlayerStrip {
     }
 
     private boolean isOverLeftArrow(double mx, double my) {
-        return mx >= geometry.viewportLeft() - 2 && mx < geometry.viewportLeft() + 11
-                && my >= geometry.viewportTop() && my < geometry.viewportBottom();
+        return mx >= geometry.left() + 1 && mx < geometry.viewportLeft()
+                && my >= geometry.viewportTop() - 1 && my < geometry.viewportBottom() + 1;
     }
 
     private boolean isOverRightArrow(double mx, double my) {
-        return mx >= geometry.viewportRight() - 11 && mx <= geometry.viewportRight() + 2
-                && my >= geometry.viewportTop() && my < geometry.viewportBottom();
+        return mx >= geometry.viewportRight() && mx < geometry.right() - 1
+                && my >= geometry.viewportTop() - 1 && my < geometry.viewportBottom() + 1;
     }
 
     private boolean isOverScrollTrack(double mx, double my) {

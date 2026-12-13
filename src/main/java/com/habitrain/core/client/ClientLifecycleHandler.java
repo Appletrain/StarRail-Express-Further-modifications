@@ -22,7 +22,6 @@ import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
-import org.agmas.noellesroles.client.event.CommonHudRenderCallback;
 
 /**
  * 客户端生命周期事件处理。
@@ -39,8 +38,6 @@ public class ClientLifecycleHandler {
 
 
     public ClientLifecycleHandler(ShaderMonitor shaderMonitor) {
-        CommonHudRenderCallback.EVENT.register((graphics, delta) -> RoundWelcomeHudRenderer.renderMapRule(graphics));
-
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             com.habitrain.core.client.config.ClientVisualPreferences.flushAndShutdown();
             com.habitrain.core.client.title.HabiWorldEntrySession.getInstance().abort(client, false);

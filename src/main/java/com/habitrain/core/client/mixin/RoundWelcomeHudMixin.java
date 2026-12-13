@@ -4,8 +4,6 @@ import com.habitrain.core.client.gui.GameEndTransitionScreen;
 import com.habitrain.core.client.gui.RoundWelcomeAudio;
 import com.habitrain.core.client.gui.RoundWelcomeHudRenderer;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
-import io.wifi.starrailexpress.api.GameMode;
-import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.client.gui.MapDetailsRenderer;
 import io.wifi.starrailexpress.client.gui.RoleAnnouncementTexts;
 import io.wifi.starrailexpress.client.gui.RoundTextRenderer;
@@ -67,6 +65,11 @@ public abstract class RoundWelcomeHudMixin {
         RoundWelcomeHudRenderer.clear();
     }
 
+    @Inject(method = "startWelcome", at = @At("TAIL"))
+    private static void habitrain$captureWelcomeRole(CallbackInfo ci) {
+        RoundWelcomeHudRenderer.setAnnouncedRole(roleTexts);
+    }
+
     @WrapWithCondition(method = "tick", at = @At(value = "INVOKE", remap = true,
             target = "Lnet/minecraft/world/level/Level;playSeededSound(Lnet/minecraft/world/entity/player/Player;DDDLnet/minecraft/sounds/SoundEvent;Lnet/minecraft/sounds/SoundSource;FFJ)V"))
     private static boolean habitrain$replaceBoardingSounds(Level level, Player player, double posX, double posY,
@@ -99,13 +102,10 @@ public abstract class RoundWelcomeHudMixin {
             return;
         }
 
+        RoundWelcomeHudRenderer.setAnnouncedRole(roleTexts);
         if (welcomeTime <= WELCOME_DURATION - GameConstants.FADE_TIME + 15) {
             MapDetailsRenderer.renderHud(renderer, player, context, partialTicks);
         }
-
-        GameMode gamemode = SREGameWorldComponent.KEY.get(player.level()).getGameMode();
-        RoundWelcomeHudRenderer.renderWelcomeHud(renderer, context, welcomeTime, roleTexts,
-                gamemode.isLooseEndMode(), killers, targets, client.options.screenEffectScale().get() <= 0.01);
     }
 
     @Redirect(

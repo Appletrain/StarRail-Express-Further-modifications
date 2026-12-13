@@ -56,13 +56,21 @@ float fbm(vec2 p) {
     return sum / 0.9375;
 }
 
-// 燃烧场：两处底边起火点（右侧稍晚），火势向上蔓延更快，边缘由噪声撕得参差不齐。
+// 燃烧场：两处底边起火点（右侧稍晚），火势向上蔓延更快，边缘叠加高频锯齿碳化细节（与 TicketFire.java#field 严格一致）。
 float burnField(vec2 q, float aspect) {
     vec2 d1 = (q - vec2(aspect * 0.18, 1.06)) * vec2(1.0, 0.72);
     vec2 d2 = (q - vec2(aspect * 0.90, 1.04)) * vec2(1.0, 0.72);
     float r = min(length(d1), length(d2) + 0.30);
-    return r + (fbm(q * 3.0 + vec2(Seed, Seed * 0.7)) - 0.5) * 0.5
-             + (noise(q * 11.0 + vec2(Seed * 1.3, 4.0)) - 0.5) * 0.06;
+    return r + (fbm(q * 3.0 + vec2(Seed, Seed * 0.7)) - 0.5) * 0.48
+             + (noise(q * 12.0 + vec2(Seed * 1.3, 4.0)) - 0.5) * 0.085
+             + (abs(noise(q * 28.0 + vec2(Seed * 2.1, 8.5)) - 0.5) - 0.25) * 0.045;
+}
+
+// 片元级双频平滑褶皱高度场，用于有限差分微法线哑光受光，零几何多边形尖刺。
+float wrinkleHeight(vec2 p) {
+    float broad = fbm(p * 3.4 + vec2(Seed * 2.3, 4.7));
+    float ridge = 1.0 - abs(noise(p * 8.8 + vec2(Seed * 4.1, 9.2)) * 2.0 - 1.0);
+    return broad * 0.68 + ridge * ridge * 0.32;
 }
 
 void main() {
@@ -78,32 +86,48 @@ void main() {
     }
     vec3 col = tex.rgb / paper;
 
+    // 静止落定态亦保留细腻微弱的棉浆纸纤维肌理，避免飞行落地瞬间画面变平
+    float baseGrain = (noise(q * vec2(135.0, 42.0) + vec2(Seed * 1.7, 3.1)) - 0.5) * 0.034
+                    + (noise(q * vec2(38.0, 110.0) + vec2(5.3, Seed * 2.3)) - 0.5) * 0.018;
+    col *= 1.0 + baseGrain;
+
     if (Age > 0.0) {
-        // 斑驳地渐次泛黄：不同区域先后变旧
+        // 1) 片元级褶皱微法线：有限差分估算像素级梯度，施加克制哑光受光起伏（±11%）
+        float eps = 0.007;
+        float hC = wrinkleHeight(q);
+        float dHx = (wrinkleHeight(q + vec2(eps, 0.0)) - hC) / eps;
+        float dHy = (wrinkleHeight(q + vec2(0.0, eps)) - hC) / eps;
+        float microShade = clamp((-dHx * 0.62 - dHy * 0.78) * 0.085, -0.11, 0.11);
+        col *= 1.0 + microShade * Age;
+
+        // 2) 保留胜方印章可读性的斑驳做旧调色：压低泥褐 sepia 上限并保护高彩度红/金印泥
         float patchy = fbm(q * 1.7 + vec2(Seed * 3.1, 2.0));
-        float a = clamp(Age * 1.6 - patchy * 0.6, 0.0, 1.0);
+        float a = clamp(Age * 1.55 - patchy * 0.55, 0.0, 1.0);
         float lum = dot(col, vec3(0.299, 0.587, 0.114));
-        vec3 sepia = vec3(lum * 1.08 + 0.10, lum * 0.90 + 0.07, lum * 0.62 + 0.035);
-        col = mix(col, sepia, a * 0.82);
-        // 纸纤维
-        col *= 1.0 + (noise(q * vec2(150.0, 40.0)) - 0.5) * 0.16 * a;
-        // 边缘泛黄发焦
+        float chroma = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+        float inkKeep = smoothstep(0.16, 0.52, chroma);
+        vec3 sepia = vec3(lum * 1.06 + 0.075, lum * 0.88 + 0.052, lum * 0.62 + 0.024);
+        col = mix(col, sepia, a * mix(0.52, 0.22, inkKeep));
+
+        // 3) 细腻纸纤维与枯黄焦边（微枯黄而非整体压黑，为漆黑碳化火线留足反差）
+        col *= 1.0 + (noise(q * vec2(150.0, 40.0)) - 0.5) * 0.11 * a;
         vec2 ed = min(local, 1.0 - local) * vec2(aspect, 1.0);
-        float rim = 1.0 - smoothstep(0.0, 0.05 + 0.10 * fbm(q * 4.0 + vec2(7.0, 7.0)), min(ed.x, ed.y));
-        col = mix(col, col * vec3(0.50, 0.36, 0.22), rim * a * 0.9);
-        // 水渍圈：少而大的几块，边缘一圈更深
+        float rim = 1.0 - smoothstep(0.0, 0.045 + 0.085 * fbm(q * 4.0 + vec2(7.0, 7.0)), min(ed.x, ed.y));
+        vec3 dryEdge = mix(col * vec3(0.86, 0.72, 0.52) + vec3(0.080, 0.054, 0.022),
+                           col * vec3(0.76, 0.60, 0.40), smoothstep(0.18, 0.65, lum));
+        col = mix(col, dryEdge, rim * a * 0.58);
+
+        // 4) 克制水渍圈、自然折痕与细微霉斑
         float s = fbm(q * 1.3 + vec2(Seed * 5.3, 11.0));
         float ring = 1.0 - smoothstep(0.0, 0.016, abs(s - 0.68));
         float pool = smoothstep(0.68, 0.78, s);
-        col = mix(col, col * vec3(0.82, 0.68, 0.50), (pool * 0.22 + ring * 0.4) * a);
-        // 对折折痕：一横一竖，磨掉油墨处发白
+        col = mix(col, col * vec3(0.86, 0.73, 0.56), (pool * 0.14 + ring * 0.26) * a);
         float fx = abs(q.x - aspect * 0.5 + (noise(vec2(q.y * 5.0, 3.0)) - 0.5) * 0.012);
         float fy = abs(q.y - 0.5 + (noise(vec2(q.x * 5.0, 9.0)) - 0.5) * 0.012);
-        float fold = max(exp(-fx * 300.0), exp(-fy * 300.0));
-        col = mix(col, col * 1.25 + vec3(0.06, 0.05, 0.03), fold * 0.45 * a);
-        // 霉斑
-        float fox = smoothstep(0.82, 0.9, noise(q * 34.0 + vec2(Seed * 2.0, 5.0)));
-        col = mix(col, vec3(0.32, 0.20, 0.10), fox * 0.35 * a);
+        float fold = max(exp(-fx * 280.0), exp(-fy * 280.0));
+        col = mix(col, col * 1.18 + vec3(0.048, 0.040, 0.024), fold * 0.34 * a);
+        float fox = smoothstep(0.84, 0.92, noise(q * 34.0 + vec2(Seed * 2.0, 5.0)));
+        col = mix(col, vec3(0.34, 0.22, 0.11), fox * 0.22 * a);
     }
 
     if (Tear.w > 0.0) {
@@ -121,27 +145,38 @@ void main() {
     vec3 glow = vec3(0.0);
     if (Burn > 0.0) {
         float d = burnField(q, aspect) - Front;
-        float flick = 0.7 + 0.3 * noise(q * 22.0 + vec2(Time * 1.3, -Time * 4.0));
+        float flick = 0.72 + 0.28 * noise(q * 24.0 + vec2(Time * 1.5, -Time * 4.4));
         if (d < 0.0) {
-            // 已烧穿：只留一圈向内衰减的余晖（预乘 alpha 为 0，纯加光）
-            glow = vec3(1.0, 0.42, 0.10) * exp(d * 45.0) * 0.55 * flick * paper * Smolder;
+            // 已烧穿：紧贴边缘的深琥珀红余晖，指数衰减干脆利落，绝不泛白粉
+            glow = vec3(0.94, 0.28, 0.04) * exp(d * 88.0) * 0.34 * flick * paper * Smolder;
             paper = 0.0;
         } else {
-            float ember = 1.0 - smoothstep(0.0, 0.016, d);
-            float charred = 1.0 - smoothstep(0.004, 0.075, d);
-            float scorch = 1.0 - smoothstep(0.02, 0.22, d);
-            col = mix(col, col * vec3(0.66, 0.46, 0.28), scorch * 0.75);
-            col = mix(col, vec3(0.055, 0.035, 0.022), charred * 0.93);
-            col += vec3(1.0, 0.32, 0.06) * (charred - ember) * 0.35 * flick * Smolder;
-            vec3 fire = mix(vec3(1.0, 0.36, 0.06), vec3(1.0, 0.88, 0.55), ember * ember);
-            col = mix(col, fire * (0.85 + 0.3 * flick), ember * Smolder);
+            // 4 层分明燃烧带：前缘暗褐热烤 -> 明显漆黑碳化带 -> 脉动深橙红裂纹 -> 极窄炽白黄火核
+            float scorch = 1.0 - smoothstep(0.045, 0.21, d);
+            float charred = 1.0 - smoothstep(0.010, 0.082, d);
+            float ember = 1.0 - smoothstep(0.0, 0.017, d);
+            float core = 1.0 - smoothstep(0.0, 0.0082, d);
+            float charTex = 0.74 + 0.26 * noise(q * 64.0 + vec2(Seed * 3.0, 2.0));
+
+            col = mix(col, col * vec3(0.58, 0.38, 0.20) + vec3(0.032, 0.015, 0.004), scorch * 0.78);
+            col = mix(col, vec3(0.020, 0.015, 0.012) * charTex, charred * 0.97);
+
+            float crackNoise = noise(q * 54.0 + vec2(Seed * 4.7, -Time * 0.95));
+            float cracks = smoothstep(0.55, 0.85, crackNoise)
+                         * (1.0 - smoothstep(0.005, 0.048, d))
+                         * smoothstep(0.001, 0.012, d);
+            float crackPulse = 0.65 + 0.35 * sin(Time * 7.6 + crackNoise * 9.0);
+            col += vec3(0.96, 0.22, 0.03) * cracks * 0.86 * crackPulse * flick * Smolder;
+
+            vec3 fire = mix(vec3(0.96, 0.28, 0.04), vec3(1.0, 0.94, 0.68), core);
+            col = mix(col, fire * (0.88 + 0.24 * flick), ember * Smolder);
         }
     }
 
-    // 纸面弯折的明暗与高光（高光是冷色的漫射光泽，烧焦处没有）
+    // 纸面弯折的明暗与哑光暖纸漫射高光（消除冷紫蓝塑料感，烧焦处无高光）
     float diffuse = vertexColor.r * 2.0;
-    float spec = vertexColor.g * (1.0 - smoothstep(0.0, 0.6, Burn));
-    col = col * diffuse + vec3(0.55, 0.62, 0.80) * spec * 0.55;
+    float spec = vertexColor.g * (1.0 - smoothstep(0.0, 0.55, Burn));
+    col = col * diffuse + vec3(0.88, 0.81, 0.68) * spec * 0.28;
     // 吊灯：离灯越远越暗；整体亮度随闪烁变化
     vec2 dl = (local - Lamp.xy) * vec2(aspect, 1.0);
     float lamp = mix(1.0, 1.0 / (1.0 + dot(dl, dl) * Lamp.z), Lamp.w);

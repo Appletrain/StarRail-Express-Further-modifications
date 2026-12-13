@@ -171,7 +171,8 @@ public final class IdiotClient {
     }
     private static void hud(GuiGraphics g) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.options.hideGui || mc.player.isSpectator() || !mc.player.isAlive()) return;
+        if (mc.player == null || mc.options.hideGui || mc.player.isSpectator() || !mc.player.isAlive()
+                || mc.screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen) return;
         int w = g.guiWidth(), h = g.guiHeight();
         if (face > 0 && ClientVisualPreferences.isIdiotFaceOverlay()) {
             int alpha = (int) (Math.min(1F, face / 8F) * 90) << 24;

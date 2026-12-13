@@ -380,4 +380,48 @@ class AppleInventoryCrewDocketTest {
                     geo, 1.0f, 1.0f, false, false, Math.min(sw - 4, geo.docketX() + geo.docketW() + 30), sh * 0.5));
         }
     }
+
+    @Test
+    void topLeftPaperclipClearanceAndProtrudingHitboxWorkAcrossResolutions() {
+        int[][] viewports = {
+                {213, 120, 4},
+                {427, 240, 2},
+                {640, 360, 3},
+                {960, 540, 2},
+                {1280, 720, 2}
+        };
+        for (int[] vp : viewports) {
+            int sw = vp[0];
+            int sh = vp[1];
+            double gs = vp[2];
+            DocketGeometry geo = AppleInventoryCrewDocket.solveDocketBounds(
+                    sw, sh, gs, (sw - 176) / 2, (sh - 32) / 2, Integer.MAX_VALUE, Integer.MAX_VALUE,
+                    true, 4, 2);
+            assertTrue(geo.visible());
+
+            AppleInventoryCrewDocket.LocalRect clip = AppleInventoryCrewDocket.solvePaperclipHitRect(geo);
+            float eyebrowX = AppleInventoryCrewDocket.solveHeaderEyebrowStartX(geo);
+            float rightReserve = AppleInventoryCrewDocket.solveHeaderRightReserve(geo);
+
+            assertTrue(clip.w() >= 10.0f && clip.h() >= 16.0f, "Paperclip hitbox must stay comfortably clickable");
+            assertTrue(clip.y() < 0.0f, "Paperclip hitbox must cover protruding brass arch above top paper edge");
+            assertTrue(eyebrowX >= clip.x() + clip.w(), "Header eyebrow text must start strictly right of top-left paperclip");
+            assertTrue(geo.docketW() - rightReserve > eyebrowX + 20.0f,
+                    "Header eyebrow must keep clean room between top-left paperclip and top-right wax seal");
+
+            // Protruding top bend above y = 0 must register as on paper+clip when expanded so clicking/hovering never drops items
+            PaperPose openPose = AppleInventoryCrewDocket.solvePaperPose(geo, 1.0f, 0.0f, false);
+            float[] topLoopScreen = AppleInventoryCrewDocket.paperLocalToScreen(
+                    openPose, geo.docketW(), AppleInventoryCrewDocket.solvePaperclipCenterX(geo), -3.2f * geo.uiScale());
+            assertTrue(AppleInventoryCrewDocket.isPointOnPaperclip(geo, openPose, 1.0f, topLoopScreen[0], topLoopScreen[1]),
+                    "Top brass paperclip loop above card border must be hit-testable when expanded");
+            assertTrue(AppleInventoryCrewDocket.isPointOnPaperOrPinClip(geo, openPose, 1.0f, topLoopScreen[0], topLoopScreen[1], 1.5f));
+            assertTrue(AppleInventoryCrewDocket.isPointerEngagingDrawer(geo, 1.0f, 1.0f, false, false, topLoopScreen[0], topLoopScreen[1]),
+                    "Hovering protruding top-left paperclip loop must keep drawer engaged");
+
+            // When tucked at rest (slide = 0), paperclip is off-screen and must not accept clicks
+            PaperPose restPose = AppleInventoryCrewDocket.solvePaperPose(geo, 0.0f, 0.0f, false);
+            assertFalse(AppleInventoryCrewDocket.isPointOnPaperclip(geo, restPose, 0.0f, topLoopScreen[0], topLoopScreen[1]));
+        }
+    }
 }

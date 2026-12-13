@@ -39,6 +39,7 @@ public final class ClientVisualPreferences {
     private static final boolean DEFAULT_KINETIC_UI_SOUND_ENABLED = true;
     private static final float DEFAULT_KINETIC_UI_BGM_VOLUME = 1.0f;
     private static final boolean DEFAULT_KINETIC_UI_AUTO_ENTER = false;
+    private static final boolean DEFAULT_CREW_DOCKET_PINNED = true;
     private static final String SCENE_PERFORMANCE = "scenePerformance";
     private static final String REPLAY_VIDEO = "replayVideo";
     private static final String REPLAY_AUDIO = "replayAudio";
@@ -56,6 +57,7 @@ public final class ClientVisualPreferences {
             boolean lightweightInventory,
             boolean lightweightRoleArchive,
             boolean decoratedShopEnabled,
+            boolean crewDocketPinned,
             boolean idiotFaceOverlay,
             boolean idiotLargeJackpot,
             int idiotParticles,
@@ -86,6 +88,7 @@ public final class ClientVisualPreferences {
                     false,
                     false,
                     true,
+                    DEFAULT_CREW_DOCKET_PINNED,
                     true,
                     true,
                     2,
@@ -112,7 +115,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withKineticUiSoundEnabled(boolean v) {
             return new Snapshot(v, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -121,7 +124,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withKineticUiBgmVolume(float v) {
             return new Snapshot(kineticUiSoundEnabled, v, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -130,7 +133,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withKineticUiAutoEnter(boolean v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, v,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -139,7 +142,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withLightweightRoleArchive(boolean v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, v, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, v, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -148,7 +151,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withLightweightInventory(boolean v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    v, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    v, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -157,7 +160,16 @@ public final class ClientVisualPreferences {
 
         Snapshot withDecoratedShopEnabled(boolean v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, v, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, v, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
+                    replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
+                    partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
+                    meshBuildBudgetMsPerFrame, memoryCacheQuotaMiB, meshCacheQuotaMiB);
+        }
+
+        Snapshot withCrewDocketPinned(boolean v) {
+            return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, v, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -166,7 +178,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withIdiotFaceOverlay(boolean v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, v, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, v, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -175,7 +187,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withIdiotLargeJackpot(boolean v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, v, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, v, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -184,7 +196,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withIdiotParticles(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, v,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, v,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -193,7 +205,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withReplayVideoResolution(String v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     v, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -202,7 +214,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withReplayVideoCompress(boolean v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, v, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -211,7 +223,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withReplayVideoQuality(String v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, v, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -220,7 +232,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withReplayVideoMusic(String v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, v, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -229,7 +241,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withReplayVideoStyle(String v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, v,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -238,7 +250,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withReplayVideoFfmpegPath(String v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     v, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -248,7 +260,7 @@ public final class ClientVisualPreferences {
         Snapshot withReplayAudio(ReplayAudioSettings v) {
             ReplayAudioSettings safe = v == null ? ReplayAudioSettings.DEFAULT : v;
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, safe, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -257,7 +269,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withRequestTimeoutMs(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, v, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -266,7 +278,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withMaxChunkRetries(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, v, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -275,7 +287,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withDiskCacheQuotaMiB(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, v, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -284,7 +296,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withPartialResumeEnabled(boolean v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, v,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -293,7 +305,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withPartialCacheQuotaMiB(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     v, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -302,7 +314,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withPartialExpiryHours(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, v, transferWindowChunks, meshBatchMinSections,
@@ -311,7 +323,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withTransferWindowChunks(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, v, meshBatchMinSections,
@@ -320,7 +332,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withMeshBuildBudgetMsPerFrame(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -329,7 +341,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withMemoryCacheQuotaMiB(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -338,7 +350,7 @@ public final class ClientVisualPreferences {
 
         Snapshot withMeshCacheQuotaMiB(int v) {
             return new Snapshot(kineticUiSoundEnabled, kineticUiBgmVolume, kineticUiAutoEnter,
-                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
+                    lightweightInventory, lightweightRoleArchive, decoratedShopEnabled, crewDocketPinned, idiotFaceOverlay, idiotLargeJackpot, idiotParticles,
                     replayVideoResolution, replayVideoCompress, replayVideoQuality, replayVideoMusic, replayVideoStyle,
                     replayVideoFfmpegPath, replayAudio, requestTimeoutMs, maxChunkRetries, diskCacheQuotaMiB, partialResumeEnabled,
                     partialCacheQuotaMiB, partialExpiryHours, transferWindowChunks, meshBatchMinSections,
@@ -356,6 +368,7 @@ public final class ClientVisualPreferences {
             root.addProperty("lightweightInventory", lightweightInventory);
             root.addProperty("lightweightRoleArchive", lightweightRoleArchive);
             root.addProperty("decoratedShopEnabled", decoratedShopEnabled);
+            root.addProperty("crewDocketPinned", crewDocketPinned);
             JsonObject performance = new JsonObject();
             performance.addProperty("requestTimeoutMs", requestTimeoutMs);
             performance.addProperty("maxChunkRetries", maxChunkRetries);
@@ -424,6 +437,7 @@ public final class ClientVisualPreferences {
             boolean lightweight = readBoolean(root, "lightweightInventory", false);
             boolean lightweightArchive = readBoolean(root, "lightweightRoleArchive", false);
             boolean decoratedShop = readBoolean(root, "decoratedShopEnabled", true);
+            boolean crewDocketPinned = readBoolean(root, "crewDocketPinned", DEFAULT_CREW_DOCKET_PINNED);
             boolean idiotFace = readBoolean(root, "idiotFaceOverlay", true);
             boolean idiotJackpot = readBoolean(root, "idiotLargeJackpot", true);
             int idiotPart = readInt(root, "idiotParticles", 2, value -> Math.clamp(value, 0, 2));
@@ -485,7 +499,7 @@ public final class ClientVisualPreferences {
 
             snapshot = new Snapshot(
                     kineticSound, kineticBgm, kineticAutoEnter,
-                    lightweight, lightweightArchive, decoratedShop, idiotFace, idiotJackpot, idiotPart,
+                    lightweight, lightweightArchive, decoratedShop, crewDocketPinned, idiotFace, idiotJackpot, idiotPart,
                     rvRes, rvCompress, rvQuality, rvMusic, rvStyle, rvFfmpeg, replayAudio,
                     reqTimeout, maxRetries, diskQuota, partialResume, partialQuota, partialExpiry,
                     transferWindow, batchMin, buildBudget, memQuota, meshQuota
@@ -776,6 +790,15 @@ public final class ClientVisualPreferences {
     /** Shop appearance is independent of the stamp album and its performance mode. */
     public static boolean setDecoratedShopEnabled(boolean enabled) {
         return update(s -> s.withDecoratedShopEnabled(enabled));
+    }
+
+    /** Whether the in-game inventory crew identity card stays pinned open by default (universal across all roles). */
+    public static boolean isCrewDocketPinned() {
+        return ensureLoaded().crewDocketPinned();
+    }
+
+    public static boolean setCrewDocketPinned(boolean pinned) {
+        return update(s -> s.withCrewDocketPinned(pinned));
     }
 
     public static int getRequestTimeoutMs() {

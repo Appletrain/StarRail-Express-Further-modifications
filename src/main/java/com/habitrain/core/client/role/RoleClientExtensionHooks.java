@@ -129,7 +129,8 @@ public final class RoleClientExtensionHooks {
     private static void renderHud(GuiGraphics graphics, float tickDelta) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
-        if (player == null || mc.options.hideGui || EliminatedRestPromptState.isVisible()) {
+        if (player == null || mc.options.hideGui || EliminatedRestPromptState.isVisible()
+                || mc.screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen) {
             return;
         }
         RoleKey role = currentRole(player);

@@ -26,7 +26,7 @@ public final class TicketPerformanceButton extends Button {
         refreshLabel();
     }
 
-    private void refreshLabel() {
+    public void refreshLabel() {
         boolean light = ClientVisualPreferences.isLightweightInventory();
         setMessage(Component.translatable("inventory.habitrain_core.ticket.mode." + (light ? "light" : "full")));
     }

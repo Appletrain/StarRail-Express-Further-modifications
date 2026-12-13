@@ -51,7 +51,7 @@ final class TicketArt {
     static final Palette MIDNIGHT = new Palette(0xFF1B2650, 0xFF0B1127, 0xFF050916, 0xFFF4D894,
             0xFFFFF4DA, 0xFFA2ABC4, 0xFFD0A658, 0x26C4D8FF, 0xFFFF7070, 0x99D0A658);
 
-    static final Palette[] PILE = {SAPPHIRE, BURGUNDY, IVORY, EMERALD, SAPPHIRE, MIDNIGHT};
+    static final Palette[] PILE = {SAPPHIRE, BURGUNDY, EMERALD, SAPPHIRE, MIDNIGHT};
 
     /** 撕票时分别绘制票身与票根。 */
     enum Part {
@@ -123,14 +123,70 @@ final class TicketArt {
         float px = s.stubX;
         float r = s.notch;
         float c = s.corner;
-        if (part != Part.STUB) {
+        if (part == Part.WHOLE) {
             geo.convexV(new float[] {c, 0, px - r, 0, px - r, h, c, h, 0, h - c, 0, c}, 0, h, top, bottom);
             notchColumn(geo, px - r, px, px, r, h, top, bottom);
-        }
-        if (part != Part.BODY) {
             notchColumn(geo, px, px + r, px, r, h, top, bottom);
             geo.convexV(new float[] {px + r, 0, w - c, 0, w, c, w, h - c, w - c, h, px + r, h}, 0, h, top, bottom);
+            return;
         }
+        float bandHalf = Math.min(1.8f, r * 0.55f);
+        if (part == Part.BODY) {
+            geo.convexV(new float[] {c, 0, px - r, 0, px - r, h, c, h, 0, h - c, 0, c}, 0, h, top, bottom);
+            notchColumn(geo, px - r, px - bandHalf, px, r, h, top, bottom);
+            tornSeamColumn(geo, px - bandHalf, px, r, h, top, bottom, true);
+        } else {
+            tornSeamColumn(geo, px + bandHalf, px, r, h, top, bottom, false);
+            notchColumn(geo, px + bandHalf, px + r, px, r, h, top, bottom);
+            geo.convexV(new float[] {px + r, 0, w - c, 0, w, c, w, h - c, w - c, h, px + r, h}, 0, h, top, bottom);
+        }
+    }
+
+    /** 撕裂面互补锯齿填充带：票身与票根共用同一条 tearToothOffset(y) 曲线，严丝合缝咬合。 */
+    private static void tornSeamColumn(GuiGeo geo, float anchorX, float px, float r, float h,
+                                       int top, int bottom, boolean bodySide) {
+        // 上下圆缺口与撕口衔接段
+        int capSteps = 4;
+        for (int i = 0; i < capSteps; i++) {
+            float xa = bodySide ? Mth.lerp(i / (float) capSteps, anchorX, px)
+                    : Mth.lerp(i / (float) capSteps, px, anchorX);
+            float xb = bodySide ? Mth.lerp((i + 1) / (float) capSteps, anchorX, px)
+                    : Mth.lerp((i + 1) / (float) capSteps, px, anchorX);
+            float d0 = notchDepth(xa, px, r);
+            float d1 = notchDepth(xb, px, r);
+            geo.quad(xa, d0, GuiGeo.lerpColor(top, bottom, d0 / h),
+                    xa, r, GuiGeo.lerpColor(top, bottom, r / h),
+                    xb, r, GuiGeo.lerpColor(top, bottom, r / h),
+                    xb, d1, GuiGeo.lerpColor(top, bottom, d1 / h));
+            geo.quad(xa, h - r, GuiGeo.lerpColor(top, bottom, (h - r) / h),
+                    xa, h - d0, GuiGeo.lerpColor(top, bottom, (h - d0) / h),
+                    xb, h - d1, GuiGeo.lerpColor(top, bottom, (h - d1) / h),
+                    xb, h - r, GuiGeo.lerpColor(top, bottom, (h - r) / h));
+        }
+        float step = 2.0f;
+        for (float y0 = r; y0 < h - r - 0.01f; y0 += step) {
+            float y1 = Math.min(h - r, y0 + step);
+            float tx0 = px + tearToothOffset(y0, r, h);
+            float tx1 = px + tearToothOffset(y1, r, h);
+            int c0 = GuiGeo.lerpColor(top, bottom, y0 / h);
+            int c1 = GuiGeo.lerpColor(top, bottom, y1 / h);
+            if (bodySide) {
+                geo.quad(anchorX, y0, c0, anchorX, y1, c1, tx1, y1, c1, tx0, y0, c0);
+            } else {
+                geo.quad(tx0, y0, c0, tx1, y1, c1, anchorX, y1, c1, anchorX, y0, c0);
+            }
+        }
+    }
+
+    /** 互补相位精确锯齿偏移（两端缺口处平滑归零）。 */
+    static float tearToothOffset(float y, float r, float h) {
+        if (y <= r + 0.2f || y >= h - r - 0.2f) {
+            return 0.0f;
+        }
+        float env = Math.min(1.0f, Math.min(y - r, h - r - y) / 3.2f);
+        float tri = 2.0f * Math.abs(2.0f * (y * 0.23f - (float) Math.floor(y * 0.23f + 0.5f))) - 1.0f;
+        float fine = Mth.sin(y * 2.7f + 0.8f) * 0.42f;
+        return env * (tri * 1.05f + fine);
     }
 
     /** 撕票线所在竖条：上下各被半圆缺口挖去。 */
@@ -159,12 +215,22 @@ final class TicketArt {
      * @param rich 是否绘制团花与纸面斑点（大票使用；小票省略以保持清爽）
      */
     static void details(GuiGraphics g, Shape s, Palette p, Part part, float alpha, int seed, boolean rich) {
+        details(g, s, p, part, alpha, seed, rich, false);
+    }
+
+    static void details(GuiGraphics g, Shape s, Palette p, Part part, float alpha, int seed,
+                        boolean rich, boolean centerRosette) {
         GuiGeo geo = GuiGeo.begin(g);
-        details(geo, s, p, part, alpha, seed, rich);
+        details(geo, s, p, part, alpha, seed, rich, centerRosette);
         geo.end();
     }
 
     static void details(GuiGeo geo, Shape s, Palette p, Part part, float alpha, int seed, boolean rich) {
+        details(geo, s, p, part, alpha, seed, rich, false);
+    }
+
+    static void details(GuiGeo geo, Shape s, Palette p, Part part, float alpha, int seed,
+                        boolean rich, boolean centerRosette) {
         float w = s.w;
         float h = s.h;
         float px = s.stubX;
@@ -192,7 +258,13 @@ final class TicketArt {
                 }
             }
             if (rich) {
-                rosette(geo, s.bodyRight() - (h - b) * 0.42f, (b + h) * 0.5f + 1.0f, (h - b) * 0.36f,
+                float rosetteX = centerRosette
+                        ? (in + s.bodyRight()) * 0.5f
+                        : s.bodyRight() - (h - b) * 0.42f;
+                float rosetteY = centerRosette
+                        ? b + (h - in - b) * 0.43f
+                        : (b + h) * 0.5f + 1.0f;
+                rosette(geo, rosetteX, rosetteY, (h - b) * 0.36f,
                         fade(p.guilloche, alpha * 1.4f));
             }
             // 内框：外细线 + 内更细线
@@ -238,7 +310,7 @@ final class TicketArt {
         float bigR = radius * 0.62f;
         float smallR = radius * 0.16f;
         float d = radius * 0.38f;
-        int segments = 144;
+        int segments = 360;
         float prevX = 0.0f;
         float prevY = 0.0f;
         for (int i = 0; i <= segments; i++) {
@@ -282,16 +354,18 @@ final class TicketArt {
             geo.arc(px, h, r - t * 0.5f, r + t * 0.5f, 1.0f, -Mth.HALF_PI, 0.0f, color, color);
         }
         if (part != Part.WHOLE) {
-            // 撕口：沿撕票线的细锯齿
-            float dir = part == Part.BODY ? 1.0f : -1.0f;
+            // 撕口：沿同一条互补锯齿曲线描出浅色毛糙纸芯与边缘线
+            int fiber = fade(0xFFF3E6CA, ((color >>> 24) & 0xFF) / 255.0f * 0.55f);
+            float fiberShift = part == Part.BODY ? -0.35f : 0.35f;
             float prevX = px;
             float prevY = r;
-            int i = 0;
-            for (float y = r + 2.0f; y <= h - r; y += 2.0f, i++) {
-                float x = px + dir * ((i & 1) == 0 ? 0.9f : -0.2f);
-                geo.line(prevX, prevY, x, y, t, color);
+            for (float y = r + 2.0f; y <= h - r + 0.01f; y += 2.0f) {
+                float clampedY = Math.min(h - r, y);
+                float x = px + tearToothOffset(clampedY, r, h);
+                geo.line(prevX + fiberShift, prevY, x + fiberShift, clampedY, 0.85f, fiber);
+                geo.line(prevX, prevY, x, clampedY, t, color);
                 prevX = x;
-                prevY = y;
+                prevY = clampedY;
             }
         }
     }
@@ -401,17 +475,44 @@ final class TicketArt {
             TransitionFx.drawTracked(g, font, sub, 0.0f, textTop + 8.0f * textScale + 3.0f, subScale, 1.4f,
                     ink, 1.0f, 0.0f);
         }
-        // 缺墨颗粒：在印面上点几粒纸色
+        // 纸纹缺墨颗粒：细微斑点 + 棉浆横斜纤维断墨细纹，提升复古橡胶印章实感
         GuiGeo grain = GuiGeo.begin(g);
-        int dots = 30;
+        int dots = 34;
         for (int i = 0; i < dots; i++) {
-            float x = (hash(seed * 41 + i) - 0.5f) * boxW;
-            float y = (hash(seed * 59 + i * 7) - 0.5f) * boxH;
-            float size = 0.5f + hash(seed * 3 + i * 11) * 0.9f;
-            grain.rect(x, y, x + size, y + size, RailArt.a(paper, alpha * 0.55f));
+            float rx = hash(seed * 41 + i) - 0.5f;
+            float ry = hash(seed * 59 + i * 7) - 0.5f;
+            float bias = 0.55f + 0.45f * (rx + 0.5f);
+            float x = rx * boxW * 0.96f;
+            float y = ry * boxH * 0.92f;
+            float size = 0.42f + hash(seed * 3 + i * 11) * 0.72f;
+            grain.diamond(x, y, size * 0.85f, size * 0.55f, RailArt.a(paper, alpha * 0.52f * bias));
+        }
+        for (int sIdx = 0; sIdx < 9; sIdx++) {
+            float sx = (hash(seed * 73 + sIdx * 13) - 0.5f) * boxW * 0.82f;
+            float sy = (hash(seed * 89 + sIdx * 17) - 0.5f) * boxH * 0.78f;
+            float slen = 2.2f + hash(seed * 19 + sIdx * 23) * 4.4f;
+            float sang = (hash(seed * 37 + sIdx * 7) - 0.5f) * 0.45f;
+            float dx = Mth.cos(sang) * slen * 0.5f;
+            float dy = Mth.sin(sang) * slen * 0.5f;
+            grain.line(sx - dx, sy - dy, sx + dx, sy + dy, 0.45f,
+                    RailArt.a(paper, alpha * 0.42f), RailArt.a(paper, 0.0f));
         }
         grain.end();
         g.pose().popPose();
+    }
+
+    /** 带轻微过冲与弹性回弹的印章下落缩放曲线（startScale -> 0.96 -> 1.0）。 */
+    static float stampSpringScale(float slam, float startScale) {
+        float t = TransitionFx.clamp01(slam);
+        if (t <= 0.0f) return startScale;
+        if (t >= 1.0f) return 1.0f;
+        float impactAt = 0.58f;
+        if (t <= impactAt) {
+            float u = t / impactAt;
+            return Mth.lerp(u * u, startScale, 0.96f);
+        }
+        float u = (t - impactAt) / (1.0f - impactAt);
+        return 0.96f + 0.04f * (1.0f - (1.0f - u) * (1.0f - u));
     }
 
     /** 印章外框的宽高（未缩放、未旋转），与 {@link #stamp} 的排版一致。 */
@@ -426,10 +527,8 @@ final class TicketArt {
     }
 
     /**
-     * 盖得太重的印泥顺着章框下缘往下淌：几道粗细不一的墨痕，末端坠着一颗墨珠。
-     * 坐标与旋转同 {@link #stamp}；progress 0→1 时墨痕从章框下缘流到最长。
-     *
-     * @param length 最长一道墨痕的长度
+     * 暗黑/击杀系阵营印章渗墨：4~5 道沿纸纤维轻微左右曲折的有机渗墨细流，
+     * 宽度随下流自然收细并在末端微聚，消除直线杆+大圆球的“棒棒糖”感。
      */
     static void stampDrips(GuiGraphics g, float cx, float cy, float boxW, float boxH, float rotDeg, float length,
                            int color, float progress, int seed) {
@@ -441,52 +540,260 @@ final class TicketArt {
         g.pose().mulPose(Axis.ZP.rotationDegrees(rotDeg));
         GuiGeo geo = GuiGeo.begin(g);
         int drips = 5;
-        float bottom = boxH / 2.0f - 0.4f;
+        float bottom = boxH / 2.0f - 0.45f;
+        float baseAlpha = ((color >>> 24) & 0xFF) / 255.0f * 0.88f;
         for (int i = 0; i < drips; i++) {
-            float x = (-0.4f + 0.8f * (i + hash(seed * 13 + i) * 0.7f) / drips) * boxW;
-            // 每道墨痕起流时刻与流速不同，粗的流得长
-            float start = hash(seed * 17 + i * 3) * 0.35f;
+            float baseX = (-0.38f + 0.76f * (i + hash(seed * 13 + i) * 0.65f) / drips) * boxW;
+            float start = hash(seed * 17 + i * 3) * 0.32f;
             float t = TransitionFx.clamp01((progress - start) / (1.0f - start));
             if (t <= 0.0f) {
                 continue;
             }
-            float width = 0.9f + hash(seed * 23 + i * 5) * 1.3f;
-            float reach = length * (0.3f + 0.7f * hash(seed * 29 + i * 7)) * (0.55f + 0.45f * width / 2.2f);
+            float rootW = 0.75f + hash(seed * 23 + i * 5) * 0.95f;
+            float reach = length * (0.34f + 0.66f * hash(seed * 29 + i * 7)) * (0.6f + 0.4f * rootW / 1.7f);
             float flow = reach * (1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t));
-            int ink = RailArt.a(color, ((color >>> 24) & 0xFF) / 255.0f * 0.9f);
-            // 章框下缘处的墨堆：上宽下窄
-            geo.quad(x - width * 1.6f, bottom, ink, x - width * 0.5f, bottom + Math.min(flow, width * 2.5f), ink,
-                    x + width * 0.5f, bottom + Math.min(flow, width * 2.5f), ink, x + width * 1.6f, bottom, ink);
-            geo.rect(x - width * 0.5f, bottom, x + width * 0.5f, bottom + flow, ink);
-            float bead = width * (0.75f + 0.25f * t);
-            geo.disc(x, bottom + flow, bead, bead * 1.25f, ink, ink);
+            if (flow < 0.4f) {
+                continue;
+            }
+            int rootInk = RailArt.a(color, baseAlpha);
+            // 章框下缘弯月形积墨根部
+            float meniscusH = Math.min(flow, rootW * 1.8f);
+            geo.quad(baseX - rootW * 1.45f, bottom, rootInk,
+                    baseX - rootW * 0.55f, bottom + meniscusH, rootInk,
+                    baseX + rootW * 0.55f, bottom + meniscusH, rootInk,
+                    baseX + rootW * 1.45f, bottom, rootInk);
+
+            int segs = 5;
+            float meanderPhase = hash(seed * 43 + i * 11) * Mth.TWO_PI;
+            float meanderFreq = 2.6f + hash(seed * 53 + i * 7) * 2.2f;
+            float prevX = baseX;
+            float prevY = bottom;
+            float prevHalf = rootW * 0.58f;
+            int prevCol = rootInk;
+            for (int s = 1; s <= segs; s++) {
+                float sf = s / (float) segs;
+                float curY = bottom + flow * sf;
+                float wiggle = Mth.sin(sf * meanderFreq + meanderPhase) * rootW * 0.52f * sf;
+                float curX = baseX + wiggle;
+                // 中下段自然收细，末端轻微凝聚成微小水滴尖
+                float taper = sf < 0.82f ? Mth.lerp(sf / 0.82f, 0.58f, 0.24f) : Mth.lerp((sf - 0.82f) / 0.18f, 0.24f, 0.36f);
+                float curHalf = rootW * taper;
+                int curCol = RailArt.a(color, baseAlpha * (1.0f - 0.18f * sf));
+                geo.quad(prevX - prevHalf, prevY, prevCol,
+                        curX - curHalf, curY, curCol,
+                        curX + curHalf, curY, curCol,
+                        prevX + prevHalf, prevY, prevCol);
+                prevX = curX;
+                prevY = curY;
+                prevHalf = curHalf;
+                prevCol = curCol;
+            }
+            geo.disc(prevX, prevY, prevHalf * 0.95f, prevHalf * 1.35f, prevCol, RailArt.a(color, baseAlpha * 0.35f));
         }
         geo.end();
         g.pose().popPose();
     }
 
-    /** 盖章落下瞬间溅出的墨点（随 progress 0→1 外扩并淡出）。 */
-    static void inkSplash(GuiGraphics g, float cx, float cy, float radius, int color, float progress, int seed) {
+    /**
+     * 非血腥阵营（乘客/时间/恋人/赌徒/记录员等）印章次级特效：
+     * 斜向烫金箔微光扫过印章 + 细碎金色微尘缓慢飘散，彻底替代违和的黄色滴墨。
+     */
+    static void stampGiltSheen(GuiGraphics g, float cx, float cy, float boxW, float boxH, float rotDeg,
+                               float progress, int seed) {
         if (progress <= 0.0f || progress >= 1.0f) {
             return;
         }
-        float fadeOut = 1.0f - progress;
-        GuiGeo geo = GuiGeo.begin(g);
-        for (int i = 0; i < 14; i++) {
-            float ang = hash(seed + i * 5) * Mth.TWO_PI;
-            float dist = radius * (0.75f + hash(seed * 3 + i) * 0.55f) * (0.7f + 0.3f * TransitionFx.easeOutCubic(progress));
-            float size = 0.7f + hash(seed * 7 + i) * 1.3f;
-            float x = cx + Mth.cos(ang) * dist;
-            float y = cy + Mth.sin(ang) * dist * 0.6f;
-            geo.rect(x, y, x + size, y + size, RailArt.a(color, 0.8f * fadeOut));
+        g.pose().pushPose();
+        g.pose().translate(cx, cy, 0.0f);
+        g.pose().mulPose(Axis.ZP.rotationDegrees(rotDeg));
+
+        // 1) 斜向烫金箔微光带扫过印章表面（前 58% 时段完成一次温润金属光泽掠过）
+        float sweepP = progress / 0.58f;
+        if (sweepP > 0.0f && sweepP < 1.0f) {
+            float halfW = boxW * 0.5f;
+            float halfH = boxH * 0.5f;
+            float slope = 0.48f;
+            float band = Math.max(7.0f, boxW * 0.14f);
+            float travel = boxW + boxH * slope + band * 2.0f;
+            float center = -halfW - band + travel * TransitionFx.easeInOutCubic(sweepP);
+            float env = Mth.sin(sweepP * Mth.PI);
+            int clear = RailArt.a(RailArt.CHAMPAGNE, 0);
+            int peak = RailArt.a(0xFFFFF3C4, 0.36f * env);
+            GuiGeo foil = GuiGeo.glow(g);
+            int strips = 8;
+            for (int i = 0; i < strips; i++) {
+                float y0 = Mth.lerp(i / (float) strips, -halfH, halfH);
+                float y1 = Mth.lerp((i + 1) / (float) strips, -halfH, halfH);
+                float c0 = center - (y0 + halfH) * slope;
+                float c1 = center - (y1 + halfH) * slope;
+                quadClippedRange(foil, c0 - band, c0, c1, c1 - band, y0, y1, -halfW, halfW, clear, peak);
+                quadClippedRange(foil, c0, c0 + band, c1 + band, c1, y0, y1, -halfW, halfW, peak, clear);
+            }
+            foil.end();
         }
-        geo.end();
+
+        // 2) 细碎烫金微尘围绕章框缓慢上浮闪烁飘散
+        GuiGeo dust = GuiGeo.glow(g);
+        int motes = 16;
+        for (int i = 0; i < motes; i++) {
+            float delay = hash(seed * 19 + i * 7) * 0.36f;
+            float mt = (progress - delay) / (1.0f - delay);
+            if (mt <= 0.0f || mt >= 1.0f) {
+                continue;
+            }
+            float ease = TransitionFx.easeOutCubic(mt);
+            float twinkle = Mth.sin(mt * Mth.PI) * (0.65f + 0.35f * Mth.sin(mt * 11.0f + i * 1.9f));
+            float startX = (hash(seed * 31 + i * 11) - 0.5f) * boxW * 1.06f;
+            float startY = (hash(seed * 47 + i * 13) - 0.5f) * boxH * 0.96f;
+            float driftX = (hash(seed * 61 + i * 5) - 0.5f) * 14.0f * ease;
+            float driftY = -(5.0f + hash(seed * 71 + i * 3) * 13.0f) * ease;
+            float mx = startX + driftX;
+            float my = startY + driftY;
+            float r = (0.55f + hash(seed * 83 + i * 17) * 0.85f) * (1.0f - 0.35f * mt);
+            int core = RailArt.a(0xFFFFF4D2, 0.72f * twinkle);
+            dust.softGlow(mx, my, r * 3.0f, r * 3.0f, RailArt.BRASS_LIGHT, Math.round(68.0f * twinkle));
+            dust.diamond(mx, my, r, r, core);
+        }
+        dust.end();
+        g.pose().popPose();
     }
 
-    /** 检票打孔：深色孔 + 一圈压痕。 */
+    private static void quadClippedRange(GuiGeo geo, float topLeft, float topRight, float bottomRight, float bottomLeft,
+                                         float y0, float y1, float minX, float maxX, int leftColor, int rightColor) {
+        float tl = Mth.clamp(topLeft, minX, maxX);
+        float tr = Mth.clamp(topRight, minX, maxX);
+        float br = Mth.clamp(bottomRight, minX, maxX);
+        float bl = Mth.clamp(bottomLeft, minX, maxX);
+        if (tr - tl < 0.05f && br - bl < 0.05f) {
+            return;
+        }
+        geo.quad(tl, y0, leftColor, bl, y1, leftColor, br, y1, rightColor, tr, y0, rightColor);
+    }
+
+    /** 盖章落下瞬间紧贴章框外缘放射飞溅的细微水滴状墨点（大小 0.6~1.4px 随距离衰减）。 */
+    static void inkSplash(GuiGraphics g, float cx, float cy, float radius, int color, float progress, int seed) {
+        inkSplash(g, cx, cy, radius * 1.35f, radius * 0.68f, -6.0f, color, progress, seed);
+    }
+
+    static void inkSplash(GuiGraphics g, float cx, float cy, float boxW, float boxH, float rotDeg,
+                          int color, float progress, int seed) {
+        if (progress <= 0.0f || progress >= 1.0f) {
+            return;
+        }
+        float ease = TransitionFx.easeOutCubic(progress);
+        float fadeOut = (1.0f - progress) * (1.0f - progress);
+        float halfW = boxW * 0.5f;
+        float halfH = boxH * 0.5f;
+
+        g.pose().pushPose();
+        g.pose().translate(cx, cy, 0.0f);
+        g.pose().mulPose(Axis.ZP.rotationDegrees(rotDeg));
+        GuiGeo geo = GuiGeo.begin(g);
+        int droplets = 18;
+        for (int i = 0; i < droplets; i++) {
+            float perim = hash(seed + i * 17) * 2.0f * (boxW + boxH);
+            float bx;
+            float by;
+            float nx;
+            float ny;
+            if (perim < boxW) {
+                bx = -halfW + perim;
+                by = -halfH;
+                nx = (bx / Math.max(1.0f, halfW)) * 0.35f;
+                ny = -1.0f;
+            } else if (perim < boxW + boxH) {
+                bx = halfW;
+                by = -halfH + (perim - boxW);
+                nx = 1.0f;
+                ny = (by / Math.max(1.0f, halfH)) * 0.35f;
+            } else if (perim < boxW * 2.0f + boxH) {
+                bx = halfW - (perim - boxW - boxH);
+                by = halfH;
+                nx = (bx / Math.max(1.0f, halfW)) * 0.35f;
+                ny = 1.0f;
+            } else {
+                bx = -halfW;
+                by = halfH - (perim - boxW * 2.0f - boxH);
+                nx = -1.0f;
+                ny = (by / Math.max(1.0f, halfH)) * 0.35f;
+            }
+            float jitterAng = (hash(seed * 11 + i * 5) - 0.5f) * 0.55f;
+            float baseAng = (float) Math.atan2(ny, nx) + jitterAng;
+            float dx = Mth.cos(baseAng);
+            float dy = Mth.sin(baseAng);
+
+            float distFactor = hash(seed * 3 + i * 7);
+            float travel = (1.6f + distFactor * 7.5f) * (0.35f + 0.65f * ease);
+            // 越靠近外框越大，越远越细小（0.6 ~ 1.4px）
+            float radiusDrop = Mth.lerp(1.0f - distFactor * 0.75f, 0.32f, 0.70f);
+            float tailLen = radiusDrop * (2.1f + 1.4f * (1.0f - progress));
+            float px = bx + dx * travel;
+            float py = by + dy * travel;
+            float perpX = -dy * radiusDrop;
+            float perpY = dx * radiusDrop;
+
+            int headInk = RailArt.a(color, 0.78f * fadeOut);
+            int tailInk = RailArt.a(color, 0.18f * fadeOut);
+            // 沿放射方向拉长的水滴体（尾部尖细指向印章外缘，头部微圆）
+            geo.tri(px - dx * tailLen, py - dy * tailLen, tailInk,
+                    px + perpX, py + perpY, headInk,
+                    px - perpX, py - perpY, headInk);
+            geo.disc(px, py, radiusDrop, headInk);
+        }
+        geo.end();
+        g.pose().popPose();
+    }
+
+    /** 打孔前的预印淡金细虚线圈提示位。 */
+    static void punchGuide(GuiGeo geo, float cx, float cy, float r, int color) {
+        if (r <= 0.8f || ((color >>> 24) & 0xFF) == 0) {
+            return;
+        }
+        int dashes = 10;
+        float step = Mth.TWO_PI / dashes;
+        for (int i = 0; i < dashes; i++) {
+            float a0 = i * step + 0.08f;
+            float a1 = a0 + step * 0.54f;
+            geo.arc(cx, cy, Math.max(0.2f, r - 0.35f), r + 0.25f, 1.0f, a0, a1, color, color);
+        }
+        geo.disc(cx, cy, 0.45f, fade(color, 0.65f));
+    }
+
+    /** 打孔微缩回弹曲线（0 -> 1.13 -> 0.97 -> 1.0）。 */
+    static float punchRebound(float progress) {
+        float t = TransitionFx.clamp01(progress);
+        if (t <= 0.0f) return 0.0f;
+        if (t >= 1.0f) return 1.0f;
+        if (t < 0.55f) {
+            return 1.13f * TransitionFx.easeOutCubic(t / 0.55f);
+        }
+        if (t < 0.82f) {
+            return Mth.lerp((t - 0.55f) / 0.27f, 1.13f, 0.97f);
+        }
+        return Mth.lerp((t - 0.82f) / 0.18f, 0.97f, 1.0f);
+    }
+
+    /** 检票打孔：底层背景采样透色 + 真实感纸厚内侧双环弧影（左上受光纸芯断面 + 右下背光压痕）。 */
     static void punchHole(GuiGeo geo, float cx, float cy, float r, int hole, int rim) {
-        geo.disc(cx, cy, r + 0.9f, rim);
-        geo.disc(cx, cy, r, hole);
+        punchHole(geo, cx, cy, r, hole, rim, RailArt.a(0xFFD9C7A3, ((rim >>> 24) & 0xFF) / 255.0f * 0.85f));
+    }
+
+    static void punchHole(GuiGeo geo, float cx, float cy, float r, int hole, int rim, int paperWall) {
+        if (r <= 0.2f) {
+            return;
+        }
+        // 外缘压痕薄圈
+        geo.ring(cx, cy, r, r + 0.85f, fade(rim, 0.65f));
+        // 孔洞底色（模拟透出下层暗蓝阴影梯度，而非死黑圆片）
+        int deepHole = GuiGeo.lerpColor(hole, RailArt.a(0xFF02040A, ((hole >>> 24) & 0xFF) / 255.0f), 0.38f);
+        geo.disc(cx, cy, r, r, hole, deepHole);
+        // 纸张厚度断面：右下半圈受左上主光照射露出浅色纸芯，左上半圈投下内缘弧形暗影
+        float wallThick = Math.min(0.95f, r * 0.30f);
+        geo.arc(cx, cy, Math.max(0.05f, r - wallThick), r, 1.0f,
+                -0.18f * Mth.PI, 0.78f * Mth.PI, paperWall, fade(paperWall, 0.45f));
+        int innerShadow = RailArt.a(0xFF000000, ((hole >>> 24) & 0xFF) / 255.0f * 0.58f);
+        geo.arc(cx, cy, Math.max(0.05f, r - wallThick * 1.35f), r, 1.0f,
+                0.78f * Mth.PI, 1.82f * Mth.PI, RailArt.a(0xFF000000, 0), innerShadow);
     }
 
     /** 条码：按种子生成粗细不一的竖条。 */
@@ -607,16 +914,63 @@ final class TicketArt {
         return (float) (Math.max(1L, Math.round(scale * guiScale)) / guiScale);
     }
 
-    /** 按文字内容选缩放：含中日韩字符时保证可读，纯 ASCII 时允许更小。 */
-    static float crispFor(String text, float scale) {
-        if (text != null) {
-            for (int i = 0; i < text.length(); i++) {
-                if (text.charAt(i) > 0x7F) {
-                    return crisp(scale);
+    /**
+     * 智能首尾中略截断（纯文本）：当宽度超限时始终保留省略号 "…" 与末尾区分字符（如编号 01/02），
+     * 避免同前缀玩家名被硬切成一模一样的前缀。
+     */
+    static String fitMiddlePlain(Font font, String text, int maxLogicalWidth) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        if (font.width(text) <= maxLogicalWidth) {
+            return text;
+        }
+        String ellipsis = "…";
+        int ellW = font.width(ellipsis);
+        if (maxLogicalWidth <= ellW) {
+            return ellipsis;
+        }
+        int cpCount = text.codePointCount(0, text.length());
+        if (cpCount <= 2) {
+            String head = font.plainSubstrByWidth(text, Math.max(1, maxLogicalWidth - ellW));
+            return head + ellipsis;
+        }
+        for (int tailCount : new int[] {2, 1}) {
+            if (cpCount <= tailCount + 1) {
+                continue;
+            }
+            int tailStart = text.offsetByCodePoints(text.length(), -tailCount);
+            String tail = text.substring(tailStart);
+            int budgetForHead = maxLogicalWidth - ellW - font.width(tail);
+            int firstCpEnd = text.offsetByCodePoints(0, 1);
+            int minHeadW = font.width(text.substring(0, firstCpEnd));
+            if (budgetForHead >= minHeadW) {
+                String head = font.plainSubstrByWidth(text.substring(0, tailStart), budgetForHead);
+                if (!head.isEmpty()) {
+                    return head + ellipsis + tail;
                 }
             }
         }
-        return crispAscii(scale);
+        String head = font.plainSubstrByWidth(text, Math.max(1, maxLogicalWidth - ellW));
+        return head + ellipsis;
+    }
+
+    static boolean hasWideCjkGlyph(String text) {
+        if (text == null) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch >= 0x2E80 && (ch < 0xE000 || ch > 0xF8FF)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 按文字内容选缩放：含中日韩宽字符时保证可读（排除 PUA 私用区图标如金币 \uE781），纯 ASCII 时允许更小。 */
+    static float crispFor(String text, float scale) {
+        return hasWideCjkGlyph(text) ? crisp(scale) : crispAscii(scale);
     }
 
     /** 把坐标对齐到屏幕像素网格（静止的大票用，保证文字清晰）。 */

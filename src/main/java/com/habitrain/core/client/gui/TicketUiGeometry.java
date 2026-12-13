@@ -18,9 +18,12 @@ final class TicketUiGeometry {
         float span = right - left;
         float rotatedWidth = boxWidth * cosine + boxHeight * sine;
         float rotatedHeight = boxHeight * cosine + boxWidth * sine;
-        float scale = Math.min(1, Math.min(span * 0.38f / rotatedWidth, area * 0.31f / rotatedHeight));
+        float scale = Math.min(1, Math.min(span * 0.38f / rotatedWidth, area * 0.275f / rotatedHeight));
         float width = rotatedWidth * scale;
-        return new StampLayout(right - width / 2, top + area * 0.21f, scale, span - width - 6);
+        float halfH = rotatedHeight * scale * 0.5f;
+        float centerY = Math.min(top + area * 0.385f - halfH,
+                Math.max(top + halfH + 1.5f, top + area * 0.185f));
+        return new StampLayout(right - width / 2, centerY, scale, span - width - 6);
     }
 
     record Tilt(float yaw, float pitch) {
@@ -83,6 +86,9 @@ final class TicketUiGeometry {
     }
 
     static int trayColumns(int width, float scale) {
-        return Math.max(1, Math.min(2, (int) ((width / scale - 20.0f) / 89.0f)));
+        if (width < 560) {
+            return 1;
+        }
+        return Math.max(1, Math.min(2, (int) ((width / scale - 20.0f) / 101.0f)));
     }
 }

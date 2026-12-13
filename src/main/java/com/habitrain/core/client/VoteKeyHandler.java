@@ -4,6 +4,7 @@ import com.habitrain.core.client.gui.OptionVoteScreen;
 import com.habitrain.core.client.gui.OptionVoteState;
 import com.habitrain.core.client.gui.VoteLaunchSession;
 import com.mojang.blaze3d.platform.InputConstants;
+import io.wifi.starrailexpress.client.util.ClientKeyEdgeGuard;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.KeyMapping;
@@ -14,6 +15,7 @@ import org.lwjgl.glfw.GLFW;
 public class VoteKeyHandler {
     private static boolean registered = false;
     private static KeyMapping openVoteKey;
+    private static final ClientKeyEdgeGuard.KeyLatch OPEN_VOTE_KEY_LATCH = new ClientKeyEdgeGuard.KeyLatch();
 
     /**
      * Client-bound key display for HUD tips. Never hardcodes "V" — if unregistered, "?".
@@ -38,6 +40,11 @@ public class VoteKeyHandler {
         return key != null && key.matches(keyCode, scanCode);
     }
 
+    /** 面板通过投票快捷键隐藏时调用，在物理按键松开前屏蔽连发重开。 */
+    public static void suppressOpenVoteUntilRelease() {
+        OPEN_VOTE_KEY_LATCH.suppressUntilRelease(openVoteKey);
+    }
+
     public static void register() {
         if (registered) return;
         registered = true;
@@ -50,7 +57,11 @@ public class VoteKeyHandler {
         ));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            while (openVoteKey.consumeClick()) {
+            if (client == null || client.player == null) {
+                OPEN_VOTE_KEY_LATCH.reset();
+                return;
+            }
+            if (OPEN_VOTE_KEY_LATCH.consumeRisingEdge(client, openVoteKey)) {
                 openVote(client);
             }
         });
@@ -63,9 +74,11 @@ public class VoteKeyHandler {
         // 复用已注册的 open_vote 键：已打开则隐藏（本轮不再自动弹），已隐藏则重开。
         if (OptionVoteState.isActive()) {
             if (client.screen instanceof OptionVoteScreen open) {
+                OPEN_VOTE_KEY_LATCH.suppressUntilRelease(openVoteKey);
                 open.hideByUser();
                 return;
             }
+            OPEN_VOTE_KEY_LATCH.suppressUntilRelease(openVoteKey);
             OptionVoteState.clearUiHiddenByUser();
             client.setScreen(new OptionVoteScreen(client.screen));
             return;

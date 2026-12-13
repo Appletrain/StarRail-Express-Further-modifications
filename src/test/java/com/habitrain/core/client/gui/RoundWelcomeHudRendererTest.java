@@ -30,6 +30,34 @@ class RoundWelcomeHudRendererTest {
         assertEquals(0xF4EAD2, resolveAccentRgb(false, 0));
         assertEquals(resolveAccentRgb(true, 0x36E51B), resolveAccentRgb(true, 0xFFFFFF));
         assertTrue((resolveAccentRgb(false, 0x000088) & 255) > 136);
+
+        // 深红杀手色经 HSL 提亮后须保持浓郁绯红高饱和度，绝不发粉发白
+        for (int killerDarkRed : new int[]{0x8B0000, 0x990F14, 0x7A0A10}) {
+            int lifted = resolveAccentRgb(false, killerDarkRed);
+            int r = (lifted >> 16) & 0xFF;
+            int g = (lifted >> 8) & 0xFF;
+            int b = lifted & 0xFF;
+            assertTrue(r >= 210, "Expected bright crimson red channel, got " + Integer.toHexString(lifted));
+            assertTrue(r > g * 2.1 && r > b * 2.1,
+                    "Expected saturated crimson rather than pastel pink, got " + Integer.toHexString(lifted));
+        }
+    }
+
+    @Test
+    void interpolatesContinuousSubTickProgressSmoothly() {
+        assertEquals(0.0f, continuousElapsedTicks(200, 0.5f));
+        assertEquals(0.0f, continuousElapsedTicks(0, 0.5f));
+        assertEquals(0.25f, continuousElapsedTicks(199, 0.25f), 1.0e-5f);
+        assertEquals(0.75f, continuousElapsedTicks(199, 0.75f), 1.0e-5f);
+        assertEquals(59.5f, continuousElapsedTicks(140, 0.5f), 1.0e-5f);
+        float prev = 0.0f;
+        for (int wt = 199; wt >= 61; wt--) {
+            for (float pt : new float[]{0.0f, 0.25f, 0.5f, 0.75f}) {
+                float cur = continuousElapsedTicks(wt, pt);
+                assertTrue(cur >= prev, "Continuous elapsed ticks must be monotonic");
+                prev = cur;
+            }
+        }
     }
 
     @Test
@@ -108,6 +136,15 @@ class RoundWelcomeHudRendererTest {
                 for (var line : lines) assertTrue(splitter.stringWidth(line.getString()) <= width);
             }
         }
+
+        // 中文标点语义断句：优先在破折号/逗号/顿号处折行，保持「黑票」等双字词完整不劈裂
+        String killerGoal = "消灭所有无辜乘客——用你的黑票与暗影匕首夺取整趟列车的控制权。";
+        var semanticLines = wrapGoal(splitter, killerGoal, 240);
+        assertEquals(2, semanticLines.size());
+        assertTrue(semanticLines.getFirst().getString().endsWith("——"),
+                "Expected semantic break at em-dash, got: " + semanticLines.getFirst().getString());
+        assertTrue(semanticLines.getLast().getString().contains("黑票"),
+                "Expected compound word '黑票' intact on second line, got: " + semanticLines.getLast().getString());
     }
 
     @Test

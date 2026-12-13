@@ -1,8 +1,11 @@
 package com.habitrain.core.client.gui;
 
+import com.habitrain.core.api.GameModeIds;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+
+import java.util.Locale;
 
 /**
  * Client-side localization for option-vote UI (mode/map lobby votes).
@@ -182,22 +185,123 @@ public final class OptionVoteTexts {
 
     /**
      * Candidate label: operator override (displayName != optionId) stays literal;
-     * otherwise try lang key, else raw id.
+     * otherwise try lang key (including canonical mode aliases), else humanized id.
      */
     public static Component candidateLabel(String optionId, String displayName) {
-        String id = optionId == null ? "" : optionId;
-        String dn = displayName == null ? "" : displayName;
+        String id = optionId == null ? "" : optionId.trim();
+        String dn = displayName == null ? "" : displayName.trim();
         if (!dn.isBlank() && !dn.equals(id)) {
             return Component.literal(dn);
         }
+        Language lang = Language.getInstance();
         String key = optionLangKey(id);
-        if (Language.getInstance().has(key)) {
+        if (lang.has(key)) {
             return Component.translatable(key);
         }
-        // short path after last ':' for nicer raw fallback
-        int idx = id.lastIndexOf(':');
-        String shortId = idx >= 0 ? id.substring(idx + 1) : id;
-        return Component.literal(shortId.isBlank() ? id : shortId);
+        Component modeResolved = resolveKnownModeKey(id, lang);
+        if (modeResolved != null) {
+            return modeResolved;
+        }
+        return Component.literal(humanizeId(id));
+    }
+
+    /**
+     * Resolves a game mode ID (e.g. {@code classic}, {@code sre:murder}, {@code canyuesama:repair_escape})
+     * to a localized display component, falling back to a clean Title-Case label rather than a raw lowercase ID.
+     */
+    public static Component modeLabel(String modeId) {
+        if (modeId == null || modeId.isBlank()) {
+            return Component.empty();
+        }
+        String trimmed = modeId.trim();
+        Language lang = Language.getInstance();
+        Component resolved = resolveKnownModeKey(trimmed, lang);
+        if (resolved != null) {
+            return resolved;
+        }
+        return Component.literal(humanizeId(trimmed));
+    }
+
+    private static Component resolveKnownModeKey(String rawId, Language lang) {
+        if (rawId == null || rawId.isBlank()) {
+            return null;
+        }
+        String directKey = optionLangKey(rawId);
+        if (lang.has(directKey)) {
+            return Component.translatable(directKey);
+        }
+        String lower = rawId.toLowerCase(Locale.ROOT);
+        String lowerKey = optionLangKey(lower);
+        if (lang.has(lowerKey)) {
+            return Component.translatable(lowerKey);
+        }
+        String canonical = "classic".equals(lower) || lower.endsWith(":classic")
+                ? GameModeIds.MURDER
+                : GameModeIds.canonicalOrNull(rawId);
+        if (canonical != null && !canonical.isBlank()) {
+            for (String candidate : new String[] {
+                    optionLangKey(canonical),
+                    optionLangKey("habitrain_core:" + canonical),
+                    optionLangKey(shortPath(canonical)),
+                    "gamemode.starrailexpress." + shortPath(canonical)
+            }) {
+                if (lang.has(candidate)) {
+                    return Component.translatable(candidate);
+                }
+            }
+        }
+        String shortId = shortPath(lower);
+        if (!shortId.isBlank()) {
+            String shortOptKey = optionLangKey(shortId);
+            if (lang.has(shortOptKey)) {
+                return Component.translatable(shortOptKey);
+            }
+            String sreKey = "gamemode.starrailexpress." + shortId;
+            if (lang.has(sreKey)) {
+                return Component.translatable(sreKey);
+            }
+        }
+        return null;
+    }
+
+    private static String shortPath(String id) {
+        int colon = id.lastIndexOf(':');
+        String tail = colon >= 0 && colon + 1 < id.length() ? id.substring(colon + 1) : id;
+        int slash = tail.lastIndexOf('/');
+        return slash >= 0 && slash + 1 < tail.length() ? tail.substring(slash + 1) : tail;
+    }
+
+    /** Formats an unknown raw ID cleanly (e.g. {@code classic} -> {@code Classic}, {@code night_train} -> {@code Night Train}). */
+    public static String humanizeId(String rawId) {
+        if (rawId == null || rawId.isBlank()) {
+            return "";
+        }
+        String base = shortPath(rawId.trim());
+        if (base.indexOf('.') >= 0) {
+            base = base.substring(base.lastIndexOf('.') + 1);
+        }
+        String spaced = base.replace('_', ' ').replace('-', ' ').trim();
+        if (spaced.isEmpty()) {
+            return rawId.trim();
+        }
+        StringBuilder out = new StringBuilder(spaced.length());
+        boolean capitalizeNext = true;
+        for (int i = 0; i < spaced.length(); i++) {
+            char ch = spaced.charAt(i);
+            if (Character.isWhitespace(ch)) {
+                if (!out.isEmpty() && out.charAt(out.length() - 1) != ' ') {
+                    out.append(' ');
+                }
+                capitalizeNext = true;
+            } else if (capitalizeNext && ch >= 'a' && ch <= 'z') {
+                out.append((char) (ch - 'a' + 'A'));
+                capitalizeNext = false;
+            } else {
+                out.append(ch);
+                capitalizeNext = false;
+            }
+        }
+        return out.toString();
     }
 
     /** Sanitize option id into a lang key segment: {@code sre:murder} → {@code sre.murder}. */

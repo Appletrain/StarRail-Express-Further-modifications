@@ -16,7 +16,7 @@ final class WireModels {
     /** 邮票图标：按菜单项的翻译键挑选，未知菜单项用水晶。模型都缩放到半径约 1。 */
     enum Icon {
         TOP_HAT, GLOBE, TURNTABLE, TROPHY, DRESS_FORM, SUITCASE, GEAR, STOPWATCH, CARDS, MAGNIFIER, GIFT,
-        ENVELOPE, CRYSTAL;
+        ENVELOPE, FEATHER, TICKET, CRYSTAL;
 
         private Wire3D.Mesh mesh;
 
@@ -165,6 +165,31 @@ final class WireModels {
                 m.path(false, -1.0f, 0.62f, -0.07f, 0.0f, -0.05f, -0.07f, 1.0f, 0.62f, -0.07f);
                 m.line(-1.0f, -0.62f, -0.07f, -0.3f, 0.0f, -0.07f);
                 m.line(1.0f, -0.62f, -0.07f, 0.3f, 0.0f, -0.07f);
+            }
+            case FEATHER -> {
+                // 轻羽笔：斜向羽轴 + 流线双侧羽片，象征「简洁/轻量模式」
+                m.path(false, -0.78f, -0.88f, 0.0f, -0.22f, -0.18f, 0.04f, 0.34f, 0.46f, 0.02f, 0.78f, 0.92f, 0.0f);
+                m.path(true,
+                        -0.42f, -0.44f, 0.0f,
+                        -0.46f, 0.14f, 0.12f,
+                        -0.06f, 0.66f, 0.10f,
+                        0.78f, 0.92f, 0.0f,
+                        0.52f, 0.16f, -0.10f,
+                        0.08f, -0.34f, -0.12f);
+                m.line(-0.26f, 0.24f, 0.10f, 0.12f, 0.22f, 0.02f);
+                m.line(-0.04f, 0.52f, 0.08f, 0.36f, 0.48f, 0.01f);
+                m.line(0.36f, -0.06f, -0.10f, -0.06f, -0.02f, 0.03f);
+            }
+            case TICKET -> {
+                // 迷你车票：带左右撕票圆弧缺口与内框线，象征「商店卡片样式」
+                float[] poly = {
+                        -0.95f, -0.58f, 0.32f, -0.58f, 0.42f, -0.44f, 0.52f, -0.58f, 0.95f, -0.58f,
+                        0.95f, 0.58f, 0.52f, 0.58f, 0.42f, 0.44f, 0.32f, 0.58f, -0.95f, 0.58f
+                };
+                m.prism(poly, -0.07f, 0.07f);
+                m.line(0.42f, -0.36f, -0.08f, 0.42f, 0.36f, -0.08f);
+                m.path(true, -0.78f, -0.40f, -0.08f, 0.22f, -0.40f, -0.08f,
+                        0.22f, 0.40f, -0.08f, -0.78f, 0.40f, -0.08f);
             }
             default -> {
                 // 水晶：拉长的八面体 + 腰线

@@ -6,6 +6,7 @@ import com.habitrain.core.network.MapVoteProfilePayload;
 import com.habitrain.core.network.OptionVotePayload;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.math.Axis;
+import io.wifi.starrailexpress.client.util.ClientKeyEdgeGuard;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -252,7 +253,7 @@ public class OptionVoteScreen extends Screen {
             int boardW = Math.round(countdownBoard.tileWidth(tileW, 2));
             int boardX = rightEdge - boardW;
             int digit = urgent ? GuiGeo.lerpColor(IVORY, DANGER, 0.85f) : IVORY;
-            countdownBoard.render(g, font, boardX, y - 1, tileW, tileH, 2, digit,
+            countdownBoard.render(g, font, boardX, y, tileW, tileH, 2, digit,
                     urgent ? 0xFF3C1A26 : NIGHT_4, urgent ? 0xFF1A0A12 : RailArt.NIGHT_1, 1.0f);
             rightEdge = boardX - 4;
             Component unit = OptionVoteTexts.countdownUnit();
@@ -480,10 +481,10 @@ public class OptionVoteScreen extends Screen {
             renderVoteStub(g, shape, palette, entry, selectedT, share, small, now);
         }
 
-        // 选中印章：脉冲期间从大落到原位（盖章），其余时刻静止
+        // 选中印章：脉冲期间带轻微过冲弹性回弹落到原位（盖章），其余时刻静止
         if (selectedT > 0.02f) {
-            float slam = pulse < 1.0f ? TransitionFx.clamp01(pulse / (pulseBig ? 0.3f : 0.24f)) : 1.0f;
-            float stampScale = Mth.lerp(slam * slam, pulseBig ? 2.4f : 1.9f, 1.0f);
+            float slam = pulse < 1.0f ? TransitionFx.clamp01(pulse / (pulseBig ? 0.32f : 0.26f)) : 1.0f;
+            float stampScale = TicketArt.stampSpringScale(slam, pulseBig ? 2.1f : 1.65f);
             float stampAlpha = selectedT * TransitionFx.clamp01(slam * 1.6f);
             renderCheckStamp(g, bodyR - 6.0f, bodyT + 5.0f, stampScale, stampAlpha, palette.serial());
         }
@@ -529,7 +530,7 @@ public class OptionVoteScreen extends Screen {
         float bump = bumpAt > 0L ? 1.0f - TransitionFx.clamp01((now - bumpAt) / 520.0f) : 0.0f;
         float countScale = TicketArt.crisp(h >= 56 ? 1.5f : 1.0f);
         Component countText = Component.literal(String.valueOf(votes)).withStyle(ChatFormatting.BOLD);
-        float countY = shape.band() + (h - shape.band()) * 0.24f;
+        float countY = shape.band() + (h - shape.band()) * 0.29f;
         int countColor = GuiGeo.lerpColor(palette.ink(), selectedT > 0.5f ? palette.serial() : GOLD_BRIGHT, bump);
         g.pose().pushPose();
         try {
@@ -550,11 +551,15 @@ public class OptionVoteScreen extends Screen {
         if (fillR > stubL + 1.4f) {
             bar.rect(stubL + 1.0f, barY, fillR, barY + 1.2f, selectedT > 0.5f ? palette.serial() : GOLD);
         }
-        // 检票打孔
-        if (selectedT > 0.5f) {
-            float holeIn = TransitionFx.clamp01((selectedT - 0.5f) * 2.0f);
-            TicketArt.punchHole(bar, stubCx, shape.band(), 2.2f * holeIn,
-                    RailArt.a(INK, 1.0f), TicketArt.fade(palette.edge(), 1.0f));
+        // 检票打孔（避开票头色带接缝：未检票显示淡金虚线圈，检票后呈现真实纸厚孔洞与微回弹）
+        float punchY = shape.band() + 4.4f;
+        if (selectedT <= 0.5f) {
+            TicketArt.punchGuide(bar, stubCx, punchY, 1.9f, TicketArt.fade(palette.trim(), 0.36f));
+        } else {
+            float holeIn = TicketArt.punchRebound((selectedT - 0.5f) * 2.0f);
+            TicketArt.punchHole(bar, stubCx, punchY, 2.05f * holeIn,
+                    RailArt.a(RailArt.NIGHT_1, 0.96f), TicketArt.fade(palette.edge(), 0.95f),
+                    RailArt.a(0xFFE5D4AE, 0.85f));
         }
         bar.end();
     }
@@ -964,8 +969,17 @@ public class OptionVoteScreen extends Screen {
             castVote(focusedIndex);
             return true;
         }
-        if (keyCode == GLFW.GLFW_KEY_ESCAPE || VoteKeyHandler.matchesOpenVoteKey(keyCode, scanCode)) {
-            hideByUser();
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+            if (!ClientKeyEdgeGuard.isRepeatEvent()) {
+                hideByUser();
+            }
+            return true;
+        }
+        if (VoteKeyHandler.matchesOpenVoteKey(keyCode, scanCode)) {
+            if (!ClientKeyEdgeGuard.isRepeatEvent()) {
+                VoteKeyHandler.suppressOpenVoteUntilRelease();
+                hideByUser();
+            }
             return true;
         }
         return super.keyPressed(keyCode, scanCode, modifiers);

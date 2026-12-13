@@ -31,10 +31,10 @@ public final class MapResetProgressHud {
 
     private static final int MAX_PANEL_WIDTH = 300;
     private static final int SIDE = 10;
-    private static final int HEADER_Y = 5;
-    private static final int RAIL_Y = 31;
-    private static final int FOOTER_Y = 37;
-    private static final int PANEL_HEIGHT = FOOTER_Y + 13;
+    private static final int HEADER_Y = 6;
+    private static final int RAIL_Y = 33;
+    private static final int FOOTER_Y = 39;
+    private static final int PANEL_HEIGHT = FOOTER_Y + 14;
 
     private static final long PANEL_DROP_MILLIS = 560L;
     private static final long PANEL_RETRACT_MILLIS = 260L;
@@ -275,11 +275,30 @@ public final class MapResetProgressHud {
         Component unit = Component.literal("%");
         int right = x + w - SIDE;
         int unitW = font.width(unit);
-        g.drawString(font, unit, right - unitW, y + 2, GOLD, false);
+        int tileH = 12;
+        int unitTileW = unitW + 4;
+        int unitTileX = right - unitTileW;
+        int boardY = y;
+        // 为 % 符号绘制配套的窄翻牌底牌，与数字翻牌器顶部保持 >= 4px 顶棚净空
+        GuiGeo unitTile = GuiGeo.begin(g);
+        int seam = tileH / 2;
+        unitTile.rect(unitTileX - 0.5f, boardY + 1.0f, unitTileX + unitTileW + 0.5f, boardY + tileH + 1.5f,
+                RailArt.a(0xFF000000, 0.55f));
+        unitTile.rectV(unitTileX, boardY, unitTileX + unitTileW, boardY + seam,
+                RailArt.a(RailArt.NIGHT_4, 0.95f), RailArt.a(RailArt.NIGHT_1, 0.95f));
+        unitTile.rectV(unitTileX, boardY + seam, unitTileX + unitTileW, boardY + tileH,
+                RailArt.a(RailArt.NIGHT_1, 0.95f), RailArt.a(RailArt.NIGHT_4, 0.85f));
+        unitTile.rect(unitTileX, boardY + seam - 0.5f, unitTileX + unitTileW, boardY + seam + 0.5f,
+                RailArt.a(0xFF000000, 0.8f));
+        unitTile.rectV(unitTileX, boardY, unitTileX + unitTileW, boardY + 1.0f,
+                RailArt.a(0xFFFFFFFF, 0.10f), RailArt.a(0xFFFFFFFF, 0));
+        unitTile.end();
+        g.drawString(font, unit, unitTileX + 2, boardY + 2, GOLD_BRIGHT, false);
+
         int tileW = 8;
         int boardW = Math.round(PERCENT_BOARD.tileWidth(tileW, 2));
-        int boardX = right - unitW - 3 - boardW;
-        PERCENT_BOARD.render(g, font, boardX, y - 1, tileW, 12, 2, IVORY,
+        int boardX = unitTileX - 2 - boardW;
+        PERCENT_BOARD.render(g, font, boardX, boardY, tileW, tileH, 2, IVORY,
                 RailArt.NIGHT_4, RailArt.NIGHT_1, 1.0f);
         return new int[] {leftEdge, boardX - 6};
     }
@@ -314,28 +333,34 @@ public final class MapResetProgressHud {
         }
     }
 
-    /** 提示行：左侧终点站，右侧当前整备阶段。 */
+    /** 提示行：左侧终点站（标签暗灰蓝 + 地图名香槟高亮），右侧当前整备阶段（菱形点缀 + 明亮状态色）。 */
     private static void renderFooter(GuiGraphics g, Font font, int x, int w, int y) {
         int left = x + SIDE + 2;
         int right = x + w - SIDE - 2;
         int span = right - left;
-        Component stageText = Component.translatable(switch (stage) {
+        boolean departing = stage == MapResetProgressTracker.Stage.DEPARTING;
+        Component stageName = Component.translatable(switch (stage) {
             case CARRIAGES -> "vote.habitrain_core.reset_hud.stage_carriages";
             case FIXTURES -> "vote.habitrain_core.reset_hud.stage_fixtures";
             case DEPARTING -> "vote.habitrain_core.reset_hud.stage_departing";
         });
+        Component stageText = Component.literal("◆ ")
+                .withStyle(style -> style.withColor(departing ? GOLD_BRIGHT : GOLD_DARK))
+                .append(stageName.copy().withStyle(style -> style.withColor(departing ? GOLD_BRIGHT : TEXT)));
         Component status = destination.getString().isBlank()
-                ? Component.translatable("vote.habitrain_core.reset_hud.free_move").withStyle(ChatFormatting.GRAY)
-                : Component.literal("▸ ").withStyle(ChatFormatting.GOLD)
+                ? Component.translatable("vote.habitrain_core.reset_hud.free_move")
+                        .withStyle(style -> style.withColor(TEXT_MUTED))
+                : Component.literal("▸ ").withStyle(style -> style.withColor(GOLD))
                         .append(Component.translatable("vote.habitrain_core.reset_hud.destination",
-                                destination.copy().withStyle(ChatFormatting.WHITE)).withStyle(ChatFormatting.GRAY));
+                                destination.copy().withStyle(style -> style.withColor(IVORY).withBold(true)))
+                                .withStyle(style -> style.withColor(TEXT_MUTED)));
         int stageW = Math.min(font.width(stageText), span * 2 / 5);
         int statusRoom = span - stageW - 12;
         if (statusRoom > 30) {
             g.drawString(font, TicketArt.fit(font, status, statusRoom), left, y, TEXT, false);
         }
         Component fittedStage = TicketArt.fit(font, stageText, stageW);
-        g.drawString(font, fittedStage, right - font.width(fittedStage), y, TEXT_MUTED, false);
+        g.drawString(font, fittedStage, right - font.width(fittedStage), y, departing ? GOLD_BRIGHT : TEXT, false);
     }
 
     // ==================== 工具 ====================

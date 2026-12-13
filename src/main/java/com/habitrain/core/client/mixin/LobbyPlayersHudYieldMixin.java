@@ -1,6 +1,7 @@
 package com.habitrain.core.client.mixin;
 
 import com.habitrain.core.client.gui.MapResetProgressHud;
+import com.habitrain.core.client.gui.TicketInventoryLayer;
 import io.wifi.starrailexpress.client.gui.LobbyPlayersRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -18,7 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class LobbyPlayersHudYieldMixin {
     @Inject(method = "renderHud", at = @At("HEAD"), cancellable = true)
     private static void habitrain$yieldToResetProgress(CallbackInfo ci) {
-        if (MapResetProgressHud.isOccupyingTop()) {
+        if (MapResetProgressHud.isOccupyingTop() || TicketInventoryLayer.isOccupyingScreen()) {
             ci.cancel();
         }
     }

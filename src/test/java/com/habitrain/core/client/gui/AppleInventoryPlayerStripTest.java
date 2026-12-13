@@ -44,11 +44,15 @@ class AppleInventoryPlayerStripTest {
                     assertTrue(hotbarY + TicketShopLayout.HOTBAR_HEIGHT < strip.top(), ctx);
                     assertTrue(strip.bottom() <= sh - 4, ctx);
 
-                    // 2. Zero collision with bottom-right TicketMenuTray closed stamp album (76x22 + 6 margin)
-                    int stampAlbumLeft = sw - Math.round(82.0f * trayScale);
+                    // 2. Zero collision with bottom-right TicketMenuTray closed stamp album (80x22 + 6 margin)
+                    int stampAlbumLeft = sw - Math.round(86.0f * trayScale);
                     int stampAlbumTop = sh - Math.round(28.0f * trayScale);
                     boolean overlapsTray = strip.right() > stampAlbumLeft && strip.bottom() > stampAlbumTop;
                     assertFalse(overlapsTray, "PlayerStrip must never collide with bottom-right stamp album: " + ctx);
+
+                    // 2b. Bottom scroll track stays strictly inside recessed well above the outer bottom brass border
+                    assertTrue(strip.trackTop() + strip.trackHeight() <= strip.bottom() - 2,
+                            "Scroll track must not cut into outer bottom brass border: " + ctx);
 
                     // 3. Zero collision with resting left-edge AppleInventoryCrewDocket corner
                     var docketGeo = AppleInventoryCrewDocket.solveDocketBounds(
@@ -64,15 +68,19 @@ class AppleInventoryPlayerStripTest {
                         assertFalse(overlapsDocket, "Resting CrewDocket must never overlap PlayerStrip: " + ctx);
                     }
 
-                    // 4. N + 0.5 half-exposed plaque invariant when overflowing
+                    // 4. N + 0.5 half-exposed plaque invariant & dedicated 12px outer chevron gutters when overflowing
                     if (players > strip.maxFullSlots()) {
                         assertTrue(strip.scrollable(), ctx);
                         assertTrue(strip.maxScrollPx() > 0, ctx);
+                        assertTrue(strip.viewportLeft() - strip.left() >= AppleInventoryPlayerStrip.ARROW_GUTTER_WIDTH,
+                                "Left chevron gutter must be separated from scissored card viewport: " + ctx);
+                        assertTrue(strip.right() - strip.viewportRight() >= AppleInventoryPlayerStrip.ARROW_GUTTER_WIDTH,
+                                "Right chevron gutter must be separated from scissored card viewport: " + ctx);
                         int peekIdx = strip.maxFullSlots();
                         int peekX = strip.cardScreenX(peekIdx, 0);
                         int exposedPx = strip.viewportRight() - peekX;
                         assertEquals(AppleInventoryPlayerStrip.CARD_WIDTH / 2, exposedPx,
-                                "Overflow plaque must expose exact half width (14px) as scroll affordance: " + ctx);
+                                "Overflow plaque must expose exact half width (17px) as scroll affordance: " + ctx);
                     } else {
                         assertFalse(strip.scrollable(), ctx);
                         assertEquals(0, strip.maxScrollPx(), ctx);
@@ -88,9 +96,9 @@ class AppleInventoryPlayerStripTest {
         // Magnetic ends
         assertEquals(0.0f, AppleInventoryPlayerStrip.computeSnapTarget(7.0f, maxScroll), 0.001f);
         assertEquals(250.0f, AppleInventoryPlayerStrip.computeSnapTarget(244.0f, maxScroll), 0.001f);
-        // Nearest half-plaque / full-plaque quantum (16px)
-        assertEquals(64.0f, AppleInventoryPlayerStrip.computeSnapTarget(61.0f, maxScroll), 0.001f);
-        assertEquals(48.0f, AppleInventoryPlayerStrip.computeSnapTarget(51.0f, maxScroll), 0.001f);
+        // Nearest half-plaque / full-plaque quantum (CARD_PITCH * 0.5f = 19px)
+        assertEquals(76.0f, AppleInventoryPlayerStrip.computeSnapTarget(72.0f, maxScroll), 0.001f);
+        assertEquals(57.0f, AppleInventoryPlayerStrip.computeSnapTarget(60.0f, maxScroll), 0.001f);
 
         // Lightweight mode snaps immediately without interpolation lag
         assertEquals(96.0f, AppleInventoryPlayerStrip.stepDampedScroll(0.0f, 96.0f, 0.016f, true), 0.001f);

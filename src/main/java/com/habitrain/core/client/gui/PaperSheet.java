@@ -191,7 +191,15 @@ final class PaperSheet {
                     }
                 }
                 if (pose.crumple() != 0.0f) {
-                    lz += pose.crumple() * h * (TicketArt.hash(seed * 7919 + k * 31) - 0.5f) * 2.0f;
+                    // 仅保留 3 道低频平滑 2D 连续热拱波（振幅 <= 0.005 * h），彻底消除逐顶点白噪声造成的尖刺锡纸畸变
+                    float amp = Mth.clamp(pose.crumple(), -0.005f, 0.005f) * h;
+                    float p0 = TicketArt.hash(seed * 37 + 11) * Mth.TWO_PI;
+                    float p1 = TicketArt.hash(seed * 73 + 29) * Mth.TWO_PI;
+                    float p2 = TicketArt.hash(seed * 109 + 47) * Mth.TWO_PI;
+                    float wave = 0.50f * Mth.sin((u * 1.35f + v * 0.90f) * Mth.TWO_PI + p0)
+                            + 0.32f * Mth.cos((u * 2.10f - v * 1.45f) * Mth.TWO_PI + p1)
+                            + 0.18f * Mth.sin((u * 0.75f + v * 2.25f) * Mth.TWO_PI + p2);
+                    lz += amp * wave;
                 }
                 if (lift != null) {
                     lz -= lift.at(u, v) * h;
@@ -321,19 +329,17 @@ final class PaperSheet {
                 float hl = Mth.sqrt(hx * hx + hy * hy + hz * hz);
                 float nh = Math.max(0.0f, (nx * hx + ny * hy + nz * hz) / hl);
                 float nh0 = Math.max(0.0f, -hz / hl);
-                this.specular[k] = Math.max(0.0f, pow40(nh) - pow40(nh0));
+                this.specular[k] = Math.max(0.0f, pow16(nh) - pow16(nh0));
             }
         }
     }
 
-    private static float pow40(float x) {
+    private static float pow16(float x) {
         if (x <= 0.0f) return 0.0f;
         float x2 = x * x;
         float x4 = x2 * x2;
         float x8 = x4 * x4;
-        float x16 = x8 * x8;
-        float x32 = x16 * x16;
-        return x32 * x8;
+        return x8 * x8;
     }
 
     /** 票面 (u, v) 处当前在屏幕上的位置（网格双线性插值）。 */

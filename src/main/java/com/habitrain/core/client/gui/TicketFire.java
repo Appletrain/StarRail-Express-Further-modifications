@@ -29,8 +29,8 @@ final class TicketFire {
     private final List<Mote> smoke = new ArrayList<>();
     private final float[] lightX = new float[MAX_LIGHTS];
     private final float[] lightY = new float[MAX_LIGHTS];
-    private final float[] scratchXs = new float[4];
-    private final float[] scratchYs = new float[4];
+    private final float[] scratchXs = new float[6];
+    private final float[] scratchYs = new float[6];
     private int lights;
 
     TicketFire(float seed) {
@@ -53,8 +53,9 @@ final class TicketFire {
         float d2x = qx - aspect * 0.90f;
         float d2y = (qy - 1.04f) * 0.72f;
         float r = Math.min(Mth.sqrt(d1x * d1x + d1y * d1y), Mth.sqrt(d2x * d2x + d2y * d2y) + 0.30f);
-        return r + (fbm(qx * 3.0f + this.seed, qy * 3.0f + this.seed * 0.7f) - 0.5f) * 0.5f
-                + (noise(qx * 11.0f + this.seed * 1.3f, qy * 11.0f + 4.0f) - 0.5f) * 0.06f;
+        return r + (fbm(qx * 3.0f + this.seed, qy * 3.0f + this.seed * 0.7f) - 0.5f) * 0.48f
+                + (noise(qx * 12.0f + this.seed * 1.3f, qy * 12.0f + 4.0f) - 0.5f) * 0.085f
+                + (Math.abs(noise(qx * 28.0f + this.seed * 2.1f, qy * 28.0f + 8.5f) - 0.5f) - 0.25f) * 0.045f;
     }
 
     private static float fract(float value) {
@@ -205,28 +206,33 @@ final class TicketFire {
         Mote m = new Mote();
         m.x = x;
         m.y = y;
-        m.vx = (this.random.nextFloat() - 0.5f) * 24.0f * scale;
-        m.vy = -(10.0f + this.random.nextFloat() * 30.0f) * scale;
-        m.life = 1.3f + this.random.nextFloat() * 1.3f;
-        m.size = (1.6f + this.random.nextFloat() * 3.8f) * scale;
+        m.vx = (this.random.nextFloat() - 0.5f) * 22.0f * scale;
+        m.vy = -(10.0f + this.random.nextFloat() * 28.0f) * scale;
+        m.life = 1.25f + this.random.nextFloat() * 1.15f;
+        m.size = (1.05f + this.random.nextFloat() * 2.10f) * Math.max(0.85f, scale);
         m.phase = this.random.nextFloat() * Mth.TWO_PI;
         m.angle = this.random.nextFloat() * Mth.TWO_PI;
-        m.spin = (this.random.nextFloat() - 0.5f) * 6.0f;
-        m.tumble = 1.5f + this.random.nextFloat() * 3.0f;
-        m.ember = this.random.nextFloat() < 0.6f;
+        m.spin = (this.random.nextFloat() - 0.5f) * 5.2f;
+        m.tumble = 1.6f + this.random.nextFloat() * 2.8f;
+        m.ember = this.random.nextFloat() < 0.55f;
         for (int i = 0; i < 4; i++) {
-            m.corner[i] = 0.7f + this.random.nextFloat() * 0.5f;
+            m.corner[i] = 0.72f + this.random.nextFloat() * 0.42f;
         }
         return m;
     }
 
+    void render(GuiGraphics g, float intensity, float fade) {
+        this.render(g, intensity, fade, 1.0f);
+    }
+
     /**
-     * 烟 → 火光（叠加）→ 纸灰 → 纸灰余烬与火星（叠加）。
+     * 烟（3 椭圆轻薄交叠）→ 火光（深琥珀小半径收敛叠加）→ 微卷炭灰细片 → 余烬与带暖晕拖尾火星。
      *
      * @param intensity 火光强度
      * @param fade      整体不透明度（退场末尾让残余粒子淡出）
+     * @param cover     当前背景暗幕覆盖度（随背景变亮自动收敛加法火光，杜绝白天浅蓝天空水蜜桃粉光团）
      */
-    void render(GuiGraphics g, float intensity, float fade) {
+    void render(GuiGraphics g, float intensity, float fade, float cover) {
         if (fade <= 0.01f) {
             return;
         }
@@ -234,27 +240,46 @@ final class TicketFire {
             GuiGeo haze = GuiGeo.begin(g);
             for (Mote m : this.smoke) {
                 float t = m.age / m.life;
-                float r = m.size * (1.0f + 2.2f * t);
-                float alpha = Mth.sin(Math.min(1.0f, t * 4.0f) * Mth.HALF_PI) * (1.0f - t) * 0.28f * fade;
-                haze.softGlow(m.x, m.y, r, r * 0.85f, 0xFF2E2925, Math.round(255 * alpha));
+                float r = m.size * (0.95f + 2.15f * t);
+                float alpha = Mth.sin(Math.min(1.0f, t * 3.5f) * Mth.HALF_PI)
+                        * (1.0f - t) * (1.0f - 0.35f * t) * 0.115f * fade;
+                int alphaByte = Math.round(255.0f * alpha);
+                if (alphaByte <= 1) {
+                    continue;
+                }
+                for (int lobe = 0; lobe < 3; lobe++) {
+                    float ang = m.phase + m.age * (0.42f + 0.14f * lobe) + lobe * (Mth.TWO_PI / 3.0f);
+                    float off = r * (0.24f + 0.11f * lobe);
+                    float lx = m.x + Mth.cos(ang) * off;
+                    float ly = m.y + Mth.sin(ang) * off * 0.72f;
+                    float rx = r * (1.08f - 0.10f * lobe);
+                    float ry = r * (0.68f + 0.09f * lobe);
+                    haze.softGlow(lx, ly, rx, ry, lobe == 0 ? 0xFF282320 : 0xFF3C3630, alphaByte);
+                }
             }
             haze.end();
         }
         if (this.lights > 0 && intensity > 0.01f) {
-            GuiGeo light = GuiGeo.glow(g);
-            for (int i = 0; i < this.lights; i++) {
-                float r = 34.0f + TicketArt.hash(i * 31 + this.sparks.size()) * 30.0f;
-                light.softGlow(this.lightX[i], this.lightY[i], r, r * 0.8f, 0xFFFF7A2A, Math.round(30 * intensity * fade));
+            float coverScale = 0.45f + 0.55f * Mth.clamp(cover, 0.0f, 1.0f);
+            int lightAlpha = Math.round(17.0f * intensity * fade * coverScale);
+            if (lightAlpha > 0) {
+                GuiGeo light = GuiGeo.glow(g);
+                for (int i = 0; i < this.lights; i++) {
+                    float r = 18.0f + TicketArt.hash(i * 31 + this.sparks.size()) * 16.0f;
+                    light.softGlow(this.lightX[i], this.lightY[i], r, r * 0.78f, 0xFFE86A1A, lightAlpha);
+                }
+                light.end();
             }
-            light.end();
         }
         if (!this.ash.isEmpty()) {
             GuiGeo dark = GuiGeo.begin(g);
             for (Mote m : this.ash) {
                 float t = m.age / m.life;
-                float alpha = (float) Math.pow(1.0f - t, 0.8f) * 0.85f * Math.min(1.0f, m.age * 10.0f) * fade;
-                int color = GuiGeo.lerpColor(0xFF2E1A10, 0xFF0D0A08, Math.min(1.0f, t * 2.5f));
-                this.flakeQuad(dark, m, 1.0f, RailArt.a(color, alpha));
+                float alpha = (float) Math.pow(1.0f - t, 1.25f) * 0.72f * Math.min(1.0f, m.age * 10.0f) * fade;
+                int color = t < 0.35f
+                        ? GuiGeo.lerpColor(0xFF3E2214, 0xFF2F2A26, t / 0.35f)
+                        : GuiGeo.lerpColor(0xFF2F2A26, 0xFF665E57, (t - 0.35f) / 0.65f);
+                this.flakeStrip(dark, m, 1.0f, RailArt.a(color, alpha));
             }
             dark.end();
         }
@@ -264,40 +289,65 @@ final class TicketFire {
         GuiGeo glow = GuiGeo.glow(g);
         for (Mote m : this.ash) {
             float t = m.age / m.life;
-            if (m.ember && t < 0.45f) {
-                float heat = 1.0f - t / 0.45f;
-                this.flakeQuad(glow, m, 0.55f, RailArt.a(0xFFFF6A1E, 0.8f * heat * fade));
+            if (m.ember && t < 0.42f) {
+                float heat = 1.0f - t / 0.42f;
+                this.flakeStrip(glow, m, 0.58f, RailArt.a(0xFFE85C16, 0.68f * heat * fade));
             }
         }
         for (Mote m : this.sparks) {
             float t = m.age / m.life;
             int color = t < 0.25f
-                    ? GuiGeo.lerpColor(0xFFFFF2C0, 0xFFFFB050, t / 0.25f)
-                    : GuiGeo.lerpColor(0xFFFFB050, 0xFFE0381A, (t - 0.25f) / 0.75f);
-            float alpha = (float) Math.pow(1.0f - t, 1.3f) * fade;
+                    ? GuiGeo.lerpColor(0xFFFFF0B8, 0xFFFF9E3D, t / 0.25f)
+                    : GuiGeo.lerpColor(0xFFFF9E3D, 0xFFD93214, (t - 0.25f) / 0.75f);
+            float alpha = (float) Math.pow(1.0f - t, 1.25f) * fade;
             int head = RailArt.a(color, alpha);
-            glow.line(m.x, m.y, m.x - m.vx * 0.04f, m.y - m.vy * 0.04f, m.size, head, RailArt.a(color, 0));
-            glow.diamond(m.x, m.y, m.size * 0.9f, m.size * 0.9f, head);
+            int mid = RailArt.a(0xFFE84A14, alpha * 0.52f);
+            float tailX = m.x - m.vx * 0.075f;
+            float tailY = m.y - m.vy * 0.075f;
+            glow.softGlow(m.x - m.vx * 0.014f, m.y - m.vy * 0.014f,
+                    m.size * 2.8f, m.size * 2.8f, 0xFFE84A14, Math.round(88.0f * alpha));
+            glow.line(m.x, m.y, (m.x + tailX) * 0.5f, (m.y + tailY) * 0.5f, m.size * 1.02f, head, mid);
+            glow.line((m.x + tailX) * 0.5f, (m.y + tailY) * 0.5f, tailX, tailY, m.size * 0.72f, mid, RailArt.a(color, 0));
+            glow.diamond(m.x, m.y, m.size * 0.88f, m.size * 0.88f, head);
         }
         glow.end();
     }
 
-    /** 不规则四边形纸灰，绕自身旋转并左右翻滚。 */
-    private void flakeQuad(GuiGeo geo, Mote m, float size, int color) {
-        float flip = 0.25f + 0.75f * Math.abs(Mth.cos(m.age * m.tumble + m.phase));
-        float[] xs = this.scratchXs;
-        float[] ys = this.scratchYs;
+    /** 细长微卷的不规则两段炭灰细片，彻底消除生硬的黑色几何大三角。 */
+    private void flakeStrip(GuiGeo geo, Mote m, float size, int color) {
+        if (((color >>> 24) & 0xFF) <= 1) {
+            return;
+        }
+        float tumbleCos = Mth.cos(m.age * m.tumble + m.phase);
+        float flip = 0.28f + 0.72f * Math.abs(tumbleCos);
+        float curl = m.size * size * 0.26f * tumbleCos;
+        float halfLen = m.size * size * 1.38f;
+        float w0 = m.size * size * 0.22f * m.corner[0] * flip;
+        float wMid = m.size * size * 0.36f * m.corner[1] * flip;
+        float w1 = m.size * size * 0.18f * m.corner[2] * flip;
+        float skew = (m.corner[3] - 0.9f) * halfLen * 0.35f;
+
         float cos = Mth.cos(m.angle);
         float sin = Mth.sin(m.angle);
-        for (int i = 0; i < 4; i++) {
-            float ang = i * Mth.HALF_PI + 0.35f * i;
-            float r = m.size * size * m.corner[i];
-            float lx = Mth.cos(ang) * r * flip;
-            float ly = Mth.sin(ang) * r;
-            xs[i] = m.x + lx * cos - ly * sin;
-            ys[i] = m.y + lx * sin + ly * cos;
-        }
-        geo.quad(xs[0], ys[0], color, xs[1], ys[1], color, xs[2], ys[2], color, xs[3], ys[3], color);
+        float[] xs = this.scratchXs;
+        float[] ys = this.scratchYs;
+        // 6 顶点分两段弯曲细片：左端(-halfLen, curl*0.6) -> 中腰(skew, -curl) -> 右端(+halfLen, curl*0.8)
+        putRot(xs, ys, 0, m.x, m.y, -halfLen, curl * 0.6f - w0, cos, sin);
+        putRot(xs, ys, 1, m.x, m.y, -halfLen, curl * 0.6f + w0, cos, sin);
+        putRot(xs, ys, 2, m.x, m.y, skew, -curl - wMid, cos, sin);
+        putRot(xs, ys, 3, m.x, m.y, skew, -curl + wMid, cos, sin);
+        putRot(xs, ys, 4, m.x, m.y, halfLen, curl * 0.8f - w1, cos, sin);
+        putRot(xs, ys, 5, m.x, m.y, halfLen, curl * 0.8f + w1, cos, sin);
+
+        int tipColor = TicketArt.fade(color, 0.78f);
+        geo.quad(xs[0], ys[0], tipColor, xs[1], ys[1], tipColor, xs[3], ys[3], color, xs[2], ys[2], color);
+        geo.quad(xs[2], ys[2], color, xs[3], ys[3], color, xs[5], ys[5], tipColor, xs[4], ys[4], tipColor);
+    }
+
+    private static void putRot(float[] xs, float[] ys, int idx, float ox, float oy,
+                               float lx, float ly, float cos, float sin) {
+        xs[idx] = ox + lx * cos - ly * sin;
+        ys[idx] = oy + lx * sin + ly * cos;
     }
 
     private static final class Mote {

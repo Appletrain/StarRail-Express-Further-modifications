@@ -5,7 +5,9 @@ import dev.kosmx.playerAnim.api.layered.AnimationStack;
 import dev.kosmx.playerAnim.api.layered.IAnimation;
 import dev.kosmx.playerAnim.core.util.Vec3f;
 import dev.kosmx.playerAnim.minecraftApi.PlayerAnimationAccess;
+import java.util.Collections;
 import java.util.Map;
+import java.util.WeakHashMap;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -24,26 +26,54 @@ public final class MvpStillPose implements IAnimation {
     /** 身体侧转的角度；头部反向转回同样的角度，正对镜头。 */
     public static final float BODY_TURN_DEGREES = 24.0f;
 
-    private static final Map<String, Vec3f> ROTATIONS = Map.of(
+    private static final int LAYER_PRIORITY = 1000;
+    private static final Map<AbstractClientPlayer, MvpStillPose> INSTANCES =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    private static final Map<String, Vec3f> UNARMED_ROTATIONS = Map.of(
             "head", new Vec3f(0.22f, -(float) Math.toRadians(BODY_TURN_DEGREES), 0.26f),
             "torso", new Vec3f(0.07f, 0.0f, 0.0f),
-            "rightArm", new Vec3f(-0.06f, 0.0f, 0.05f),
+            "rightArm", new Vec3f(-0.06f, 0.0f, 0.06f),
             "leftArm", new Vec3f(0.04f, 0.0f, -0.04f),
             "rightLeg", new Vec3f(0.0f, 0.0f, 0.03f),
             "leftLeg", new Vec3f(0.0f, 0.0f, -0.03f));
 
-    private MvpStillPose() {
+    /** 持械姿态：右臂适度外展抬腕并外旋，使匕首/左轮/撬棍脱离深色胸口衣摆，形成清晰可读的悬疑剪影。 */
+    private static final Map<String, Vec3f> ARMED_ROTATIONS = Map.of(
+            "head", new Vec3f(0.22f, -(float) Math.toRadians(BODY_TURN_DEGREES), 0.26f),
+            "torso", new Vec3f(0.07f, 0.0f, 0.0f),
+            "rightArm", new Vec3f(-0.62f, -0.32f, 0.42f),
+            "leftArm", new Vec3f(0.05f, 0.0f, -0.06f),
+            "rightLeg", new Vec3f(0.0f, 0.0f, 0.03f),
+            "leftLeg", new Vec3f(0.0f, 0.0f, -0.03f));
+
+    private volatile boolean armed;
+
+    private MvpStillPose(boolean armed) {
+        this.armed = armed;
     }
 
     /** 给预览玩家挂上固定姿势；Player Animator 不可用时保持原版站姿。 */
     public static void apply(AbstractClientPlayer player) {
+        apply(player, false);
+    }
+
+    /** 给预览玩家挂上固定姿势（持械时右臂外展抬腕以分离武器剪影）。 */
+    public static void apply(AbstractClientPlayer player, boolean armed) {
         if (player == null) {
+            return;
+        }
+        MvpStillPose existing = INSTANCES.get(player);
+        if (existing != null) {
+            existing.armed = armed;
             return;
         }
         try {
             AnimationStack stack = PlayerAnimationAccess.getPlayerAnimLayer(player);
             if (stack != null) {
-                stack.addAnimLayer(1000, new MvpStillPose());
+                MvpStillPose created = new MvpStillPose(armed);
+                stack.addAnimLayer(LAYER_PRIORITY, created);
+                INSTANCES.put(player, created);
             }
         } catch (Throwable t) {
             LOGGER.warn("Failed to pose MVP preview player {}: {}", player.getUUID(), t.getMessage());
@@ -59,7 +89,7 @@ public final class MvpStillPose implements IAnimation {
     public @NotNull Vec3f get3DTransform(@NotNull String modelName, @NotNull TransformType type, float tickDelta,
                                          @NotNull Vec3f value0) {
         if (type == TransformType.ROTATION) {
-            Vec3f rotation = ROTATIONS.get(modelName);
+            Vec3f rotation = (this.armed ? ARMED_ROTATIONS : UNARMED_ROTATIONS).get(modelName);
             if (rotation != null) {
                 return rotation;
             }

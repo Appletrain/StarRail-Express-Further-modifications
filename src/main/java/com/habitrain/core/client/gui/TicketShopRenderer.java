@@ -18,7 +18,9 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.ItemCooldowns;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -334,10 +336,12 @@ public final class TicketShopRenderer {
         geo.line(x + 8.0f, ruleY + 1.4f, x + w - 8.0f, ruleY + 1.4f, 0.5f, RailArt.a(RailArt.BRASS_DIM, 0.45f));
         geo.diamond(x + w * 0.5f, ruleY, 2.2f, 1.5f, RailArt.BRASS_LIGHT);
 
-        // 4. Double Brushed-Brass Chamfer Border & 4 Corner Micro-Rivets
+        // 3.5 / 4. Double Brushed-Brass Chamfer Border & 4 Corner Micro-Rivets (F6 简洁模式收敛为单线利落边框)
         geo.outline(RailArt.chamfer(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 4.0f), 1.0f, RailArt.BRASS_DIM);
-        geo.outline(RailArt.chamfer(x + 2.0f, y + 2.0f, w - 4.0f, h - 4.0f, 3.0f), 0.6f, CASE_INNER_TRIM);
-        drawCornerRivets(geo, x, y, w, h);
+        if (!lightweight) {
+            geo.outline(RailArt.chamfer(x + 2.0f, y + 2.0f, w - 4.0f, h - 4.0f, 3.0f), 0.6f, CASE_INNER_TRIM);
+            drawCornerRivets(geo, x, y, w, h);
+        }
 
         // 5. Level -1: 5px-Inset Recessed Velvet Tray
         geo.convexV(RailArt.chamfer(tx, ty, tw, th, 2.5f), ty, ty + th, WELL_TOP, WELL_BOTTOM);
@@ -385,19 +389,73 @@ public final class TicketShopRenderer {
         int titleY = Math.round(y + (headerH - 1.0f - font.lineHeight) * 0.5f);
         g.drawString(font, title, titleX, titleY, HEADER_TITLE_INK, false);
 
-        // Optional subtle item-count micro-tag next to left crest when header has ample room
-        if (w >= 230.0f) {
-            String countTag = String.valueOf(layout.count());
+        // Item-count / visible scroll range micro-tag in header (e.g. "1–8 / 12" when scrollable)
+        if (w >= 176.0f) {
+            String countTag = buildHeaderCountTag(layout);
             float tagScale = TicketArt.crispAscii(0.75f);
-            float maxLeftRight = titleX - 10.0f;
-            if (x + 19.0f + font.width(countTag) * tagScale < maxLeftRight) {
+            float tagW = font.width(countTag) * tagScale;
+            float rightSlotX = x + w - 8.0f - tagW;
+            if (rightSlotX > titleX + titleW + 6.0f) {
+                int tagCol = isScrollable()
+                        ? RailArt.a(RailArt.BRASS_LIGHT, 0.90f)
+                        : RailArt.a(RailArt.TEXT_MUTED, 0.82f);
                 TicketArt.drawScaled(g, font, Component.literal(countTag),
-                        x + 18.5f, y + 7.5f, tagScale, RailArt.a(RailArt.TEXT_MUTED, 0.82f));
+                        TicketArt.snap(rightSlotX), TicketArt.snap(y + (headerH - 1.0f - 8.0f * tagScale) * 0.5f),
+                        tagScale, tagCol);
             }
         }
 
         g.flush();
         RenderSystem.enableDepthTest();
+    }
+
+    private String buildHeaderCountTag(TicketShopLayout l) {
+        if (!isScrollable()) {
+            return String.valueOf(l.count());
+        }
+        int rowPitch = l.cardHeight() + l.gap();
+        int firstRow = Mth.clamp((int) Math.floor((scrollY + rowPitch * 0.35f) / Math.max(1, rowPitch)),
+                0, Math.max(0, l.totalRows() - 1));
+        int lastRow = Mth.clamp((int) Math.floor((scrollY + l.viewportCardsHeight() - rowPitch * 0.25f) / Math.max(1, rowPitch)),
+                firstRow, l.totalRows() - 1);
+        int firstItem = Math.min(l.count(), firstRow * l.columns() + 1);
+        int lastItem = Math.min(l.count(), (lastRow + 1) * l.columns());
+        return firstItem + "–" + lastItem + "/" + l.count();
+    }
+
+    /**
+     * 在所有商品卡片绘制完毕后叠加视口顶/底渐隐暗幕与高反差滑块，确保滚动截断处自然消隐且余量一目了然。
+     */
+    public void renderViewportOverlay(GuiGraphics g) {
+        if (layout == null || !isScrollable()) {
+            return;
+        }
+        float vx0 = layout.trayLeft() + 1.0f;
+        float vx1 = layout.trayLeft() + layout.trayWidth() - layout.scrollbarGutter() - 1.0f;
+        float vy0 = layout.viewportTop();
+        float vy1 = layout.viewportBottom();
+        float maxScroll = Math.max(1.0f, layout.maxScrollPx());
+
+        GuiGeo geo = GuiGeo.begin(g);
+        if (scrollY > 1.0f) {
+            float fadeA = Mth.clamp(scrollY / 14.0f, 0.0f, 1.0f);
+            float fh = Math.min(10.0f, (vy1 - vy0) * 0.22f);
+            geo.rectV(vx0, vy0, vx1, vy0 + fh,
+                    RailArt.a(0xFF050914, 0.88f * fadeA), RailArt.a(0xFF050914, 0.0f));
+        }
+        if (scrollY < maxScroll - 1.0f) {
+            float rem = maxScroll - scrollY;
+            float fadeA = Mth.clamp(rem / 14.0f, 0.0f, 1.0f);
+            float fh = Math.min(11.0f, (vy1 - vy0) * 0.24f);
+            geo.rectV(vx0, vy1 - fh, vx1, vy1,
+                    RailArt.a(0xFF050914, 0.0f), RailArt.a(0xFF050914, 0.92f * fadeA));
+            float cx = (vx0 + vx1) * 0.5f;
+            float cy = vy1 - 2.4f;
+            int hintCol = RailArt.a(RailArt.BRASS_LIGHT, 0.72f * fadeA);
+            geo.tri(cx - 2.4f, cy - 1.3f, hintCol, cx + 2.4f, cy - 1.3f, hintCol, cx, cy + 1.1f, hintCol);
+        }
+        drawVerticalScrollbar(geo, layout);
+        geo.end();
     }
 
     private static void drawCornerRivets(GuiGeo geo, float x, float y, float w, float h) {
@@ -477,20 +535,26 @@ public final class TicketShopRenderer {
     }
 
     private void drawVerticalScrollbar(GuiGeo geo, TicketShopLayout l) {
-        float trackX = l.trayLeft() + l.trayWidth() - 4.2f;
-        float trackTop = l.trayTop() + 4.0f;
-        float trackH = Math.max(12.0f, l.trayHeight() - 8.0f);
-        geo.rect(trackX, trackTop, trackX + 2.0f, trackTop + trackH, 0xB003050B);
-        geo.rectOutline(trackX - 0.3f, trackTop - 0.3f, trackX + 2.3f, trackTop + trackH + 0.3f,
-                0.45f, 0x3A8A6A35);
+        float trackW = 3.0f;
+        float trackX = l.trayLeft() + l.trayWidth() - trackW - 2.2f;
+        float trackTop = l.trayTop() + 3.5f;
+        float trackH = Math.max(12.0f, l.trayHeight() - 7.0f);
+        geo.rect(trackX - 0.5f, trackTop - 0.5f, trackX + trackW + 0.5f, trackTop + trackH + 0.5f, 0xDF020409);
+        geo.rectOutline(trackX - 0.5f, trackTop - 0.5f, trackX + trackW + 0.5f, trackTop + trackH + 0.5f,
+                0.55f, 0x728A6A35);
 
         float maxScroll = Math.max(1.0f, l.maxScrollPx());
         float thumbH = computeThumbHeight(trackH, l);
         float travel = Math.max(0.0f, trackH - thumbH);
         float thumbY = trackTop + travel * Mth.clamp(scrollY / maxScroll, 0.0f, 1.0f);
-        int thumbTopCol = draggingScrollbar ? RailArt.CHAMPAGNE : RailArt.BRASS_LIGHT;
-        int thumbBotCol = draggingScrollbar ? RailArt.BRASS_LIGHT : RailArt.BRASS;
-        geo.rectV(trackX, thumbY, trackX + 2.0f, thumbY + thumbH, thumbTopCol, thumbBotCol);
+        int thumbTopCol = draggingScrollbar ? 0xFFFFFFFF : RailArt.CHAMPAGNE;
+        int thumbBotCol = draggingScrollbar ? RailArt.CHAMPAGNE : RailArt.BRASS;
+        geo.rectV(trackX, thumbY, trackX + trackW, thumbY + thumbH, thumbTopCol, thumbBotCol);
+        if (thumbH >= 10.0f) {
+            float midY = thumbY + thumbH * 0.5f;
+            geo.line(trackX + 0.5f, midY - 1.2f, trackX + trackW - 0.5f, midY - 1.2f, 0.45f, 0x883A2810);
+            geo.line(trackX + 0.5f, midY + 1.2f, trackX + trackW - 0.5f, midY + 1.2f, 0.45f, 0x883A2810);
+        }
     }
 
     public void renderItem(StoreItemWidget widget, GuiGraphics g, int mouseX, int mouseY) {
@@ -521,14 +585,21 @@ public final class TicketShopRenderer {
         hoverProgress.put(widget, hoverT);
 
         boolean affordable = canAfford(entry, price.effective());
-        float cooldownPct = (mc.player != null && !entry.stack().isEmpty())
-                ? mc.player.getCooldowns().getCooldownPercent(entry.stack().getItem(), 0.0f)
-                : 0.0f;
-        boolean muted = !affordable || cooldownPct > 0.001f;
+        float cooldownPct = 0.0f;
+        int cooldownRemainingSec = 0;
+        if (mc.player != null && !entry.stack().isEmpty()) {
+            ItemCooldowns cds = mc.player.getCooldowns();
+            cooldownPct = cds.getCooldownPercent(entry.stack().getItem(), 0.0f);
+            if (cooldownPct > 0.001f) {
+                cooldownRemainingSec = resolveRemainingCooldownSeconds(cds, entry.stack().getItem());
+            }
+        }
+        boolean onCooldown = cooldownPct > 0.001f;
+        boolean muted = !affordable || onCooldown;
 
         float w = widget.getWidth();
         float h = widget.getHeight();
-        float liftY = lightweight ? (selected ? -1.0f : 0.0f) : (-1.5f * hoverT);
+        float liftY = lightweight ? 0.0f : (-1.2f * hoverT);
 
         boolean scissored = layout.scrollable();
         if (scissored) {
@@ -622,14 +693,16 @@ public final class TicketShopRenderer {
             Font font = mc.font;
             String rawName = entry.stack().getHoverName().getString();
             float nameScale = TicketArt.crispFor(rawName, 0.75f);
-            int maxNameLogicalW = Math.max(12, (int) Math.floor((w - 5.0f) / nameScale));
+            int maxNameLogicalW = Math.max(12, (int) Math.floor((w - 2.4f) / nameScale));
             String shownName = rawName;
             if (font.width(shownName) > maxNameLogicalW) {
                 int ellipsisW = font.width("…");
                 shownName = font.plainSubstrByWidth(shownName, Math.max(4, maxNameLogicalW - ellipsisW)) + "…";
             }
-            int nameInk = muted ? 0xFF9AA3B8 : (selected ? RailArt.CHAMPAGNE : 0xFFEEE8DA);
-            float nameY = Math.max(1.5f, (12.0f - font.lineHeight * nameScale) * 0.5f + 0.5f);
+            int nameInk = muted
+                    ? (affordable ? 0xFFD0D8EA : 0xFFC5CEE0)
+                    : (selected ? RailArt.CHAMPAGNE : 0xFFF4EFE2);
+            float nameY = Math.max(1.2f, (12.0f - font.lineHeight * nameScale) * 0.5f + 0.4f);
             TicketArt.drawCentered(g, font, Component.literal(shownName),
                     TicketArt.snap(w * 0.5f), TicketArt.snap(nameY), nameScale, nameInk);
 
@@ -637,19 +710,57 @@ public final class TicketShopRenderer {
             int itemX = Math.round((w - 16.0f) * 0.5f);
             int itemY = 17;
             g.renderItem(entry.stack(), itemX, itemY);
-            g.renderItemDecorations(font, entry.stack(), itemX, itemY);
+            // Suppress default oversized stack-count text so we can tuck count cleanly inside the circular medallion
+            g.renderItemDecorations(font, entry.stack(), itemX, itemY, "");
 
-            if (cooldownPct > 0.001f) {
-                int cdH = Math.max(1, Math.round(16.0f * cooldownPct));
-                g.fill(itemX, itemY + (16 - cdH), itemX + 16, itemY + 16, 0x7A090D18);
+            int stackCount = entry.stack().getCount();
+            if (stackCount > 1 && !onCooldown) {
+                g.flush();
+                RenderSystem.disableDepthTest();
+                String cntStr = "×" + stackCount;
+                float cntScale = TicketArt.crispAscii(0.75f);
+                float cntW = font.width(cntStr) * cntScale;
+                float cntH = 8.0f * cntScale;
+                float cntRight = medCx + 8.6f;
+                float cntTop = medCy + 8.4f - cntH;
+                GuiGeo badge = GuiGeo.begin(g);
+                badge.rect(cntRight - cntW - 1.2f, cntTop - 0.6f, cntRight + 0.8f, cntTop + cntH + 0.2f, 0xCC060B16);
+                badge.end();
+                TicketArt.drawScaled(g, font, Component.literal(cntStr),
+                        TicketArt.snap(cntRight - cntW), TicketArt.snap(cntTop), cntScale, RailArt.CHAMPAGNE);
             }
 
-            // Bottom stub price: STRICTLY 1.0f native integer-pixel font scale (zero 0.85f stroke breakage!)
+            if (onCooldown) {
+                g.flush();
+                RenderSystem.disableDepthTest();
+                GuiGeo cdGeo = GuiGeo.begin(g);
+                // 圆形径向暗幕 + 围绕徽章外圈的琥珀金冷却倒计时圆弧（彻底消除生硬灰方块压圆环的破形感）
+                cdGeo.disc(medCx, medCy, 9.9f, 9.9f, 0xBD060A15, 0x9E060A15);
+                float startA = -Mth.HALF_PI;
+                float sweepA = Mth.TWO_PI * Mth.clamp(cooldownPct, 0.02f, 1.0f);
+                cdGeo.arc(medCx, medCy, 9.35f, 10.65f, 1.0f, startA, startA + sweepA, 0xFFE8B866, 0xFFD09542);
+                cdGeo.end();
+                if (cooldownRemainingSec > 0) {
+                    String secStr = cooldownRemainingSec + "s";
+                    float secScale = TicketArt.crispAscii(0.75f);
+                    float secW = font.width(secStr) * secScale;
+                    float secY = medCy - (8.0f * secScale) * 0.5f + 0.3f;
+                    g.pose().pushPose();
+                    g.pose().translate(TicketArt.snap(medCx - secW * 0.5f), TicketArt.snap(secY), 0.0f);
+                    g.pose().scale(secScale, secScale, 1.0f);
+                    g.drawString(font, secStr, 0, 0, 0xFFF4EAD2, true);
+                    g.pose().popPose();
+                }
+            }
+
+            // Bottom stub price: STRICTLY 1.0f native integer-pixel font scale; decouple cooldown from unaffordable!
             String glyph = entry.currency() == ShopEntry.Currency.MINIGAME_TOKEN ? "◆" : "\uE781";
             String priceText = price.effective() + glyph;
             int priceInk;
-            if (muted) {
+            if (!affordable) {
                 priceInk = PRICE_CORAL_UNAFFORDABLE;
+            } else if (onCooldown) {
+                priceInk = 0xFFC2CCDF;
             } else if (price.effective() < price.base()) {
                 priceInk = PRICE_DISCOUNT;
             } else if (price.effective() > price.base()) {
@@ -844,15 +955,57 @@ public final class TicketShopRenderer {
                     .withStyle(discounted ? ChatFormatting.GREEN : ChatFormatting.RED));
         }
         if (mc.player != null && !hoveredEntry.stack().isEmpty()) {
-            float cd = mc.player.getCooldowns().getCooldownPercent(hoveredEntry.stack().getItem(), 0.0f);
-            if (cd > 0.001f) {
-                lines.add(Component.translatable("inventory.habitrain_core.ticket.cooldown",
-                        Math.round(cd * 100.0f)).withStyle(ChatFormatting.GRAY));
+            ItemCooldowns cds = mc.player.getCooldowns();
+            float cd = cds.getCooldownPercent(hoveredEntry.stack().getItem(), 0.0f);
+            if (cd > 0.001f && !hasExistingCooldownTooltipLine(lines)) {
+                int sec = resolveRemainingCooldownSeconds(cds, hoveredEntry.stack().getItem());
+                if (sec > 0) {
+                    lines.add(Component.translatable("tip.cooldown", sec + "s").withStyle(ChatFormatting.GRAY));
+                } else {
+                    lines.add(Component.translatable("inventory.habitrain_core.ticket.cooldown",
+                            Math.round(cd * 100.0f)).withStyle(ChatFormatting.GRAY));
+                }
             }
         }
         int x = hovered.isHovered() ? mouseX : hovered.getX() + hovered.getWidth() / 2;
         int y = hovered.isHovered() ? mouseY : hovered.getY();
         g.renderTooltip(mc.font, lines, hoveredEntry.stack().getTooltipImage(), x, y);
+    }
+
+    /**
+     * Exact Intermediary-safe remaining cooldown seconds derived strictly from public {@link ItemCooldowns#getCooldownPercent}:
+     * probes {@code partialTicks = 0} vs {@code partialTicks = 20} (1 second = 20 ticks).
+     */
+    public static int resolveRemainingCooldownSeconds(ItemCooldowns cds, net.minecraft.world.item.Item item) {
+        float p0 = cds.getCooldownPercent(item, 0.0f);
+        if (p0 <= 0.001f) {
+            return 0;
+        }
+        float p20 = cds.getCooldownPercent(item, 20.0f);
+        if (p20 <= 0.0f) {
+            return 1;
+        }
+        float deltaPerSec = p0 - p20;
+        if (deltaPerSec <= 1.0e-5f) {
+            return Math.max(1, Math.round(p0 * 30.0f));
+        }
+        return Math.max(1, Mth.ceil(p0 / deltaPerSec - 1.0e-4f));
+    }
+
+    private static boolean hasExistingCooldownTooltipLine(List<Component> lines) {
+        for (Component line : lines) {
+            if (line.getContents() instanceof TranslatableContents tc) {
+                String key = tc.getKey();
+                if ("tip.cooldown".equals(key) || (key != null && key.contains("cooldown"))) {
+                    return true;
+                }
+            }
+            String s = line.getString();
+            if (s.contains("冷却中") || s.contains("Cooldown:")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private record Price(int base, int effective, boolean apple) {

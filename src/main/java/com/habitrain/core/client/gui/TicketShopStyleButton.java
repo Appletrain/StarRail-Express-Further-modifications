@@ -30,7 +30,7 @@ public final class TicketShopStyleButton extends Button {
         }
     }
 
-    private void refreshLabel() {
+    public void refreshLabel() {
         setMessage(Component.translatable(KEY + (ClientVisualPreferences.isDecoratedShopEnabled()
                 ? ".decorated" : ".original")));
     }

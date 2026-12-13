@@ -252,7 +252,8 @@ public final class DollTailorClient {
     }
     private static void hud(GuiGraphics g) {
         var mc = Minecraft.getInstance();
-        if (mc.player == null || mc.options.hideGui || mc.player.isSpectator()) return;
+        if (mc.player == null || mc.options.hideGui || mc.player.isSpectator()
+                || mc.screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen) return;
         int w = g.guiWidth(), h = g.guiHeight(), cx = w / 2, cy = h / 2;
         if (casting()) {
             int edge = Math.min(w, h) / 5;

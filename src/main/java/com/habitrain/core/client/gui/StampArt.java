@@ -21,6 +21,8 @@ final class StampArt {
 
     static final int PAPER_TOP = 0xFFF6EEDB;
     static final int PAPER_BOTTOM = 0xFFE3D4B4;
+    static final int LANDSCAPE_PAPER_TOP = 0xFFDCCBA8;
+    static final int LANDSCAPE_PAPER_BOTTOM = 0xFFC4B18D;
     static final int PAPER_EDGE = 0x66755A30;
     static final int INK_LIGHT = 0xFFF8EEDA;
     /** 邮戳用浅色油墨：深色邮票色块上也看得清。 */
@@ -115,18 +117,27 @@ final class StampArt {
         float py1 = h - panelInset;
         float bandH = bandHeight(face);
         float bandTop = labelBottom ? py1 - bandH : py0;
+        float iconAreaH = labelBottom ? (bandTop - py0) : (py1 - bandTop - bandH);
         float iconCx = w / 2.0f;
-        float iconCy = labelBottom ? (py0 + bandTop) / 2.0f + 0.5f : (bandTop + bandH + py1) / 2.0f - 0.5f;
-        float ovalRx = (px1 - px0) * 0.36f;
-        float ovalRy = Math.min(ovalRx * 1.12f, ((labelBottom ? bandTop - py0 : py1 - bandTop - bandH) - 4.0f) * 0.5f);
+        float ovalRx = (px1 - px0) * 0.34f;
+        float ovalRy = Math.min(ovalRx * 0.96f, Math.max(6.5f, (iconAreaH - 5.2f) * 0.44f));
+        // 将椭圆画框与线框图标中心向露在车票外侧的那一端偏移约 4 DU，确保静止露头态图标 100% 完整可见、绝不被票沿腰斩
+        float iconCy = labelBottom
+                ? Math.max(py0 + ovalRy + 1.8f, bandTop - ovalRy - 2.4f)
+                : Math.min(py1 - ovalRy - 1.8f, bandTop + bandH + ovalRy + 2.4f);
         cache.prepare(face, w, h, labelBottom, false, lightweight);
         float opacity = alpha;
         if (!cache.paper.ready()) {
             alpha = 1.0f;
             GuiGeo geo = GuiGeo.record();
-            // 落在票面/背景上的投影
-            geo.convexV(RailArt.chamfer(1.2f, 1.8f, w, h, 1.5f), 0, h, RailArt.a(0xFF000000, 0.3f * alpha),
-                    RailArt.a(0xFF000000, 0.42f * alpha));
+            // 落在票面/背景上的投影（F6 简洁模式保留 1px 清晰轻薄硬投影，维持邮票层次感）
+            if (lightweight) {
+                geo.convexV(RailArt.chamfer(1.0f, 1.0f, w, h, 2.0f), 0, h,
+                        RailArt.a(0xFF000000, 0.28f * alpha), RailArt.a(0xFF000000, 0.34f * alpha));
+            } else {
+                geo.convexV(RailArt.chamfer(1.2f, 1.8f, w, h, 1.5f), 0, h, RailArt.a(0xFF000000, 0.3f * alpha),
+                        RailArt.a(0xFF000000, 0.42f * alpha));
+            }
             perforated(geo, w, h, tooth, PAPER_TOP, PAPER_BOTTOM, lightweight);
             // 色块 + 凹版细线
             geo.rectV(px0, py0, px1, py1, TicketArt.fade(ink.top, alpha), TicketArt.fade(ink.bottom, alpha));
@@ -172,24 +183,25 @@ final class StampArt {
         int labelColor = TicketArt.fade(face.locked ? 0xFFC8C8CC : INK_LIGHT, alpha);
         float lineH = 8.0f * face.labelScale + 1.0f;
         float textTop = bandTop + (bandH - lineH * face.label.size() + 1.0f) / 2.0f;
+        float labelCenterX = face.restricted ? (w / 2.0f - 2.4f) : (w / 2.0f);
         for (FormattedCharSequence line : face.label) {
             float lw = font.width(line) * face.labelScale;
             g.pose().pushPose();
-            g.pose().translate(w / 2.0f - lw / 2.0f, textTop, 0.0f);
+            g.pose().translate(labelCenterX - lw / 2.0f, textTop, 0.0f);
             g.pose().scale(face.labelScale, face.labelScale, 1.0f);
             g.drawString(font, line, 0, 0, labelColor, false);
             g.pose().popPose();
             textTop += lineH;
         }
         float tiny = crispDu("00", 0.5f, k);
-        float numberY = labelBottom ? py0 + 1.9f : py1 - 1.9f - 8.0f * tiny;
+        float numberY = labelBottom ? py0 + 1.8f : py1 - 1.8f - 8.0f * tiny;
         TicketArt.drawScaled(g, font, face.numberText, px0 + 2.0f, numberY, tiny,
                 TicketArt.fade(INK_LIGHT, alpha * 0.9f));
         TicketArt.drawRight(g, font, HABI, px1 - 2.0f, numberY, tiny,
-                TicketArt.fade(INK_LIGHT, alpha * 0.55f));
+                TicketArt.fade(INK_LIGHT, alpha * 0.58f));
 
         if (face.restricted) {
-            opBadge(g, font, w - 2.6f, labelBottom ? h - 2.6f : 2.6f, alpha, k);
+            opBadge(g, font, w - 7.6f, labelBottom ? h - 8.2f : 8.2f, alpha, k);
         }
         if (face.locked) {
             voidOverprint(g, font, w, h, alpha, k);
@@ -222,9 +234,14 @@ final class StampArt {
         if (!cache.paper.ready()) {
             alpha = 1.0f;
             GuiGeo geo = GuiGeo.record();
-            geo.convexV(RailArt.chamfer(1.2f, 1.6f, w, h, 1.5f), 0, h, RailArt.a(0xFF000000, 0.3f * alpha),
-                    RailArt.a(0xFF000000, 0.42f * alpha));
-            perforated(geo, w, h, tooth, PAPER_TOP, PAPER_BOTTOM, lightweight);
+            if (lightweight) {
+                geo.convexV(RailArt.chamfer(1.0f, 1.0f, w, h, 2.0f), 0, h,
+                        RailArt.a(0xFF000000, 0.28f * alpha), RailArt.a(0xFF000000, 0.34f * alpha));
+            } else {
+                geo.convexV(RailArt.chamfer(1.2f, 1.6f, w, h, 1.5f), 0, h, RailArt.a(0xFF000000, 0.3f * alpha),
+                        RailArt.a(0xFF000000, 0.42f * alpha));
+            }
+            perforated(geo, w, h, tooth, LANDSCAPE_PAPER_TOP, LANDSCAPE_PAPER_BOTTOM, lightweight);
             geo.rectV(px0, py0, px1, py1, TicketArt.fade(ink.top, alpha), TicketArt.fade(ink.bottom, alpha));
             for (float y = py0 + 1.2f; !lightweight && y < py1; y += 1.6f) {
                 geo.rect(px0, y, px1, y + 0.35f, RailArt.a(0xFFFFFFFF, 0.06f * alpha));
@@ -265,7 +282,7 @@ final class StampArt {
             textTop += lineH;
         }
         if (face.restricted) {
-            opBadge(g, font, w - 2.4f, 2.4f, alpha, k);
+            opBadge(g, font, w - 8.4f, 8.2f, alpha, k);
         }
         if (face.locked) {
             voidOverprint(g, font, w, h, alpha, k);
@@ -342,15 +359,16 @@ final class StampArt {
         }
     }
 
-    /** 管理员菜单项：露在外侧的那个角上一枚红色小圆标「OP」，压在齿孔纸边上。 */
+    /** 管理员菜单项：内收于邮票内框右上角的红色小圆标「OP」，不越出齿孔纸边。 */
     private static void opBadge(GuiGraphics g, Font font, float cx, float cy, float alpha, float k) {
         GuiGeo geo = GuiGeo.begin(g);
-        geo.disc(cx, cy, 5.0f, 5.0f, RailArt.a(0xFFE04A3C, alpha), RailArt.a(0xFFA82A22, alpha));
-        geo.ring(cx, cy, 5.0f, 5.5f, RailArt.a(PAPER_TOP, alpha));
+        geo.disc(cx, cy + 0.4f, 4.5f, 4.5f, RailArt.a(0xFF000000, 0.28f * alpha), RailArt.a(0xFF000000, 0));
+        geo.disc(cx, cy, 4.1f, 4.1f, RailArt.a(0xFFE04A3C, alpha), RailArt.a(0xFFA82A22, alpha));
+        geo.ring(cx, cy, 4.1f, 4.55f, RailArt.a(LANDSCAPE_PAPER_TOP, alpha * 0.92f));
         geo.end();
         // 每个字形像素至少两个屏幕像素，否则 P 的圆肚会糊成 F
-        float tiny = crispDu("OP", 0.67f, k);
-        TicketArt.drawCentered(g, font, Component.literal("OP"), cx + 0.25f, cy - 3.5f * tiny, tiny,
+        float tiny = crispDu("OP", 0.58f, k);
+        TicketArt.drawCentered(g, font, Component.literal("OP"), cx + 0.2f, cy - 3.5f * tiny, tiny,
                 TicketArt.fade(PAPER_TOP, alpha));
     }
 

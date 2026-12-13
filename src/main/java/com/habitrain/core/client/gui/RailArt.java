@@ -54,6 +54,16 @@ final class RailArt {
      * @param alpha 整体不透明度 0..1
      */
     static void drawTrain(GuiGraphics g, float noseX, float railY, float s, float time, float alpha, float wheelSpin) {
+        drawTrain(g, noseX, railY, s, time, alpha, wheelSpin, Float.POSITIVE_INFINITY);
+    }
+
+    static void drawTrain(GuiGraphics g, float noseX, float railY, float s, float time, float alpha, float wheelSpin,
+                          float maxBeamX) {
+        drawTrain(g, noseX, railY, s, time, alpha, wheelSpin, maxBeamX, true);
+    }
+
+    static void drawTrain(GuiGraphics g, float noseX, float railY, float s, float time, float alpha, float wheelSpin,
+                          float maxBeamX, boolean headlightOn) {
         if (alpha <= 0.01f) {
             return;
         }
@@ -101,16 +111,29 @@ final class RailArt {
         geo.line(cabL + 2.2f * s, y - 1.8f * s, cabL + 12.6f * s, y - 1.8f * s, 0.7f * s, a(BRASS_DIM, alpha));
         geo.end();
 
-        GuiGeo beam = GuiGeo.glow(g);
-        float hx = noseX - 2.6f * s;
-        float hy = y - 5.4f * s;
-        beam.quad(hx, hy - 0.8f * s, a(BRASS_LIGHT, 0.5f * alpha),
-                hx + 30.0f * s, hy - 5.0f * s, a(BRASS_LIGHT, 0),
-                hx + 30.0f * s, hy + 5.0f * s, a(BRASS_LIGHT, 0),
-                hx, hy + 0.8f * s, a(BRASS_LIGHT, 0.5f * alpha));
-        beam.softGlow(hx, hy, 4.5f * s, 4.5f * s, BRASS_LIGHT, Math.round(150 * alpha));
-        beam.softGlow(noseX - 30.0f * s, y - 5.0f * s, 26.0f * s, 6.0f * s, LAMP, Math.round(40 * alpha));
-        beam.end();
+        if (headlightOn) {
+            GuiGeo beam = GuiGeo.glow(g);
+            float hx = noseX - 2.6f * s;
+            float hy = y - 5.4f * s;
+            float fullReach = 30.0f * s;
+            float reach = Float.isFinite(maxBeamX) ? Math.min(fullReach, Math.max(0.0f, maxBeamX - hx)) : fullReach;
+            if (reach > 0.6f) {
+                float ratio = reach / Math.max(0.001f, fullReach);
+                float farHalfY = Mth.lerp(ratio, 0.8f * s, 5.0f * s);
+                beam.quad(hx, hy - 0.8f * s, a(BRASS_LIGHT, 0.48f * alpha * Math.min(1.0f, ratio * 1.4f)),
+                        hx + reach, hy - farHalfY, a(BRASS_LIGHT, 0),
+                        hx + reach, hy + farHalfY, a(BRASS_LIGHT, 0),
+                        hx, hy + 0.8f * s, a(BRASS_LIGHT, 0.48f * alpha * Math.min(1.0f, ratio * 1.4f)));
+            }
+            float headGlowRx = Float.isFinite(maxBeamX)
+                    ? Math.min(4.5f * s, Math.max(0.8f, maxBeamX - hx))
+                    : 4.5f * s;
+            if (headGlowRx > 0.8f) {
+                beam.softGlow(hx, hy, headGlowRx, 4.2f * s, BRASS_LIGHT, Math.round(140 * alpha));
+            }
+            beam.softGlow(noseX - 30.0f * s, y - 5.0f * s, 26.0f * s, 6.0f * s, LAMP, Math.round(40 * alpha));
+            beam.end();
+        }
     }
 
     // ==================== 顶棚发车牌 ====================
@@ -138,8 +161,19 @@ final class RailArt {
         float c = 8.0f;
         float[] shape = {x, top - 2.0f, x + w, top - 2.0f, x + w, bottom - c, x + w - c, bottom, x + c, bottom, x, bottom - c};
         GuiGeo geo = GuiGeo.begin(g);
-        // 投影
-        geo.rectV(x + 4.0f, bottom, x + w - 4.0f, bottom + 9.0f, a(0xFF000000, 0.32f), a(0xFF000000, 0));
+        // 投影：匹配左右 45° 切角向内收缩的多边形柔影，避免切角外侧漏出直角尖影
+        int shStrong = a(0xFF000000, 0.30f);
+        int shClear = a(0xFF000000, 0);
+        float shDrop = 8.5f;
+        geo.quad(x + 1.0f, bottom - c + 1.0f, shStrong,
+                x + 2.5f, bottom - c + 1.0f + shDrop * 0.72f, shClear,
+                x + c + 1.5f, bottom + shDrop, shClear,
+                x + c, bottom, shStrong);
+        geo.rectV(x + c, bottom, x + w - c, bottom + shDrop, shStrong, shClear);
+        geo.quad(x + w - c, bottom, shStrong,
+                x + w - c - 1.5f, bottom + shDrop, shClear,
+                x + w - 2.5f, bottom - c + 1.0f + shDrop * 0.72f, shClear,
+                x + w - 1.0f, bottom - c + 1.0f, shStrong);
         geo.convexV(shape, top, bottom, a(PANEL_TOP, 0.95f), a(PANEL_BOTTOM, 0.97f));
         // 标题行底纹
         geo.rectV(x + 1.0f, top, x + w - 1.0f, top + 22.0f, a(0xFF1C2A55, 0.55f), a(0xFF1C2A55, 0));
@@ -171,27 +205,43 @@ final class RailArt {
      */
     static void drawRouteRail(GuiGraphics g, float left, float right, float railY, float travelled,
                               int signal, int halo, float time) {
+        drawRouteRail(g, left, right, railY, travelled, signal, halo, time, true);
+    }
+
+    static void drawRouteRail(GuiGraphics g, float left, float right, float railY, float travelled,
+                              int signal, int halo, float time, boolean trainActive) {
         float s = 0.5f;
         float trainLen = 52.0f * s;
         float stationX = right - 3.0f;
-        float noseX = left + trainLen + Math.max(0.0f, stationX - 10.0f - left - trainLen)
-                * Mth.clamp(travelled, 0.0f, 1.0f);
+        float effectiveTravel = trainActive ? Mth.clamp(travelled, 0.0f, 1.0f) : 0.0f;
+        float noseX = left + trainLen + Math.max(0.0f, stationX - 10.0f - left - trainLen) * effectiveTravel;
 
         GuiGeo geo = GuiGeo.begin(g);
         for (float sx = left; sx < right; sx += 5.0f) {
             geo.rect(sx, railY - 1.0f, sx + 1.5f, railY + 2.0f, a(NIGHT_4, 0.55f));
         }
         geo.rect(left, railY, right, railY + 1.0f, a(STEEL, 0.9f));
-        geo.rectH(left, railY, noseX, railY + 1.0f, a(BRASS_DIM, 0.3f), a(BRASS, 1.0f));
+        if (trainActive) {
+            geo.rectH(left, railY, noseX, railY + 1.0f, a(BRASS_DIM, 0.35f), a(BRASS, 1.0f));
+        } else {
+            geo.rectH(left, railY, noseX, railY + 1.0f, a(STEEL, 0.45f), a(BRASS_DIM, 0.55f));
+        }
+        // 左侧始发站黄铜小端柱（与右侧终点信号站形成首尾呼应）
+        geo.rect(left - 0.6f, railY - 1.8f, left + 3.2f, railY, a(NIGHT_4, 1.0f));
+        geo.rect(left - 0.6f, railY - 2.3f, left + 3.2f, railY - 1.8f, a(BRASS_DIM, 1.0f));
+        geo.rect(left + 0.3f, railY - 6.4f, left + 1.3f, railY - 2.2f, a(BRASS, 0.95f));
+        geo.diamond(left + 0.8f, railY - 7.1f, 1.5f, 1.5f, a(BRASS_LIGHT, 0.95f));
+        // 右侧终点站台与信号灯柱
         geo.rect(stationX - 8.0f, railY - 2.0f, stationX + 2.0f, railY, a(NIGHT_4, 1.0f));
         geo.rect(stationX - 8.0f, railY - 2.5f, stationX + 2.0f, railY - 2.0f, a(BRASS_DIM, 1.0f));
         geo.rect(stationX - 0.8f, railY - 10.0f, stationX + 0.4f, railY - 2.0f, a(BRASS_DIM, 1.0f));
         geo.diamond(stationX - 0.2f, railY - 11.2f, 2.0f, 2.0f, signal);
         geo.end();
         GuiGeo glow = GuiGeo.glow(g);
-        glow.softGlow(stationX - 0.2f, railY - 11.2f, 8.0f, 8.0f, halo, 110);
+        glow.softGlow(stationX - 0.2f, railY - 11.2f, 8.0f, 8.0f, halo, trainActive ? 110 : 72);
         glow.end();
-        drawTrain(g, noseX, railY, s, time, 1.0f, time * 6.0f);
+        drawTrain(g, noseX, railY, s, time, trainActive ? 1.0f : 0.88f, trainActive ? time * 6.0f : 0.0f,
+                right - 1.0f, trainActive);
     }
 
     // ==================== Art Deco 纹样 ====================
@@ -202,17 +252,28 @@ final class RailArt {
     }
 
     static void drawEmbossedWheel(GuiGraphics graphics, float cx, float cy, float radius, float spin, float alpha) {
-        drawWingedWheel(graphics, cx, cy, radius, spin, 1.0f, alpha, true);
+        drawWingedWheel(graphics, cx, cy, radius, spin, 1.0f, alpha, true, true);
+    }
+
+    static void drawStaticWheelBadge(GuiGraphics graphics, float cx, float cy, float radius, float alpha) {
+        drawWingedWheel(graphics, cx, cy, radius, 0.0f, 1.0f, alpha, false, false);
     }
 
     private static void drawWingedWheel(GuiGraphics g, float cx, float cy, float r, float spin, float spread,
                                         float alpha, boolean embossed) {
+        drawWingedWheel(g, cx, cy, r, spin, spread, alpha, embossed, true);
+    }
+
+    private static void drawWingedWheel(GuiGraphics g, float cx, float cy, float r, float spin, float spread,
+                                        float alpha, boolean embossed, boolean withGlow) {
         if (alpha <= 0.01f) {
             return;
         }
-        GuiGeo halo = GuiGeo.glow(g);
-        halo.softGlow(cx, cy, r * 3.6f, r * 2.2f, BRASS, Math.round(60 * alpha));
-        halo.end();
+        if (withGlow) {
+            GuiGeo halo = GuiGeo.glow(g);
+            halo.softGlow(cx, cy, r * 3.6f, r * 2.2f, BRASS, Math.round(60 * alpha));
+            halo.end();
+        }
 
         GuiGeo geo = GuiGeo.begin(g);
         float open = TransitionFx.easeOutCubic(spread);
@@ -398,10 +459,7 @@ final class RailArt {
                 }
 
                 GuiGeo seamGeo = GuiGeo.begin(g);
-                seamGeo.rect(tx, y + seam - 0.5f, tx + tileW, y + seam + 0.5f, a(0xFF000000, alpha * 0.85f));
-                seamGeo.rect(tx - 1.0f, y + seam - 1.5f, tx, y + seam + 1.5f, a(BRASS_DIM, alpha));
-                seamGeo.rect(tx + tileW, y + seam - 1.5f, tx + tileW + 1.0f, y + seam + 1.5f, a(BRASS_DIM, alpha));
-                seamGeo.rectV(tx, y, tx + tileW, y + 1.0f, a(0xFFFFFFFF, alpha * 0.12f), a(0xFFFFFFFF, 0));
+                drawFlapSeamAndHinges(seamGeo, tx, y, tileW, tileH, seam, alpha);
                 seamGeo.end();
             }
         }
@@ -413,30 +471,46 @@ final class RailArt {
             GuiGeo tiles = GuiGeo.begin(g);
             for (int i = 0; i < shown.length(); i++) {
                 int tx = x + i * (tileW + gap);
-                tiles.rect(tx - 0.5f, y + 1, tx + tileW + 0.5f, y + tileH + 1.5f, a(0xFF000000, alpha * 0.6f));
+                tiles.rect(tx - 0.5f, y + 1, tx + tileW + 0.5f, y + tileH + 1.5f, a(0xFF000000, alpha * 0.55f));
                 tiles.rectV(tx, y, tx + tileW, y + seam, a(tileTop, alpha), a(tileBottom, alpha));
                 tiles.rectV(tx, y + seam, tx + tileW, y + tileH, a(tileBottom, alpha), a(tileTop, alpha * 0.9f));
             }
             tiles.end();
             for (int i = 0; i < shown.length(); i++) {
                 String glyph = glyphs[i];
-                float scale = Math.min(tileH / 11.0f, (tileW - 1.0f) / Math.max(1, font.width(glyph)));
+                float scale = glyphScale(font, glyph, tileW, tileH);
                 g.pose().pushPose();
                 g.pose().translate(x + i * (tileW + gap) + tileW / 2.0f, y + tileH / 2.0f, 0);
                 g.pose().scale(scale, scale, 1);
-                g.pose().translate(-font.width(glyph) / 2.0f + 0.5f, -3.5f, 0);
+                g.pose().translate(-font.width(glyph) / 2.0f + 0.45f, -3.65f, 0);
                 g.drawString(font, glyph, 0, 0, a(textColor, alpha), false);
                 g.pose().popPose();
             }
             GuiGeo seams = GuiGeo.begin(g);
             for (int i = 0; i < shown.length(); i++) {
                 int tx = x + i * (tileW + gap);
-                seams.rect(tx, y + seam - 0.5f, tx + tileW, y + seam + 0.5f, a(0xFF000000, alpha * 0.85f));
-                seams.rect(tx - 1, y + seam - 1.5f, tx, y + seam + 1.5f, a(BRASS_DIM, alpha));
-                seams.rect(tx + tileW, y + seam - 1.5f, tx + tileW + 1, y + seam + 1.5f, a(BRASS_DIM, alpha));
-                seams.rectV(tx, y, tx + tileW, y + 1, a(0xFFFFFFFF, alpha * 0.12f), a(0xFFFFFFFF, 0));
+                drawFlapSeamAndHinges(seams, tx, y, tileW, tileH, seam, alpha);
             }
             seams.end();
+        }
+
+        private static float glyphScale(Font font, String glyph, int tileW, int tileH) {
+            float maxH = Math.max(3.5f, tileH - 2.0f) / 8.2f;
+            float maxW = Math.max(2.5f, tileW - 1.4f) / Math.max(1, font.width(glyph));
+            return Math.min(maxH, maxW);
+        }
+
+        private static void drawFlapSeamAndHinges(GuiGeo geo, int tx, int y, int tileW, int tileH, int seam, float alpha) {
+            float halfCrease = tileH <= 8 ? 0.26f : 0.34f;
+            float creaseAlpha = tileH <= 8 ? 0.34f : 0.44f;
+            geo.rect(tx, y + seam - halfCrease, tx + tileW, y + seam + halfCrease, a(0xFF03050C, alpha * creaseAlpha));
+            geo.rect(tx + 0.4f, y + seam + halfCrease, tx + tileW - 0.4f, y + seam + halfCrease + 0.3f,
+                    a(0xFFFFFFFF, alpha * 0.06f));
+            // 内敛暗铜微铰链短线（贴齐字牌边缘，不向外突刺亮黄点）
+            int hinge = a(0xFF634B26, alpha * 0.72f);
+            geo.rect(tx, y + seam - 0.85f, tx + 0.65f, y + seam + 0.85f, hinge);
+            geo.rect(tx + tileW - 0.65f, y + seam - 0.85f, tx + tileW, y + seam + 0.85f, hinge);
+            geo.rectV(tx, y, tx + tileW, y + 0.85f, a(0xFFFFFFFF, alpha * 0.10f), a(0xFFFFFFFF, 0));
         }
 
         private static void flapFace(GuiGraphics g, int x0, int y0, int x1, int y1, int c0, int c1,
@@ -461,14 +535,14 @@ final class RailArt {
                 return;
             }
             String s = String.valueOf(ch);
-            float scale = tileH / 11.0f;
+            float scale = glyphScale(font, s, tileW, tileH);
             float seamY = ty + tileH / 2.0f;
             g.flush();
             g.enableScissor(tx, ty + clipTop, tx + tileW, ty + clipBottom);
             g.pose().pushPose();
             g.pose().translate(tx + tileW / 2.0f, seamY, 0.0f);
             g.pose().scale(scale, scale * squash, 1.0f);
-            g.pose().translate(-font.width(s) / 2.0f + 0.5f, -3.5f, 0.0f);
+            g.pose().translate(-font.width(s) / 2.0f + 0.45f, -3.65f, 0.0f);
             g.drawString(font, s, 0, 0, a(color, textAlpha), false);
             g.pose().popPose();
             g.flush();

@@ -27,7 +27,7 @@ final class TicketRelief {
         float height = shape.h();
         float corner = shape.corner();
         int shade = ivory ? 0x46714822 : 0x88030B22;
-        int highlight = ivory ? 0xBAFFFDE6 : 0x647FBEFF;
+        int highlight = ivory ? 0xBAFFFDE6 : 0x2C88A8CC;
         if (part != TicketArt.Part.STUB) {
             bevel(mesh, corner, seam - radius, height, shade, highlight);
             mesh.rectH(seam - radius, radius, seam, height - radius, shade & 0xFFFFFF, shade);
@@ -54,20 +54,31 @@ final class TicketRelief {
     }
 
     static void compass(GuiGeo mesh, float centerX, float centerY, float radius, float progress) {
+        compass(mesh, centerX, centerY, radius, progress, 1.0f);
+    }
+
+    static void compass(GuiGeo mesh, float centerX, float centerY, float radius, float progress, float alpha) {
+        float a = Mth.clamp(alpha, 0.0f, 1.0f);
+        if (a <= 0.01f || radius <= 1.2f) {
+            return;
+        }
         mesh.disc(centerX + radius * 0.1f, centerY + radius * 0.15f, radius * 1.24f, radius * 1.22f,
-                0xAD341B07, 0x00341B07);
-        mesh.disc(centerX, centerY + 1.4f, radius, 0xFF6B421F);
-        mesh.ring(centerX, centerY, radius * 0.79f, radius, 1, 0xFF9A5C22, 0xFFFFE296);
-        mesh.arc(centerX, centerY, radius * 0.90f, radius, 1, 0, Mth.PI, 0xFFF5C168, 0xFF8C551E);
-        mesh.disc(centerX, centerY, radius * 0.84f, radius * 0.84f, 0xFF325279, 0xFF0B1631);
-        mesh.ring(centerX, centerY, radius * 0.53f, radius * 0.56f, 0x817798B9);
+                TicketArt.fade(0xAD341B07, a), 0x00341B07);
+        mesh.disc(centerX, centerY + 1.4f * a, radius, TicketArt.fade(0xFF6B421F, a));
+        mesh.ring(centerX, centerY, radius * 0.79f, radius, 1,
+                TicketArt.fade(0xFF9A5C22, a), TicketArt.fade(0xFFFFE296, a));
+        mesh.arc(centerX, centerY, radius * 0.90f, radius, 1, 0, Mth.PI,
+                TicketArt.fade(0xFFF5C168, a), TicketArt.fade(0xFF8C551E, a));
+        mesh.disc(centerX, centerY, radius * 0.84f, radius * 0.84f,
+                TicketArt.fade(0xFF325279, a), TicketArt.fade(0xFF0B1631, a));
+        mesh.ring(centerX, centerY, radius * 0.53f, radius * 0.56f, TicketArt.fade(0x817798B9, a));
         for (int tick = 0; tick < 32; tick++) {
             float angle = tick * Mth.TWO_PI / 32;
             float outerX = Mth.cos(angle) * radius;
             float outerY = Mth.sin(angle) * radius;
             float length = tick % 4 == 0 ? 0.6f : 0.72f;
             mesh.line(centerX + outerX * length, centerY + outerY * length,
-                    centerX + outerX * 0.8f, centerY + outerY * 0.8f, 0.65f, RailArt.BRASS_LIGHT);
+                    centerX + outerX * 0.8f, centerY + outerY * 0.8f, 0.65f, TicketArt.fade(RailArt.BRASS_LIGHT, a));
         }
         for (int spoke = 0; spoke < 8; spoke++) {
             float angle = spoke * Mth.PI / 4 + progress * Mth.TWO_PI;
@@ -76,14 +87,14 @@ final class TicketRelief {
             float tipY = centerY + Mth.sin(angle) * reach;
             float offsetX = Mth.sin(angle) * radius * 0.14f;
             float offsetY = -Mth.cos(angle) * radius * 0.14f;
-            int tip = spoke == 6 ? 0xFFFF5547 : RailArt.BRASS_LIGHT;
-            mesh.tri(centerX, centerY, RailArt.BRASS, tipX, tipY, tip,
-                    centerX + offsetX, centerY + offsetY, RailArt.CHAMPAGNE);
-            mesh.tri(centerX, centerY, 0xFF5B2F11, tipX, tipY, tip,
-                    centerX - offsetX, centerY - offsetY, 0xFFAE632B);
+            int tip = TicketArt.fade(spoke == 6 ? 0xFFFF5547 : RailArt.BRASS_LIGHT, a);
+            mesh.tri(centerX, centerY, TicketArt.fade(RailArt.BRASS, a), tipX, tipY, tip,
+                    centerX + offsetX, centerY + offsetY, TicketArt.fade(RailArt.CHAMPAGNE, a));
+            mesh.tri(centerX, centerY, TicketArt.fade(0xFF5B2F11, a), tipX, tipY, tip,
+                    centerX - offsetX, centerY - offsetY, TicketArt.fade(0xFFAE632B, a));
         }
-        mesh.disc(centerX, centerY, radius * 0.12f, 0xFF78431D);
-        mesh.disc(centerX - 0.4f, centerY - 0.4f, radius * 0.08f, RailArt.CHAMPAGNE);
+        mesh.disc(centerX, centerY, radius * 0.12f, TicketArt.fade(0xFF78431D, a));
+        mesh.disc(centerX - 0.4f, centerY - 0.4f, radius * 0.08f, TicketArt.fade(RailArt.CHAMPAGNE, a));
     }
 
     static void brassCorners(GuiGeo mesh, TicketArt.Shape shape, TicketArt.Part part, float light, float alpha) {

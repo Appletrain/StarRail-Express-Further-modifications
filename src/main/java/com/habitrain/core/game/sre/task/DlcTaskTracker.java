@@ -5,7 +5,6 @@ import com.habitrain.core.api.TaskInstance;
 import com.habitrain.core.network.ActiveTaskPayload;
 import com.habitrain.core.task.TaskManager;
 import io.wifi.starrailexpress.cca.SREPlayerTaskComponent;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import org.slf4j.Logger;
@@ -94,7 +93,6 @@ public final class DlcTaskTracker {
         mgr.setActiveTask(player.getUUID(), instance);
         if (player instanceof ServerPlayer sp) {
             ActiveTaskPayload.sendToPlayer(sp, def.getFullId());
-            sendNewTaskTop(sp, def);
         }
         return new SRETrainTaskWrapper(instance);
     }
@@ -310,13 +308,5 @@ public final class DlcTaskTracker {
         if (sceneType != null) {
             org.agmas.noellesroles.scene.SceneTaskManager.clear(player, sceneType);
         }
-    }
-
-    /** 对齐 SRE 原版 subtitle.task.new 的 TOP 报幕，避免只闪中间 ActiveTask。 */
-    private static void sendNewTaskTop(ServerPlayer player, TaskDefinition def) {
-        String name = def.getDisplayName();
-        Component title = Component.literal(name != null && !name.isEmpty() ? name : def.getFullId());
-        Component sub = Component.translatable("subtitle.task.new");
-        SubtitleNotifier.sendTop(player, title, sub, 75);
     }
 }

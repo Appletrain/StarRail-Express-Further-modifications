@@ -6,6 +6,7 @@ import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.role.RoleIntroduceScreenRefreshAccess;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
+import io.wifi.starrailexpress.client.util.ClientKeyEdgeGuard;
 import io.wifi.starrailexpress.client.util.PinYinUtils;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -2828,7 +2829,9 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_F6) {
-            toggleLightweightMode();
+            if (!ClientKeyEdgeGuard.isRepeatEvent()) {
+                toggleLightweightMode();
+            }
             return true;
         }
         if (keyCode == GLFW.GLFW_KEY_BACKSPACE && !searchFocused && catalog.hasHistory()) {

@@ -78,7 +78,8 @@ public final class HabiRoleClientHooks {
     private static void renderWrathHud(GuiGraphics graphics) {
         Minecraft client = Minecraft.getInstance();
         LocalPlayer player = client.player;
-        if (player == null || player.isSpectator() || client.options.hideGui) return;
+        if (player == null || player.isSpectator() || client.options.hideGui
+                || client.screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen) return;
         if (!HabiRoles.isHabiRole(player, SevenSins.WRATH)) return;
 
         try {

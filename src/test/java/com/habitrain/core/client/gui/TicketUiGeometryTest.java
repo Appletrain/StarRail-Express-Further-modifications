@@ -239,6 +239,18 @@ class TicketUiGeometryTest {
     }
 
     @Test
+    void scale4UsesSingleStampColumnAndPuaCoinGlyphIsNotMisclassifiedAsCjk() {
+        assertEquals(1, TicketUiGeometry.trayColumns(480, 1.0f),
+                "GUI Scale 4 (480x270) must use 1 stamp column to avoid colliding with central scrollable ShopBox");
+        assertEquals(2, TicketUiGeometry.trayColumns(640, 1.34f),
+                "GUI Scale 3 (640x360) should allow 2 stamp columns when horizontal budget permits");
+        assertFalse(TicketArt.hasWideCjkGlyph("-100\uE781"),
+                "PUA coin glyph \\uE781 must not be misclassified as wide CJK unifont");
+        assertTrue(TicketArt.hasWideCjkGlyph("10 席"),
+                "Real CJK ideographs must use CJK crisp scaling");
+    }
+
+    @Test
     void carryOnSlotFramesStayInsideRackAndRenderDuringTicketEntranceRotation() throws Exception {
         for (float scale : new float[] {0.75f, 1.0f, 1.25f, 4.0f / 3.0f, 1.5f, 1.6f}) {
             int ticketX = 80;
@@ -277,6 +289,76 @@ class TicketUiGeometryTest {
                     "drawSlotFrames must rotate around the ticket center in lockstep with drawTicket");
             assertTrue(body.contains("boolean hover = settled &&"),
                     "drawSlotFrames must only highlight hover after entrance rotation settles");
+        }
+    }
+
+    @Test
+    void waitingStatusCapsuleUsesSettledCeilingAndSmoothFadeIn() throws Exception {
+        // Compact viewports (1080p Scale 4, 1080p windowed Scale 3, 720p Scale 3, 900p Scale 3)
+        // must immediately resolve to single-row from settled geometry without waiting for ticketY to finish rising.
+        int[][] compactCases = {
+                {480, 270, 4},
+                {640, 336, 3},
+                {427, 240, 3},
+                {533, 300, 3}
+        };
+        for (int[] c : compactCases) {
+            float scale = TicketUiGeometry.scale(c[0], c[1], c[2], 1.6f);
+            float centerY = (float) (Math.round(c[1] / 2.0 * c[2]) / (double) c[2]);
+            float ceiling = TicketInventoryLayer.waitingStatusCeiling(centerY, scale);
+            assertTrue(TicketInventoryLayer.isWaitingStatusCompactSingleRow(ceiling, false),
+                    "Expected compact single-row waiting capsule at " + c[0] + "x" + c[1] + " @" + c[2]
+                            + " (ceiling=" + ceiling + ")");
+            assertFalse(TicketInventoryLayer.isWaitingStatusCompactSingleRow(ceiling, true),
+                    "Auto-start line must keep multi-row mode");
+        }
+
+        // Tall viewports retain the 2-row layout consistently from frame 0.
+        float tallScale = TicketUiGeometry.scale(960, 540, 2, 1.6f);
+        float tallCeiling = TicketInventoryLayer.waitingStatusCeiling(270.0f, tallScale);
+        assertFalse(TicketInventoryLayer.isWaitingStatusCompactSingleRow(tallCeiling, false),
+                "Tall viewport should keep 2-row layout (ceiling=" + tallCeiling + ")");
+
+        // Smoothstep fade-in from 0 -> 1 on first open (no pop, monotonic, settles to 1.0).
+        long open = 10_000L;
+        assertEquals(0.0f, TicketInventoryLayer.waitingStatusAlpha(open, -1L, -1L, 1.0f), 1e-6f);
+        assertEquals(0.0f, TicketInventoryLayer.waitingStatusAlpha(open, open, -1L, 1.0f), 1e-6f);
+        assertEquals(0.0f, TicketInventoryLayer.waitingStatusAlpha(open + 60L, open, -1L, 1.0f), 1e-6f);
+        float prev = 0.0f;
+        for (long dt = 60L; dt <= 400L; dt += 16L) {
+            float a = TicketInventoryLayer.waitingStatusAlpha(open + dt, open, -1L, 1.0f);
+            assertTrue(a >= prev - 1e-6f && a <= 1.0f, "Fade-in must be monotonic in [0,1]");
+            prev = a;
+        }
+        assertEquals(0.5f, TicketInventoryLayer.waitingStatusAlpha(open + 220L, open, -1L, 1.0f), 1e-4f);
+        assertEquals(1.0f, TicketInventoryLayer.waitingStatusAlpha(open + 380L, open, -1L, 1.0f), 1e-6f);
+
+        // Reentry also fades cleanly from 0 -> 1 instead of popping in at 0.35.
+        long reentry = open + 2_000L;
+        assertEquals(0.0f, TicketInventoryLayer.waitingStatusAlpha(reentry, open, reentry, 1.0f), 1e-6f);
+        assertEquals(0.5f, TicketInventoryLayer.waitingStatusAlpha(reentry + 110L, open, reentry, 1.0f), 1e-4f);
+        assertEquals(1.0f, TicketInventoryLayer.waitingStatusAlpha(reentry + 220L, open, reentry, 1.0f), 1e-6f);
+
+        // Lightweight / reduced-motion static mode renders immediately at full opacity.
+        assertEquals(1.0f, TicketInventoryLayer.waitingStatusAlpha(open, open, -1L, 0.0f), 1e-6f);
+
+        java.nio.file.Path layerSource = java.nio.file.Path.of(
+                "src/main/java/com/habitrain/core/client/gui/TicketInventoryLayer.java");
+        if (java.nio.file.Files.isRegularFile(layerSource)) {
+            String src = java.nio.file.Files.readString(layerSource, java.nio.charset.StandardCharsets.UTF_8);
+            int start = src.indexOf("private void drawWaitingStatusCapsule(");
+            assertTrue(start > 0, "drawWaitingStatusCapsule must exist");
+            int end = src.indexOf("private static void drawShadowedScaledText(", start);
+            assertTrue(end > start, "drawShadowedScaledText must follow drawWaitingStatusCapsule");
+            String body = src.substring(start, end);
+            assertTrue(body.contains("waitingStatusCeiling(centerY, k)"),
+                    "drawWaitingStatusCapsule must solve ceiling from settled centerY, not animated ticketY");
+            assertFalse(body.contains("ticketY"),
+                    "drawWaitingStatusCapsule must not read animated ticketY");
+            assertTrue(body.contains("waitingStatusAlpha(now, openedAt, reentryAt, motionScale)"),
+                    "drawWaitingStatusCapsule must use dedicated fade-in alpha");
+            assertTrue(src.contains("OptimizedTextRenderer.INSTANCE.markTickDirty()"),
+                    "TicketInventoryLayer must invalidate OptimizedTextRenderer cache when occupyingScreen flips");
         }
     }
 }

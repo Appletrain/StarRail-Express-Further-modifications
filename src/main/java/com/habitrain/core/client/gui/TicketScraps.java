@@ -38,24 +38,24 @@ final class TicketScraps {
     }
 
     private static final Scrap[] SCRAPS = {
-            // 左侧远处：底边被烧掉一大块，边缘还有零星火星
-            new Scrap(-900L, 2_700L, 0.18f, 0.07f, 1.3f, 0.4f, 5.2f, 4.8f, -0.25f,
-                    0.55f, 0.42f, 0.0f, 0.0f, 0.35f, 0.008f),
-            // 右侧：泛黄，左上角被撕掉
-            new Scrap(-400L, 2_500L, 0.84f, 0.06f, 1.1f, 2.2f, 4.0f, 3.6f, 0.30f,
-                    0.45f, NO_BURN, -2.3f, 0.60f, 0.0f, 0.006f),
-            // 打开时已在半空：右下角被撕掉一大片
-            new Scrap(-1_300L, 2_400L, 0.62f, 0.08f, 1.2f, 4.1f, 4.6f, 4.2f, 0.10f,
-                    0.35f, NO_BURN, 0.6f, 0.35f, 0.0f, 0.006f),
-            // 镜头前擦过：烧缺 + 撕裂，一直比纪念车票更近，很快落出屏幕底边
-            new Scrap(200L, 1_000L, 0.38f, 0.10f, 0.8f, 1.0f, 2.4f, 1.7f, -0.15f,
-                    0.5f, 0.30f, 0.4f, 0.55f, 0.15f, 0.004f),
-            // 中右很远：烧缺、撕裂，火星较亮
-            new Scrap(500L, 2_300L, 0.68f, 0.05f, 1.5f, 3.0f, 6.0f, 5.5f, 0.20f,
-                    0.6f, 0.55f, 2.6f, 0.60f, 0.50f, 0.008f),
-            // 左缘：纪念车票变大后仍从左边露出来
-            new Scrap(900L, 2_000L, 0.08f, 0.05f, 1.0f, 5.2f, 3.4f, 3.0f, -0.35f,
-                    0.5f, 0.36f, -0.9f, 0.50f, 0.0f, 0.007f),
+            // 左侧远处：底边烧缺 + 右端撕去票根，边缘零星余火
+            new Scrap(-900L, 2_700L, 0.18f, 0.065f, 1.25f, 0.4f, 5.2f, 4.8f, -0.22f,
+                    0.55f, 0.42f, 0.18f, 0.36f, 0.35f, 0.0035f),
+            // 右侧：泛黄，右侧斜撕口
+            new Scrap(-400L, 2_500L, 0.84f, 0.055f, 1.1f, 2.2f, 4.0f, 3.6f, 0.26f,
+                    0.45f, NO_BURN, -0.42f, 0.34f, 0.0f, 0.0030f),
+            // 打开时已在半空：右下斜撕掉一大片
+            new Scrap(-1_300L, 2_400L, 0.62f, 0.07f, 1.15f, 4.1f, 4.6f, 4.2f, 0.10f,
+                    0.38f, NO_BURN, 0.52f, 0.30f, 0.0f, 0.0030f),
+            // 镜头前擦过：烧缺 + 右侧撕口，很快落出底边
+            new Scrap(200L, 1_000L, 0.38f, 0.085f, 0.8f, 1.0f, 2.4f, 1.75f, -0.14f,
+                    0.50f, 0.30f, 0.34f, 0.40f, 0.15f, 0.0025f),
+            // 中右很远：烧缺、斜撕裂，余火微亮
+            new Scrap(500L, 2_300L, 0.68f, 0.05f, 1.4f, 3.0f, 6.0f, 5.5f, 0.18f,
+                    0.58f, 0.52f, -0.28f, 0.38f, 0.45f, 0.0035f),
+            // 左缘：纪念车票变大后仍从左边掠过
+            new Scrap(900L, 2_000L, 0.08f, 0.048f, 1.0f, 5.2f, 3.4f, 3.0f, -0.28f,
+                    0.48f, 0.36f, -0.58f, 0.36f, 0.0f, 0.0032f),
     };
 
     private final PaperSheet[] sheets = new PaperSheet[SCRAPS.length];
@@ -111,50 +111,69 @@ final class TicketScraps {
         float swing = Mth.cos(phase);
         float cx = w * (s.lane() + s.sway() * sway);
         float cy = Mth.lerp(p, -reach, h + reach) - h * 0.05f * sway * sway / depth;
-        float roll = s.rollBias() + 0.35f * swing;
-        float yaw = -0.45f * swing;
-        float pitch = -(0.55f + 0.2f * Mth.sin(phase * 2.0f + 0.8f));
-        float bendAngle = 0.4f * Mth.sin(phase * 0.5f + 0.6f);
-        float bend = 0.2f + 0.1f * Mth.sin(phase * 2.0f + 0.9f);
-        float curl = 0.2f * Mth.cos(phase - 0.55f);
-        float twist = 0.14f * Mth.sin(phase + 1.4f);
-        return new PaperSheet.Pose(cx, cy, depth, roll, pitch, yaw, bendAngle, bend, curl, 0.035f,
-                elapsed * 0.011f + index * 1.7f, twist, 0.0f, 1.0f, s.crumple());
+        float roll = s.rollBias() + 0.28f * swing;
+        float yaw = -0.30f * swing;
+        float pitch = -(0.36f + 0.12f * Mth.sin(phase * 2.0f + 0.8f));
+        float bendAngle = 0.32f * Mth.sin(phase * 0.5f + 0.6f);
+        // 严格钳制最大 bend + curl + twist 幅度，杜绝陡倾视角下网格自折叠出“黑针”畸变
+        float bend = 0.11f + 0.05f * Mth.sin(phase * 2.0f + 0.9f);
+        float curl = 0.09f * Mth.cos(phase - 0.55f);
+        float twist = 0.055f * Mth.sin(phase + 1.4f);
+        return new PaperSheet.Pose(cx, cy, depth, roll, pitch, yaw, bendAngle, bend, curl, 0.020f,
+                elapsed * 0.010f + index * 1.7f, twist, 0.0f, 1.0f, s.crumple());
     }
 
     /**
-     * 画出比 {@code mainDepth} 远（farther = true）或不远于它的残票。着色器的 TicketRect / TicketSize / Time
-     * 由调用方先设好；其余 uniform 每张残票各自设置。cover 为背景压暗程度：残票画在压暗层之上，
-     * 跟着一起沉进黑暗，免得在暗背景上抢了纪念车票。
+     * 画出比 {@code mainDepth} 远（farther = true）或不远于它的残票。
+     * 每张残票仅采样主票身无票根区（彻底排除右侧 No. 编号与票根条码，杜绝 3 张同号克隆穿帮），绘制完毕后恢复主票 TicketRect。
      */
     void draw(GuiGraphics g, int texture, ShaderInstance shader, boolean farther, float mainDepth, float cover,
               float screenW, float screenH, float ticketX, float ticketY, float tw, float th) {
-        for (int n = 0; n < this.visible; n++) {
-            int i = this.order[n];
-            PaperSheet.Pose pose = this.poses[i];
-            if ((pose.depth() > mainDepth) != farther) {
-                continue;
+        boolean drewAny = false;
+        try {
+            for (int n = 0; n < this.visible; n++) {
+                int i = this.order[n];
+                PaperSheet.Pose pose = this.poses[i];
+                if ((pose.depth() > mainDepth) != farther) {
+                    continue;
+                }
+                drewAny = true;
+                Scrap s = SCRAPS[i];
+                float scrapSeed = this.seed + 3.7f * (i + 1);
+                // 仅取主票身左侧 64%~72% 片段（远早于 80% 撕票线与右侧编号票根），按索引错开起始偏移
+                float uStartFrac = (i % 3) * 0.035f;
+                float uSpanFrac = 0.65f + (i % 2) * 0.05f;
+                float scrapX = ticketX + tw * uStartFrac;
+                float scrapW = Math.max(1.0f, tw * uSpanFrac);
+                PaperSheet sheet = this.sheets[i];
+                sheet.layout(screenW, screenH, scrapX, ticketY, scrapW, th, pose, null, this.serial + 977 * (i + 1));
+                if (shader != null) {
+                    boolean burnt = s.front() > NO_BURN;
+                    shader.safeGetUniform("TicketRect").set(
+                            PaperCanvas.u(scrapX), PaperCanvas.v(ticketY),
+                            PaperCanvas.u(scrapX + scrapW), PaperCanvas.v(ticketY + th));
+                    shader.safeGetUniform("TicketSize").set(scrapW, th);
+                    shader.safeGetUniform("Age").set(s.age());
+                    shader.safeGetUniform("Burn").set(burnt ? SCRAP_BURN : 0.0f);
+                    shader.safeGetUniform("Front").set(s.front());
+                    shader.safeGetUniform("Seed").set(scrapSeed);
+                    shader.safeGetUniform("Smolder").set(s.smolder());
+                    shader.safeGetUniform("Tear").set(Mth.cos(s.tearAngle()), Mth.sin(s.tearAngle()), s.tearAt(),
+                            s.tearAt() > 0.0f ? 1.0f : 0.0f);
+                    shader.safeGetUniform("Lamp").set(0.5f, 0.0f, 0.0f, 0.0f);
+                    // 越远越暗，拉开层次
+                    float exposure = (1.0f - 0.6f * cover) / (1.0f + 0.12f * (pose.depth() - 1.0f));
+                    shader.safeGetUniform("Exposure").set(exposure);
+                }
+                sheet.draw(g, texture, shader, shader != null ? 1.0f : 0.8f - 0.4f * cover);
             }
-            Scrap s = SCRAPS[i];
-            float scrapSeed = this.seed + 3.7f * (i + 1);
-            PaperSheet sheet = this.sheets[i];
-            sheet.layout(screenW, screenH, ticketX, ticketY, tw, th, pose, null, this.serial + 977 * (i + 1));
-            if (shader != null) {
-                boolean burnt = s.front() > NO_BURN;
-                shader.safeGetUniform("Age").set(s.age());
-                shader.safeGetUniform("Burn").set(burnt ? SCRAP_BURN : 0.0f);
-                shader.safeGetUniform("Front").set(s.front());
-                shader.safeGetUniform("Seed").set(scrapSeed);
-                shader.safeGetUniform("Smolder").set(s.smolder());
-                shader.safeGetUniform("Tear").set(Mth.cos(s.tearAngle()), Mth.sin(s.tearAngle()), s.tearAt(),
-                        s.tearAt() > 0.0f ? 1.0f : 0.0f);
-                shader.safeGetUniform("Lamp").set(0.5f, 0.0f, 0.0f, 0.0f);
-                // 越远越暗，拉开层次
-                float exposure = (1.0f - 0.6f * cover) / (1.0f + 0.12f * (pose.depth() - 1.0f));
-                shader.safeGetUniform("Exposure").set(exposure);
+        } finally {
+            if (drewAny && shader != null) {
+                shader.safeGetUniform("TicketRect").set(
+                        PaperCanvas.u(ticketX), PaperCanvas.v(ticketY),
+                        PaperCanvas.u(ticketX + tw), PaperCanvas.v(ticketY + th));
+                shader.safeGetUniform("TicketSize").set(tw, th);
             }
-            // 着色器不可用时只剩弯折与褶皱，略压暗以免抢了纪念车票
-            sheet.draw(g, texture, shader, shader != null ? 1.0f : 0.8f - 0.4f * cover);
         }
     }
 }

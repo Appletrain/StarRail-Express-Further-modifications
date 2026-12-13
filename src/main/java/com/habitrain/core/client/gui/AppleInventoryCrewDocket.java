@@ -43,13 +43,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 对局背包左缘斜角微露式「乘员身份密笺」（Angled Edge-Corner Crew Identity Paper）。
+ * 对局背包左缘斜角微露 / 回形针固定式「乘员身份密笺」（Angled Edge-Corner Crew Identity Paper）。
  *
  * <p>仅在 {@code LimitedInventoryScreen} 处于对局运行态（非候车大厅、非淘汰休息区）时启用。
- * 全分辨率与全 GUI 缩放档位下<b>默认将整张棉浆身份信笺以约 22.5° 倾角斜插在屏幕左边缘</b>，
- * 仅自然露出一角纸边、回形黄铜曲别针与阵营火漆印鉴，零遮挡主视野、快捷栏、票券商店与左上/左下 HUD；
- * 当且仅当鼠标指针移上这枚斜露纸角时，二阶柔顺临界阻尼弹簧将整张身份纸沿自然弧线缓缓抽出并扶正铺平，
- * 左键点击直达 {@link AppleRoleArchiveScreen} 机密卷宗详情（右键可固定/取消固定信笺）。</p>
+ * 默认通过左上角拉丝黄铜回形针<b>固定展开</b>展示当前职业与随身词条，
+ * 并将玩家的固定/收纳偏好持久化至 {@link ClientVisualPreferences}（全角色通用）；
+ * 点击左上角回形针（或右键信笺）取消固定后，移开鼠标即由二阶柔顺临界阻尼弹簧将整张棉浆信笺斜收于屏幕左边缘后方，
+ * 仅自然露出一角纸边与阵营火漆印鉴，悬停纸角再次抽出扶正，左键点击职业或词条直达 {@link AppleRoleArchiveScreen} 机密卷宗详情。</p>
  */
 @Environment(EnvType.CLIENT)
 public final class AppleInventoryCrewDocket {
@@ -67,6 +67,13 @@ public final class AppleInventoryCrewDocket {
     public static final float SPRING_OPEN_ZETA = 0.96f;
     public static final float SPRING_CLOSE_OMEGA = 8.1f;
     public static final float SPRING_CLOSE_ZETA = 1.04f;
+
+    /** 纸张局部坐标系内的轴对齐命中矩形。 */
+    public record LocalRect(float x, float y, float w, float h) {
+        public boolean contains(float px, float py) {
+            return w > 0.0f && h > 0.0f && px >= x && px < x + w && py >= y && py < y + h;
+        }
+    }
 
     /**
      * 纯函数求解出的背包左缘斜插身份信笺安全几何契约（不依赖 Minecraft 运行时，支持多分辨率与多 GUI Scale 无头单测）。
@@ -125,6 +132,49 @@ public final class AppleInventoryCrewDocket {
         }
     }
 
+    /** 求解左上角交互回形针在纸张局部坐标系下的中心 X。 */
+    public static float solvePaperclipCenterX(DocketGeometry geo) {
+        if (!geo.visible()) {
+            return 0.0f;
+        }
+        return Math.max(10.5f, 12.2f * geo.uiScale());
+    }
+
+    /**
+     * 求解左上角交互回形针的统一局部命中矩形（覆盖纸顶外探弯环与纸面夹持环），
+     * 渲染、悬停检测、点击切换与防误丢物品边界检测均共享此单一真相源。
+     */
+    public static LocalRect solvePaperclipHitRect(DocketGeometry geo) {
+        if (!geo.visible()) {
+            return new LocalRect(0.0f, 0.0f, 0.0f, 0.0f);
+        }
+        float sc = geo.uiScale();
+        float clipCx = solvePaperclipCenterX(geo);
+        float halfW = Math.max(6.8f, 8.0f * sc);
+        float x0 = Math.max(0.5f, clipCx - halfW);
+        float y0 = -6.2f * sc;
+        float y1 = Math.max(13.8f, 14.8f * sc);
+        return new LocalRect(x0, y0, (clipCx + halfW) - x0, y1 - y0);
+    }
+
+    /** 求解眉题文字起笔局部 X（自动避让左上角交互回形针）。 */
+    public static float solveHeaderEyebrowStartX(DocketGeometry geo) {
+        if (!geo.visible()) {
+            return 0.0f;
+        }
+        float sc = geo.uiScale();
+        LocalRect clip = solvePaperclipHitRect(geo);
+        return Math.max(geo.padX() + 12.5f * sc, clip.x() + clip.w() + 1.5f * sc);
+    }
+
+    /** 求解右上角火漆印鉴右侧净空宽度（旧右上角装饰回形针已迁至左上角）。 */
+    public static float solveHeaderRightReserve(DocketGeometry geo) {
+        if (!geo.visible()) {
+            return 0.0f;
+        }
+        return 23.5f * geo.uiScale();
+    }
+
     /**
      * 身份纸张在任意动画时刻的二维刚体位姿（以纸张右上角 {@code (u = docketW, v = 0)} 为屏幕锚点 {@code (trX, trY)}，
      * {@code angleDeg} 为顺时针旋转角度；完全展开落定时 {@code angleDeg == 0.0f} 以确保像素/点阵中文字形 100% 锐利）。
@@ -174,10 +224,10 @@ public final class AppleInventoryCrewDocket {
     /**
      * 纯函数求解背包左缘斜角微露身份信笺与展开几何：
      * <ul>
-     *   <li>全分辨率与全 GUI Scale 下默认均处于左缘斜插露角态（{@code pullOutDrawerMode == true}）；</li>
-     *   <li>静止态整张纸以 {@code restTiltDeg} 顺时针斜收于屏幕左边缘后方，严格只让右上角单角斜探入屏幕内，
+     *   <li>全分辨率与全 GUI Scale 下同时求解平展阅读位姿与左缘斜插露角位姿（{@code pullOutDrawerMode == true}）；</li>
+     *   <li>未固定收纳态整张纸以 {@code restTiltDeg} 顺时针斜收于屏幕左边缘后方，严格只让右上角单角斜探入屏幕内，
      *       零遮挡快捷栏、商店、宽排职业选人头像、右下邮票册、左上角心情状态栏与左下角语音图标；</li>
-     *   <li>展开后铺平为单张一体式棉浆身份信笺，按 {@link #solveUiScale} 自适应排布角色印鉴、职责行文与词条签条。</li>
+     *   <li>展开后铺平为单张一体式棉浆身份信笺，按 {@link #solveUiScale} 自适应排布左上回形针、角色印鉴、职责行文与词条签条。</li>
      * </ul>
      */
     public static DocketGeometry solveDocketBounds(
@@ -219,28 +269,39 @@ public final class AppleInventoryCrewDocket {
             docketW = Mth.clamp(idealW, MIN_EXPANDED_WIDTH, maxAllowedW);
         }
 
+        double minCrisp = guiScale > 0.0 ? Math.min(1.0, 2.0 / guiScale) : (0.75 * sc);
+        double effDescSc = guiScale > 0.0
+                ? Math.max(minCrisp, Math.max(1L, Math.round(0.75 * sc * guiScale)) / guiScale)
+                : (0.75 * sc);
+
         int padX = Math.max(7, Math.round(9.0f * sc));
         int topPad = hasPrimaryRole
                 ? Math.max(7, Math.round(8.0f * sc))
                 : Math.max(13, Math.round(16.0f * sc));
         int bottomPad = Math.max(7, Math.round(8.5f * sc));
-        int descLineStep = Math.max(7, Math.round(8.8f * sc));
-        int modHeaderBlockH = Math.max(13, Math.round(15.5f * sc));
-        int wideModTagH = Math.max(22, Math.round(26.0f * sc));
+        int minDescStep = (int) Math.ceil(9.0 * effDescSc) + 2;
+        int descLineStep = Math.max(7, Math.max(minDescStep, Math.round(9.4f * sc)));
+        int modHeaderBlockH = Math.max((int) Math.ceil(13.0 * minCrisp), Math.round(15.5f * sc));
+        int wideModTagH = Math.max((int) Math.ceil(24.0 * minCrisp), Math.round(26.0f * sc));
         int wideModTagGap = Math.max(3, Math.round(4.0f * sc));
-        int compactModTagH = Math.max(14, Math.round(16.0f * sc));
+        int compactModTagH = Math.max((int) Math.ceil(15.0 * minCrisp), Math.round(16.0f * sc));
         int compactModTagGap = Math.max(2, Math.round(3.0f * sc));
 
         int vertMargin = screenH >= 200 ? Math.max(8, Math.round(10.0f * sc)) : 8;
         int maxDocketH = Math.max(64, screenH - vertMargin * 2);
         int innerW = Math.max(76, docketW - padX * 2);
 
+        double effNameSc = guiScale > 0.0
+                ? Math.max(minCrisp, Math.max(1L, Math.round(1.02 * sc * guiScale)) / guiScale)
+                : (1.02 * sc);
+        int minRoleTicketByFont = (int) Math.ceil(9.0 * (minCrisp + effNameSc + minCrisp) + 5.0 * sc);
         int roleTicketH = hasPrimaryRole
-                ? Math.max(24, Math.round((docketW >= Math.round(136.0f * sc) ? 30.5f : 27.5f) * sc))
+                ? Math.max(Math.max(24, minRoleTicketByFont),
+                Math.round((docketW >= Math.round(136.0f * sc) ? 32.0f : 28.5f) * sc))
                 : 0;
         int dividerGap = hasPrimaryRole ? Math.max(3, Math.round(4.0f * sc)) : 0;
         int briefingTopPad = Math.max(4, Math.round(5.0f * sc));
-        int briefingBotPad = Math.max(10, Math.round(12.5f * sc));
+        int briefingBotPad = Math.max((int) Math.ceil(11.0 * minCrisp), Math.round(13.0f * sc));
         int briefingChromeH = briefingTopPad + briefingBotPad;
         int maxDescLines = screenH >= 320 ? 6 : 5;
         int wantedDescLines = hasPrimaryRole ? Mth.clamp(roleDescLineCount, 1, maxDescLines) : 0;
@@ -684,12 +745,43 @@ public final class AppleInventoryCrewDocket {
         return solveVisibleScreenBounds(pose, geo.docketW(), geo.docketH());
     }
 
+    /** 精确判定屏幕点是否落在展开态的左上角交互回形针命中区内（包含纸顶外探金属弯环）。 */
+    public static boolean isPointOnPaperclip(
+            DocketGeometry geo,
+            PaperPose pose,
+            float rawSlide,
+            double screenX,
+            double screenY
+    ) {
+        if (!geo.visible() || rawSlide < 0.42f || screenX < 0.0) {
+            return false;
+        }
+        float[] local = screenToPaperLocal(pose, geo.docketW(), screenX, screenY);
+        return solvePaperclipHitRect(geo).contains(local[0], local[1]);
+    }
+
+    /** 判定屏幕点是否落在纸面或左上角外探回形针上（防误触发丢弃物品或提前抽离）。 */
+    public static boolean isPointOnPaperOrPinClip(
+            DocketGeometry geo,
+            PaperPose pose,
+            float rawSlide,
+            double screenX,
+            double screenY,
+            float pad
+    ) {
+        if (!geo.visible()) {
+            return false;
+        }
+        return isPointOnPaper(pose, geo.docketW(), geo.docketH(), screenX, screenY, pad)
+                || isPointOnPaperclip(geo, pose, rawSlide, screenX, screenY);
+    }
+
     /**
      * 纯函数判定指针是否激活/保持身份纸张抽出：
      * <ul>
      *   <li>静止态（{@code rawSlide <= 0.02f}）：仅当鼠标指针精确落在左边缘斜露的那一角纸面上时触发抽出，绝不误触空白处；</li>
-     *   <li>抽出与展开态（{@code rawSlide > 0.02f}）：同时覆盖初始斜角热区、当前旋转纸面与左缘扫掠走廊，
-     *       保证鼠标原地不动或顺势滑入纸面阅读时全程平滑零抖动。</li>
+     *   <li>抽出与展开态（{@code rawSlide > 0.02f}）：同时覆盖初始斜角热区、当前旋转纸面、左上角外探回形针与左缘扫掠走廊，
+     *       保证鼠标原地不动或顺势滑入纸面与回形针操作时全程平滑零抖动。</li>
      * </ul>
      */
     public static boolean isPointerEngagingDrawer(
@@ -715,7 +807,7 @@ public final class AppleInventoryCrewDocket {
         if (rawSlide > 0.02f) {
             PaperPose curPose = solvePaperPose(geo, visualSlide, 0.0f, true);
             float openPad = Math.max(5.0f, 6.0f * geo.uiScale());
-            if (isPointOnPaper(curPose, geo.docketW(), geo.docketH(), mouseX, mouseY, openPad)) {
+            if (isPointOnPaperOrPinClip(geo, curPose, rawSlide, mouseX, mouseY, openPad)) {
                 return true;
             }
             int[] curVis = solveVisibleScreenBounds(curPose, geo.docketW(), geo.docketH());
@@ -741,6 +833,7 @@ public final class AppleInventoryCrewDocket {
     }
 
     private boolean active;
+    private boolean initializedForActiveSession;
     private @Nullable Screen hostScreen;
     private @Nullable SRERole currentRole;
     private @Nullable RoleFactionDisplay currentFaction;
@@ -753,11 +846,14 @@ public final class AppleInventoryCrewDocket {
     private final Map<String, Float> tagHoverMap = new HashMap<>();
 
     private float roleHover;
+    private float pinHover;
+    private float pinAnim = 1.0f;
+    private float pinPress;
     private float readingLight;
     private float drawerSlide;
     private float drawerSlideVel;
     private boolean drawerOpeningDirection = true;
-    private boolean drawerPinned;
+    private boolean drawerPinned = true;
     private long hoverExitSinceMs = -1L;
     private long lastDrawerSoundMs = -1L;
     private long lastItemHoverSoundMs = -1L;
@@ -785,13 +881,13 @@ public final class AppleInventoryCrewDocket {
     private float tooltipAlpha;
 
     public void onScreenInit() {
-        this.drawerSlide = 0.0f;
-        this.drawerSlideVel = 0.0f;
-        this.drawerOpeningDirection = true;
-        this.drawerPinned = false;
+        boolean savedPinned = ClientVisualPreferences.isCrewDocketPinned();
+        syncInitialPinState(savedPinned);
+        this.initializedForActiveSession = true;
         this.hoverExitSinceMs = -1L;
         this.roleHover = 0.0f;
-        this.readingLight = 0.0f;
+        this.pinHover = 0.0f;
+        this.pinPress = 0.0f;
         this.pressingRole = false;
         this.pressingTagIndex = -1;
         this.pressAnim = 0.0f;
@@ -803,18 +899,55 @@ public final class AppleInventoryCrewDocket {
         this.pendingLaunchAtMs = -1L;
         this.pendingTooltipLines = null;
         this.tooltipAlpha = 0.0f;
+        this.tagHoverMap.clear();
         this.lastHoveredTargetId = Integer.MIN_VALUE;
         this.lastFrameMs = -1L;
     }
 
+    /** 依据持久化偏好初始化展开/收纳与回形针夹持状态（默认固定展开，零开屏延迟）。 */
+    void syncInitialPinState(boolean pinned) {
+        this.drawerPinned = pinned;
+        this.pinAnim = pinned ? 1.0f : 0.0f;
+        this.drawerSlide = pinned ? 1.0f : 0.0f;
+        this.drawerSlideVel = 0.0f;
+        this.readingLight = pinned ? 1.0f : 0.0f;
+        this.drawerOpeningDirection = pinned;
+    }
+
+    private void togglePinnedAndPersist(boolean anim) {
+        this.drawerPinned = !this.drawerPinned;
+        this.hoverExitSinceMs = -1L;
+        this.pinPress = anim ? 1.0f : 0.0f;
+        if (!anim) {
+            this.pinAnim = this.drawerPinned ? 1.0f : 0.0f;
+        }
+        ClientVisualPreferences.setCrewDocketPinned(this.drawerPinned);
+        playPaperclipToggleSound(this.drawerPinned);
+    }
+
+    private static void playPaperclipToggleSound(boolean pinned) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) {
+            return;
+        }
+        mc.getSoundManager().play(SimpleSoundInstance.forUI(
+                SoundEvents.UI_BUTTON_CLICK.value(),
+                pinned ? 1.66f : 1.24f,
+                pinned ? 0.18f : 0.15f));
+        mc.getSoundManager().play(SimpleSoundInstance.forUI(
+                SoundEvents.BOOK_PAGE_TURN,
+                pinned ? 1.12f : 0.88f,
+                0.10f));
+    }
+
     public void setInactive() {
         this.active = false;
+        this.initializedForActiveSession = false;
         this.hostScreen = null;
         this.geometry = DocketGeometry.EMPTY;
         this.liveTagRects.clear();
         this.pendingTooltipLines = null;
         this.tooltipAlpha = 0.0f;
-        this.drawerPinned = false;
         this.drawerSlide = 0.0f;
         this.drawerSlideVel = 0.0f;
         this.readingLight = 0.0f;
@@ -822,6 +955,8 @@ public final class AppleInventoryCrewDocket {
         this.draggingScrollbar = false;
         this.pressingRole = false;
         this.pressingTagIndex = -1;
+        this.pinHover = 0.0f;
+        this.pinPress = 0.0f;
         this.pendingLaunchActive = false;
     }
 
@@ -886,6 +1021,11 @@ public final class AppleInventoryCrewDocket {
             return;
         }
 
+        if (!this.initializedForActiveSession) {
+            syncInitialPinState(ClientVisualPreferences.isCrewDocketPinned());
+            this.initializedForActiveSession = true;
+        }
+
         double guiScale = mc.getWindow() != null ? mc.getWindow().getGuiScale() : 0.0;
         int shopLeft = resolveShopLeft(shopLayout, shopWidgets);
         int roleSelectorMinX = resolveRoleSelectorMinX(screen, shopWidgets, directRoleWidgets);
@@ -901,12 +1041,14 @@ public final class AppleInventoryCrewDocket {
 
         Font font = mc.font;
         List<FormattedCharSequence> fullLines = List.of();
+        Component cleanSimpleDesc = null;
         if (this.currentRole != null) {
             Component simpleDesc = RoleUtils.getRoleSimpleDescription(this.currentRole);
             if (simpleDesc != null && !simpleDesc.getString().isBlank()) {
+                cleanSimpleDesc = RoleArchiveTabs.editorialInk(simpleDesc, DecoArt.PAPER_INK_BODY);
                 float descSc = TicketArt.crisp(0.75f * prelim.uiScale());
                 int wrapW = Math.max(48, Math.round((prelim.innerW() - 6.0f * prelim.uiScale()) / descSc));
-                fullLines = font.split(simpleDesc, wrapW);
+                fullLines = font.split(cleanSimpleDesc, wrapW);
             }
         }
         int maxLines = screen.height >= 320 ? 6 : 5;
@@ -921,8 +1063,20 @@ public final class AppleInventoryCrewDocket {
             return;
         }
 
-        if (fullLines.size() > this.geometry.roleDescLinesCapacity()) {
-            this.wrappedRoleDesc = fullLines.subList(0, this.geometry.roleDescLinesCapacity());
+        float finalDescSc = TicketArt.crisp(0.75f * this.geometry.uiScale());
+        int finalWrapW = Math.max(48, Math.round((this.geometry.innerW() - 6.0f * this.geometry.uiScale()) / finalDescSc));
+        if (cleanSimpleDesc != null) {
+            fullLines = font.split(cleanSimpleDesc, finalWrapW);
+        }
+
+        int cap = this.geometry.roleDescLinesCapacity();
+        if (fullLines.size() > cap && cap > 0) {
+            List<FormattedCharSequence> fitted = new ArrayList<>(cap);
+            for (int i = 0; i < cap - 1; i++) {
+                fitted.add(fullLines.get(i));
+            }
+            fitted.add(truncateSequenceWithEllipsis(font, fullLines.get(cap - 1), finalWrapW));
+            this.wrappedRoleDesc = fitted;
             this.roleDescTruncated = true;
         } else {
             this.wrappedRoleDesc = fullLines;
@@ -932,6 +1086,28 @@ public final class AppleInventoryCrewDocket {
         int maxScroll = this.geometry.maxModifierScroll();
         this.targetModScroll = Mth.clamp(this.targetModScroll, 0.0f, maxScroll);
         this.modScroll = Mth.clamp(this.modScroll, 0.0f, maxScroll);
+    }
+
+    private static FormattedCharSequence truncateSequenceWithEllipsis(
+            Font font, FormattedCharSequence line, int maxWidth
+    ) {
+        int ellW = font.width("…");
+        int budget = Math.max(8, maxWidth - ellW - 1);
+        net.minecraft.network.chat.MutableComponent acc = Component.empty();
+        int[] usedW = {0};
+        line.accept((idx, style, cp) -> {
+            String ch = new String(Character.toChars(cp));
+            int cw = font.width(Component.literal(ch).withStyle(style));
+            if (usedW[0] + cw > budget) {
+                return false;
+            }
+            usedW[0] += cw;
+            acc.append(Component.literal(ch).withStyle(style));
+            return true;
+        });
+        acc.append(Component.literal("…").withStyle(
+                net.minecraft.network.chat.Style.EMPTY.withColor(DecoArt.PAPER_INK_MUTED & 0x00FFFFFF)));
+        return acc.getVisualOrderText();
     }
 
     private static int resolveShopLeft(@Nullable TicketShopLayout shopLayout, List<? extends Button> shopWidgets) {
@@ -1014,7 +1190,7 @@ public final class AppleInventoryCrewDocket {
             return false;
         }
         PaperPose pose = currentPaperPose();
-        return isPointOnPaper(pose, geometry.docketW(), geometry.docketH(), mouseX, mouseY, 1.5f);
+        return isPointOnPaperOrPinClip(geometry, pose, drawerSlide, mouseX, mouseY, 1.5f);
     }
 
     public void renderBackgroundLayer(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
@@ -1125,6 +1301,13 @@ public final class AppleInventoryCrewDocket {
         pressAnim = anim ? DecoArt.approach(pressAnim, activePress ? 1.0f : 0.0f, dt, 26.0f)
                 : (activePress ? 1.0f : 0.0f);
 
+        pinAnim = anim
+                ? DecoArt.approach(pinAnim, drawerPinned ? 1.0f : 0.0f, dt, 18.0f)
+                : (drawerPinned ? 1.0f : 0.0f);
+        pinPress = anim
+                ? DecoArt.approach(pinPress, 0.0f, dt, 18.0f)
+                : 0.0f;
+
         this.modScroll = anim
                 ? DecoArt.approach(this.modScroll, this.targetModScroll, dt, 16.0f)
                 : this.targetModScroll;
@@ -1139,9 +1322,18 @@ public final class AppleInventoryCrewDocket {
         float localMx = localMouse[0];
         float localMy = localMouse[1];
 
+        boolean overPinClip = interactiveContent && solvePaperclipHitRect(geometry).contains(localMx, localMy);
+        pinHover = anim
+                ? DecoArt.approach(pinHover, overPinClip ? 1.0f : 0.0f, dt, 18.0f)
+                : (overPinClip ? 1.0f : 0.0f);
+        float contentMx = overPinClip ? -10000.0f : localMx;
+        float contentMy = overPinClip ? -10000.0f : localMy;
+
+        float smoothLight = DecoArt.easeInOutCubic(readingLight);
+
         g.pose().pushPose();
         if (overlayPass) {
-            g.pose().translate(0.0f, 0.0f, 240.0f);
+            g.pose().translate(0.0f, 0.0f, 260.0f);
         }
         try {
             // 进入旋转纸张局部坐标系：(0, 0) .. (dw, dh)，右上角锚定在屏幕 (pose.trX, pose.trY)
@@ -1154,7 +1346,7 @@ public final class AppleInventoryCrewDocket {
             renderIdentityPaperSheet(
                     g, font, dw, dh, sc, pose,
                     Mth.clamp(drawerSlide, 0.0f, 1.0f),
-                    DecoArt.easeInOutCubic(readingLight), drawerPinned, canUseArchiveShader);
+                    smoothLight, drawerPinned, canUseArchiveShader, lightweight);
 
             float textReveal = anim
                     ? DecoArt.easeOutCubic(Mth.clamp((drawerSlide - 0.05f) / 0.36f, 0.0f, 1.0f))
@@ -1167,7 +1359,7 @@ public final class AppleInventoryCrewDocket {
                 if (geometry.hasRoleSection() && currentRole != null) {
                     boolean roleHovered = renderPrimaryRoleOnPaper(
                             g, font, currentRole, localPadX, localInnerW,
-                            localMx, localMy, dt, sc, textReveal, anim);
+                            contentMx, contentMy, dt, sc, textReveal, anim);
                     if (roleHovered) {
                         currentHoveredTarget = -1;
                         if (roleDescTruncated && drawerSlide > 0.80f) {
@@ -1182,7 +1374,7 @@ public final class AppleInventoryCrewDocket {
                 if (geometry.hasModifiersSection() && !currentModifiers.isEmpty()) {
                     int hoveredModIdx = renderModifiersOnPaper(
                             g, font, localPadX, localInnerW, dw,
-                            localMx, localMy, dt, sc, textReveal, pose, anim);
+                            contentMx, contentMy, dt, sc, textReveal, smoothLight, pose, anim);
                     if (hoveredModIdx >= 0 && hoveredModIdx < currentModifiers.size()) {
                         currentHoveredTarget = hoveredModIdx;
                         if (drawerSlide > 0.80f) {
@@ -1195,6 +1387,24 @@ public final class AppleInventoryCrewDocket {
                             nextTooltipAnchorY = Math.round(paperLocalToScreen(pose, dw, dw, localTagY)[1]);
                         }
                     }
+                }
+            }
+
+            // 左上角交互式拉丝黄铜回形针（始终绘于信笺表层之上，随固定/取消固定物理夹持与抬起）
+            if (drawerSlide > 0.08f) {
+                float clipAlpha = Mth.clamp((drawerSlide - 0.08f) / 0.28f, 0.0f, 1.0f);
+                drawInteractiveTopLeftPaperclip(
+                        g, solvePaperclipCenterX(geometry), sc,
+                        pinAnim, pinHover, pinPress,
+                        Math.max(0.32f, smoothLight), clipAlpha);
+            }
+
+            if (overPinClip) {
+                currentHoveredTarget = -2;
+                if (drawerSlide > 0.72f) {
+                    nextTooltip = buildPinTooltip(drawerPinned);
+                    nextTooltipAccent = drawerPinned ? DecoArt.BRASS_MID : DecoArt.PAPER_INK_SEPIA;
+                    nextTooltipAnchorY = Math.round(paperLocalToScreen(pose, dw, dw, 2.0f * sc)[1]);
                 }
             }
             g.flush();
@@ -1212,9 +1422,11 @@ public final class AppleInventoryCrewDocket {
         if (currentHoveredTarget != Integer.MIN_VALUE && currentHoveredTarget != lastHoveredTargetId) {
             if (anim && drawerSlide > 0.82f && now - lastItemHoverSoundMs > 110L) {
                 lastItemHoverSoundMs = now;
+                float hoverPitch = currentHoveredTarget == -2 ? 1.68f
+                        : (currentHoveredTarget == -1 ? 1.42f : 1.56f);
                 mc.getSoundManager().play(SimpleSoundInstance.forUI(
                         SoundEvents.UI_BUTTON_CLICK.value(),
-                        currentHoveredTarget == -1 ? 1.42f : 1.56f,
+                        hoverPitch,
                         0.045f));
             }
         }
@@ -1251,7 +1463,7 @@ public final class AppleInventoryCrewDocket {
             return;
         }
         g.pose().pushPose();
-        g.pose().translate(0.0f, 0.0f, 244.0f);
+        g.pose().translate(0.0f, 0.0f, 264.0f);
         try {
             GuiGeo geo = GuiGeo.begin(g);
             geo.rectH(0.0f, y0, bandW, y1,
@@ -1277,7 +1489,8 @@ public final class AppleInventoryCrewDocket {
             float slide01,
             float lightPower,
             boolean pinned,
-            boolean useArchiveShader
+            boolean useArchiveShader,
+            boolean lightweight
     ) {
         int primaryWax = currentRole != null
                 ? RoleArchiveCatalog.waxColorOnPaper(currentRole)
@@ -1296,55 +1509,44 @@ public final class AppleInventoryCrewDocket {
         float localShY = -screenShX * sin + screenShY * cos;
 
         GuiGeo underGeo = GuiGeo.begin(g);
-        for (int i = 4; i >= 1; i--) {
-            float sp = i * 1.45f * sc * (0.75f + 0.35f * lift);
-            float ox = localShX * (0.45f + 0.22f * i);
-            float oy = localShY * (0.45f + 0.22f * i);
-            float[] shPoly = RailArt.chamfer(-sp * 0.35f + ox, -sp * 0.30f + oy,
-                    w + sp * 0.85f, h + sp * 0.85f, (2.2f + i * 0.7f) * sc);
-            float a = (0.145f - i * 0.024f) * (0.80f + 0.20f * lift);
-            underGeo.convexV(shPoly, oy, h + sp + oy,
-                    DecoArt.a(0xFF070402, a * 0.82f),
-                    DecoArt.a(0xFF030201, a * 1.15f));
+        if (lightweight) {
+            float[] shPoly = RailArt.chamfer(1.2f * sc, 1.5f * sc, w, h, 1.8f * sc);
+            underGeo.convexV(shPoly, 1.5f * sc, h + 1.5f * sc, 0x3E000000, 0x3E000000);
+            underGeo.end();
+        } else {
+            for (int i = 4; i >= 1; i--) {
+                float sp = i * 1.45f * sc * (0.75f + 0.35f * lift);
+                float ox = localShX * (0.45f + 0.22f * i);
+                float oy = localShY * (0.45f + 0.22f * i);
+                float[] shPoly = RailArt.chamfer(-sp * 0.35f + ox, -sp * 0.30f + oy,
+                        w + sp * 0.85f, h + sp * 0.85f, (2.2f + i * 0.7f) * sc);
+                float a = (0.145f - i * 0.024f) * (0.80f + 0.20f * lift);
+                underGeo.convexV(shPoly, oy, h + sp + oy,
+                        DecoArt.a(0xFF070402, a * 0.82f),
+                        DecoArt.a(0xFF030201, a * 1.15f));
+            }
+            underGeo.end();
+
+            // 微错位茶褐底衬副页（同步乘以受光系数，避免关灯态比主纸更亮）
+            g.pose().pushPose();
+            try {
+                g.pose().translate(w * 0.5f, h * 0.5f, 0.0f);
+                g.pose().mulPose(Axis.ZP.rotationDegrees(-1.85f - 0.65f * (1.0f - slide01)));
+                g.pose().translate(-w * 0.5f + 1.1f * sc, -h * 0.5f + 1.5f * sc, 0.0f);
+                int plyTop = DecoArt.mix(0xFFC2B59F, 0xFFE2CFA9, 0.25f + 0.75f * lightPower);
+                int plyBot = DecoArt.mix(0xFFB3A48D, 0xFFCEB88E, 0.25f + 0.75f * lightPower);
+                GuiGeo plyGeo = GuiGeo.begin(g);
+                DecoArt.softChamferBox(plyGeo, 0.5f * sc, 0.5f * sc, w - 0.5f * sc, h - 0.5f * sc, 1.4f * sc,
+                        (0xF6 << 24) | (plyTop & 0x00FFFFFF),
+                        (0xF8 << 24) | (plyBot & 0x00FFFFFF),
+                        DecoArt.a(0xFF7B5F36, 0.60f), 0.96f);
+                plyGeo.end();
+            } finally {
+                g.pose().popPose();
+            }
         }
 
-        // 微错位茶褐底衬副页（令斜露纸角与展开信笺均呈现真实薄纸叠放质感，告别呆板厚方框）
-        g.pose().pushPose();
-        underGeo.end();
-        try {
-            g.pose().translate(w * 0.5f, h * 0.5f, 0.0f);
-            g.pose().mulPose(Axis.ZP.rotationDegrees(-1.85f - 0.65f * (1.0f - slide01)));
-            g.pose().translate(-w * 0.5f + 1.1f * sc, -h * 0.5f + 1.5f * sc, 0.0f);
-            GuiGeo plyGeo = GuiGeo.begin(g);
-            DecoArt.softChamferBox(plyGeo, 0.5f * sc, 0.5f * sc, w - 0.5f * sc, h - 0.5f * sc, 1.4f * sc,
-                    0xF6E2CFA9, 0xF8CEB88E, DecoArt.a(0xFF7B5F36, 0.65f), 0.96f);
-            plyGeo.end();
-        } finally {
-            g.pose().popPose();
-        }
-
-        // 若携带随身词条，在纸张右缘火漆下方微露一枚燕尾丝带签角（静止露角态即可一眼感知存在副职/词条）
-        if (!currentModifiers.isEmpty()) {
-            int modWax = RoleArchiveCatalog.waxColorOnPaper(currentModifiers.getFirst());
-            float ribY = Math.min(h - 14.0f * sc, 27.5f * sc);
-            float ribH = 6.2f * sc;
-            float ribOut = (2.8f + 0.8f * lightPower) * sc;
-            GuiGeo ribGeo = GuiGeo.begin(g);
-            int ribTop = DecoArt.mix(modWax, 0xFFFFEAB8, 0.16f + 0.18f * lightPower);
-            int ribBot = DecoArt.mix(modWax, 0xFF1A0F0A, 0.28f);
-            float[] ribbon = {
-                    w - 1.5f * sc, ribY,
-                    w + ribOut, ribY,
-                    w + ribOut - 1.7f * sc, ribY + ribH * 0.5f,
-                    w + ribOut, ribY + ribH,
-                    w - 1.5f * sc, ribY + ribH
-            };
-            ribGeo.convexV(ribbon, ribY, ribY + ribH, DecoArt.a(ribTop, 0.95f), DecoArt.a(ribBot, 0.96f));
-            ribGeo.outline(ribbon, 0.55f, DecoArt.a(DecoArt.BRASS_HI, 0.55f + 0.30f * lightPower));
-            ribGeo.end();
-        }
-
-        // 主棉浆身份信笺（Shape 20: DOSSIER_SHEET，foldT = 0.28f 时精确对齐 faceMargin = 2.8px 并呈现 Cove-Fillet 装饰细框）
+        // 主棉浆身份信笺（docket 模式下使用窄双线细框 <= 3.3px，彻底告别雕花穿字与书脊压暗）
         ArchiveMaterial.DocketLight light = useArchiveShader ? new ArchiveMaterial.DocketLight(w, h, lightPower) : null;
         if (light != null) {
             light.draw(g, ArchiveMaterial.DOSSIER_SHEET,
@@ -1352,20 +1554,31 @@ public final class AppleInventoryCrewDocket {
                     0.28f, DecoArt.a(0xFFFFFFFF, 0.99f));
         } else {
             GuiGeo sheetGeo = GuiGeo.begin(g);
-            int topPaper = DecoArt.mix(0xFFCEC3B0, DecoArt.PAPER_TOP, lightPower);
-            int botPaper = DecoArt.mix(0xFFC3B6A1, DecoArt.PAPER_BOT, lightPower);
+            int topPaper = lightweight ? DecoArt.PAPER_TOP : DecoArt.mix(0xFFDAD0BE, DecoArt.PAPER_TOP, lightPower);
+            int botPaper = lightweight ? DecoArt.PAPER_BOT : DecoArt.mix(0xFFCFC3AE, DecoArt.PAPER_BOT, lightPower);
             DecoArt.softChamferBox(sheetGeo, 0.0f, 0.0f, w, h, 1.6f * sc,
                     DecoArt.a(topPaper, 0.98f),
                     DecoArt.a(botPaper, 0.99f),
-                    DecoArt.a(DecoArt.PAPER_RULE, 0.82f), 1.0f);
-            float in = 3.8f * sc;
-            sheetGeo.outline(RailArt.chamfer(in, in, w - in * 2.0f, h - in * 2.0f, 1.8f * sc),
-                    0.55f, DecoArt.a(DecoArt.PAPER_RULE, 0.44f));
+                    DecoArt.a(DecoArt.PAPER_RULE, 0.84f), 1.0f);
+            float in = 2.6f * sc;
+            sheetGeo.outline(RailArt.chamfer(in, in, w - in * 2.0f, h - in * 2.0f, 1.2f * sc),
+                    0.50f, DecoArt.a(DecoArt.PAPER_RULE, 0.46f));
             sheetGeo.end();
         }
 
+        // 若携带随身词条，在纸张内侧右缘嵌入一枚平齐金边词条暗标（绝不伸出纸外撞击商店框）
+        if (!currentModifiers.isEmpty()) {
+            int modWax = RoleArchiveCatalog.waxColorOnPaper(currentModifiers.getFirst());
+            float ribY = Math.min(h - 14.0f * sc, 26.5f * sc);
+            float ribH = 5.6f * sc;
+            int ribCol = DecoArt.mix(modWax, 0xFFFFEAB8, 0.12f + 0.24f * lightPower);
+            GuiGeo ribGeo = GuiGeo.begin(g);
+            ribGeo.rect(w - 2.6f * sc, ribY, w - 0.6f * sc, ribY + ribH, DecoArt.a(ribCol, 0.88f));
+            ribGeo.end();
+        }
+
         // 信笺底纹浅印阵营暗记水印与折信横痕
-        if (currentRole != null && slide01 > 0.12f) {
+        if (!lightweight && currentRole != null && slide01 > 0.12f) {
             ResourceLocation wmSp = RoleArchiveCatalog.factionSpriteFor(currentRole);
             if (wmSp != null) {
                 float wmAlpha = 0.052f * Mth.clamp((slide01 - 0.12f) / 0.55f, 0.0f, 1.0f);
@@ -1379,21 +1592,20 @@ public final class AppleInventoryCrewDocket {
         float foldY = geometry.hasRoleSection()
                 ? (geometry.roleBriefingY() - geometry.docketY() - 1.5f * sc)
                 : (h * 0.36f);
-        GuiGeo creaseGeo = GuiGeo.begin(g);
-        creaseGeo.rectV(3.5f * sc, foldY - 2.0f * sc, w - 3.5f * sc, foldY,
-                DecoArt.a(0xFF6B5332, 0.0f), DecoArt.a(0xFF564023, 0.085f));
-        creaseGeo.rectV(3.5f * sc, foldY, w - 3.5f * sc, foldY + 1.5f * sc,
-                DecoArt.a(0xFFFFFCF4, 0.22f), DecoArt.a(0xFFFFFCF4, 0.0f));
-        creaseGeo.end();
+        if (!lightweight) {
+            GuiGeo creaseGeo = GuiGeo.begin(g);
+            creaseGeo.rectV(3.5f * sc, foldY - 2.0f * sc, w - 3.5f * sc, foldY,
+                    DecoArt.a(0xFF6B5332, 0.0f), DecoArt.a(0xFF564023, 0.085f));
+            creaseGeo.rectV(3.5f * sc, foldY, w - 3.5f * sc, foldY + 1.5f * sc,
+                    DecoArt.a(0xFFFFFCF4, 0.22f), DecoArt.a(0xFFFFFCF4, 0.0f));
+            creaseGeo.end();
+        }
 
-        // 右上角拉丝黄铜回形曲别针 + 立体阵营火漆印鉴（在露角态与展开态全程物理连续锚定于纸张右上角！）
-        float clipCx = w - 26.5f * sc;
-        drawBrassWirePaperclip(g, clipCx, -1.1f * sc, sc, pinned, lightPower);
-
-        float sealDia = Mth.clamp(16.2f * sc, 12.5f, 23.5f);
-        float sealCx = w - 13.6f * sc;
-        float sealCy = 13.8f * sc;
-        int litWax = DecoArt.mix(primaryWax, DecoArt.BRASS_HI, lightPower * 0.16f);
+        // 右上角立体阵营火漆印鉴（未固定斜藏左缘时作为露角视觉锚点；交互式黄铜回形针位于左上角）
+        float sealDia = Mth.clamp(15.6f * sc, 12.0f, 22.8f);
+        float sealCx = w - 12.8f * sc;
+        float sealCy = 13.2f * sc;
+        int litWax = DecoArt.mix(primaryWax, DecoArt.BRASS_HI, 0.08f + lightPower * 0.18f);
         if (light != null) {
             light.draw(g, ArchiveMaterial.WAX_SEAL,
                     sealCx - sealDia * 0.5f, sealCy - sealDia * 0.5f,
@@ -1402,7 +1614,7 @@ public final class AppleInventoryCrewDocket {
             GuiGeo sg = GuiGeo.begin(g);
             sg.disc(sealCx + 0.6f * sc, sealCy + 0.8f * sc, sealDia * 0.48f, DecoArt.a(0xFF1A0F08, 0.35f));
             sg.disc(sealCx, sealCy, sealDia * 0.46f, DecoArt.a(litWax, 0.96f));
-            sg.ring(sealCx, sealCy, sealDia * 0.33f, sealDia * 0.40f, DecoArt.a(DecoArt.BRASS_HI, 0.45f));
+            sg.ring(sealCx, sealCy, sealDia * 0.33f, sealDia * 0.40f, DecoArt.a(DecoArt.BRASS_HI, 0.52f));
             sg.end();
         }
         if (currentRole != null) {
@@ -1418,54 +1630,167 @@ public final class AppleInventoryCrewDocket {
             mg.end();
         }
 
-        // 无主角色仅词条时的顶部眉题补齐
+        // 静止露角态：在可见纸角内印制克制的「身份」微标，展开时平滑淡出，彻底解决露角不可发现问题
+        if (slide01 < 0.40f) {
+            float hintAlpha = 1.0f - Mth.clamp(slide01 / 0.32f, 0.0f, 1.0f);
+            Component drawerHint = Component.translatable("inventory.habitrain_core.crew_docket.drawer_hint");
+            float dhSc = TicketArt.crisp(0.56f * sc);
+            float dhW = font.width(drawerHint) * dhSc;
+            float belowSealY = sealCy + sealDia * 0.52f + 1.6f * sc;
+            float belowSealX = w - 3.2f * sc - dhW;
+            float[] screenCheck = paperLocalToScreen(pose, w, belowSealX, belowSealY + 6.0f * dhSc);
+            int hintInk = DecoArt.a(DecoArt.mix(DecoArt.PAPER_INK_TITLE, primaryWax, 0.35f), 0.92f * hintAlpha);
+            if (screenCheck[0] >= 1.5f) {
+                DecoArt.scaled(g, font, drawerHint, belowSealX, belowSealY, dhSc, hintInk, false);
+            } else {
+                float topTipX = w - 3.0f * sc - dhW;
+                float[] topCheck = paperLocalToScreen(pose, w, topTipX, 2.5f * sc);
+                if (topCheck[0] >= 1.0f) {
+                    DecoArt.scaled(g, font, drawerHint, topTipX, 2.2f * sc, dhSc, hintInk, false);
+                }
+            }
+        }
+
+        // 无主角色仅词条时的顶部眉题补齐（避让左上角回形针与右上角火漆）
         if (!geometry.hasRoleSection() && slide01 > 0.08f) {
             float ebAlpha = DecoArt.easeOutCubic(Mth.clamp((slide01 - 0.08f) / 0.35f, 0.0f, 1.0f));
-            int padX = geometry.padX();
+            float ebStartX = solveHeaderEyebrowStartX(geometry);
             float ebSc = TicketArt.crisp(0.58f * sc);
-            Component eyebrow = Component.translatable("inventory.habitrain_core.crew_docket.eyebrow");
-            float avail = Math.max(24.0f, (clipCx - 5.0f * sc) - padX);
-            DecoArt.scaled(g, font, TicketArt.fit(font, eyebrow, avail / ebSc),
-                    padX, 6.2f * sc, ebSc,
-                    DecoArt.a(DecoArt.PAPER_INK_MUTED, 0.90f * ebAlpha), false);
+            String ebStr = Component.translatable("inventory.habitrain_core.crew_docket.eyebrow").getString();
+            if (pinned) {
+                ebStr += " \u00B7 " + Component.translatable("inventory.habitrain_core.crew_docket.pinned").getString();
+            }
+            float avail = Math.max(24.0f, (w - solveHeaderRightReserve(geometry)) - ebStartX);
+            DecoArt.scaled(g, font, TicketArt.fit(font, Component.literal(ebStr), avail / ebSc),
+                    ebStartX, 6.2f * sc, ebSc,
+                    DecoArt.a(DecoArt.PAPER_INK_SEPIA, 0.92f * ebAlpha), false);
         }
     }
 
-    /** 绘制夹在信笺右上边缘的做旧拉丝黄铜回形曲别针（固定态泛起暖金光泽）。 */
-    private static void drawBrassWirePaperclip(
-            GuiGraphics g, float cx, float topY, float sc, boolean pinned, float glow
+    /**
+     * 绘制左上角交互式拉丝黄铜回形针：
+     * <ul>
+     *   <li>固定态（{@code pinAnim = 1}）：稳妥夹持于信笺左上顶边（{@code -7.5°}），泛起温润拉丝暖金与亮白高光脊，
+     *       纸边处投下紧贴咬纸暗影，明确表达“已固定常显”；</li>
+     *   <li>未固定态（{@code pinAnim = 0}）：向上松开微抬并外倾（{@code -22°}），金属色转为低饱和做旧古铜并拉远投影，
+     *       悬停时浮现柔和象牙黄铜触控晕环并轻微下倾示意可点击夹紧。</li>
+     * </ul>
+     */
+    private static void drawInteractiveTopLeftPaperclip(
+            GuiGraphics g,
+            float cx,
+            float sc,
+            float pinAnim,
+            float hover,
+            float press,
+            float glow,
+            float alpha
     ) {
-        float cw = 4.6f * sc;
-        float ch = 12.6f * sc;
-        float wire = Math.max(0.68f, 0.82f * sc);
-        int brassMain = pinned
-                ? DecoArt.mix(DecoArt.BRASS_BRIGHT, 0xFFFFF0C2, 0.55f)
-                : DecoArt.mix(DecoArt.BRASS_MID, DecoArt.BRASS_HI, 0.28f + 0.45f * glow);
-        int brassSpec = DecoArt.mix(DecoArt.BRASS_HI, 0xFFFFFFFF, pinned ? 0.45f : 0.22f * glow);
+        if (alpha <= 0.02f) {
+            return;
+        }
+        float p = DecoArt.easeOutCubic(Mth.clamp(pinAnim, 0.0f, 1.0f));
+        float hoverPreview = (1.0f - p) * hover;
 
+        float cw = 5.4f * sc;
+        float ch = 14.4f * sc;
+        float wire = Math.max(0.75f, 0.90f * sc);
+        float angleDeg = Mth.lerp(p, -22.0f + 5.5f * hoverPreview, -7.5f) + 2.2f * press;
+        float topY = Mth.lerp(p, -4.8f + 0.9f * hoverPreview, -2.3f) * sc + 1.0f * press * sc;
+
+        int mutedBrass = DecoArt.mix(0xFF8C7A60, DecoArt.BRASS_MID, 0.24f + 0.50f * hover);
+        int pinnedBrass = DecoArt.mix(DecoArt.BRASS_BRIGHT, 0xFFFFEAB0, 0.28f + 0.24f * glow + 0.22f * hover);
+        int brassMain = DecoArt.mix(mutedBrass, pinnedBrass, p);
+
+        int mutedSpec = DecoArt.mix(0xFFBBA888, DecoArt.BRASS_HI, 0.30f + 0.50f * hover);
+        int pinnedSpec = DecoArt.mix(DecoArt.BRASS_HI, 0xFFFFFBE6, 0.42f + 0.25f * glow + 0.20f * hover);
+        int brassSpec = DecoArt.mix(mutedSpec, pinnedSpec, p);
+
+        int brassInner = DecoArt.mix(0xFF6B5B46, DecoArt.BRASS_DARK, p);
+        float clipAlpha = alpha * Mth.lerp(p, 0.80f + 0.20f * hover, 0.98f);
+
+        // 1) 悬停交互触控光晕（画在纸面左上角，明确提示可点击固定/取消固定）
+        if (hover > 0.02f) {
+            float haloCy = Math.max(5.2f * sc, topY + ch * 0.56f);
+            float haloR = 6.6f * sc;
+            int ringCol = DecoArt.mix(DecoArt.PAPER_RULE, DecoArt.BRASS_BRIGHT, p * 0.7f + 0.3f * hover);
+            GuiGeo hvGeo = GuiGeo.begin(g);
+            hvGeo.disc(cx, haloCy, haloR, haloR,
+                    DecoArt.a(0xFFFFFAF0, 0.46f * hover * alpha),
+                    DecoArt.a(0xFFF3E4C2, 0.14f * hover * alpha));
+            hvGeo.ring(cx, haloCy, haloR - 0.55f, haloR + 0.15f,
+                    DecoArt.a(ringCol, 0.58f * hover * alpha));
+            hvGeo.end();
+        }
+
+        // 2) 固定态在纸顶边处补一枚细微的金属压纸阴影，强化真实夹持纵深
+        if (p > 0.20f) {
+            GuiGeo biteGeo = GuiGeo.begin(g);
+            biteGeo.rectV(cx - cw * 0.62f, -0.2f * sc, cx + cw * 0.62f, 1.8f * sc,
+                    DecoArt.a(0xFF281A0B, 0.24f * p * alpha),
+                    DecoArt.a(0xFF281A0B, 0.0f));
+            biteGeo.end();
+        }
+
+        // 3) 拉丝黄铜双环回形针本体（经典 Gem 双折曲别针造型）
         g.pose().pushPose();
         try {
-            g.pose().translate(cx, topY + ch * 0.35f, 0.0f);
-            g.pose().mulPose(Axis.ZP.rotationDegrees(4.5f));
-            g.pose().translate(0.0f, -ch * 0.35f, 0.0f);
+            g.pose().translate(cx, topY + ch * 0.36f, 0.0f);
+            g.pose().mulPose(Axis.ZP.rotationDegrees(angleDeg));
+            g.pose().translate(0.0f, -ch * 0.36f, 0.0f);
 
             GuiGeo geo = GuiGeo.begin(g);
             float rOut = cw * 0.5f;
-            float rIn = cw * 0.27f;
-            // 纸面微压暗影
-            geo.line(-rOut + 0.5f * sc, 1.4f * sc, -rOut + 0.5f * sc, ch - rOut, wire * 1.25f,
-                    DecoArt.a(0xFF2A1D0E, 0.22f));
-            geo.line(rOut + 0.5f * sc, 1.4f * sc, rOut + 0.5f * sc, ch * 0.72f, wire * 1.25f,
-                    DecoArt.a(0xFF2A1D0E, 0.22f));
-            // 外环与内回折金属丝
+            float shX = (0.55f + 1.10f * (1.0f - p)) * sc;
+            float shY = (0.70f + 1.35f * (1.0f - p)) * sc;
+            float shA = (0.26f * p + 0.13f * (1.0f - p)) * alpha;
+            float shStartY = Math.max(rOut, -topY + 0.6f * sc);
+
+            // 纸面投影（固定时紧贴，松开时拉远柔化，且严格仅落在纸面以内）
+            if (ch - rOut > shStartY) {
+                geo.line(-rOut + shX, shStartY + shY, -rOut + shX, ch - rOut + shY, wire * 1.28f,
+                        DecoArt.a(0xFF24170A, shA));
+            }
+            if (ch * 0.78f > shStartY) {
+                geo.line(rOut + shX, shStartY + shY, rOut + shX, ch * 0.78f + shY, wire * 1.28f,
+                        DecoArt.a(0xFF24170A, shA));
+            }
+            geo.arc(shX, ch - rOut + shY, rOut - wire * 0.5f, rOut + wire * 0.5f, 1.0f,
+                    0.0f, Mth.PI, DecoArt.a(0xFF24170A, shA), DecoArt.a(0xFF24170A, shA * 0.85f));
+
+            // 顶部跨边外弯环（绕过信笺顶缘）
             geo.arc(0.0f, rOut, rOut - wire * 0.5f, rOut + wire * 0.5f, 1.0f,
-                    Mth.PI, Mth.TWO_PI, DecoArt.a(brassMain, 0.96f), DecoArt.a(brassSpec, 0.96f));
-            geo.line(-rOut, rOut, -rOut, ch - rOut, wire, DecoArt.a(brassMain, 0.95f));
+                    Mth.PI, Mth.TWO_PI, DecoArt.a(brassMain, clipAlpha), DecoArt.a(brassSpec, clipAlpha));
+            // 左侧主长边
+            geo.line(-rOut, rOut, -rOut, ch - rOut, wire, DecoArt.a(brassMain, clipAlpha));
+            // 底部回折圆弧
             geo.arc(0.0f, ch - rOut, rOut - wire * 0.5f, rOut + wire * 0.5f, 1.0f,
-                    0.0f, Mth.PI, DecoArt.a(brassMain, 0.95f), DecoArt.a(brassSpec, 0.90f));
-            geo.line(rOut, rOut, rOut, ch - rOut, wire, DecoArt.a(brassSpec, 0.94f));
-            geo.line(-rIn, rOut + 2.2f * sc, -rIn, ch - rOut - 0.6f * sc, wire * 0.84f,
-                    DecoArt.a(DecoArt.BRASS_DARK, 0.78f));
+                    0.0f, Mth.PI, DecoArt.a(brassMain, clipAlpha), DecoArt.a(brassSpec, clipAlpha * 0.94f));
+            // 右侧受光长边（带金属拉丝高光）
+            geo.line(rOut, rOut, rOut, ch - rOut, wire, DecoArt.a(brassSpec, clipAlpha));
+
+            // 内部二次弯折细环（精确同心衔接左右内丝，还原真实 Gem 回形针金属弯折）
+            float innerTopY = rOut + 2.2f * sc;
+            float innerBotY = ch - rOut - 1.4f * sc;
+            float innerR = cw * 0.28f;
+            float innerWire = wire * 0.82f;
+            geo.arc(0.0f, innerTopY, Math.max(0.35f, innerR - innerWire * 0.5f), innerR + innerWire * 0.5f, 1.0f,
+                    Mth.PI, Mth.TWO_PI, DecoArt.a(brassInner, clipAlpha * 0.86f), DecoArt.a(brassMain, clipAlpha * 0.88f));
+            geo.line(-innerR, innerTopY, -innerR, innerBotY, innerWire,
+                    DecoArt.a(brassInner, clipAlpha * 0.86f));
+            geo.line(innerR, innerTopY, innerR, innerTopY + (innerBotY - innerTopY) * 0.68f, innerWire * 0.92f,
+                    DecoArt.a(brassMain, clipAlpha * 0.84f));
+
+            // 固定态或悬停态下的精细金属高光脊线
+            float specStrength = Math.max(p * (0.52f + 0.30f * glow), hover * 0.45f);
+            if (specStrength > 0.04f) {
+                geo.line(rOut - 0.12f * sc, rOut + 0.8f * sc, rOut - 0.12f * sc, ch - rOut - 0.8f * sc,
+                        wire * 0.36f, DecoArt.a(0xFFFFFDF0, specStrength * alpha));
+                geo.arc(0.0f, rOut, rOut - wire * 0.18f, rOut + wire * 0.22f, 1.0f,
+                        Mth.PI * 1.15f, Mth.PI * 1.85f,
+                        DecoArt.a(0xFFFFFDF0, specStrength * 0.85f * alpha),
+                        DecoArt.a(0xFFFFFDF0, specStrength * 0.55f * alpha));
+            }
             geo.end();
         } finally {
             g.pose().popPose();
@@ -1532,11 +1857,12 @@ public final class AppleInventoryCrewDocket {
                 hlGeo.end();
             }
 
-            // 预留右上角火漆印鉴与曲别针的安全净空
-            float rightSealReserve = 20.5f * sc;
-            float headerRightX = Math.max(localIx + 42.0f, (geometry.docketW() - rightSealReserve));
+            // 预留左上角交互回形针与右上角火漆印鉴的安全净空
+            float rightSealReserve = solveHeaderRightReserve(geometry);
+            float headerRightX = Math.max(localIx + 36.0f, (geometry.docketW() - rightSealReserve));
+            float eyebrowStartX = solveHeaderEyebrowStartX(geometry);
 
-            // 1) 顶部编号与密笺眉题（固定态附带朱砂/黄铜「已固定」小戳）
+            // 1) 顶部编号与密笺眉题（避让左上角回形针，固定态附带「已固定」微标）
             String serial = RoleArchiveCatalog.serialCode(RoleArchiveCatalog.safeIdentifierString(role));
             String ebStr = serial + " \u00B7 "
                     + Component.translatable("inventory.habitrain_core.crew_docket.eyebrow").getString();
@@ -1545,13 +1871,13 @@ public final class AppleInventoryCrewDocket {
             }
             float ebSc = TicketArt.crisp(0.55f * sc);
             int ebCol = DecoArt.a(drawerPinned
-                    ? DecoArt.mix(DecoArt.PAPER_INK_SEPIA, accentInk, 0.55f)
-                    : DecoArt.PAPER_INK_MUTED, 0.88f * textAlpha);
-            float ebAvail = Math.max(24.0f, headerRightX - localIx);
+                    ? DecoArt.mix(DecoArt.PAPER_INK_TITLE, accentInk, 0.55f)
+                    : DecoArt.PAPER_INK_SEPIA, 0.92f * textAlpha);
+            float ebAvail = Math.max(24.0f, headerRightX - eyebrowStartX);
             DecoArt.scaled(g, font, TicketArt.fit(font, Component.literal(ebStr), ebAvail / ebSc),
-                    localIx, ty + 0.5f * sc, ebSc, ebCol, false);
+                    eyebrowStartX, ty + 0.5f * sc, ebSc, ebCol, false);
 
-            // 2) 左侧圆形细线徽章托座 + 代表物品（无物品时回退阵营纹章）
+            // 2) 左侧圆形细线徽章托座 + 代表物品（全程一致渲染，杜绝半途由纹章硬闪切为 3D 物品）
             float bodyTopY = ty + 7.6f * sc;
             float bodyBandH = Math.max(15.0f * sc, (ty + th) - bodyTopY);
             float medR = Math.min(7.8f * sc, bodyBandH * 0.46f);
@@ -1568,7 +1894,7 @@ public final class AppleInventoryCrewDocket {
             medGeo.end();
 
             ItemStack sig = RoleArchiveCatalog.signatureItemFor(role);
-            if (!sig.isEmpty() && textAlpha > 0.42f) {
+            if (!sig.isEmpty()) {
                 float itemSc = (medR / 9.4f) * (1.0f + 0.07f * rHv);
                 float liftY = -0.6f * rHv * sc;
                 g.pose().pushPose();
@@ -1587,17 +1913,17 @@ public final class AppleInventoryCrewDocket {
                 }
             }
 
-            // 3) 角色大标题与阵营基线
+            // 3) 角色大标题与阵营基线（Scale 2 下自动升至 1.5x 字阶，拉开主标题与正文层级）
             float titleX = medCx + medR + 4.2f * sc;
             float titleAvailW = Math.max(24.0f, headerRightX - titleX);
             Component roleName = Component.literal(RoleUtils.getRoleName(role).getString())
                     .withStyle(ChatFormatting.BOLD);
-            float nameSc = TicketArt.crisp((localIw < Math.round(118 * sc) ? 0.78f : 0.86f) * sc);
+            float nameSc = TicketArt.crisp((localIw < Math.round(118 * sc) ? 0.84f : 1.02f) * sc);
             int titleInk = burgundy
                     ? DecoArt.mix(DecoArt.PAPER_INK_TITLE, 0xFF5A161E, 0.62f)
                     : DecoArt.PAPER_INK_TITLE;
             DecoArt.scaled(g, font, TicketArt.fit(font, roleName, titleAvailW / nameSc),
-                    titleX, bodyTopY + 1.2f * sc, nameSc, DecoArt.a(titleInk, textAlpha), false);
+                    titleX, bodyTopY + 0.8f * sc, nameSc, DecoArt.a(titleInk, textAlpha), false);
 
             Component factionComp = currentFaction != null
                     ? Component.translatable(currentFaction.translationKey())
@@ -1645,14 +1971,8 @@ public final class AppleInventoryCrewDocket {
                     g.pose().popPose();
                 }
             }
-            if (roleDescTruncated && !wrappedRoleDesc.isEmpty()) {
-                float lastY = lineY + (wrappedRoleDesc.size() - 1) * stepY;
-                DecoArt.scaled(g, font, Component.literal("\u2026"),
-                        localIx + localIw - 7.5f * sc, lastY, descSc,
-                        DecoArt.a(DecoArt.PAPER_INK_MUTED, textAlpha), false);
-            }
 
-            // 5) 右下角翻阅详卷引导印记
+            // 5) 底部左缘未固定态回形针引导 + 右下角高对比翻阅详卷印记
             Component keyComp = Component.keybind("key." + org.agmas.noellesroles.Noellesroles.MOD_ID + ".role_intro");
             Component jumpHint = Component.translatable(
                     rHv > 0.4f
@@ -1663,15 +1983,22 @@ public final class AppleInventoryCrewDocket {
             Component fittedHint = TicketArt.fit(font, jumpHint, (localIw - 8.0f * sc) / hintSc);
             float hintW = font.width(fittedHint) * hintSc;
             float hintX = localIx + localIw - 1.5f * sc - hintW;
-            float hintY = by + bh - 8.2f * sc;
-            if (rHv > 0.06f) {
-                GuiGeo ulGeo = GuiGeo.begin(g);
-                DecoArt.taperedHorizQuad(ulGeo, hintX - 1.0f * sc, hintX + hintW + 1.0f * sc,
-                        hintY + 8.1f * hintSc, 0.35f, accentInk, 0.65f * rHv * textAlpha);
-                ulGeo.end();
-            }
-            int hintCol = DecoArt.a(DecoArt.mix(DecoArt.PAPER_INK_MUTED, accentInk, 0.25f + 0.75f * rHv), textAlpha);
+            float hintY = by + bh - 8.5f * sc;
+            GuiGeo ulGeo = GuiGeo.begin(g);
+            DecoArt.taperedHorizQuad(ulGeo, hintX - 0.8f * sc, hintX + hintW + 0.8f * sc,
+                    hintY + 8.2f * hintSc, 0.30f + 0.14f * rHv, accentInk, (0.28f + 0.54f * rHv) * textAlpha);
+            ulGeo.end();
+            int hintCol = DecoArt.a(DecoArt.mix(DecoArt.PAPER_INK_SEPIA, accentInk, 0.46f + 0.54f * rHv), textAlpha);
             DecoArt.scaled(g, font, fittedHint, hintX, hintY, hintSc, hintCol, false);
+
+            if (!drawerPinned) {
+                Component pinHint = Component.translatable("inventory.habitrain_core.crew_docket.pin_hint");
+                float pinW = font.width(pinHint) * hintSc;
+                if (hintX - localIx >= pinW + 6.0f * sc) {
+                    DecoArt.scaled(g, font, pinHint, localIx + 1.0f * sc, hintY, hintSc,
+                            DecoArt.a(DecoArt.PAPER_INK_SEPIA, (0.72f + 0.20f * rHv) * textAlpha), false);
+                }
+            }
         } finally {
             g.pose().popPose();
         }
@@ -1692,6 +2019,7 @@ public final class AppleInventoryCrewDocket {
             float dt,
             float sc,
             float textAlpha,
+            float lightPower,
             PaperPose pose,
             boolean anim
     ) {
@@ -1747,6 +2075,9 @@ public final class AppleInventoryCrewDocket {
 
                 float tagAlpha = textAlpha;
                 if (needsScroll && !useHardwareScissor) {
+                    if (tagY < vy - 1 || tagY + tagH > vy + vh + 1) {
+                        continue;
+                    }
                     float visFrac = (clipBot - clipTop) / (float) Math.max(1, tagH);
                     tagAlpha *= Mth.clamp(visFrac, 0.0f, 1.0f);
                     if (tagAlpha <= 0.04f) {
@@ -1769,9 +2100,9 @@ public final class AppleInventoryCrewDocket {
                 float localPress = tagPressed ? pressAnim : 0.0f;
 
                 if (geometry.wideDetailedModifierTags()) {
-                    drawWideEndorsementSlip(g, font, mod, localIx, tagY, tagW, tagH, tHv, localPress, tagAlpha, sc);
+                    drawWideEndorsementSlip(g, font, mod, localIx, tagY, tagW, tagH, tHv, localPress, tagAlpha, lightPower, sc);
                 } else {
-                    drawCompactEndorsementSlip(g, font, mod, localIx, tagY, tagW, tagH, tHv, localPress, tagAlpha, sc);
+                    drawCompactEndorsementSlip(g, font, mod, localIx, tagY, tagW, tagH, tHv, localPress, tagAlpha, lightPower, sc);
                 }
             }
         } finally {
@@ -1801,7 +2132,7 @@ public final class AppleInventoryCrewDocket {
 
     private static void drawWideEndorsementSlip(
             GuiGraphics g, Font font, SREModifier mod,
-            int x, int y, int w, int h, float hover, float press, float alpha, float sc
+            int x, int y, int w, int h, float hover, float press, float alpha, float lightPower, float sc
     ) {
         float liftY = (-0.6f * hover + 0.8f * press) * sc;
         float shiftX = 1.4f * hover * sc;
@@ -1818,8 +2149,10 @@ public final class AppleInventoryCrewDocket {
             }
 
             GuiGeo tg = GuiGeo.begin(g);
-            int topBg = DecoArt.mix(0xFFEFE3C8, 0xFFFFFAF0, hover);
-            int botBg = DecoArt.mix(0xFFE1D0AE, 0xFFF5E6C8, hover);
+            int baseTop = DecoArt.mix(0xFFD6CBB7, 0xFFEFE3C8, 0.25f + 0.75f * lightPower);
+            int baseBot = DecoArt.mix(0xFFC8BCA4, 0xFFE1D0AE, 0.25f + 0.75f * lightPower);
+            int topBg = DecoArt.mix(baseTop, 0xFFFFFAF0, hover);
+            int botBg = DecoArt.mix(baseBot, 0xFFF5E6C8, hover);
             int rim = DecoArt.mix(DecoArt.PAPER_RULE, wax, 0.42f + 0.58f * hover);
             float tip = 3.4f * sc;
             float cr = 1.6f * sc;
@@ -1841,7 +2174,7 @@ public final class AppleInventoryCrewDocket {
             tg.end();
 
             Component rawName = RoleUtils.getModifierName(mod);
-            Component boldName = Component.literal(rawName != null ? rawName.getString() : "?")
+            Component boldName = Component.literal(rawName != null ? ChatFormatting.stripFormatting(rawName.getString()) : "?")
                     .withStyle(ChatFormatting.BOLD);
             float nameSc = TicketArt.crisp(0.71f * sc);
             float textX = 14.8f * sc;
@@ -1861,7 +2194,8 @@ public final class AppleInventoryCrewDocket {
             if (desc != null && !desc.getString().isBlank()) {
                 float descSc = TicketArt.crisp(0.63f * sc);
                 float descAvail = Math.max(20.0f, (w - 4.0f * sc) - 9.0f * sc);
-                Component cleanDesc = Component.literal(desc.getString().replace('\n', ' ').trim());
+                String stripped = ChatFormatting.stripFormatting(desc.getString());
+                Component cleanDesc = Component.literal((stripped != null ? stripped : desc.getString()).replace('\n', ' ').trim());
                 DecoArt.scaled(g, font, TicketArt.fit(font, cleanDesc, descAvail / descSc),
                         9.0f * sc, 14.2f * sc, descSc,
                         DecoArt.a(DecoArt.PAPER_INK_BODY, 0.94f * alpha), false);
@@ -1873,7 +2207,7 @@ public final class AppleInventoryCrewDocket {
 
     private static void drawCompactEndorsementSlip(
             GuiGraphics g, Font font, SREModifier mod,
-            int x, int y, int w, int h, float hover, float press, float alpha, float sc
+            int x, int y, int w, int h, float hover, float press, float alpha, float lightPower, float sc
     ) {
         float liftY = (-0.5f * hover + 0.7f * press) * sc;
         float shiftX = 1.5f * hover * sc;
@@ -1890,8 +2224,10 @@ public final class AppleInventoryCrewDocket {
             }
 
             GuiGeo tg = GuiGeo.begin(g);
-            int topBg = DecoArt.mix(0xFFEFE3C8, 0xFFFFFAF0, hover);
-            int botBg = DecoArt.mix(0xFFE1D0AE, 0xFFF5E6C8, hover);
+            int baseTop = DecoArt.mix(0xFFD6CBB7, 0xFFEFE3C8, 0.25f + 0.75f * lightPower);
+            int baseBot = DecoArt.mix(0xFFC8BCA4, 0xFFE1D0AE, 0.25f + 0.75f * lightPower);
+            int topBg = DecoArt.mix(baseTop, 0xFFFFFAF0, hover);
+            int botBg = DecoArt.mix(baseBot, 0xFFF5E6C8, hover);
             int rim = DecoArt.mix(DecoArt.PAPER_RULE, wax, 0.40f + 0.60f * hover);
             float tip = 3.0f * sc;
             float cr = 1.4f * sc;
@@ -1930,6 +2266,22 @@ public final class AppleInventoryCrewDocket {
         } finally {
             g.pose().popPose();
         }
+    }
+
+    private static List<Component> buildPinTooltip(boolean pinned) {
+        List<Component> lines = new ArrayList<>(3);
+        if (pinned) {
+            lines.add(Component.translatable("inventory.habitrain_core.crew_docket.pin_tooltip.pinned_title")
+                    .withStyle(ChatFormatting.BOLD));
+            lines.add(Component.translatable("inventory.habitrain_core.crew_docket.pin_tooltip.pinned_body"));
+            lines.add(Component.translatable("inventory.habitrain_core.crew_docket.pin_tooltip.pinned_action"));
+        } else {
+            lines.add(Component.translatable("inventory.habitrain_core.crew_docket.pin_tooltip.unpinned_title")
+                    .withStyle(ChatFormatting.BOLD));
+            lines.add(Component.translatable("inventory.habitrain_core.crew_docket.pin_tooltip.unpinned_body"));
+            lines.add(Component.translatable("inventory.habitrain_core.crew_docket.pin_tooltip.unpinned_action"));
+        }
+        return lines;
     }
 
     private static List<Component> buildRoleTooltip(SRERole role, @Nullable RoleFactionDisplay factionDisplay) {
@@ -2050,14 +2402,12 @@ public final class AppleInventoryCrewDocket {
         }
 
         PaperPose pose = solvePaperPose(geometry, drawerSlide, drawerSlideVel, anim);
-        if (!isPointOnPaper(pose, geometry.docketW(), geometry.docketH(), mouseX, mouseY, 2.0f)) {
+        if (!isPointOnPaperOrPinClip(geometry, pose, drawerSlide, mouseX, mouseY, 2.0f)) {
             return false;
         }
 
         if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
-            drawerPinned = !drawerPinned;
-            hoverExitSinceMs = -1L;
-            ArchiveSounds.toggle();
+            togglePinnedAndPersist(anim);
             return true;
         }
 
@@ -2066,6 +2416,11 @@ public final class AppleInventoryCrewDocket {
                 float[] local = screenToPaperLocal(pose, geometry.docketW(), mouseX, mouseY);
                 float lx = local[0];
                 float ly = local[1];
+                // 优先响应左上角交互式回形针固定开关（绝不误跳转角色档案）
+                if (solvePaperclipHitRect(geometry).contains(lx, ly)) {
+                    togglePinnedAndPersist(anim);
+                    return true;
+                }
                 int maxSc = geometry.maxModifierScroll();
                 if (maxSc > 0) {
                     int sbW = Math.max(6, Math.round(7.0f * geometry.uiScale()));
@@ -2173,16 +2528,19 @@ public final class AppleInventoryCrewDocket {
         if (!active || trayBlockingPointer || Math.abs(scrollY) < 1.0e-5) {
             return false;
         }
-        int maxScroll = geometry.maxModifierScroll();
-        if (maxScroll <= 0 || drawerSlide < 0.45f) {
+        if (drawerSlide < 0.45f) {
             return false;
         }
         PaperPose pose = currentPaperPose();
-        if (!isPointOnPaper(pose, geometry.docketW(), geometry.docketH(), mouseX, mouseY, 2.0f)) {
+        if (!isPointOnPaperOrPinClip(geometry, pose, drawerSlide, mouseX, mouseY, 2.0f)) {
             return false;
         }
-        int step = geometry.modifierTagH() + geometry.modifierTagGap();
-        this.targetModScroll = Mth.clamp(this.targetModScroll - (float) scrollY * step, 0.0f, maxScroll);
+        int maxScroll = geometry.maxModifierScroll();
+        if (maxScroll > 0) {
+            int step = geometry.modifierTagH() + geometry.modifierTagGap();
+            this.targetModScroll = Mth.clamp(this.targetModScroll - (float) scrollY * step, 0.0f, maxScroll);
+        }
+        // Always consume wheel over open identity paper so underlying shop/playerStrip never scrolls underneath
         return true;
     }
 

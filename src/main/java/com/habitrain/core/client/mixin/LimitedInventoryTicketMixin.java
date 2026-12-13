@@ -19,14 +19,17 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import io.wifi.starrailexpress.client.SREClient;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedHandledScreen;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
+import io.wifi.starrailexpress.client.util.ClientKeyEdgeGuard;
 import io.wifi.starrailexpress.util.ShopEntry;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.Slot;
@@ -50,6 +53,7 @@ import org.agmas.noellesroles.client.widget.ExecutionerPlayerWidget;
 import org.agmas.noellesroles.client.widget.BodymakerDeathReasonWidget;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.opengl.GL11;
 
 /**
  * 背包车票化：等待开局时把上游背包面板换成「乘车凭证」车票页（{@link TicketInventoryLayer}）；
@@ -645,11 +649,16 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
     private void habitrain$drawTicketOverlay(GuiGraphics graphics, int mouseX, int mouseY, float delta,
                                              CallbackInfo ci) {
         if (habitrain$ticketView()) {
-            habitrain$renderSafely(graphics, () -> habitrain$ticket.renderOverlay(graphics, mouseX, mouseY));
+            habitrain$renderSafely(graphics, () -> {
+                habitrain$prepareTooltipRenderState(graphics);
+                habitrain$ticket.renderOverlay(graphics, mouseX, mouseY);
+                habitrain$renderStyledHotbarTooltip(graphics, mouseX, mouseY);
+                graphics.flush();
+            });
         } else if (habitrain$gameView()) {
             // The album is in front of role/shop widgets. Its input has the same priority below.
             habitrain$renderSafely(graphics, () -> {
-                habitrain$shop.renderTooltip(graphics, mouseX, mouseY);
+                habitrain$shop.renderViewportOverlay(graphics);
                 if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null) {
                     habitrain$playerStrip.renderOverlay(graphics);
                 }
@@ -657,9 +666,24 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                     habitrain$crewDocket.renderOverlayLayer(graphics, mouseX, mouseY, delta);
                 }
                 habitrain$tray.renderTray(graphics, mouseX, mouseY);
+                habitrain$prepareTooltipRenderState(graphics);
                 habitrain$tray.renderOverlay(graphics, mouseX, mouseY);
+                habitrain$shop.renderTooltip(graphics, mouseX, mouseY);
+                habitrain$renderStyledHotbarTooltip(graphics, mouseX, mouseY);
+                graphics.flush();
             });
         }
+    }
+
+    @Unique
+    private static void habitrain$prepareTooltipRenderState(GuiGraphics graphics) {
+        graphics.flush();
+        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.depthMask(true);
+        RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
+        RenderSystem.enableDepthTest();
     }
 
     @Inject(method = "tick", at = @At("TAIL"))
@@ -792,8 +816,10 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
     @Override
     public boolean keyPressed(int key, int scanCode, int modifiers) {
         if (key == GLFW.GLFW_KEY_F6 && (habitrain$ticketView() || habitrain$gameView())) {
-            habitrain$modeButton.toggleMode();
-            habitrain$syncTicketState();
+            if (!ClientKeyEdgeGuard.isRepeatEvent()) {
+                habitrain$modeButton.toggleMode();
+                habitrain$syncTicketState();
+            }
             return true;
         }
         if (habitrain$ticketView() && habitrain$ticket.keyPressed(key, scanCode, modifiers)) {
@@ -873,6 +899,15 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         }
     }
 
+    @Override
+    protected void renderSlotHighlightOverlay(GuiGraphics context, Slot slot, int slotX, int slotY, int slotSize) {
+        if (!habitrain$ticketView() && !habitrain$gameView()) {
+            super.renderSlotHighlightOverlay(context, slot, slotX, slotY, slotSize);
+            return;
+        }
+        TicketMenuTray.renderBrushedBrassSlotHighlight(context, slotX, slotY, slotSize);
+    }
+
     /** 死亡后在休息区打开大厅背包时，隐藏对局金币 HUD，避免压在车票页上。 */
     @WrapOperation(method = "render", at = @At(value = "INVOKE",
             target = "Lio/wifi/starrailexpress/client/gui/StoreRenderer;renderHud(Lnet/minecraft/client/gui/Font;Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/client/gui/GuiGraphics;F)V"))
@@ -883,17 +918,22 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         }
     }
 
-    /** 上游把物品说明固定画在屏幕正中，会压住车票；车票页里改为跟随鼠标。 */
+    /** 车票/对局美化态下延后至 @At("TAIL") 清洗深度缓冲并按槽位上下锚定绘制提示框，杜绝文字被 3D 深度剔除及遮挡相邻槽位。 */
     @WrapOperation(method = "render", at = @At(value = "INVOKE",
             target = "Lio/wifi/starrailexpress/client/gui/screen/ingame/LimitedInventoryScreen;drawMouseoverTooltip(Lnet/minecraft/client/gui/GuiGraphics;II)V"))
     private void habitrain$ticketTooltip(LimitedInventoryScreen self, GuiGraphics graphics, int mouseX, int mouseY,
                                          Operation<Void> original) {
-        if (!habitrain$ticketView() && !habitrain$expandedShop && !habitrain$isPlayerStripActive()) {
-            if (habitrain$gameView() && habitrain$tray.isMouseOver(mouseX, mouseY)) return;
-            if (habitrain$gameView() && habitrain$crewDocket != null
-                    && habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY)) return;
-            original.call(self, graphics, mouseX, mouseY);
+        if (habitrain$ticketView() || habitrain$gameView()) {
             return;
+        }
+        original.call(self, graphics, mouseX, mouseY);
+    }
+
+    @Unique
+    private void habitrain$renderStyledHotbarTooltip(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (habitrain$gameView()) {
+            if (habitrain$tray != null && habitrain$tray.isMouseOver(mouseX, mouseY)) return;
+            if (habitrain$crewDocket != null && habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY)) return;
         }
         if (!this.handler.getCarried().isEmpty() || this.focusedSlot == null || !this.focusedSlot.hasItem()) {
             return;
@@ -901,12 +941,55 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         ItemStack stack = this.focusedSlot.getItem();
         List<Component> lines = new ArrayList<>(this.getTooltipFromItem(stack));
         if (this.minecraft != null && this.minecraft.player != null) {
-            float cooldown = this.minecraft.player.getCooldowns().getCooldownPercent(stack.getItem(), 0.0f);
-            if (cooldown > 0.0f) {
-                lines.add(Component.translatable("inventory.habitrain_core.ticket.cooldown",
-                        Math.round(cooldown * 100.0f)).withStyle(ChatFormatting.GRAY));
+            var cds = this.minecraft.player.getCooldowns();
+            float cooldown = cds.getCooldownPercent(stack.getItem(), 0.0f);
+            if (cooldown > 0.001f) {
+                int sec = TicketShopRenderer.resolveRemainingCooldownSeconds(cds, stack.getItem());
+                if (sec > 0) {
+                    lines.add(Component.translatable("tip.cooldown", sec + "s").withStyle(ChatFormatting.GRAY));
+                } else {
+                    lines.add(Component.translatable("inventory.habitrain_core.ticket.cooldown",
+                            Math.round(cooldown * 100.0f)).withStyle(ChatFormatting.GRAY));
+                }
             }
         }
-        graphics.renderTooltip(this.font, lines, stack.getTooltipImage(), mouseX, mouseY);
+        if (lines.isEmpty()) {
+            return;
+        }
+        int maxTextW = 0;
+        for (Component line : lines) {
+            maxTextW = Math.max(maxTextW, this.font.width(line));
+        }
+        int estTipW = maxTextW;
+        int estTipH = (lines.size() == 1 ? -2 : 0) + 2 + lines.size() * 10;
+
+        int slotScreenX = this.x + this.getSlotRenderX(this.focusedSlot);
+        int slotScreenY = (this.y - this.getYOffset()) + this.getSlotRenderY(this.focusedSlot);
+        float slotScale = this.getSlotRenderScale(this.focusedSlot);
+        int slotSize = Math.max(12, Math.round(16.0f * slotScale));
+        int slotCenterX = slotScreenX + slotSize / 2;
+
+        int barTop = habitrain$gameView() ? this.y : (slotScreenY - Math.round(12.0f * slotScale));
+        int barBottom = habitrain$gameView()
+                ? (this.y + TicketShopLayout.HOTBAR_HEIGHT)
+                : (slotScreenY + slotSize + Math.round(7.0f * slotScale));
+
+        int desiredBoxX = Mth.clamp(slotCenterX - estTipW / 2, 6, Math.max(6, this.width - estTipW - 8));
+        int desiredBoxY;
+        boolean preferBelow = habitrain$ticketView()
+                || !(habitrain$isPlayerStripActive() && habitrain$playerStrip != null && habitrain$playerStrip.isVisible());
+        if (preferBelow && barBottom + 6 + estTipH + 6 <= this.height) {
+            desiredBoxY = barBottom + 6;
+        } else if (barTop - 6 - estTipH >= 6) {
+            desiredBoxY = barTop - 6 - estTipH;
+        } else if (barBottom + 5 + estTipH + 4 <= this.height) {
+            desiredBoxY = barBottom + 5;
+        } else {
+            desiredBoxY = Math.max(6, barTop - 5 - estTipH);
+        }
+
+        int passX = desiredBoxX - 12;
+        int passY = desiredBoxY + 12;
+        graphics.renderTooltip(this.font, lines, stack.getTooltipImage(), passX, passY);
     }
 }

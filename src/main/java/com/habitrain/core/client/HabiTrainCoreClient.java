@@ -73,7 +73,6 @@ public class HabiTrainCoreClient implements ClientModInitializer {
         // HUD 叠加层 + 快捷键注册
         new HudRegistrar();
         EliminatedRestPromptState.registerLifecycle();
-        EliminatedRestCommandTip.register();
         SpectatorRoleFactionHud.register();
 
         // 任务点统一在世界渲染 LAST 阶段直绘，避免深度状态和延迟 buffer 重新遮挡。
@@ -163,9 +162,9 @@ public class HabiTrainCoreClient implements ClientModInitializer {
         com.habitrain.core.client.gui.RoleArchiveScreenshotSelfTest.initIfRequested();
         com.habitrain.core.client.gui.PassengerManifestScreenshotSelfTest.initIfRequested();
         com.habitrain.core.client.gui.MapIntroduceScreenshotSelfTest.initIfRequested();
+        com.habitrain.core.client.gui.MatchAnimationScreenshotSelfTest.initIfRequested();
 
         // 注：SREClient.cachedHighLightMap 由 InstinctCacheFixMixin 在 <clinit> 统一替换为 ConcurrentHashMap；
-        //     字幕报幕客户端接收由 SRE 原生注册（SREClient），
-        //     SubtitleHUDPrefixFixMixin 仍拦截 enqueueFromPacket 做任务标题归一化。
+        //     字幕报幕客户端接收由 SRE 原生注册（SREClient）。
     }
 }

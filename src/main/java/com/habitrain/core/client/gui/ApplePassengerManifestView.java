@@ -1171,12 +1171,17 @@ public final class ApplePassengerManifestView implements AutoCloseable {
                 String path = gm.identifier.getPath();
                 String key = "gamemode.starrailexpress." + path;
                 Component tr = Component.translatable(key);
-                modeLabel = tr.getString().equals(key) ? path.toUpperCase(Locale.ROOT) : tr.getString();
+                modeLabel = tr.getString().equals(key)
+                        ? OptionVoteTexts.modeLabel(gm.identifier.toString()).getString()
+                        : tr.getString();
             }
-            if (!modeLabel.isEmpty() && !mapName.isEmpty()) {
-                situationModeAndMap = modeLabel + " \u00B7 " + mapName;
+            String displayMap = mapName.isEmpty()
+                    ? ""
+                    : OptionVoteTexts.candidateLabel(mapName, mapName).getString();
+            if (!modeLabel.isEmpty() && !displayMap.isEmpty()) {
+                situationModeAndMap = modeLabel + " \u00B7 " + displayMap;
             } else {
-                situationModeAndMap = !mapName.isEmpty() ? mapName : modeLabel;
+                situationModeAndMap = !displayMap.isEmpty() ? displayMap : modeLabel;
             }
         }
     }

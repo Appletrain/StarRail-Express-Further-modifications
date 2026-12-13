@@ -4,7 +4,6 @@ import com.habitrain.core.game.sre.task.SRETrainTaskWrapper;
 import io.wifi.starrailexpress.cca.SREPlayerTaskComponent;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.contents.TranslatableContents;
 
 /**
  * Normalizes task labels so the UI can keep real translation keys while
@@ -41,23 +40,7 @@ public final class TaskTextNormalizer {
         return normalizeTaskKey(name.startsWith("task.") ? name : "task." + name);
     }
 
-    public static Component normalizeTaskComponent(Component component) {
-        if (component == null) {
-            return Component.empty();
-        }
-
-        if (!(component.getContents() instanceof TranslatableContents translatable)) {
-            return component;
-        }
-
-        return normalizeTaskKey(translatable.getKey(), translatable.getArgs());
-    }
-
     private static Component normalizeTaskKey(String key) {
-        return normalizeTaskKey(key, null);
-    }
-
-    private static Component normalizeTaskKey(String key, @org.jetbrains.annotations.Nullable Object[] args) {
         if (key == null || key.isBlank()) {
             return Component.empty();
         }
@@ -68,17 +51,13 @@ public final class TaskTextNormalizer {
         }
 
         if (Language.getInstance().has(normalized)) {
-            return args == null || args.length == 0
-                    ? Component.translatable(normalized)
-                    : Component.translatable(normalized, args);
+            return Component.translatable(normalized);
         }
 
         if (normalized.startsWith("task.")) {
             String suffix = normalized.substring("task.".length());
             if (Language.getInstance().has(suffix)) {
-                return args == null || args.length == 0
-                        ? Component.translatable(suffix)
-                        : Component.translatable(suffix, args);
+                return Component.translatable(suffix);
             }
             return Component.literal(suffix);
         }

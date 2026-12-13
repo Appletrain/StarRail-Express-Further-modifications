@@ -585,7 +585,7 @@ void main() {
         float waxSpec = pow(max(dot(normalize(vec3(-waxGrad, 1.0)), waxLightDir), 0.0), 22.0);
         float innerRing = stroke(length(c) - radius * 0.67, 0.32);
         float shade = 0.66 + 0.28 * rimBead - 0.18 * uv.y + 0.12 * innerRing;
-        float waxSpecEnergy = docket ? 0.72 * Scene.z
+        float waxSpecEnergy = docket ? (0.34 + 0.52 * Scene.z)
                 : mix(0.5 + 0.5 * lamp, 0.26 + 0.80 * clamp(moon.x, 0.0, 1.0) + 0.28 * moon.y, nightDark);
         vec3 waxSpecTint = mix(vec3(0.45, 0.40, 0.34), vec3(0.44, 0.54, 0.74), nightDark);
         color = vec3(shade) + waxSpecTint * waxSpec * waxSpecEnergy;
@@ -745,11 +745,21 @@ void main() {
                 return;
             }
             if (face <= 0.0) {
-                float frameReveal = 1.0 - smoothstep(0.32, 0.72, foldT);
-                ink = frameReveal > 0.01 ? dossierTripleFrame(faceP, faceSize, 5.2) * frameReveal : 0.0;
-                // Subtle book-spine gutter shadow along the left margin of the right dossier page
-                float spineGutter = exp(-max(0.0, faceP.x) * 0.075) * 0.065 * (1.0 - foldT);
-                stock -= vec3(spineGutter, spineGutter * 0.95, spineGutter * 0.85);
+                if (docket) {
+                    // Slim double stationery hairline rule (<= 3.3px from paper edge; zero inward alcoves or spine shadow)
+                    vec2 dq = faceP - faceSize * 0.5;
+                    vec2 dhOuter = max(vec2(4.0), faceSize * 0.5 - vec2(2.1));
+                    vec2 dhInner = max(vec2(3.0), faceSize * 0.5 - vec2(3.3));
+                    float dSlimOuter = box(dq, dhOuter, 0.9);
+                    float dSlimInner = box(dq, dhInner, 0.7);
+                    ink = max(softStroke(dSlimOuter, 0.21) * 0.84, softStroke(dSlimInner, 0.16) * 0.56);
+                } else {
+                    float frameReveal = 1.0 - smoothstep(0.32, 0.72, foldT);
+                    ink = frameReveal > 0.01 ? dossierTripleFrame(faceP, faceSize, 5.2) * frameReveal : 0.0;
+                    // Subtle book-spine gutter shadow along the left margin of the right dossier page
+                    float spineGutter = exp(-max(0.0, faceP.x) * 0.075) * 0.065 * (1.0 - foldT);
+                    stock -= vec3(spineGutter, spineGutter * 0.95, spineGutter * 0.85);
+                }
             } else {
                 stock *= (middle <= 0.0) ? 0.87 : 0.75;
                 ink = 0.0;
@@ -798,11 +808,11 @@ void main() {
     float sceneLightWeight = mix(1.0, clamp(Scene.z * 1.15, 0.0, 1.0), lampOn);
     vec3 finalLightFactor = mix(vec3(1.0), lighting, sceneLightWeight);
     if (docket) {
-        vec2 paperUV = (Bounds.xy + p) / Scene.xy;
-        vec2 offset = (paperUV - vec2(0.5, 0.33)) / vec2(0.72, 0.85);
+        vec2 paperUV = (Bounds.xy + p) / max(vec2(1.0), Scene.xy);
+        vec2 offset = (paperUV - vec2(0.30, 0.20)) / vec2(0.76, 0.78);
         float pool = exp(-dot(offset, offset));
-        vec3 ambient = vec3(0.84, 0.85, 0.87);
-        vec3 readingLight = vec3(0.945, 0.935, 0.915) + vec3(0.105, 0.085, 0.055) * pool;
+        vec3 ambient = vec3(0.87, 0.875, 0.89);
+        vec3 readingLight = vec3(0.955, 0.945, 0.925) + vec3(0.115, 0.095, 0.062) * pool;
         finalLightFactor = mix(ambient, readingLight, Scene.z);
     } else if (nightDark > 0.0001) {
         bool dossierPaperSurface = (Shape == 20 || Shape == 23 || Shape == 24 || Shape == 25);

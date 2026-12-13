@@ -72,7 +72,6 @@
         "StarRailExpressTitleScreenMixin",
         "ScreenPanoramaMixin",
         "FixTaskRendererMixin",
-        "SubtitleHUDPrefixFixMixin",
         "InstinctKillerTeamMixin",
         "InstinctSheriffGateMixin",
         "EntityRendererMixin",

@@ -70,7 +70,6 @@
         "GluttonyEatMixin",
         "ExtraEffectRoleMixin",
         "OutsideTaskInstantCompleteMixin",
-        "SuppressParallelTaskSubtitleMixin",
         "ExerciseDeadCoralMixin",
         "ExerciseMapScannerMixin",
         "BouquetChargeMixin",

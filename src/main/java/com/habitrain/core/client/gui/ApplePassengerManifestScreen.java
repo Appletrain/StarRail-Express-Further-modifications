@@ -8,6 +8,7 @@ import com.habitrain.core.client.gui.PassengerRoleVisibilityPolicy.Stage;
 import com.habitrain.core.client.gui.PassengerRoleVisibilityPolicy.StageMachineState;
 import com.habitrain.core.client.gui.PassengerRoleVisibilityPolicy.ViewerContext;
 import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.client.util.ClientKeyEdgeGuard;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.ChatFormatting;
@@ -336,7 +337,9 @@ public final class ApplePassengerManifestScreen extends Screen {
         }
 
         if (keyCode == GLFW.GLFW_KEY_F6) {
-            toggleLightweightMode();
+            if (!ClientKeyEdgeGuard.isRepeatEvent()) {
+                toggleLightweightMode();
+            }
             return true;
         }
 

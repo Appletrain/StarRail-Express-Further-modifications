@@ -4,7 +4,9 @@ import com.habitrain.core.client.drone.DroneOperatorClient;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
+import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
 import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
@@ -47,7 +49,8 @@ public abstract class DroneGameRendererMixin {
 
     @Inject(method = "renderItemInHand", at = @At("HEAD"), cancellable = true)
     private void habitrain$hideFirstPersonHandInFpv(Camera camera, float partialTick, Matrix4f projectionMatrix, CallbackInfo ci) {
-        if (DroneOperatorClient.isCameraControlledByDrone()) {
+        if (DroneOperatorClient.isCameraControlledByDrone()
+                || Minecraft.getInstance().screen instanceof LimitedInventoryScreen) {
             ci.cancel();
         }
     }
