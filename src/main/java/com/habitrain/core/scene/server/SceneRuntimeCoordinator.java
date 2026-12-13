@@ -18,9 +18,11 @@ import com.habitrain.core.scene.network.SceneAssetManifestS2C;
 import com.habitrain.core.scene.network.SceneRuntimeStateS2C;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,6 +52,7 @@ public final class SceneRuntimeCoordinator implements SceneRuntimeBridge {
     private final Map<String, String> levelEffectiveMapKeys = new ConcurrentHashMap<>();
     private final Map<String, List<SceneRuntimeState>> levelAdditionalRuntimeStates = new ConcurrentHashMap<>();
     private final Map<String, List<SceneMotionSettings.ResolvedBackground>> lobbyConfigurations = new ConcurrentHashMap<>();
+    private final Map<ResourceKey<Level>, String> dimensionKeyCache = new ConcurrentHashMap<>(4);
     private final AtomicInteger profileRevision = new AtomicInteger(1);
 
     private SceneRuntimeCoordinator() {}
@@ -365,10 +368,20 @@ public final class SceneRuntimeCoordinator implements SceneRuntimeBridge {
         return true;
     }
 
+    private String dimensionKey(ServerLevel level) {
+        ResourceKey<Level> dim = level.dimension();
+        String cached = dimensionKeyCache.get(dim);
+        if (cached != null) return cached;
+        String resolved = dim.location().toString();
+        if (dimensionKeyCache.size() < 128) {
+            dimensionKeyCache.putIfAbsent(dim, resolved);
+        }
+        return resolved;
+    }
+
     public SceneRuntimeState getRuntimeState(ServerLevel level) {
         if (level == null) return SceneRuntimeState.INACTIVE;
-        String dimKey = level.dimension().location().toString();
-        return levelRuntimeStates.getOrDefault(dimKey, SceneRuntimeState.INACTIVE);
+        return levelRuntimeStates.getOrDefault(dimensionKey(level), SceneRuntimeState.INACTIVE);
     }
 
     /** 换维度时明确清除旧维度运行状态，再同步目标维度状态/Manifest（保留正在进行的资产传输授权与配额游标）。 */
@@ -385,10 +398,11 @@ public final class SceneRuntimeCoordinator implements SceneRuntimeBridge {
         levelEffectiveMapKeys.clear();
         levelAdditionalRuntimeStates.clear();
         lobbyConfigurations.clear();
+        dimensionKeyCache.clear();
     }
 
     private void clearLobbyForMatch(ServerLevel level) {
-        lobbyConfigurations.remove(level.dimension().location().toString());
+        lobbyConfigurations.remove(dimensionKey(level));
         if (SceneMotionSettings.LOBBY_MAP_KEY.equals(getRuntimeState(level).getMapKey())) {
             stopRuntime(level);
         }
@@ -401,10 +415,18 @@ public final class SceneRuntimeCoordinator implements SceneRuntimeBridge {
 
     /** Poll settings once a second; match transitions are checked every tick while a lobby scene is active. */
     private void updateLobby(ServerLevel level, boolean force) {
-        String dimension = level.dimension().location().toString();
+        String dimension = dimensionKey(level);
+        SceneRuntimeState current = levelRuntimeStates.getOrDefault(dimension, SceneRuntimeState.INACTIVE);
         boolean hasLobbyState = lobbyConfigurations.containsKey(dimension)
-                || SceneMotionSettings.LOBBY_MAP_KEY.equals(getRuntimeState(level).getMapKey());
-        if (!force && !hasLobbyState && level.getGameTime() % 20 != 0) {
+                || SceneMotionSettings.LOBBY_MAP_KEY.equals(current.getMapKey());
+        boolean pollTick = force || level.getGameTime() % 20 == 0;
+        if (!hasLobbyState && !pollTick) {
+            return;
+        }
+        if (!pollTick && contextResolver == SreSceneContextResolver.INSTANCE) {
+            if (SreSceneContextResolver.isMatchActiveOrPreparing(level)) {
+                clearLobbyForMatch(level);
+            }
             return;
         }
         var context = contextResolver.resolve(level);
@@ -412,8 +434,7 @@ public final class SceneRuntimeCoordinator implements SceneRuntimeBridge {
             if (hasLobbyState) clearLobbyForMatch(level);
             return;
         }
-        if (level.players().isEmpty() || !force && level.getGameTime() % 20 != 0) return;
-        SceneRuntimeState current = getRuntimeState(level);
+        if (level.players().isEmpty() || !pollTick) return;
         var desired = SceneLobbyPolicy.resolve(
                 ConfigManager.getInstance().getSceneMotionSettings(), dimension, false);
         LobbyPollOutcome outcome = evaluateLobbyPoll(dimension, current, desired, lobbyConfigurations);

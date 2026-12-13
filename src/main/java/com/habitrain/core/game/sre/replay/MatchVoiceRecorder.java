@@ -61,6 +61,24 @@ public final class MatchVoiceRecorder {
     private static final int LEGACY_SILENCE_THRESHOLD = 260;
     private static final int LEGACY_PAD_SAMPLES_24K = (40 * ReplayVoiceData.SAMPLE_RATE) / 1000;
     private static final int LEGACY_FADE_SAMPLES_24K = (30 * ReplayVoiceData.SAMPLE_RATE) / 1000;
+    private static final int POS_SEGMENT_CAPACITY = 256;
+    private static final int POS_INITIAL_CAPACITY = 16;
+    private static final double POS_DEDUP_DIST_SQ = 0.2 * 0.2;
+    private static final double POS_MAX_FLOAT_OFFSET = 16_384.0;
+    private static final byte POS_FLAG_ALIVE = 1;
+    private static final byte POS_FLAG_PRESENT = 2;
+
+    /** Retention & footprint snapshot for long-match voice recording inspection. */
+    public record RetentionMetrics(
+            int playerTracks,
+            int totalPosSamples,
+            int totalPosSegments,
+            long currentPosHistoryBytes,
+            long peakPosHistoryBytes,
+            int utteranceCount,
+            long utteranceAdpcmBytes,
+            int stateSpanCount
+    ) {}
 
     /** Reserve ~1.5 MiB inside the 48 MiB cap for metadata, headers, and optional legacy clips. */
     private static final int MAX_UTTERANCE_ADPCM_BUDGET = ReplayVoiceData.MAX_VOICE_BYTES - (3 * 512 * 1024);
@@ -206,12 +224,34 @@ public final class MatchVoiceRecorder {
         active = round;
     }
 
+    public static @Nullable RetentionMetrics currentRetentionMetrics() {
+        ActiveRound round = active;
+        return round == null ? null : round.retentionMetrics();
+    }
+
+    static @Nullable RetentionMetrics retentionMetricsForTest(UUID roundId) {
+        ActiveRound round = active;
+        return round != null && round.roundId.equals(roundId) ? round.retentionMetrics() : null;
+    }
+
+    /** Direct test lookup verifying segmented position storage matches original lookup semantics. */
+    static @Nullable double[] lookupPosForTest(UUID roundId, UUID playerId, int tick) {
+        ActiveRound round = active;
+        if (round == null || !round.roundId.equals(roundId)) return null;
+        PlayerPosTrack track = round.posByPlayer.get(playerId);
+        if (track == null) return null;
+        PosSample s = track.lookup(tick);
+        if (s == null) return null;
+        return new double[]{s.tick(), s.x(), s.y(), s.z(), s.alive() ? 1.0 : 0.0, s.present() ? 1.0 : 0.0};
+    }
+
     /** O(1) server-thread detach so ADPCM flush, highlight mixing and serialization run off-thread. */
     static @Nullable DetachedRound detachRound(UUID roundId) {
         ActiveRound round = active;
         if (round == null || !round.roundId.equals(roundId)) return null;
         active = null;
         round.stopCapture();
+        round.releaseServerRefs();
         return new DetachedRound(round);
     }
 
@@ -220,6 +260,10 @@ public final class MatchVoiceRecorder {
 
         DetachedRound(ActiveRound round) {
             this.round = round;
+        }
+
+        boolean hasServerLevelRefForTest() {
+            return round.level != null;
         }
 
         byte[] finishToBytes(List<LastMatchReplay.Node> sortedEvents) {
@@ -476,53 +520,208 @@ public final class MatchVoiceRecorder {
         }
     }
 
-    private static final class PlayerPosTrack {
-        private final ArrayList<PosSample> samples = new ArrayList<>();
-        private volatile boolean lastPresent = true;
+    /**
+     * Segmented primitive column storage for per-player voice position history.
+     *
+     * <p>Stores samples in fixed-cap primitive arrays ({@code int[] ticks}, {@code float[] dx/dy/dz}
+     * relative to a {@code double} segment origin, {@code byte[] flags}) to cut retained memory by ~3x
+     * and eliminate per-sample heap object churn in long matches while maintaining sub-millimeter
+     * precision even near world borders.</p>
+     */
+    private static final class PosSegment {
+        double originX;
+        double originY;
+        double originZ;
+        int[] ticks;
+        float[] dx;
+        float[] dy;
+        float[] dz;
+        byte[] flags;
+        int size;
 
-        synchronized void record(PosSample next) {
-            if (!samples.isEmpty()) {
-                PosSample prev = samples.getLast();
-                if (prev.tick() == next.tick()) {
-                    samples.set(samples.size() - 1, next);
-                    lastPresent = next.present();
-                    return;
-                }
-                if (prev.alive() == next.alive() && prev.present() == next.present()
-                        && next.tick() - prev.tick() < 5 && prev.distanceTo(next.x(), next.y(), next.z()) < 0.2) {
-                    return;
-                }
-            }
-            samples.add(next);
-            lastPresent = next.present();
+        PosSegment(int initialCapacity, double originX, double originY, double originZ) {
+            this.originX = originX;
+            this.originY = originY;
+            this.originZ = originZ;
+            this.ticks = new int[initialCapacity];
+            this.dx = new float[initialCapacity];
+            this.dy = new float[initialCapacity];
+            this.dz = new float[initialCapacity];
+            this.flags = new byte[initialCapacity];
         }
 
-        synchronized void markAbsent(int tick) {
-            if (samples.isEmpty() || !samples.getLast().present()) return;
-            PosSample last = samples.getLast();
-            record(new PosSample(tick, last.x(), last.y(), last.z(), false, false));
+        boolean canHoldOffset(double x, double y, double z) {
+            return Math.abs(x - originX) <= POS_MAX_FLOAT_OFFSET
+                    && Math.abs(y - originY) <= POS_MAX_FLOAT_OFFSET
+                    && Math.abs(z - originZ) <= POS_MAX_FLOAT_OFFSET;
+        }
+
+        int estimatedBytes() {
+            // Segment object (~64B) + 5 primitive array headers (~80B) + element storage (17B * capacity)
+            return 144 + ticks.length * 17;
+        }
+
+        void append(int tick, double x, double y, double z, byte flagBits) {
+            if (size == ticks.length) {
+                int newCap = Math.min(POS_SEGMENT_CAPACITY, ticks.length << 2);
+                ticks = Arrays.copyOf(ticks, newCap);
+                dx = Arrays.copyOf(dx, newCap);
+                dy = Arrays.copyOf(dy, newCap);
+                dz = Arrays.copyOf(dz, newCap);
+                flags = Arrays.copyOf(flags, newCap);
+            }
+            ticks[size] = tick;
+            dx[size] = (float) (x - originX);
+            dy[size] = (float) (y - originY);
+            dz[size] = (float) (z - originZ);
+            flags[size] = flagBits;
+            size++;
+        }
+
+        void replaceLast(double x, double y, double z, byte flagBits) {
+            int idx = size - 1;
+            if (idx == 0) {
+                originX = x;
+                originY = y;
+                originZ = z;
+                dx[0] = 0f;
+                dy[0] = 0f;
+                dz[0] = 0f;
+            } else {
+                dx[idx] = (float) (x - originX);
+                dy[idx] = (float) (y - originY);
+                dz[idx] = (float) (z - originZ);
+            }
+            flags[idx] = flagBits;
+        }
+
+        PosSample sampleAt(int index) {
+            byte f = flags[index];
+            return new PosSample(
+                    ticks[index],
+                    originX + dx[index],
+                    originY + dy[index],
+                    originZ + dz[index],
+                    (f & POS_FLAG_ALIVE) != 0,
+                    (f & POS_FLAG_PRESENT) != 0
+            );
+        }
+    }
+
+    private static final class PlayerPosTrack {
+        private final ArrayList<PosSegment> segments = new ArrayList<>(4);
+        private int totalSamples;
+        private int lastTick = Integer.MIN_VALUE;
+        private double lastX, lastY, lastZ;
+        private byte lastFlags;
+        private long estimatedBytes = 64L;
+        private volatile boolean lastPresent = true;
+
+        synchronized long record(int tick, double x, double y, double z, boolean alive, boolean present) {
+            byte flagBits = (byte) ((alive ? POS_FLAG_ALIVE : 0) | (present ? POS_FLAG_PRESENT : 0));
+            long bytesBefore = estimatedBytes;
+            if (totalSamples > 0) {
+                if (tick == lastTick) {
+                    PosSegment tail = segments.getLast();
+                    if (tail.size == 1 || tail.canHoldOffset(x, y, z)) {
+                        tail.replaceLast(x, y, z, flagBits);
+                        lastX = x;
+                        lastY = y;
+                        lastZ = z;
+                        lastFlags = flagBits;
+                        lastPresent = present;
+                        return 0L;
+                    }
+                } else if (tick < lastTick) {
+                    return 0L;
+                } else if (lastFlags == flagBits) {
+                    double ddx = x - lastX;
+                    double ddy = y - lastY;
+                    double ddz = z - lastZ;
+                    if (ddx * ddx + ddy * ddy + ddz * ddz < POS_DEDUP_DIST_SQ) {
+                        return 0L;
+                    }
+                }
+            }
+            PosSegment tail = segments.isEmpty() ? null : segments.getLast();
+            if (tail == null || tail.size >= POS_SEGMENT_CAPACITY || !tail.canHoldOffset(x, y, z)) {
+                int cap = segments.isEmpty() ? POS_INITIAL_CAPACITY : POS_SEGMENT_CAPACITY;
+                tail = new PosSegment(cap, x, y, z);
+                segments.add(tail);
+                estimatedBytes += tail.estimatedBytes();
+            }
+            int segBytesBefore = tail.estimatedBytes();
+            tail.append(tick, x, y, z, flagBits);
+            estimatedBytes += (tail.estimatedBytes() - segBytesBefore);
+            totalSamples++;
+            lastTick = tick;
+            lastX = x;
+            lastY = y;
+            lastZ = z;
+            lastFlags = flagBits;
+            lastPresent = present;
+            return estimatedBytes - bytesBefore;
+        }
+
+        synchronized long markAbsent(int tick) {
+            if (totalSamples == 0 || (lastFlags & POS_FLAG_PRESENT) == 0) return 0L;
+            return record(tick, lastX, lastY, lastZ, false, false);
         }
 
         boolean isAbsentAt(int tick) {
             if (lastPresent) return false;
             synchronized (this) {
-                PosSample at = ActiveRound.lookupPos(samples, tick);
+                PosSample at = lookupUnlocked(tick);
                 return at != null && !at.present();
             }
         }
 
         synchronized @Nullable PosSample lookup(int tick) {
-            return ActiveRound.lookupPos(samples, tick);
+            return lookupUnlocked(tick);
+        }
+
+        private @Nullable PosSample lookupUnlocked(int tick) {
+            if (segments.isEmpty()) return null;
+            PosSegment first = segments.getFirst();
+            int firstTick = first.ticks[0];
+            if (tick <= firstTick) {
+                return tick == firstTick ? first.sampleAt(0) : null;
+            }
+            PosSegment last = segments.getLast();
+            int lastIdx = last.size - 1;
+            if (tick >= last.ticks[lastIdx]) {
+                return last.sampleAt(lastIdx);
+            }
+            int segLo = 0;
+            int segHi = segments.size() - 1;
+            while (segLo < segHi) {
+                int mid = (segLo + segHi + 1) >>> 1;
+                if (segments.get(mid).ticks[0] <= tick) segLo = mid;
+                else segHi = mid - 1;
+            }
+            PosSegment seg = segments.get(segLo);
+            int lo = 0;
+            int hi = seg.size - 1;
+            while (lo < hi) {
+                int mid = (lo + hi + 1) >>> 1;
+                if (seg.ticks[mid] <= tick) lo = mid;
+                else hi = mid - 1;
+            }
+            return seg.sampleAt(lo);
         }
 
         synchronized boolean isEmpty() {
-            return samples.isEmpty();
+            return totalSamples == 0;
         }
+
+        synchronized int sampleCount() { return totalSamples; }
+        synchronized int segmentCount() { return segments.size(); }
+        synchronized long estimatedBytes() { return estimatedBytes; }
     }
 
     private static final class ActiveRound {
         final UUID roundId;
-        final @Nullable ServerLevel level;
+        volatile @Nullable ServerLevel level;
         final String dimension;
         final SceneBounds bounds;
 
@@ -533,6 +732,11 @@ public final class MatchVoiceRecorder {
         final int[] utteranceBudget = new int[]{MAX_UTTERANCE_ADPCM_BUDGET, 0};
 
         final ConcurrentHashMap<UUID, PlayerPosTrack> posByPlayer = new ConcurrentHashMap<>();
+        private final java.util.concurrent.atomic.AtomicLong currentPosHistoryBytes = new java.util.concurrent.atomic.AtomicLong();
+        private final java.util.concurrent.atomic.AtomicLong peakPosHistoryBytes = new java.util.concurrent.atomic.AtomicLong();
+        private final Set<UUID> presentScratch = new HashSet<>();
+        private final Map<UUID, ChannelHint> hintsScratch = new HashMap<>();
+        private final Map<SRERole, String> canonicalRoleCache = new IdentityHashMap<>();
         final Map<UUID, OpenSpan> openSpans = new HashMap<>();
         final List<SpeakerStateSpan> closedSpans = new ArrayList<>();
         final List<SpeakerStateSpan> extraTestSpans = new ArrayList<>();
@@ -562,6 +766,18 @@ public final class MatchVoiceRecorder {
 
         synchronized void stopCapture() {
             capturing = false;
+            level = null;
+        }
+
+        synchronized void releaseServerRefs() {
+            level = null;
+            canonicalRoleCache.clear();
+            presentScratch.clear();
+            hintsScratch.clear();
+            liveGroups.clear();
+            lastLiveEndMs.clear();
+            channelHints = Map.of();
+            lastPolicySnapshot = null;
         }
 
         synchronized void freezePostEventPositions() {
@@ -605,8 +821,8 @@ public final class MatchVoiceRecorder {
                 }
             }
 
-            Set<UUID> present = new HashSet<>();
-            Map<UUID, ChannelHint> hints = new HashMap<>();
+            presentScratch.clear();
+            hintsScratch.clear();
 
             for (ServerPlayer player : srvLevel.players()) {
                 UUID id = player.getUUID();
@@ -614,7 +830,7 @@ public final class MatchVoiceRecorder {
                 if (!closing && RepairModeManager.isRepairer(id)) continue;
                 if (!closing && (role == null || TMMRoles.DISCOVERY_CIVILIAN.identifier().equals(role.identifier()))) continue;
                 if (closing && !clock.speakers().contains(id)) continue;
-                present.add(id);
+                presentScratch.add(id);
 
                 boolean alive = GameUtils.isPlayerAliveAndSurvival(player) && !deathsAtTick.contains(id);
                 recordPlayerPos(id, matchTick, player.getX(), player.getY(), player.getZ(), alive);
@@ -629,7 +845,7 @@ public final class MatchVoiceRecorder {
                 boolean inKillerChan = killerChannelOpen && role != null && CommanderHandler.canUseKillerChannel(role);
                 if (inRadio) stateFlags |= ReplayVoiceData.STATE_RADIO_CHANNEL;
                 if (inKillerChan) stateFlags |= ReplayVoiceData.STATE_KILLER_CHANNEL;
-                if (inRadio || inKillerChan) hints.put(id, new ChannelHint(inRadio, inKillerChan));
+                if (inRadio || inKillerChan) hintsScratch.put(id, new ChannelHint(inRadio, inKillerChan));
 
                 var permPlayer = permSnap.players().get(id);
                 LiveGroup liveGroup = liveGroups.get(id);
@@ -637,24 +853,80 @@ public final class MatchVoiceRecorder {
                         ? permPlayer.group() : (liveGroup == null ? null : liveGroup.groupId());
                 if (liveGroup != null && liveGroup.open()) stateFlags |= ReplayVoiceData.STATE_GROUP_OPEN;
 
-                String roleId = "";
-                if (role != null && role.identifier() != null) {
-                    RoleKey canonical = RoleCatalogApi.instance().canonicalize(role.identifier());
-                    roleId = canonical != null ? canonical.location().toString() : role.identifier().toString();
-                }
+                String roleId = resolveCanonicalRoleId(role);
 
                 updateStateSpan(id, matchMs, stateFlags, effectiveGroup, roleId);
             }
 
-            for (UUID id : clock.speakers()) {
-                if (!present.contains(id)) {
+            Set<UUID> previousSpeakers = clock.speakers();
+            for (UUID id : previousSpeakers) {
+                if (!presentScratch.contains(id)) {
                     markAbsent(id, matchTick);
                     updateStateSpan(id, matchMs, ReplayVoiceData.STATE_ABSENT, null, "");
                 }
             }
-            channelHints = hints.isEmpty() ? Map.of() : Map.copyOf(hints);
-            clock = new CaptureClock(matchTick, System.nanoTime(), Set.copyOf(present));
+            Map<UUID, ChannelHint> prevHints = channelHints;
+            if (hintsScratch.isEmpty()) {
+                if (!prevHints.isEmpty()) channelHints = Map.of();
+            } else if (!hintsScratch.equals(prevHints)) {
+                channelHints = Map.copyOf(hintsScratch);
+            }
+            Set<UUID> nextSpeakers = presentScratch.equals(previousSpeakers)
+                    ? previousSpeakers
+                    : Set.copyOf(presentScratch);
+            presentScratch.clear();
+            hintsScratch.clear();
+            clock = new CaptureClock(matchTick, System.nanoTime(), nextSpeakers);
             if (matchTick % 20 == 0) scheduleIdleVadFlush(matchMs);
+        }
+
+        private String resolveCanonicalRoleId(@Nullable SRERole role) {
+            if (role == null || role.identifier() == null) return "";
+            String cached = canonicalRoleCache.get(role);
+            if (cached != null) return cached;
+            RoleKey canonical = RoleCatalogApi.instance().canonicalize(role.identifier());
+            String resolved = canonical != null ? canonical.location().toString() : role.identifier().toString();
+            canonicalRoleCache.put(role, resolved);
+            return resolved;
+        }
+
+        private void trackPosBytesDelta(long delta) {
+            if (delta == 0L) return;
+            long updated = currentPosHistoryBytes.addAndGet(delta);
+            peakPosHistoryBytes.accumulateAndGet(updated, Math::max);
+        }
+
+        RetentionMetrics retentionMetrics() {
+            int tracks = 0;
+            int samples = 0;
+            int segments = 0;
+            long bytes = 0L;
+            for (PlayerPosTrack track : posByPlayer.values()) {
+                tracks++;
+                samples += track.sampleCount();
+                segments += track.segmentCount();
+                bytes += track.estimatedBytes();
+            }
+            int uttCount;
+            long uttBytes;
+            synchronized (utteranceLock) {
+                uttCount = utterances.size();
+                uttBytes = (long) MAX_UTTERANCE_ADPCM_BUDGET - utteranceBudget[0];
+            }
+            int spans;
+            synchronized (this) {
+                spans = closedSpans.size() + openSpans.size() + extraTestSpans.size();
+            }
+            return new RetentionMetrics(
+                    tracks,
+                    samples,
+                    segments,
+                    bytes,
+                    Math.max(bytes, peakPosHistoryBytes.get()),
+                    uttCount,
+                    Math.max(0L, uttBytes),
+                    spans
+            );
         }
 
         private void updateStateSpan(UUID id, long matchMs, int stateFlags, @Nullable UUID groupId, String roleId) {
@@ -682,15 +954,22 @@ public final class MatchVoiceRecorder {
 
         void markAbsent(UUID speaker, int tick) {
             PlayerPosTrack track = posByPlayer.get(speaker);
-            if (track != null) track.markAbsent(tick);
+            if (track != null) trackPosBytesDelta(track.markAbsent(tick));
         }
 
         void recordPlayerPos(UUID id, int tick, double x, double y, double z, boolean alive) {
-            recordPlayerPos(id, new PosSample(tick, x, y, z, alive, true));
-        }
-
-        private void recordPlayerPos(UUID id, PosSample next) {
-            posByPlayer.computeIfAbsent(id, ignored -> new PlayerPosTrack()).record(next);
+            PlayerPosTrack track = posByPlayer.get(id);
+            if (track == null) {
+                PlayerPosTrack created = new PlayerPosTrack();
+                PlayerPosTrack existing = posByPlayer.putIfAbsent(id, created);
+                if (existing == null) {
+                    trackPosBytesDelta(created.estimatedBytes());
+                    track = created;
+                } else {
+                    track = existing;
+                }
+            }
+            trackPosBytesDelta(track.record(tick, x, y, z, alive, true));
         }
 
         void appendLivePcm48k(UUID speaker, float maxDist, ChannelMode mode, @Nullable UUID groupId, short[] pcm48k) {
@@ -903,23 +1182,6 @@ public final class MatchVoiceRecorder {
             }
             int offsetMs = (int) Math.round(-PRE_EVENT_MS + trimStart * 1000.0 / ReplayVoiceData.SAMPLE_RATE);
             return new ReplayVoiceData.Clip(eventIdx, node.tick(), offsetMs, len, ReplayVoiceData.encodeAdpcm(clipped));
-        }
-
-        private static @Nullable PosSample lookupPos(List<PosSample> list, int tick) {
-            if (list.isEmpty()) return null;
-            int lo = 0, hi = list.size() - 1;
-            if (tick <= list.getFirst().tick()) {
-                return list.getFirst().tick() == tick ? list.getFirst() : null;
-            }
-            if (tick >= list.getLast().tick()) {
-                return list.getLast();
-            }
-            while (lo < hi) {
-                int mid = (lo + hi + 1) >>> 1;
-                if (list.get(mid).tick() <= tick) lo = mid;
-                else hi = mid - 1;
-            }
-            return list.get(lo);
         }
     }
 }

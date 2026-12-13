@@ -310,12 +310,20 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         for (int i = 0; i < 9; i++) updateSlotPosition(i);
     }
 
+    static int slotFrameX(int ticketX, int slotIndex, float scale) {
+        return ticketX + Math.round((SLOT_X0 + 1.0f + slotIndex * SLOT_PITCH) * scale);
+    }
+
+    static int slotFrameY(int ticketY, float scale) {
+        return ticketY + Math.round((SLOT_Y + 1.0f) * scale);
+    }
+
     private void updateSlotPosition(int i) {
         slotVisible[i] = false;
         long now = lastFrameAt;
         if (openedAt < 0L || ticketRot != 0.0f) return;
-        int x = ticketX + Math.round((SLOT_X0 + 1.0f + i * SLOT_PITCH) * k);
-        int y = ticketY + Math.round((SLOT_Y + 1.0f) * k);
+        int x = slotFrameX(ticketX, i, k);
+        int y = slotFrameY(ticketY, k);
         if (reentryAt < 0L && openedAt >= 0L && motionScale > 0.01f) {
             long t = now - openedAt - ITEM_START_MS - i * ITEM_STAGGER_MS;
             if (t < 0L) {
@@ -1336,55 +1344,69 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
                 !lightweight && motionScale > 0.01f);
     }
 
-    /** 快捷栏槽位框：按物品实际落点（取整后的 GUI 坐标）画，保证与物品严格对齐。 */
+    /** 快捷栏槽位框：按物品实际落点（取整后的 GUI 坐标）画，保证与物品严格对齐；入场旋转期间随票面同轴旋转。 */
     private void drawSlotFrames(GuiGraphics g, long now, int mouseX, int mouseY) {
-        if (ticketRot != 0.0f) {
-            return;
-        }
         LocalPlayer player = mc.player;
         int selected = player == null ? -1 : player.getInventory().selected;
         float size = 16.0f * k;
         float pad = 1.0f * k;
-        GuiGeo geo = GuiGeo.begin(g);
-        GuiGeo glow = null;
-        for (int i = 0; i < 9; i++) {
-            float x = ticketX + Math.round((SLOT_X0 + 1.0f + i * SLOT_PITCH) * k);
-            float y = ticketY + Math.round((SLOT_Y + 1.0f) * k);
-            boolean hover = mouseX >= x - pad && mouseX < x + size + pad && mouseY >= y - pad && mouseY < y + size + pad;
-            boolean sel = i == selected;
-            geo.rectV(x - pad, y - pad, x + size + pad, y + size + pad, RailArt.a(RailArt.NIGHT_0, 0.62f * ticketAlpha),
-                    RailArt.a(RailArt.NIGHT_1, 0.5f * ticketAlpha));
-            geo.rect(x - pad, y - pad, x + size + pad, y - pad + 1.5f * k, RailArt.a(0xFF000000, 0.35f * ticketAlpha));
-            if (!lightweight) {
-                geo.rectV(x, y, x + size, y + size, RailArt.a(0xFF000005, 0.6f * ticketAlpha),
-                        RailArt.a(hover || sel ? RailArt.BRASS : 0xFF849ECB, (hover || sel ? 0.35f : 0.14f) * ticketAlpha));
-                geo.line(x, y + size, x + size, y + size, 0.65f * k, RailArt.a(RailArt.CHAMPAGNE, 0.4f * ticketAlpha));
-            }
-            int edge = sel ? RailArt.a(RailArt.BRASS_LIGHT, ticketAlpha)
-                    : RailArt.a(hover ? RailArt.BRASS : RailArt.BRASS_DIM, ticketAlpha * (hover ? 1.0f : 0.75f));
-            geo.rectOutline(x - pad, y - pad, x + size + pad, y + size + pad, (sel ? 0.9f : 0.5f) * k, edge);
-            if (sel) {
-                geo.tri(x + size / 2.0f - 2.0f * k, y + size + pad + 2.6f * k, edge, x + size / 2.0f + 2.0f * k,
-                        y + size + pad + 2.6f * k, edge, x + size / 2.0f, y + size + pad + 0.8f * k, edge);
-            }
+        boolean settled = ticketRot == 0.0f;
+        if (!settled) {
+            g.pose().pushPose();
         }
-        geo.end();
-        Font font = mc.font;
-        float tiny = StampArt.crispDu("0", 0.5f, k) * k;
-        for (int i = 0; i < 9; i++) {
-            float x = ticketX + Math.round((SLOT_X0 + 1.0f + i * SLOT_PITCH) * k);
-            float y = ticketY + Math.round((SLOT_Y + 1.0f) * k);
-            TicketArt.drawScaled(g, font, TicketTextCache.HOTBAR_NUMBERS[i], x + 0.5f * k, y + 0.5f * k, tiny,
-                    RailArt.a(RailArt.TEXT_FAINT, 0.9f * ticketAlpha));
-        }
-        if (!lightweight && selected >= 0 && selected < 9) {
-            glow = GuiGeo.glow(g);
-            float x = ticketX + Math.round((SLOT_X0 + 1.0f + selected * SLOT_PITCH) * k);
-            float y = ticketY + Math.round((SLOT_Y + 1.0f) * k);
-            float breathe = 0.75f + 0.25f * Mth.sin((now - openedAt) / 420.0f * motionScale);
-            glow.softGlow(x + size / 2.0f, y + size / 2.0f, size * 0.9f, size * 0.9f, RailArt.BRASS_LIGHT,
-                    Math.round(46 * breathe * ticketAlpha));
-            glow.end();
+        try {
+            if (!settled) {
+                float pivotX = ticketX + TICKET_W * k / 2.0f;
+                float pivotY = ticketY + TICKET_H * k / 2.0f;
+                g.pose().translate(pivotX, pivotY, 0.0f);
+                g.pose().mulPose(Axis.ZP.rotationDegrees(ticketRot));
+                g.pose().translate(-pivotX, -pivotY, 0.0f);
+            }
+            GuiGeo geo = GuiGeo.begin(g);
+            for (int i = 0; i < 9; i++) {
+                float x = slotFrameX(ticketX, i, k);
+                float y = slotFrameY(ticketY, k);
+                boolean hover = settled && mouseX >= x - pad && mouseX < x + size + pad
+                        && mouseY >= y - pad && mouseY < y + size + pad;
+                boolean sel = i == selected;
+                geo.rectV(x - pad, y - pad, x + size + pad, y + size + pad, RailArt.a(RailArt.NIGHT_0, 0.62f * ticketAlpha),
+                        RailArt.a(RailArt.NIGHT_1, 0.5f * ticketAlpha));
+                geo.rect(x - pad, y - pad, x + size + pad, y - pad + 1.5f * k, RailArt.a(0xFF000000, 0.35f * ticketAlpha));
+                if (!lightweight) {
+                    geo.rectV(x, y, x + size, y + size, RailArt.a(0xFF000005, 0.6f * ticketAlpha),
+                            RailArt.a(hover || sel ? RailArt.BRASS : 0xFF849ECB, (hover || sel ? 0.35f : 0.14f) * ticketAlpha));
+                    geo.line(x, y + size, x + size, y + size, 0.65f * k, RailArt.a(RailArt.CHAMPAGNE, 0.4f * ticketAlpha));
+                }
+                int edge = sel ? RailArt.a(RailArt.BRASS_LIGHT, ticketAlpha)
+                        : RailArt.a(hover ? RailArt.BRASS : RailArt.BRASS_DIM, ticketAlpha * (hover ? 1.0f : 0.75f));
+                geo.rectOutline(x - pad, y - pad, x + size + pad, y + size + pad, (sel ? 0.9f : 0.5f) * k, edge);
+                if (sel) {
+                    geo.tri(x + size / 2.0f - 2.0f * k, y + size + pad + 2.6f * k, edge, x + size / 2.0f + 2.0f * k,
+                            y + size + pad + 2.6f * k, edge, x + size / 2.0f, y + size + pad + 0.8f * k, edge);
+                }
+            }
+            geo.end();
+            Font font = mc.font;
+            float tiny = StampArt.crispDu("0", 0.5f, k) * k;
+            for (int i = 0; i < 9; i++) {
+                float x = slotFrameX(ticketX, i, k);
+                float y = slotFrameY(ticketY, k);
+                TicketArt.drawScaled(g, font, TicketTextCache.HOTBAR_NUMBERS[i], x + 0.5f * k, y + 0.5f * k, tiny,
+                        RailArt.a(RailArt.TEXT_FAINT, 0.9f * ticketAlpha));
+            }
+            if (!lightweight && selected >= 0 && selected < 9) {
+                GuiGeo glow = GuiGeo.glow(g);
+                float x = slotFrameX(ticketX, selected, k);
+                float y = slotFrameY(ticketY, k);
+                float breathe = 0.75f + 0.25f * Mth.sin((now - openedAt) / 420.0f * motionScale);
+                glow.softGlow(x + size / 2.0f, y + size / 2.0f, size * 0.9f, size * 0.9f, RailArt.BRASS_LIGHT,
+                        Math.round(46 * breathe * ticketAlpha));
+                glow.end();
+            }
+        } finally {
+            if (!settled) {
+                g.pose().popPose();
+            }
         }
     }
 

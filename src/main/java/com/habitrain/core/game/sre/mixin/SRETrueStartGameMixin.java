@@ -39,6 +39,10 @@ public abstract class SRETrueStartGameMixin {
                 if (gate.owns(dimension) && gate.snapshot().phase()
                         == com.habitrain.core.game.sre.match.SingleMatchGate.Phase.STARTING) {
                     GameUtils.isStartingGame = false;
+                    for (var pending : GameUtils.serverTaskQueue) {
+                        pending.cancelled = true;
+                        pending.onCleanup();
+                    }
                     GameUtils.serverTaskQueue.clear();
                     MapVoteLoadCoordinator.reset(world);
                     gate.release(dimension);

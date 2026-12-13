@@ -74,12 +74,21 @@ public final class SceneInstanceService implements SceneInstanceBridge {
     private static final int RESYNC_COOLDOWN_TICKS = 20;
     /** 维度漂移巡检周期（tick）。 */
     private static final int DRIFT_CHECK_INTERVAL = 20;
+    /** 维度字符串/键缓存软上限，防止畸形输入导致无界增长。 */
+    private static final int MAX_CACHED_DIMENSIONS = 128;
+    private static final Comparator<SceneInstance> INSTANCE_ORDER =
+            Comparator.comparingInt(SceneInstance::priority).thenComparingLong(SceneInstance::createdAtMillis);
 
     private final Map<String, SceneInstance> instances = new ConcurrentHashMap<>();
+    /** 仅包含设置了过期时刻（expireAtGameTime >= 0）的实例，无 TTL 时每 tick 零分配早退。 */
+    private final Map<String, SceneInstance> expiringInstances = new ConcurrentHashMap<>();
     private final List<SceneListener> listeners = new CopyOnWriteArrayList<>();
     private final Map<UUID, Long> lastResyncRequest = new ConcurrentHashMap<>();
-    /** 最近一次已同步给玩家的维度，用于兜底发现漏掉的换维度事件。 */
-    private final Map<UUID, String> lastDimensionByPlayer = new ConcurrentHashMap<>();
+    /** 最近一次已同步给玩家的维度，直接存驻留的 ResourceKey 避免每 20 tick 构造字符串。 */
+    private final Map<UUID, ResourceKey<Level>> lastDimensionByPlayer = new ConcurrentHashMap<>();
+    /** 维度键字符串与 ResourceKey 双向只读缓存（不持有 ServerLevel 引用，停服清空）。 */
+    private final Map<String, ResourceKey<Level>> parsedDimensionKeys = new ConcurrentHashMap<>(4);
+    private final Map<ResourceKey<Level>, String> dimensionKeyStrings = new ConcurrentHashMap<>(4);
     /** 已成功发送的镜像受众；受众缩小时必须显式撤销这些玩家的旧镜像。 */
     private final Map<String, Set<UUID>> sentRecipients = new ConcurrentHashMap<>();
     private final Object writeLock = new Object();
@@ -120,8 +129,14 @@ public final class SceneInstanceService implements SceneInstanceBridge {
         public List<Recipient> recipients() {
             MinecraftServer current = server;
             if (current == null) return List.of();
-            return current.getPlayerList().getPlayers().stream().map(player -> new Recipient(
-                    player.getUUID(), player.serverLevel().dimension().location().toString())).toList();
+            List<ServerPlayer> players = current.getPlayerList().getPlayers();
+            if (players.isEmpty()) return List.of();
+            List<Recipient> result = new ArrayList<>(players.size());
+            for (int i = 0, n = players.size(); i < n; i++) {
+                ServerPlayer player = players.get(i);
+                result.add(new Recipient(player.getUUID(), dimensionKeyString(player.serverLevel().dimension())));
+            }
+            return result;
         }
         public String assetHash(String assetKey) {
             SceneAssetDescriptor descriptor = SceneAssetStore.getInstance().getDescriptor(assetKey);
@@ -156,12 +171,18 @@ public final class SceneInstanceService implements SceneInstanceBridge {
 
     /** 服务器停止：清空全部实例（实例是运行时状态，不落盘）。 */
     public void shutdown() {
-        int count = instances.size();
-        instances.clear();
-        lastResyncRequest.clear();
-        lastDimensionByPlayer.clear();
-        sentRecipients.clear();
-        this.server = null;
+        int count;
+        synchronized (writeLock) {
+            count = instances.size();
+            instances.clear();
+            expiringInstances.clear();
+            lastResyncRequest.clear();
+            lastDimensionByPlayer.clear();
+            parsedDimensionKeys.clear();
+            dimensionKeyStrings.clear();
+            sentRecipients.clear();
+            this.server = null;
+        }
         if (count > 0) {
             LOGGER.info("已清空 {} 个 API 移动场景实例（服务器停止）", count);
         }
@@ -198,23 +219,51 @@ public final class SceneInstanceService implements SceneInstanceBridge {
     }
 
     private void expireInstances(MinecraftServer tickingServer) {
-        if (instances.isEmpty()) return;
-        Map<String, ServerLevel> levels = new java.util.HashMap<>();
-        for (ServerLevel level : tickingServer.getAllLevels()) {
-            levels.put(level.dimension().location().toString(), level);
-        }
+        if (expiringInstances.isEmpty()) return;
         List<String> expired = null;
-        for (SceneInstance instance : instances.values()) {
-            ServerLevel level = levels.get(instance.dimensionKey());
+        for (SceneInstance instance : expiringInstances.values()) {
+            ServerLevel level = resolveLevel(tickingServer, instance.dimensionKey());
             if (level == null) continue;
             if (instance.isExpired(level.getGameTime())) {
-                if (expired == null) expired = new ArrayList<>();
+                if (expired == null) expired = new ArrayList<>(2);
                 expired.add(instance.id());
             }
         }
         if (expired == null) return;
-        for (String id : expired) {
-            removeInstance(id, "expired");
+        for (int i = 0, n = expired.size(); i < n; i++) {
+            removeInstance(expired.get(i), "expired");
+        }
+    }
+
+    /** 供服务级单测直接验证到期回收与无 TTL 零遍历快速路径。 */
+    int expireDueUsingRuntime() {
+        if (expiringInstances.isEmpty()) return 0;
+        List<String> expired = null;
+        for (SceneInstance instance : expiringInstances.values()) {
+            Long now = runtime.gameTime(instance.dimensionKey());
+            if (now == null) continue;
+            if (instance.isExpired(now)) {
+                if (expired == null) expired = new ArrayList<>(2);
+                expired.add(instance.id());
+            }
+        }
+        if (expired == null) return 0;
+        int removed = 0;
+        for (int i = 0, n = expired.size(); i < n; i++) {
+            if (removeInstance(expired.get(i), "expired")) removed++;
+        }
+        return removed;
+    }
+
+    int expiringCountForTest() {
+        return expiringInstances.size();
+    }
+
+    private void trackExpiring(SceneInstance instance) {
+        if (instance.expireAtGameTime() >= 0L) {
+            expiringInstances.put(instance.id(), instance);
+        } else {
+            expiringInstances.remove(instance.id());
         }
     }
 
@@ -237,24 +286,52 @@ public final class SceneInstanceService implements SceneInstanceBridge {
 
     /** 全部实例（按优先级与创建顺序排序）。 */
     public List<SceneInstance> all() {
+        if (instances.isEmpty()) return List.of();
         List<SceneInstance> snapshot = new ArrayList<>(instances.values());
-        snapshot.sort(Comparator.comparingInt(SceneInstance::priority).thenComparingLong(SceneInstance::createdAtMillis));
+        if (snapshot.size() > 1) snapshot.sort(INSTANCE_ORDER);
         return snapshot;
     }
 
     public List<SceneInstance> byDimension(String dimensionKey) {
-        if (dimensionKey == null || dimensionKey.isBlank()) return List.of();
-        return all().stream().filter(instance -> instance.belongsTo(dimensionKey)).toList();
+        if (dimensionKey == null || dimensionKey.isBlank() || instances.isEmpty()) return List.of();
+        List<SceneInstance> result = null;
+        for (SceneInstance instance : instances.values()) {
+            if (instance.belongsTo(dimensionKey)) {
+                if (result == null) result = new ArrayList<>();
+                result.add(instance);
+            }
+        }
+        if (result == null) return List.of();
+        if (result.size() > 1) result.sort(INSTANCE_ORDER);
+        return result;
     }
 
     public List<SceneInstance> byOwner(String ownerId) {
-        if (ownerId == null || ownerId.isBlank()) return List.of();
-        return all().stream().filter(instance -> ownerId.equals(instance.ownerId())).toList();
+        if (ownerId == null || ownerId.isBlank() || instances.isEmpty()) return List.of();
+        List<SceneInstance> result = null;
+        for (SceneInstance instance : instances.values()) {
+            if (ownerId.equals(instance.ownerId())) {
+                if (result == null) result = new ArrayList<>();
+                result.add(instance);
+            }
+        }
+        if (result == null) return List.of();
+        if (result.size() > 1) result.sort(INSTANCE_ORDER);
+        return result;
     }
 
     public List<SceneInstance> byTag(String tag) {
-        if (tag == null || tag.isBlank()) return List.of();
-        return all().stream().filter(instance -> instance.hasTag(tag)).toList();
+        if (tag == null || tag.isBlank() || instances.isEmpty()) return List.of();
+        List<SceneInstance> result = null;
+        for (SceneInstance instance : instances.values()) {
+            if (instance.hasTag(tag)) {
+                if (result == null) result = new ArrayList<>();
+                result.add(instance);
+            }
+        }
+        if (result == null) return List.of();
+        if (result.size() > 1) result.sort(INSTANCE_ORDER);
+        return result;
     }
 
     public int count() {
@@ -335,7 +412,7 @@ public final class SceneInstanceService implements SceneInstanceBridge {
         if (level == null) {
             return SceneSpawnResult.failure(SceneSpawnResult.SceneSpawnStatus.SERVER_UNAVAILABLE, "", "level 为 null");
         }
-        return spawn(level.dimension().location().toString(), level.getGameTime(), spec, allowReplace);
+        return spawn(dimensionKeyString(level.dimension()), level.getGameTime(), spec, allowReplace);
     }
 
     private SceneSpawnResult spawn(String dimension, long now, SceneInstanceSpec spec, boolean allowReplace) {
@@ -370,6 +447,7 @@ public final class SceneInstanceService implements SceneInstanceBridge {
                         spec.id(), "实例构造失败: " + errorDuringPreparation.getMessage());
             }
             instances.put(instance.id(), instance);
+            trackExpiring(instance);
             broadcastUpsert(instance);
         }
 
@@ -453,6 +531,7 @@ public final class SceneInstanceService implements SceneInstanceBridge {
                 return false;
             }
             instances.put(instanceId, replacement);
+            trackExpiring(replacement);
             broadcastUpsert(replacement);
         }
         // 保留公开的 dimension_changed 回调契约；只有提交成功后通知旧维度释放与新视图更新。
@@ -534,6 +613,7 @@ public final class SceneInstanceService implements SceneInstanceBridge {
                 return false;
             }
             instances.put(updatedInstance.id(), updatedInstance);
+            trackExpiring(updatedInstance);
             broadcastUpsert(updatedInstance);
         }
         SceneInstanceView view = updatedInstance;
@@ -607,6 +687,7 @@ public final class SceneInstanceService implements SceneInstanceBridge {
         synchronized (writeLock) {
             removed = instances.remove(instanceId);
             if (removed == null) return false;
+            expiringInstances.remove(instanceId);
             broadcastRemoval(removed.id());
         }
         fire(listener -> listener.onInstanceRemoved(removed, reason));
@@ -621,8 +702,7 @@ public final class SceneInstanceService implements SceneInstanceBridge {
     /** 玩家加入：先清空客户端残留，再全量重发该维度可见实例。 */
     public void onPlayerJoin(ServerPlayer player) {
         if (player == null) return;
-        lastDimensionByPlayer.put(player.getUUID(),
-                player.serverLevel().dimension().location().toString());
+        lastDimensionByPlayer.put(player.getUUID(), player.serverLevel().dimension());
         forgetRecipient(player.getUUID());
         send(player, SceneInstancesS2C.clearAll());
         sendFullState(player);
@@ -680,8 +760,8 @@ public final class SceneInstanceService implements SceneInstanceBridge {
 
     private void sendFullState(ServerPlayer player) {
         if (player == null) return;
-        if (!isGlobalEnabled()) return;
-        String dimensionKey = player.serverLevel().dimension().location().toString();
+        if (!isGlobalEnabled() || instances.isEmpty()) return;
+        String dimensionKey = dimensionKeyString(player.serverLevel().dimension());
         for (SceneInstance instance : byDimension(dimensionKey)) {
             if (!instance.isVisibleTo(player.getUUID())) continue;
             sendManifest(player, instance);
@@ -694,23 +774,39 @@ public final class SceneInstanceService implements SceneInstanceBridge {
 
     private void broadcastUpsert(SceneInstance instance) {
         Set<UUID> previous = sentRecipients.getOrDefault(instance.id(), Set.of());
-        Set<UUID> next = new HashSet<>();
-        List<Recipient> online = runtime.recipients();
+        Set<UUID> next = Set.of();
         if (isGlobalEnabled()) {
-            for (Recipient player : online) {
-                if (instance.belongsTo(player.dimension()) && instance.isVisibleTo(player.id())) {
-                    next.add(player.id());
+            List<Recipient> online = runtime.recipients();
+            if (!online.isEmpty()) {
+                Set<UUID> matched = null;
+                for (int i = 0, n = online.size(); i < n; i++) {
+                    Recipient player = online.get(i);
+                    if (instance.belongsTo(player.dimension()) && instance.isVisibleTo(player.id())) {
+                        if (matched == null) matched = new HashSet<>();
+                        matched.add(player.id());
+                    }
+                }
+                if (matched != null) next = matched;
+            }
+        }
+        if (!previous.isEmpty()) {
+            SceneInstancesS2C removal = null;
+            for (UUID player : previous) {
+                if (!next.contains(player)) {
+                    if (removal == null) removal = SceneInstancesS2C.removal(instance.id());
+                    runtime.send(player, removal);
                 }
             }
         }
-        SceneInstancesS2C removal = new SceneInstancesS2C(List.of(), List.of(instance.id()), false);
-        for (UUID player : previous) {
-            if (!next.contains(player)) runtime.send(player, removal);
+        if (next.isEmpty()) {
+            sentRecipients.remove(instance.id());
+            return;
         }
-        Set<UUID> delivered = ConcurrentHashMap.newKeySet();
+        SceneInstancesS2C upsertPayload = SceneInstancesS2C.upsert(instance);
+        Set<UUID> delivered = ConcurrentHashMap.newKeySet(next.size());
         for (UUID player : next) {
             runtime.manifest(player, instance);
-            if (runtime.send(player, SceneInstancesS2C.upsert(instance))) delivered.add(player);
+            if (runtime.send(player, upsertPayload)) delivered.add(player);
         }
         if (delivered.isEmpty()) {
             sentRecipients.remove(instance.id());
@@ -720,11 +816,10 @@ public final class SceneInstanceService implements SceneInstanceBridge {
     }
 
     private void broadcastRemoval(String instanceId) {
-        List<String> batch = new ArrayList<>(1);
-        batch.add(instanceId);
-        SceneInstancesS2C payload = new SceneInstancesS2C(List.of(), batch, false);
-        for (UUID player : sentRecipients.getOrDefault(instanceId, Set.of())) runtime.send(player, payload);
-        sentRecipients.remove(instanceId);
+        Set<UUID> previous = sentRecipients.remove(instanceId);
+        if (previous == null || previous.isEmpty()) return;
+        SceneInstancesS2C payload = SceneInstancesS2C.removal(instanceId);
+        for (UUID player : previous) runtime.send(player, payload);
     }
 
     private void forgetRecipient(UUID player) {
@@ -753,10 +848,10 @@ public final class SceneInstanceService implements SceneInstanceBridge {
 
     private void checkDimensionDrift(ServerPlayer player) {
         if (player == null || player.serverLevel() == null) return;
-        String dimensionKey = player.serverLevel().dimension().location().toString();
-        String lastDimension = lastDimensionByPlayer.get(player.getUUID());
-        if (!Objects.equals(dimensionKey, lastDimension)) {
-            lastDimensionByPlayer.put(player.getUUID(), dimensionKey);
+        ResourceKey<Level> currentDimension = player.serverLevel().dimension();
+        ResourceKey<Level> lastDimension = lastDimensionByPlayer.get(player.getUUID());
+        if (currentDimension != lastDimension && !Objects.equals(currentDimension, lastDimension)) {
+            lastDimensionByPlayer.put(player.getUUID(), currentDimension);
             forgetRecipient(player.getUUID());
             send(player, SceneInstancesS2C.clearAll());
             sendFullState(player);
@@ -780,6 +875,7 @@ public final class SceneInstanceService implements SceneInstanceBridge {
                 if (Objects.equals(descriptor.sha256(), instance.assetHash())) continue;
                 SceneInstance refreshed = instance.withAssetHash(descriptor.sha256());
                 instances.put(refreshed.id(), refreshed);
+                trackExpiring(refreshed);
                 broadcastUpsert(refreshed);
                 updatedList.add(refreshed);
             }
@@ -875,12 +971,32 @@ public final class SceneInstanceService implements SceneInstanceBridge {
     }
 
     private ServerLevel levelOf(String dimensionKey) {
-        MinecraftServer current = server;
+        return resolveLevel(server, dimensionKey);
+    }
+
+    private ServerLevel resolveLevel(MinecraftServer current, String dimensionKey) {
         if (current == null || dimensionKey == null || dimensionKey.isBlank()) return null;
-        ResourceLocation location = ResourceLocation.tryParse(dimensionKey);
-        if (location == null) return null;
-        ResourceKey<Level> key = ResourceKey.create(Registries.DIMENSION, location);
+        ResourceKey<Level> key = parsedDimensionKeys.get(dimensionKey);
+        if (key == null) {
+            ResourceLocation location = ResourceLocation.tryParse(dimensionKey);
+            if (location == null) return null;
+            key = ResourceKey.create(Registries.DIMENSION, location);
+            if (parsedDimensionKeys.size() < MAX_CACHED_DIMENSIONS) {
+                parsedDimensionKeys.putIfAbsent(dimensionKey, key);
+            }
+        }
         return current.getLevel(key);
+    }
+
+    private String dimensionKeyString(ResourceKey<Level> dimension) {
+        if (dimension == null) return "";
+        String cached = dimensionKeyStrings.get(dimension);
+        if (cached != null) return cached;
+        String resolved = dimension.location().toString();
+        if (dimensionKeyStrings.size() < MAX_CACHED_DIMENSIONS) {
+            dimensionKeyStrings.putIfAbsent(dimension, resolved);
+        }
+        return resolved;
     }
 
     private static String shortHash(String hash) {

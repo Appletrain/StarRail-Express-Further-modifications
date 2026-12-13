@@ -77,6 +77,19 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
                     && type.isInstance(custom.payload())).count();
         }
 
+        List<Integer> progressValues() {
+            channel.runPendingTasks();
+            channel.flushOutbound();
+            List<Integer> values = new ArrayList<>();
+            for (Object packet : channel.outboundMessages()) {
+                if (packet instanceof ClientboundCustomPayloadPacket custom
+                        && custom.payload() instanceof MapVoteProgressPayload progress) {
+                    values.add(progress.progress());
+                }
+            }
+            return values;
+        }
+
         @Override public void close() {
             var players = serverLevel().getServer().getPlayerList();
             if (players.getPlayer(getUUID()) == this) players.remove(this);
@@ -208,6 +221,120 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
         } finally {
             GameUtils.stopGame(world);
             MapVoteLoadCoordinator.reset(world);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void voteColdResetProgressMonotonicAndCancelRetry(GameTestHelper helper) {
+        var world = helper.getLevel();
+        var areas = AreasWorldComponent.KEY.get(world);
+        var savedAreas = new AreasWorldComponent(world);
+        savedAreas.copyMapFrom(areas);
+        boolean savedNoReset = areas.areasSettings.noReset;
+        var game = SREGameWorldComponent.KEY.get(world);
+        var gate = ServerMatchContext.GATE;
+        var mode = new SREMurderGameMode(SRE.id("vote_s2_probe"), 100, 1);
+
+        var origin = helper.absolutePos(new net.minecraft.core.BlockPos(0, 0, 0));
+        var srcMin = new net.minecraft.core.BlockPos((origin.getX() >> 4) << 4, 0, (origin.getZ() >> 4) << 4);
+        var srcMax = srcMin.offset(31, 31, 15); // exact 2x1x2 = 4 sections
+        var dstMin = srcMin.offset(0, 48, 0);
+        try (var staying = new Participant(world, "vote_s2_stay")) {
+            ChunkSectionPaletteResetEngine.invalidateAll();
+            ChunkSectionPaletteResetEngine.resetStats();
+            world.setBlockAndUpdate(srcMin.offset(1, 1, 1), net.minecraft.world.level.block.Blocks.EMERALD_BLOCK.defaultBlockState());
+            world.setBlockAndUpdate(srcMin.offset(20, 20, 4), net.minecraft.world.level.block.Blocks.GOLD_BLOCK.defaultBlockState());
+
+            areas.mapName = "vote_s2_cold";
+            areas.areasSettings.noReset = false;
+            areas.setResetTemplateArea(new net.minecraft.world.phys.AABB(
+                    srcMin.getX(), srcMin.getY(), srcMin.getZ(), srcMax.getX(), srcMax.getY(), srcMax.getZ()));
+            areas.setResetPasteArea(new net.minecraft.world.phys.AABB(
+                    dstMin.getX(), dstMin.getY(), dstMin.getZ(),
+                    dstMin.getX() + 31, dstMin.getY() + 31, dstMin.getZ() + 15));
+
+            var roster = List.of(staying.getUUID());
+            var fakeClock = new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+            ResetTickBudget.configureForTesting(() -> fakeClock.addAndGet(10_000_000L), 5_000_000L, 2_500_000L, 4_000_000L, 2_000_000L);
+
+            // 1) Cold reset progress climbs monotonically across bake ticks, then cancels mid-bake cleanly.
+            MapVoteLoadCoordinator.beginLoad(world, "vote_s2_cold", "vote_s2_probe");
+            helper.assertTrue(gate.nativeStart(ServerMatchContext.dimension(world)), "No reservation for cold start");
+            ForcedReadyJoinGate.snapshot(roster);
+            GameUtils.setForcedReadyPlayers(roster);
+            GameUtils.beginStart(world, mode, 100);
+            var coldTask = new ServerTaskInfoClasses.FullTrainResetTask(areas, world, mode, 100);
+            GameUtils.queueResetTask(null, coldTask);
+            MapVoteLoadCoordinator.tickSecond(world.getServer());
+            GameUtils.tickResetQueue(world.getServer());
+            MapVoteLoadCoordinator.tickSecond(world.getServer());
+            GameUtils.tickResetQueue(world.getServer());
+            MapVoteLoadCoordinator.tickSecond(world.getServer());
+
+            List<Integer> midBakeProgress = staying.progressValues();
+            helper.assertTrue(midBakeProgress.size() >= 2, "Expected progress broadcasts during cold bake: " + midBakeProgress);
+            for (int i = 1; i < midBakeProgress.size(); i++) {
+                helper.assertTrue(midBakeProgress.get(i) >= midBakeProgress.get(i - 1),
+                        "Vote progress regressed during cold bake: " + midBakeProgress);
+            }
+            helper.assertTrue(midBakeProgress.getLast() > 0 && midBakeProgress.getLast() < 70,
+                    "Expected mid-bake progress within (0,70), got " + midBakeProgress);
+
+            // Cancel mid-bake: abort once, no start confirmed, no partial cache entry, no leaked pin.
+            coldTask.cancelled = true;
+            GameUtils.tickResetQueue(world.getServer());
+            coldTask.onFinished();
+            helper.assertTrue(!GameUtils.isStartingGame && !MapVoteLoadCoordinator.isLoading(world)
+                    && gate.snapshot().phase() == SingleMatchGate.Phase.LOBBY
+                    && staying.count(MapVoteLaunchAbortPayload.class) == 1
+                    && staying.count(MapVoteStartConfirmedPayload.class) == 0
+                    && ChunkSectionPaletteResetEngine.getCacheStats().currentEntries() == 0
+                    && ChunkSectionPaletteResetEngine.getCacheStats().pinnedEntries() == 0,
+                    "Mid-bake cancel left dirty state or sent late start");
+
+            // 2) Retry cold reset to completion and verify monotonic progress all the way through STARTING.
+            int priorProgressCount = staying.progressValues().size();
+            MapVoteLoadCoordinator.beginLoad(world, "vote_s2_cold", "vote_s2_probe");
+            helper.assertTrue(gate.nativeStart(ServerMatchContext.dimension(world)), "Retry reservation blocked");
+            ForcedReadyJoinGate.snapshot(roster);
+            GameUtils.setForcedReadyPlayers(roster);
+            GameUtils.beginStart(world, mode, 100);
+            var retryTask = new ServerTaskInfoClasses.FullTrainResetTask(areas, world, mode, 100);
+            GameUtils.queueResetTask(null, retryTask);
+
+            for (int tick = 0; tick < 40 && game.getGameStatus() != SREGameWorldComponent.GameStatus.STARTING; tick++) {
+                MapVoteLoadCoordinator.tickSecond(world.getServer());
+                GameUtils.tickResetQueue(world.getServer());
+            }
+            MapVoteLoadCoordinator.tickSecond(world.getServer());
+
+            List<Integer> allProgress = staying.progressValues();
+            List<Integer> retryProgress = allProgress.subList(priorProgressCount, allProgress.size());
+            helper.assertTrue(retryProgress.size() >= 4, "Expected multi-step retry progress: " + retryProgress);
+            for (int i = 1; i < retryProgress.size(); i++) {
+                helper.assertTrue(retryProgress.get(i) >= retryProgress.get(i - 1),
+                        "Vote progress regressed on retry: " + retryProgress);
+            }
+            helper.assertTrue(retryProgress.getLast() >= 70, "Retry progress did not pass full reset: " + retryProgress);
+            helper.assertTrue(game.getGameStatus() == SREGameWorldComponent.GameStatus.STARTING
+                    && staying.count(MapVoteStartConfirmedPayload.class) == 1
+                    && staying.count(MapVoteLaunchAbortPayload.class) == 1
+                    && ChunkSectionPaletteResetEngine.getCacheStats().pinnedEntries() == 0
+                    && world.getBlockState(dstMin.offset(1, 1, 1)).is(net.minecraft.world.level.block.Blocks.EMERALD_BLOCK),
+                    "Retry did not complete cleanly into STARTING with restored blocks");
+        } finally {
+            ResetTickBudget.resetDefaultsForTesting();
+            GameUtils.stopGame(world);
+            MapVoteLoadCoordinator.reset(world);
+            gate.release(ServerMatchContext.dimension(world));
+            world.setBlock(srcMin.offset(1, 1, 1), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2 | 16 | 32);
+            world.setBlock(srcMin.offset(20, 20, 4), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2 | 16 | 32);
+            world.setBlock(dstMin.offset(1, 1, 1), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2 | 16 | 32);
+            world.setBlock(dstMin.offset(20, 20, 4), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2 | 16 | 32);
+            areas.copyMapFrom(savedAreas);
+            areas.areasSettings.noReset = savedNoReset;
+            GameUtils.resetServerState();
         }
         helper.succeed();
     }

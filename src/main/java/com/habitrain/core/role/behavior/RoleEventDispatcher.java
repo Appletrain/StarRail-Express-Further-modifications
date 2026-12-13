@@ -534,8 +534,10 @@ public final class RoleEventDispatcher {
         ServerLevel level = resolveActiveTickLevel(server);
         long tick = server == null ? 0L : server.getTickCount();
         long epoch = activeCircuitEpoch();
-        for (ManagedHookEntry e : entries) {
-            if (!inScope(e, level)) {
+        var snapshot = RoleSnapshotManager.INSTANCE.current();
+        for (int i = 0, n = entries.size(); i < n; i++) {
+            ManagedHookEntry e = entries.get(i);
+            if (!inScope(e, level, snapshot)) {
                 continue;
             }
             invokeTick(e, epoch, tick, server, level);
@@ -547,7 +549,7 @@ public final class RoleEventDispatcher {
         if (e.isCircuitBroken(epoch)) {
             return;
         }
-        long start = System.nanoTime();
+        long start = 0L;
         try {
             if (!(e.callback() instanceof RoleTickHooks hooks)) {
                 return;
@@ -557,12 +559,14 @@ public final class RoleEventDispatcher {
             if (interval > 1 && (tick % interval) != 0) {
                 return;
             }
+            start = System.nanoTime();
             RoleHookContext ctx = ctxBroadcast(e, level);
             hooks.onServerTick(server, ctx);
-            e.recordSuccess(epoch, System.nanoTime() - start);
+            e.recordSuccess(epoch, System.nanoTime() - start, DEFAULT_BUDGET_NANOS);
         } catch (Throwable t) {
             com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
-            e.recordFailure(epoch, System.nanoTime() - start);
+            long elapsed = start == 0L ? 0L : System.nanoTime() - start;
+            e.recordFailure(epoch, elapsed, DEFAULT_BUDGET_NANOS);
             LOGGER.error("Hook onServerTick for {} failed (provider={}, entry={})",
                     e.role(), e.providerId(), e.entryId(), t);
         }
@@ -658,6 +662,7 @@ public final class RoleEventDispatcher {
         });
 
         OnGameStarted.EVENT.register(level -> {
+            invalidateHookGates();
             resetCircuits();
             com.habitrain.core.role.snapshot.RoleSnapshotManager.INSTANCE.beginRound();
             resetState(null, null, ResetCause.ROUND_START);
@@ -672,8 +677,10 @@ public final class RoleEventDispatcher {
         ResourceLocation postConfirmPhase = ResourceLocation.fromNamespaceAndPath("habitrain_core", "post_confirm_mutex");
         OnGamePlayerRolesConfirm.EVENT.addPhaseOrdering(
                 net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE, postConfirmPhase);
-        OnGamePlayerRolesConfirm.EVENT.register(postConfirmPhase, (level, roleAssignments) ->
-                dispatchOnRolesConfirmAll(level, roleAssignments));
+        OnGamePlayerRolesConfirm.EVENT.register(postConfirmPhase, (level, roleAssignments) -> {
+            invalidateHookGates();
+            dispatchOnRolesConfirmAll(level, roleAssignments);
+        });
 
         OnGameEnd.EVENT.register((level, gameWorldComponent) -> {
             WinPatch pendingWin = getPendingWinPatch(level);
@@ -693,6 +700,7 @@ public final class RoleEventDispatcher {
             try {
                 dispatchOnGameEndAll(level);
             } finally {
+                invalidateHookGates();
                 clearPendingWinPatch(level);
                 try { resetState(null, null, ResetCause.ROUND_END); }
                 finally {
@@ -725,12 +733,14 @@ public final class RoleEventDispatcher {
         });
 
         ModdedRoleAssigned.EVENT.register((player, role) -> {
+            invalidateHookGates();
             if (player instanceof ServerPlayer sp && role != null && role.identifier() != null) {
                 dispatchOnAssigned(RoleKey.of(role.identifier()), sp);
             }
         });
 
         org.agmas.harpymodloader.events.ModdedRoleRemoved.EVENT.register((player, role) -> {
+            invalidateHookGates();
             if (!Boolean.TRUE.equals(SUPPRESS_REMOVED_DISPATCH.get())
                     && player instanceof ServerPlayer sp && role != null && role.identifier() != null) {
                 dispatchOnLost(RoleKey.of(role.identifier()), sp);
@@ -834,9 +844,19 @@ public final class RoleEventDispatcher {
         }
     }
 
+    private void invalidateHookGates() {
+        if (hookGates instanceof RuntimeHookGates rtg) {
+            rtg.invalidate();
+        }
+    }
+
     private boolean inScope(ManagedHookEntry e, @Nullable ServerLevel level) {
-        return isEnabled(e) && RoleScopeEvaluator.evaluate(e.scope(), e.role(), level, hookGates,
-                RoleSnapshotManager.INSTANCE.current());
+        return inScope(e, level, RoleSnapshotManager.INSTANCE.current());
+    }
+
+    private boolean inScope(ManagedHookEntry e, @Nullable ServerLevel level,
+                            @Nullable com.habitrain.core.api.role.v2.RoleSnapshot snapshot) {
+        return isEnabled(e, snapshot) && RoleScopeEvaluator.evaluate(e.scope(), e.role(), level, hookGates, snapshot);
     }
 
     private @Nullable ServerPlayer scopedHolder(ManagedHookEntry entry, @Nullable ServerLevel level) {
@@ -894,7 +914,11 @@ public final class RoleEventDispatcher {
      * so a NEXT_ROUND edit cannot alter an active round's hook behavior.
      */
     private static boolean isEnabled(ManagedHookEntry entry) {
-        var snapshot = RoleSnapshotManager.INSTANCE.current();
+        return isEnabled(entry, RoleSnapshotManager.INSTANCE.current());
+    }
+
+    private static boolean isEnabled(ManagedHookEntry entry,
+                                     @Nullable com.habitrain.core.api.role.v2.RoleSnapshot snapshot) {
         if (snapshot != null) {
             return snapshot.isBehaviorEntryEnabled(entry.providerId(), entry.entryId());
         }
@@ -1284,9 +1308,19 @@ public final class RoleEventDispatcher {
 
     public List<String> describePerf() {
         List<String> lines = new ArrayList<>();
-        List<com.habitrain.core.api.role.v2.HookPerfEntry> rows = perf();
-        long broken = rows.stream().filter(com.habitrain.core.api.role.v2.HookPerfEntry::broken).count();
+        List<com.habitrain.core.api.role.v2.HookPerfEntry> rows = new ArrayList<>(perf());
+        rows.sort(java.util.Comparator.comparingLong(com.habitrain.core.api.role.v2.HookPerfEntry::totalNanos)
+                .reversed()
+                .thenComparing(r -> r.role().toString())
+                .thenComparing(com.habitrain.core.api.role.v2.HookPerfEntry::hook));
+        long broken = 0L;
+        long totalNanosAll = 0L;
+        for (com.habitrain.core.api.role.v2.HookPerfEntry row : rows) {
+            if (row.broken()) broken++;
+            totalNanosAll += row.totalNanos();
+        }
         lines.add("perf hooks=" + rows.size() + " broken=" + broken
+                + " totalMs=" + String.format(java.util.Locale.ROOT, "%.3f", totalNanosAll / 1_000_000.0D)
                 + " budgetNs=" + DEFAULT_BUDGET_NANOS);
         if (rows.isEmpty()) {
             lines.add("  (none)");
@@ -1296,10 +1330,17 @@ public final class RoleEventDispatcher {
             lines.add("  " + row.role() + " " + row.hook()
                     + " provider=" + row.providerId() + " entry=" + row.entryId()
                     + " calls=" + row.invocations()
+                    + " totalNs=" + row.totalNanos()
+                    + " avgNs=" + row.avgNanos()
+                    + " p50Ns=" + row.p50Nanos()
+                    + " p95Ns=" + row.p95Nanos()
+                    + " p99Ns=" + row.p99Nanos()
+                    + " maxNs=" + row.maxNanos()
                     + " lastNs=" + row.lastNanos()
+                    + " overBudget=" + row.overBudgetCount()
                     + " fail=" + row.failures()
                     + (row.broken() ? " BROKEN" : "")
-                    + (row.lastNanos() > row.budgetNanos() ? " OVER_BUDGET" : ""));
+                    + (row.lastNanos() > row.budgetNanos() || row.p99Nanos() > row.budgetNanos() ? " OVER_BUDGET" : ""));
         }
         return lines;
     }

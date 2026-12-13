@@ -62,4 +62,35 @@ class MapVoteLoadProgressTest {
         assertEquals(90, progress.startingFade(-1, 0));
         assertEquals(99, progress.startingFade(100, 0));
     }
+
+    @Test
+    void twoPhaseColdBakeRestoreAndChunkPrepStayStrictlyMonotonic() {
+        MapVoteLoadProgress progress = new MapVoteLoadProgress();
+        int totalSections = 8;
+        int coldTotal = totalSections * 2;
+        int previous = 0;
+
+        // Cold bake [0..8] + restore [8..16] inside FullTrainResetTask -> maps monotonically into [0..70].
+        for (int p = 0; p <= coldTotal; p++) {
+            int pct = MapResetProgressPercent.from(p, coldTotal).orElse(0);
+            int mapped = progress.fullReset(pct);
+            org.junit.jupiter.api.Assertions.assertTrue(mapped >= previous,
+                    "Progress regressed at cold step " + p + ": " + mapped + " < " + previous);
+            previous = mapped;
+        }
+        assertEquals(70, previous);
+
+        // Stateful block reset + unloaded entity-clear chunk prep inside OnlySomeBlockResetTask -> [70..90].
+        int partialTotal = 6;
+        for (int p = 0; p <= partialTotal; p++) {
+            int pct = MapResetProgressPercent.from(p, partialTotal).orElse(0);
+            int mapped = progress.blockReset(pct);
+            org.junit.jupiter.api.Assertions.assertTrue(mapped >= previous,
+                    "Progress regressed at partial step " + p + ": " + mapped + " < " + previous);
+            previous = mapped;
+        }
+        assertEquals(90, previous);
+        assertEquals(99, progress.startingFade(60, 60));
+        assertEquals(100, progress.complete());
+    }
 }

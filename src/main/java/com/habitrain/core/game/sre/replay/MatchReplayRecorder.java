@@ -3,6 +3,7 @@ package com.habitrain.core.game.sre.replay;
 import com.habitrain.core.api.match.MatchEvents;
 import com.habitrain.core.api.match.MatchSettlement;
 import com.habitrain.core.api.match.MatchWinFaction;
+import com.habitrain.core.api.match.MatchWinKind;
 import com.habitrain.core.api.match.replay.*;
 import com.habitrain.core.api.role.v2.EffectiveRole;
 import com.habitrain.core.api.role.v2.RoleKey;
@@ -134,6 +135,17 @@ public final class MatchReplayRecorder {
             if (current != null && current.level == level && pendingFinish == null) reset();
         });
         ServerTickEvents.END_WORLD_TICK.register(MatchReplayRecorder::tick);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents.UNLOAD.register((server, level) -> {
+            UNSUPPORTED_MODE_LEVELS.remove(level.dimension());
+            PendingFinish pending = pendingFinish;
+            if (pending != null && pending.level() == level) {
+                finishPendingNow(true);
+            }
+            Round activeRound = current;
+            if (activeRound != null && activeRound.level == level) {
+                reset();
+            }
+        });
         ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, previous, next) -> leave(player, previous));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> leave(handler.player, handler.player.serverLevel()));
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
@@ -236,13 +248,28 @@ public final class MatchReplayRecorder {
 
     public static void reset() {
         Round round = current;
-        if (round != null) round.visual.stop(round.level, round.now());
-        if (round != null) round.capture.cancel();
-        finishPendingNow(true);
         current = null;
-        UNSUPPORTED_MODE_LEVELS.clear();
-        MatchVoiceRecorder.reset();
-        GlobalMatchSoundRecorder.reset();
+        try {
+            if (round != null) {
+                try {
+                    round.visual.stop(round.level, round.now());
+                } finally {
+                    round.capture.cancel();
+                    if (round.map != null) {
+                        round.map.cancel(false);
+                    }
+                }
+            }
+        } finally {
+            try {
+                finishPendingNow(true);
+            } finally {
+                pendingFinish = null;
+                UNSUPPORTED_MODE_LEVELS.clear();
+                MatchVoiceRecorder.reset();
+                GlobalMatchSoundRecorder.reset();
+            }
+        }
     }
 
     /** Flushes any pending post-match voice tail synchronously before server shutdown drains the archive I/O queue. */
@@ -316,7 +343,7 @@ public final class MatchReplayRecorder {
         r.environment(SpanKind.BLACKOUT, null, dark, at, null);
         for (ServerPlayer player : level.players()) {
             UUID id = player.getUUID();
-            if (!r.eligible(id)) continue;
+            if (!r.eligible(id, game)) continue;
             boolean psycho = GameUtils.isPlayerAliveAndSurvival(player)
                     && SREPlayerPsychoComponent.KEY.get(player).getPsychoTicks() > 0;
             r.environment(SpanKind.PSYCHO, id, psycho, at, player.position());
@@ -334,6 +361,7 @@ public final class MatchReplayRecorder {
         Round r = current;
         if (r == null || r.level != level) return;
         if (pendingFinish != null && pendingFinish.level() == level) return;
+        long mainStart = System.nanoTime();
         r.visual.stop(level, r.now());
         if (r.start < 0 || settlement.participants().isEmpty()) {
             r.capture.cancel();
@@ -367,7 +395,7 @@ public final class MatchReplayRecorder {
             if (people.size() >= MAX_PLAYERS) { r.limited = true; break; }
             Person person = r.people.get(id);
             var score = scores.get(id);
-            Role end = role(game.getRole(id));
+            Role end = r.resolveRole(game.getRole(id));
             if (end.id.isEmpty() && person != null) end = person.lastRole;
             Role start = person != null ? person.startRole : end;
             String name = person != null ? person.name : names.getOrDefault(id, score == null ? "" : score.playerName());
@@ -390,6 +418,8 @@ public final class MatchReplayRecorder {
             return;
         }
         for (var entry : r.open.entrySet()) r.close(entry.getKey(), entry.getValue(), at);
+        r.open.clear();
+        r.blackoutOpen = false;
         UUID mvp = people.stream().filter(p -> p.winner() && scores.containsKey(p.id())).min(
                 Comparator.comparingInt(Participant::score).reversed()
                         .thenComparing(Comparator.comparingInt(Participant::kills).reversed())
@@ -398,24 +428,27 @@ public final class MatchReplayRecorder {
                         .thenComparing(Participant::id)).map(Participant::id).orElse(null);
         long anchor = level.getServer().overworld().getGameTime();
         var win = cca.getWinStatus();
-        r.events.sort(Comparator.comparingInt(Node::tick).thenComparingInt(Node::eventId));
-        r.spans.sort(Comparator.comparingInt(Span::startTick));
-        ReplayGameSoundData gameSounds = GlobalMatchSoundRecorder.finish(r.id);
-        var summary = new LastMatchReplay(r.id, anchor, at, r.label, bounded(settlement.modeId(), 128),
+        // Flush pending live sound batches on main thread and defer GZIP budget probing & sorting off-thread.
+        GlobalMatchSoundRecorder.DetachedSounds detachedSounds = GlobalMatchSoundRecorder.detach(r.id);
+        List<RawEntityTrack> rawEntityTracks = r.detachEntityTracks();
+        long mainElapsed = System.nanoTime() - mainStart;
+        var deferred = new DeferredSummary(
+                r.id, anchor, at, r.label, bounded(settlement.modeId(), 128),
                 win == null ? "NONE" : win.name(), settlement.winKind(),
                 bounded(cca.CustomWinnerID, 128), title(cca.CustomWinnerTitle, level), title(cca.CustomWinnerSubtitle, level),
-                cca.CustomWinnerColor, r.bounds, null, people, r.events, r.spans, mvp, r.kills, r.limited || r.visual.tape.limited(),
-                r.droneTracks(ids), List.of(),
-                r.finalizeBlockDeltas(), r.finalizeEntityTracks(at), r.finalizeSkillEvents(), gameSounds);
+                cca.CustomWinnerColor, r.bounds, people, r.events, r.spans, mvp, r.kills,
+                r.limited || r.visual.tape.limited(), r.droneTracks(ids),
+                r.blockDeltas, rawEntityTracks, r.skillEvents, detachedSounds, mainElapsed
+        );
         if (MatchVoiceRecorder.isRecording()) {
             r.activeEnd = Math.max(r.activeEnd, level.getGameTime());
             MatchVoiceRecorder.freezePostEventPositions(r.id);
-            pendingFinish = new PendingFinish(level, r, summary,
+            pendingFinish = new PendingFinish(level, r, deferred,
                     level.getGameTime() + MatchVoiceRecorder.postEventTicks());
             current = null;
             return;
         }
-        publishFinished(level, r, summary, new byte[0]);
+        publishFinishedDeferred(level, r, deferred, new byte[0], null);
     }
 
     private static void tickPending(ServerLevel level) {
@@ -443,12 +476,13 @@ public final class MatchReplayRecorder {
         try {
             MatchVoiceRecorder.stop(pending.level());
             if (synchronous) {
-                byte[] voice = MatchVoiceRecorder.finishRound(pending.round().id, pending.round().events);
-                publishFinished(pending.level(), pending.round(), pending.summary(), voice);
+                MaterializedSummary mat = pending.deferred().materialize();
+                byte[] voice = MatchVoiceRecorder.finishRound(pending.round().id, mat.summary().events());
+                publishFinished(pending.level(), pending.round(), mat.summary(), voice);
                 return;
             }
             MatchVoiceRecorder.DetachedRound detached = MatchVoiceRecorder.detachRound(pending.round().id);
-            publishFinishedDetached(pending.level(), pending.round(), pending.summary(), detached);
+            publishFinishedDeferred(pending.level(), pending.round(), pending.deferred(), new byte[0], detached);
         } finally {
             if (pendingFinish == pending) pendingFinish = null;
         }
@@ -460,9 +494,9 @@ public final class MatchReplayRecorder {
         if (pendingFinish != null && pendingFinish.round() == round) pendingFinish = null;
     }
 
-    private static void publishFinishedDetached(ServerLevel level, Round round, LastMatchReplay summary,
-                                                @Nullable MatchVoiceRecorder.DetachedRound detachedVoice) {
-        ReplayBoardService.publish(summary, round.map, detachedVoice, round.visual.tape);
+    private static void publishFinishedDeferred(ServerLevel level, Round round, DeferredSummary deferred,
+                                                byte[] voice, @Nullable MatchVoiceRecorder.DetachedRound detachedVoice) {
+        ReplayBoardService.publishDeferred(deferred, round.map, voice, detachedVoice, round.visual.tape);
         if (current == round) current = null;
         if (pendingFinish != null && pendingFinish.round() == round) pendingFinish = null;
     }
@@ -687,11 +721,197 @@ public final class MatchReplayRecorder {
         return role == null || TMMRoles.DISCOVERY_CIVILIAN.identifier().equals(role.identifier());
     }
 
-    private record Role(String id, int color) {}
-    private record PendingFinish(ServerLevel level, Round round, LastMatchReplay summary, long voiceDeadline) {}
+    record Role(String id, int color) {}
+    private static final Role EMPTY_ROLE = new Role("", 0);
+    private static final SpanKey BLACKOUT_SPAN_KEY = new SpanKey(SpanKind.BLACKOUT, null);
+    private record PendingFinish(ServerLevel level, Round round, DeferredSummary deferred, long voiceDeadline) {}
+
+    /** Entity-free snapshot of a tracked entity detached on the server thread for off-thread clamping. */
+    record RawEntityTrack(UUID id, ReplayEntityTrack.EntityKind kind, String typeId,
+                          @Nullable UUID ownerUuid, @Nullable UUID targetUuid, float radius,
+                          List<ReplayEntityTrack.EntitySample> samples) {}
+
+    /** Result of off-thread sorting, clamping, and sound budget building. */
+    record MaterializedSummary(LastMatchReplay summary, long normalizeNanos, long soundBuildNanos) {}
+
+    /**
+     * Detached round payload created in O(players + entities) on the server settlement tick so
+     * sorting, entity sample clamping, and GZIP sound budget probing run off-thread.
+     */
+    static final class DeferredSummary {
+        final UUID roundId;
+        final long playbackAnchorTick;
+        final int durationTicks;
+        final String mapName;
+        final String modeId;
+        final String winStatus;
+        final MatchWinKind winKind;
+        final String customWinId;
+        final String customTitleJson;
+        final String customSubtitleJson;
+        final int customColor;
+        final SceneBounds origin;
+        final List<Participant> participants;
+        final List<Node> events;
+        final List<Span> spans;
+        final @Nullable UUID mvp;
+        final int killCount;
+        final boolean limited;
+        final List<Drone> drones;
+        final List<ReplayBlockDelta> blockDeltas;
+        final List<RawEntityTrack> entityTracks;
+        final List<ReplaySkillEvent> skillEvents;
+        final @Nullable GlobalMatchSoundRecorder.DetachedSounds detachedSounds;
+        final long mainThreadFinalizeNanos;
+
+        DeferredSummary(UUID roundId, long playbackAnchorTick, int durationTicks,
+                        String mapName, String modeId, String winStatus, MatchWinKind winKind,
+                        String customWinId, String customTitleJson, String customSubtitleJson, int customColor,
+                        SceneBounds origin, List<Participant> participants, List<Node> events, List<Span> spans,
+                        @Nullable UUID mvp, int killCount, boolean limited, List<Drone> drones,
+                        List<ReplayBlockDelta> blockDeltas, List<RawEntityTrack> entityTracks,
+                        List<ReplaySkillEvent> skillEvents,
+                        @Nullable GlobalMatchSoundRecorder.DetachedSounds detachedSounds,
+                        long mainThreadFinalizeNanos) {
+            this.roundId = roundId;
+            this.playbackAnchorTick = playbackAnchorTick;
+            this.durationTicks = durationTicks;
+            this.mapName = mapName;
+            this.modeId = modeId;
+            this.winStatus = winStatus;
+            this.winKind = winKind;
+            this.customWinId = customWinId;
+            this.customTitleJson = customTitleJson;
+            this.customSubtitleJson = customSubtitleJson;
+            this.customColor = customColor;
+            this.origin = origin;
+            this.participants = participants;
+            this.events = events;
+            this.spans = spans;
+            this.mvp = mvp;
+            this.killCount = killCount;
+            this.limited = limited;
+            this.drones = drones;
+            this.blockDeltas = blockDeltas;
+            this.entityTracks = entityTracks;
+            this.skillEvents = skillEvents;
+            this.detachedSounds = detachedSounds;
+            this.mainThreadFinalizeNanos = mainThreadFinalizeNanos;
+        }
+
+        MaterializedSummary materialize() {
+            long normStart = System.nanoTime();
+            events.sort(Comparator.comparingInt(Node::tick).thenComparingInt(Node::eventId));
+            spans.sort(Comparator.comparingInt(Span::startTick));
+            List<ReplayBlockDelta> sortedDeltas;
+            if (blockDeltas.isEmpty()) {
+                sortedDeltas = List.of();
+            } else {
+                blockDeltas.sort(Comparator.comparingInt(ReplayBlockDelta::tick));
+                sortedDeltas = List.copyOf(blockDeltas);
+            }
+            List<ReplayEntityTrack> normalizedEntities = normalizeEntityTracks(entityTracks, durationTicks);
+            List<ReplaySkillEvent> sortedSkills;
+            if (skillEvents.isEmpty()) {
+                sortedSkills = List.of();
+            } else {
+                skillEvents.sort(Comparator.comparingInt(ReplaySkillEvent::tick).thenComparingInt(ReplaySkillEvent::eventId));
+                sortedSkills = List.copyOf(skillEvents);
+            }
+            long normalizeNanos = System.nanoTime() - normStart;
+
+            long soundStart = System.nanoTime();
+            ReplayGameSoundData gameSounds = detachedSounds == null ? ReplayGameSoundData.EMPTY : detachedSounds.build();
+            long soundBuildNanos = System.nanoTime() - soundStart;
+
+            LastMatchReplay summary = new LastMatchReplay(
+                    roundId, playbackAnchorTick, durationTicks, mapName, modeId,
+                    winStatus, winKind, customWinId, customTitleJson, customSubtitleJson, customColor,
+                    origin, null, participants, events, spans, mvp, killCount, limited, drones,
+                    List.of(), sortedDeltas, normalizedEntities, sortedSkills, gameSounds
+            );
+            return new MaterializedSummary(summary, normalizeNanos, soundBuildNanos);
+        }
+
+        private static List<ReplayEntityTrack> normalizeEntityTracks(List<RawEntityTrack> rawTracks, int duration) {
+            if (rawTracks.isEmpty()) return List.of();
+            List<ReplayEntityTrack> out = new ArrayList<>(rawTracks.size());
+            for (RawEntityTrack te : rawTracks) {
+                if (te.samples().isEmpty()) continue;
+                List<ReplayEntityTrack.EntitySample> clamped = new ArrayList<>(te.samples().size());
+                int prevT = 0;
+                for (var s : te.samples()) {
+                    int t = Math.clamp(s.tick(), prevT, Math.max(prevT, duration));
+                    prevT = t;
+                    clamped.add(t == s.tick() ? s
+                            : new ReplayEntityTrack.EntitySample(t, s.position(), s.yaw(), s.pitch(), s.flags()));
+                }
+                out.add(new ReplayEntityTrack(te.id(), te.kind(), te.typeId(), te.ownerUuid(), te.targetUuid(), te.radius(), clamped));
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    /** Per-round role resolution cache invalidated automatically on snapshot hot-reload. */
+    static final class RoleResolutionCache {
+        private @Nullable Object lastSnapshot;
+        private final Map<SRERole, Role> cache = new IdentityHashMap<>();
+        private int missCount;
+
+        Role resolve(@Nullable SRERole raw) {
+            if (raw == null || raw.identifier() == null) return EMPTY_ROLE;
+            var snapshot = RoleSnapshotManager.INSTANCE.current();
+            return resolve(raw, snapshot, () -> {
+                SRERole value = snapshot == null ? raw
+                        : snapshot.find(RoleKey.of(raw.identifier())).map(EffectiveRole::role).orElse(raw);
+                return new Role(bounded(value.identifier().toString(), 128), value.color());
+            });
+        }
+
+        Role resolve(@Nullable SRERole raw, @Nullable Object snapshotToken, java.util.function.Supplier<Role> resolver) {
+            if (raw == null) return EMPTY_ROLE;
+            if (snapshotToken != lastSnapshot) {
+                lastSnapshot = snapshotToken;
+                cache.clear();
+            }
+            Role cached = cache.get(raw);
+            if (cached != null) return cached;
+            Role resolved = resolver.get();
+            cache.put(raw, resolved);
+            missCount++;
+            return resolved;
+        }
+
+        int missCountForTest() { return missCount; }
+    }
+
+    /** Per-player held-item resolution cache keyed by item + components (ignoring stack count). */
+    static final class HeldItemCache {
+        private @Nullable ItemStack lastStack;
+        private String lastId = "";
+        private int resolveCount;
+
+        String resolve(@Nullable ItemStack stack) {
+            if (stack == null || stack.isEmpty()) {
+                lastStack = null;
+                lastId = "";
+                return "";
+            }
+            if (lastStack != null && ItemStack.isSameItemSameComponents(stack, lastStack)) {
+                return lastId;
+            }
+            String id = resolveItemId(stack);
+            lastStack = stack.copyWithCount(1);
+            lastId = id;
+            resolveCount++;
+            return id;
+        }
+
+        int resolveCountForTest() { return resolveCount; }
+    }
 
     private static Role role(@Nullable SRERole raw) {
-        if (raw == null || raw.identifier() == null) return new Role("", 0);
+        if (raw == null || raw.identifier() == null) return EMPTY_ROLE;
         var snapshot = RoleSnapshotManager.INSTANCE.current();
         SRERole value = snapshot == null ? raw : snapshot.find(RoleKey.of(raw.identifier())).map(EffectiveRole::role).orElse(raw);
         return new Role(bounded(value.identifier().toString(), 128), value.color());
@@ -719,6 +939,10 @@ public final class MatchReplayRecorder {
         Role lastRole;
         final List<Sample> track = new ArrayList<>();
         final Set<String> knownEffects = new HashSet<>();
+        final HeldItemCache mainHandCache = new HeldItemCache();
+        final HeldItemCache offHandCache = new HeldItemCache();
+        boolean psychoOpen;
+        @Nullable SpanKey psychoSpanKey;
         boolean effectsInitialized;
         boolean present;
         int lastSkillTick = -100;
@@ -809,6 +1033,11 @@ public final class MatchReplayRecorder {
         final Map<UUID, Shot> shots = new HashMap<>();
         final Map<UUID, Backfire> backfires = new HashMap<>();
         final Map<SpanKey, Integer> open = new HashMap<>();
+        boolean blackoutOpen;
+        final RoleResolutionCache roleCache = new RoleResolutionCache();
+        final Set<UUID> seenScratch = new HashSet<>();
+        final Set<String> effectIdsScratch = new HashSet<>();
+        final Map<MobEffect, String> effectIdCache = new IdentityHashMap<>();
         final List<Node> events = new ArrayList<>();
         final List<Span> spans = new ArrayList<>();
         final List<ReplayBlockDelta> blockDeltas = new ArrayList<>();
@@ -870,8 +1099,16 @@ public final class MatchReplayRecorder {
         }
 
         boolean eligible(UUID id) {
+            return eligible(id, SREGameWorldComponent.KEY.get(level));
+        }
+
+        boolean eligible(UUID id, SREGameWorldComponent game) {
             return id != null && !RepairModeManager.isRepairer(id)
-                    && (people.containsKey(id) || !excluded(SREGameWorldComponent.KEY.get(level).getRole(id)));
+                    && (people.containsKey(id) || !excluded(game.getRole(id)));
+        }
+
+        Role resolveRole(@Nullable SRERole raw) {
+            return roleCache.resolve(raw);
         }
 
         boolean inBounds(BlockPos pos) {
@@ -1087,7 +1324,7 @@ public final class MatchReplayRecorder {
             skillThrottle.put(throttleKey, tick);
 
             var game = SREGameWorldComponent.KEY.get(level);
-            Role r = role(game.getRole(actor));
+            Role r = resolveRole(game.getRole(actor));
             int accent = r.color != 0 ? (0xFF000000 | r.color) : DEFAULT_GOLD_COLOR;
             Position fromPos = pos(from);
             Position toPos = pos(to);
@@ -1153,34 +1390,16 @@ public final class MatchReplayRecorder {
                     .map(d -> new Drone(d.id(), d.owner(), d.track())).toList();
         }
 
-        List<ReplayBlockDelta> finalizeBlockDeltas() {
-            if (blockDeltas.isEmpty()) return List.of();
-            blockDeltas.sort(Comparator.comparingInt(ReplayBlockDelta::tick));
-            return List.copyOf(blockDeltas);
-        }
-
-        List<ReplayEntityTrack> finalizeEntityTracks(int duration) {
+        List<RawEntityTrack> detachEntityTracks() {
             if (trackedEntities.isEmpty()) return List.of();
-            List<ReplayEntityTrack> out = new ArrayList<>(trackedEntities.size());
+            List<RawEntityTrack> out = new ArrayList<>(trackedEntities.size());
             for (TrackedEntity te : trackedEntities.values()) {
-                if (te.samples.isEmpty()) continue;
-                List<ReplayEntityTrack.EntitySample> clamped = new ArrayList<>(te.samples.size());
-                int prevT = 0;
-                for (var s : te.samples) {
-                    int t = Math.clamp(s.tick(), prevT, Math.max(prevT, duration));
-                    prevT = t;
-                    clamped.add(t == s.tick() ? s
-                            : new ReplayEntityTrack.EntitySample(t, s.position(), s.yaw(), s.pitch(), s.flags()));
+                te.liveRef = null;
+                if (!te.samples.isEmpty()) {
+                    out.add(new RawEntityTrack(te.id, te.kind, te.typeId, te.ownerUuid, te.targetUuid, te.radius, te.samples));
                 }
-                out.add(new ReplayEntityTrack(te.id, te.kind, te.typeId, te.ownerUuid, te.targetUuid, te.radius, clamped));
             }
-            return List.copyOf(out);
-        }
-
-        List<ReplaySkillEvent> finalizeSkillEvents() {
-            if (skillEvents.isEmpty()) return List.of();
-            skillEvents.sort(Comparator.comparingInt(ReplaySkillEvent::tick).thenComparingInt(ReplaySkillEvent::eventId));
-            return List.copyOf(skillEvents);
+            return out;
         }
 
         void sample(SREGameWorldComponent game, int tick) {
@@ -1196,7 +1415,9 @@ public final class MatchReplayRecorder {
                 }
             }
 
-            var seen = new HashSet<UUID>();
+            if (regularPlayerTick) {
+                seenScratch.clear();
+            }
             for (ServerPlayer player : level.players()) {
                 UUID id = player.getUUID();
                 SRERole raw = game.getRole(player);
@@ -1204,9 +1425,11 @@ public final class MatchReplayRecorder {
                 if (!people.containsKey(id) && people.size() >= MAX_PLAYERS) { limited = true; continue; }
                 visual.join(player);
                 visual.body(player,tick);
-                Role role = role(raw);
+                Role role = resolveRole(raw);
                 Person p = people.computeIfAbsent(id, k -> new Person(player.getGameProfile().getName(), role));
-                seen.add(id);
+                if (regularPlayerTick) {
+                    seenScratch.add(id);
+                }
 
                 // Creative mode is only used by OPs/testers, never by SRE eliminations; keep alive unless actually killed.
                 boolean alive = (GameUtils.isPlayerAliveAndSurvival(player) || (player.isCreative() && !deaths.containsKey(id)))
@@ -1272,8 +1495,8 @@ public final class MatchReplayRecorder {
                     if (player.hurtTime > 0) actionFlags |= ACT_HURT_FLASH;
 
                     int statusFlags = computeStatusFlags(player, psycho, asleep, disguised);
-                    String mainHand = resolveItemId(player.getMainHandItem());
-                    String offHand = resolveItemId(player.getOffhandItem());
+                    String mainHand = p.mainHandCache.resolve(player.getMainHandItem());
+                    String offHand = p.offHandCache.resolve(player.getOffhandItem());
 
                     if (p.track.size() >= ReplayTracks.MAX_TRACK_V2) limited = true;
                     ReplayTracks.appendV2(p.track, new Sample(tick, fixed, yaw(player), (byte) flags,
@@ -1290,12 +1513,13 @@ public final class MatchReplayRecorder {
             if (regularPlayerTick) {
                 for (var entry : people.entrySet()) {
                     Person p = entry.getValue();
-                    if (!seen.contains(entry.getKey()) && p.present && !p.track.isEmpty()) {
+                    if (!seenScratch.contains(entry.getKey()) && p.present && !p.track.isEmpty()) {
                         p.present = false;
                         markAbsent(p.track, tick);
                         environment(SpanKind.PSYCHO, entry.getKey(), false, tick, null);
                     }
                 }
+                seenScratch.clear();
             }
         }
 
@@ -1336,17 +1560,29 @@ public final class MatchReplayRecorder {
         }
 
         private void detectUnknownEffectFallback(ServerPlayer player, Person p, int tick) {
-            Set<String> currentIds = new HashSet<>();
+            var activeEffects = player.getActiveEffects();
+            if (activeEffects.isEmpty()) {
+                p.effectsInitialized = true;
+                if (!p.knownEffects.isEmpty()) {
+                    p.knownEffects.clear();
+                }
+                return;
+            }
+            effectIdsScratch.clear();
             // Skip emitting fallback toasts during the opening grace window (tick <= 10) or on first sample
             // so initial spawn/role passive buffs do not flood tick 0 with spurious skill cards.
             boolean emitAllowed = p.effectsInitialized && tick > 10;
-            for (MobEffectInstance inst : player.getActiveEffects()) {
+            for (MobEffectInstance inst : activeEffects) {
                 MobEffect eff = inst.getEffect().value();
-                ResourceLocation key = BuiltInRegistries.MOB_EFFECT.getKey(eff);
-                if (key == null) continue;
-                String id = key.toString();
-                currentIds.add(id);
-                if (emitAllowed && !p.knownEffects.contains(id) && !key.getNamespace().equals("minecraft")
+                String id = effectIdCache.get(eff);
+                if (id == null) {
+                    ResourceLocation key = BuiltInRegistries.MOB_EFFECT.getKey(eff);
+                    if (key == null) continue;
+                    id = key.toString();
+                    effectIdCache.put(eff, id);
+                }
+                effectIdsScratch.add(id);
+                if (emitAllowed && !p.knownEffects.contains(id) && !id.startsWith("minecraft:")
                         && !inst.isAmbient() && !inst.isInfiniteDuration() && inst.getDuration() < 6000
                         && !isKnownAdapterSkillOrItem(id) && tick - p.lastSkillTick > 4) {
                     String display = eff.getDisplayName().getString();
@@ -1355,11 +1591,52 @@ public final class MatchReplayRecorder {
                 }
             }
             p.effectsInitialized = true;
-            p.knownEffects.clear();
-            p.knownEffects.addAll(currentIds);
+            if (!p.knownEffects.equals(effectIdsScratch)) {
+                p.knownEffects.clear();
+                p.knownEffects.addAll(effectIdsScratch);
+            }
+            effectIdsScratch.clear();
         }
 
         void environment(SpanKind kind, UUID actor, boolean active, int at, Vec3 pos) {
+            if (kind == SpanKind.BLACKOUT && actor == null) {
+                if (active == blackoutOpen) return;
+                if (active) {
+                    blackoutOpen = true;
+                    open.put(BLACKOUT_SPAN_KEY, at);
+                    node(Kind.BLACKOUT_START, null, null, pos, null, "start", SUCCESS);
+                } else {
+                    blackoutOpen = false;
+                    Integer previous = open.remove(BLACKOUT_SPAN_KEY);
+                    if (previous != null) {
+                        close(BLACKOUT_SPAN_KEY, previous, at);
+                        node(Kind.BLACKOUT_END, null, null, pos, null, "end", 0);
+                    }
+                }
+                return;
+            }
+            Person person = actor == null ? null : people.get(actor);
+            if (kind == SpanKind.PSYCHO && person != null) {
+                if (active == person.psychoOpen) return;
+                if (person.psychoSpanKey == null) {
+                    person.psychoSpanKey = new SpanKey(SpanKind.PSYCHO, actor);
+                }
+                SpanKey key = person.psychoSpanKey;
+                if (active) {
+                    person.psychoOpen = true;
+                    open.put(key, at);
+                    node(Kind.PSYCHO_STATE_CHANGE, actor, null, pos, null, "start", SUCCESS);
+                } else {
+                    person.psychoOpen = false;
+                    Integer previous = open.remove(key);
+                    if (previous != null) {
+                        close(key, previous, at);
+                        node(Kind.PSYCHO_STATE_CHANGE, actor, null, pos, null, "end", 0);
+                    }
+                }
+                return;
+            }
+            if (!active && open.isEmpty()) return;
             SpanKey key = new SpanKey(kind, actor);
             if (active && !open.containsKey(key)) {
                 open.put(key, at);

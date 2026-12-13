@@ -15,6 +15,7 @@ public final class SceneShaders {
     private static ShaderInstance unclippedTerrain;
     private static Matrix4f model;
     private static int minimumLight;
+    private static final Matrix4f INVERT_SCRATCH = new Matrix4f();
 
     private SceneShaders() {}
 
@@ -52,7 +53,14 @@ public final class SceneShaders {
     }
 
     static Vector3f localCamera() {
-        return model == null ? new Vector3f() : new Matrix4f(model).invert().transformPosition(new Vector3f());
+        return localCameraInto(new Vector3f());
+    }
+
+    static Vector3f localCameraInto(Vector3f out) {
+        if (model == null) {
+            return out.set(0.0f, 0.0f, 0.0f);
+        }
+        return INVERT_SCRATCH.set(model).invert().transformPosition(out.set(0.0f, 0.0f, 0.0f));
     }
 
     /**

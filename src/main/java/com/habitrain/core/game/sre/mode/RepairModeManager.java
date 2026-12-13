@@ -739,6 +739,14 @@ public final class RepairModeManager {
         GAME_MODE_REFRESH.remove(uuid);
         REFRESH_WAS_FLYING.remove(uuid);
         LOGGER.info("[RepairMode] {} exited repair mode, released map={}", uuid, entry.mapId);
+        if (level != null) {
+            String editedMap = entry.mapId;
+            if (editedMap == null || editedMap.isBlank()) {
+                var areas = io.wifi.starrailexpress.cca.AreasWorldComponent.KEY.get(level);
+                if (areas != null) editedMap = areas.mapName;
+            }
+            io.wifi.starrailexpress.game.MapContentVersion.markMapEdited(level, editedMap);
+        }
         return true;
     }
 

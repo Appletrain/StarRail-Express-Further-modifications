@@ -61,7 +61,7 @@ public final class HabiRoles {
         if (player == null || role == null || player.level() == null) {
             return false;
         }
-        SREGameWorldComponent game = SREGameWorldComponent.KEY.get(player.level());
+        SREGameWorldComponent game = resolveGameWorld(player);
         if (game == null) {
             return false;
         }
@@ -73,7 +73,7 @@ public final class HabiRoles {
         if (player == null || roleId == null || player.level() == null) {
             return false;
         }
-        SREGameWorldComponent game = SREGameWorldComponent.KEY.get(player.level());
+        SREGameWorldComponent game = resolveGameWorld(player);
         if (game == null) {
             return false;
         }
@@ -86,6 +86,18 @@ public final class HabiRoles {
             return true;
         }
         return sameIdentifier(haveId, roleId);
+    }
+
+    private static @Nullable SREGameWorldComponent resolveGameWorld(Player player) {
+        try {
+            SREGameWorldComponent cached = io.wifi.starrailexpress.util.CollisionRuntimeCache.getGameWorld(player);
+            if (cached != null) {
+                return cached;
+            }
+        } catch (Throwable ignored) {
+            // Fallback when running under minimal test harnesses.
+        }
+        return SREGameWorldComponent.KEY.get(player.level());
     }
 
     /**

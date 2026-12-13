@@ -27,6 +27,10 @@ final class WorldEntityRecorder {
     private final AABB box;
     private final Map<Integer,Entry> active=new HashMap<>();
     private final Set<UUID> known=new HashSet<>();
+    private final ArrayList<SynchedEntityData.DataValue<?>> valuesScratch = new ArrayList<>(16);
+    private io.netty.buffer.ByteBuf rawScratch;
+    private net.minecraft.core.RegistryAccess scratchRegistry;
+    private RegistryFriendlyByteBuf friendlyScratch;
     private static final class Entry {
         final Entity entity;
         final int born;
@@ -66,24 +70,78 @@ final class WorldEntityRecorder {
         if(!pose.equals(entry.previous)) { tape.append(WORLD,tick,ENTITY_POSE,pose.encode(id)); entry.previous=pose; }
         if (!entry.dirty) return;
         entry.dirty=false;
-        var buf=new RegistryFriendlyByteBuf(io.netty.buffer.Unpooled.buffer(),entity.registryAccess());
+        var buf = acquireFriendlyBuf(entity.registryAccess());
+        valuesScratch.clear();
         try {
             buf.writeUUID(id); buf.writeUtf(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString());
-            var values=new ArrayList<SynchedEntityData.DataValue<?>>(); var raw=entity.getEntityData().getNonDefaultValues();
+            var raw=entity.getEntityData().getNonDefaultValues();
             if(raw!=null) for(var value:raw) {
-                if(VisualSerializers.SET.contains(value.serializer())) values.add(value);
-                else if(value.serializer()==ITEM_STACK) values.add(new SynchedEntityData.DataValue<>(value.id(),ITEM_STACK,visibleStack((ItemStack)value.value())));
+                if(VisualSerializers.SET.contains(value.serializer())) valuesScratch.add(value);
+                else if(value.serializer()==ITEM_STACK) valuesScratch.add(new SynchedEntityData.DataValue<>(value.id(),ITEM_STACK,visibleStack((ItemStack)value.value())));
                 else if(entity instanceof Display.TextDisplay && value.serializer()==COMPONENT) {
                     String text=((net.minecraft.network.chat.Component)value.value()).getString(512);
-                    values.add(new SynchedEntityData.DataValue<>(value.id(),COMPONENT,net.minecraft.network.chat.Component.literal(text)));
+                    valuesScratch.add(new SynchedEntityData.DataValue<>(value.id(),COMPONENT,net.minecraft.network.chat.Component.literal(text)));
                 }
             }
-            ClientboundSetEntityDataPacket.STREAM_CODEC.encode(buf,new ClientboundSetEntityDataPacket(0,values));
+            ClientboundSetEntityDataPacket.STREAM_CODEC.encode(buf,new ClientboundSetEntityDataPacket(0,valuesScratch));
             if(entity instanceof LivingEntity living) for(var slot:EquipmentSlot.values()) ItemStack.OPTIONAL_STREAM_CODEC.encode(buf,visibleStack(living.getItemBySlot(slot)));
-            if(buf.readableBytes()>MAX_EVENT) { tape.markLimited(); return; }
-            byte[] data=new byte[buf.readableBytes()]; buf.readBytes(data);
-            if(!Arrays.equals(data,entry.appearance)) {entry.appearance=data;tape.append(WORLD,tick,ENTITY_APPEARANCE,data);}
-        } finally {buf.release();}
+            int readable = buf.readableBytes();
+            if(readable>MAX_EVENT) { tape.markLimited(); return; }
+            if (entry.appearance != null && entry.appearance.length == readable && bytesEqual(buf, entry.appearance)) {
+                return;
+            }
+            byte[] data=new byte[readable]; buf.readBytes(data);
+            entry.appearance=data;
+            tape.append(WORLD,tick,ENTITY_APPEARANCE,data);
+        } finally {
+            valuesScratch.clear();
+            resetFriendlyBuf();
+        }
+    }
+    void clear() {
+        active.clear();
+        known.clear();
+        valuesScratch.clear();
+        if (rawScratch != null) {
+            rawScratch.release();
+            rawScratch = null;
+        }
+        friendlyScratch = null;
+        scratchRegistry = null;
+    }
+    private RegistryFriendlyByteBuf acquireFriendlyBuf(net.minecraft.core.RegistryAccess access) {
+        if (rawScratch == null || rawScratch.capacity() > 64 * 1024) {
+            if (rawScratch != null) rawScratch.release();
+            rawScratch = io.netty.buffer.Unpooled.buffer(256);
+            friendlyScratch = new RegistryFriendlyByteBuf(rawScratch, access);
+            scratchRegistry = access;
+        } else if (friendlyScratch == null || scratchRegistry != access) {
+            rawScratch.clear();
+            friendlyScratch = new RegistryFriendlyByteBuf(rawScratch, access);
+            scratchRegistry = access;
+        } else {
+            rawScratch.clear();
+        }
+        return friendlyScratch;
+    }
+    private void resetFriendlyBuf() {
+        if (rawScratch != null) {
+            if (rawScratch.capacity() > 64 * 1024) {
+                rawScratch.release();
+                rawScratch = null;
+                friendlyScratch = null;
+                scratchRegistry = null;
+            } else {
+                rawScratch.clear();
+            }
+        }
+    }
+    private static boolean bytesEqual(RegistryFriendlyByteBuf buf, byte[] previous) {
+        int reader = buf.readerIndex();
+        for (int i = 0; i < previous.length; i++) {
+            if (buf.getByte(reader + i) != previous[i]) return false;
+        }
+        return true;
     }
     private static ItemStack visibleStack(ItemStack stack) {
         if(stack.isEmpty()) return ItemStack.EMPTY;

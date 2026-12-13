@@ -49,6 +49,40 @@ public final class ReplayBoardService {
     private static final long VOICE_PREPARED_IDLE_RELEASE_TICKS = 600L;
     private static MinecraftServer server;
     private static volatile Published latest;
+    private static volatile @Nullable SettlementTiming lastSettlementTiming;
+
+    /** Separate settlement timing breakdown across main thread, background encoding, and archive write. */
+    public record SettlementTiming(
+            UUID roundId,
+            long mainThreadFinalizeNanos,
+            long backgroundNormalizeNanos,
+            long backgroundSoundBuildNanos,
+            long backgroundVoiceEncodeNanos,
+            long backgroundTrackEncodeNanos,
+            long backgroundPacketEncodeNanos,
+            long backgroundVisualCompressNanos,
+            long backgroundArchiveWriteNanos,
+            @Nullable com.habitrain.core.network.replay.VisualTape.Metrics visualMetrics
+    ) {
+        SettlementTiming withArchive(long visualCompressNanos, long archiveWriteNanos,
+                                     @Nullable com.habitrain.core.network.replay.VisualTape.Metrics metrics) {
+            return new SettlementTiming(roundId, mainThreadFinalizeNanos, backgroundNormalizeNanos,
+                    backgroundSoundBuildNanos, backgroundVoiceEncodeNanos, backgroundTrackEncodeNanos,
+                    backgroundPacketEncodeNanos, visualCompressNanos, archiveWriteNanos, metrics);
+        }
+    }
+
+    public static @Nullable SettlementTiming lastSettlementTiming() {
+        return lastSettlementTiming;
+    }
+
+    static void recordArchiveTiming(UUID roundId, long visualCompressNanos, long archiveWriteNanos,
+                                    @Nullable com.habitrain.core.network.replay.VisualTape.Metrics visualMetrics) {
+        SettlementTiming currentTiming = lastSettlementTiming;
+        if (currentTiming != null && currentTiming.roundId().equals(roundId)) {
+            lastSettlementTiming = currentTiming.withArchive(visualCompressNanos, archiveWriteNanos, visualMetrics);
+        }
+    }
     private static final Set<UUID> PUBLISHING_ROUNDS = ConcurrentHashMap.newKeySet();
     private static long nextPublication, lastPublication;
 
@@ -224,21 +258,29 @@ public final class ReplayBoardService {
         publish(summary, map, voice, new com.habitrain.core.network.replay.VisualTape.Builder());
     }
     static void publish(LastMatchReplay summary, CompletableFuture<ReplayMapCapture.Result> map, byte[] voice, com.habitrain.core.network.replay.VisualTape.Builder visuals) {
-        publishInternal(summary, map, voice, null, visuals);
+        publishInternal(summary, null, map, voice, null, visuals);
     }
 
     static void publish(LastMatchReplay summary, CompletableFuture<ReplayMapCapture.Result> map,
                         @Nullable MatchVoiceRecorder.DetachedRound detachedVoice,
                         com.habitrain.core.network.replay.VisualTape.Builder visuals) {
-        publishInternal(summary, map, new byte[0], detachedVoice, visuals);
+        publishInternal(summary, null, map, new byte[0], detachedVoice, visuals);
     }
 
-    private static void publishInternal(LastMatchReplay summary, CompletableFuture<ReplayMapCapture.Result> map,
+    static void publishDeferred(MatchReplayRecorder.DeferredSummary deferred, CompletableFuture<ReplayMapCapture.Result> map,
+                                byte[] voice, @Nullable MatchVoiceRecorder.DetachedRound detachedVoice,
+                                com.habitrain.core.network.replay.VisualTape.Builder visuals) {
+        publishInternal(null, deferred, map, voice, detachedVoice, visuals);
+    }
+
+    private static void publishInternal(@Nullable LastMatchReplay summary,
+                                        @Nullable MatchReplayRecorder.DeferredSummary deferred,
+                                        CompletableFuture<ReplayMapCapture.Result> map,
                                         byte[] voice, @Nullable MatchVoiceRecorder.DetachedRound detachedVoice,
                                         com.habitrain.core.network.replay.VisualTape.Builder visuals) {
         MinecraftServer owner = server;
         if (owner == null) return;
-        UUID roundId = summary.roundId();
+        UUID roundId = deferred != null ? deferred.roundId : summary.roundId();
         PUBLISHING_ROUNDS.add(roundId);
         long finishedAt = System.currentTimeMillis();
         dispatch(owner, () -> {
@@ -247,7 +289,7 @@ public final class ReplayBoardService {
                 return;
             }
             long sequence = ++nextPublication;
-            Runnable prepare = () -> preparePublication(owner, summary, map, voice, detachedVoice, finishedAt, visuals, sequence);
+            Runnable prepare = () -> preparePublication(owner, summary, deferred, map, voice, detachedVoice, finishedAt, visuals, sequence);
             ThreadPoolExecutor exec = worker;
             if (exec == null) {
                 PUBLISHING_ROUNDS.remove(roundId);
@@ -286,24 +328,53 @@ public final class ReplayBoardService {
         return ReplayTracks.encodeV2WithStatus(data, summary.durationTicks(), focusTicks, 448 * 1024);
     }
 
-    private static void preparePublication(MinecraftServer owner, LastMatchReplay summary,
+    private static void preparePublication(MinecraftServer owner,
+                                           @Nullable LastMatchReplay eagerSummary,
+                                           @Nullable MatchReplayRecorder.DeferredSummary deferred,
                                            CompletableFuture<ReplayMapCapture.Result> map, byte[] voice,
                                            @Nullable MatchVoiceRecorder.DetachedRound detachedVoice, long finishedAt,
                                            com.habitrain.core.network.replay.VisualTape.Builder visuals, long sequence) {
-        UUID roundId = summary.roundId();
+        UUID roundId = deferred != null ? deferred.roundId : eagerSummary.roundId();
         boolean trackedByArchive = false;
         try {
+            long mainFinalizeNanos = deferred != null ? deferred.mainThreadFinalizeNanos : 0L;
+            long normalizeNanos = 0L;
+            long soundBuildNanos = 0L;
+            LastMatchReplay summary;
+            if (deferred != null) {
+                MatchReplayRecorder.MaterializedSummary materialized = deferred.materialize();
+                summary = materialized.summary();
+                normalizeNanos = materialized.normalizeNanos();
+                soundBuildNanos = materialized.soundBuildNanos();
+            } else {
+                summary = eagerSummary;
+            }
+            long voiceStart = System.nanoTime();
             byte[] resolvedVoice = voice;
             boolean voiceOwned = false;
             if (detachedVoice != null) {
                 resolvedVoice = detachedVoice.finishToBytes(summary.events());
                 voiceOwned = true;
             }
+            long voiceEncodeNanos = System.nanoTime() - voiceStart;
+
+            long trackStart = System.nanoTime();
             var encoded = encodeTracks(summary);
+            long trackEncodeNanos = System.nanoTime() - trackStart;
+
             var voiceSource = new VoiceSource(resolvedVoice, voiceOwned);
             var resolved = map == null || map.isCompletedExceptionally() ? null : map.getNow(null);
             // Pre-encode the summary packet & gzip v2 trailer off the server tick thread when possible.
+            long packetStart = System.nanoTime();
             Published preEncoded = encodeRevisionWithFallback(summary, encoded.bytes(), resolved, true, encoded.thinned(), voiceSource, null);
+            long packetEncodeNanos = System.nanoTime() - packetStart;
+
+            var visualMetrics = visuals != null ? visuals.metrics() : null;
+            lastSettlementTiming = new SettlementTiming(
+                    roundId, mainFinalizeNanos, normalizeNanos, soundBuildNanos,
+                    voiceEncodeNanos, trackEncodeNanos, packetEncodeNanos, 0L, 0L, visualMetrics
+            );
+
             byte[] reusableTrailer = preEncoded != null && preEncoded.packet.replay().gameSounds() == summary.gameSounds()
                     ? preEncoded.packet.peekEncodedTrailer() : null;
             if (map != null) {

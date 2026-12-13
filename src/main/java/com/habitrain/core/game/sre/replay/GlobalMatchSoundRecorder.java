@@ -86,11 +86,52 @@ public final class GlobalMatchSoundRecorder {
         }
     }
 
-    public static ReplayGameSoundData finish(UUID roundId) {
+    /**
+     * Flushes final-tick live batches on the server thread and detaches recorded sound cues so
+     * GZIP budget probing and footstep trimming can run off-thread during replay publication.
+     */
+    public static @Nullable DetachedSounds detach(UUID roundId) {
         ActiveSession s = active;
-        if (s == null || !s.roundId.equals(roundId)) return ReplayGameSoundData.EMPTY;
+        if (s == null || !s.roundId.equals(roundId)) return null;
         active = null;
-        return s.build();
+        s.flushPendingBatches(0);
+        if (s.cues.isEmpty()) return null;
+        return new DetachedSounds(s.dict, s.cues);
+    }
+
+    public static ReplayGameSoundData finish(UUID roundId) {
+        DetachedSounds detached = detach(roundId);
+        return detached == null ? ReplayGameSoundData.EMPTY : detached.build();
+    }
+
+    /** Immutable-owned sound cue bundle safe for off-thread GZIP budget probing and trimming. */
+    public static final class DetachedSounds {
+        private final List<String> dict;
+        private final List<ReplayGameSoundData.Cue> cues;
+
+        DetachedSounds(List<String> dict, List<ReplayGameSoundData.Cue> cues) {
+            this.dict = dict;
+            this.cues = cues;
+        }
+
+        public ReplayGameSoundData build() {
+            if (cues.isEmpty()) return ReplayGameSoundData.EMPTY;
+            ReplayGameSoundData full = new ReplayGameSoundData(dict, cues);
+            // Enforce compressed summary budget cleanly by trimming footsteps if ever oversized
+            byte[] probe = full.toCompressedBytes();
+            if (probe.length <= 200 * 1024) return full;
+            List<ReplayGameSoundData.Cue> important = new ArrayList<>(cues.size());
+            for (ReplayGameSoundData.Cue c : cues) {
+                if (!isLowPriorityFootstep(dict.get(c.soundDictId()))) important.add(c);
+            }
+            ReplayGameSoundData trimmed = new ReplayGameSoundData(dict, important);
+            if (trimmed.toCompressedBytes().length <= 200 * 1024) return trimmed;
+            // Final stride decimation if a synthetic stress test spams 30k unique non-footstep cues
+            int step = Math.max(2, (important.size() + 7999) / 8000);
+            List<ReplayGameSoundData.Cue> decimated = new ArrayList<>();
+            for (int i = 0; i < important.size(); i += step) decimated.add(important.get(i));
+            return new ReplayGameSoundData(dict, decimated);
+        }
     }
 
     /** Returns the most recent non-footstep sound ID near {@code actorPos} within ±2 ticks (for fallback skill attribution). */

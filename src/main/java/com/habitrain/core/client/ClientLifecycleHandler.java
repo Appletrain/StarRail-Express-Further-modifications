@@ -139,6 +139,7 @@ public class ClientLifecycleHandler {
                     transition.markGameFinished();
                 }
                 PassengerManifestController.closeIfActive(Minecraft.getInstance());
+                com.habitrain.core.scene.client.replay.ReplayVisualClient.onClientGameFinished();
                 GameRunningCache.invalidate();
                 resetState(ClientSessionResetPolicy.clearEspCachesOnGameFinished(), false, true);
             });
@@ -191,6 +192,7 @@ public class ClientLifecycleHandler {
         if (ClientSessionResetPolicy.clearConnectionState(matchFinished)) {
             MenuAccessGuard.reset();
             PassengerManifestController.reset();
+            com.habitrain.core.scene.client.replay.ReplayVisualClient.resetSession();
         }
         OptionVoteState.clear();
         VoteLaunchSession.clear();

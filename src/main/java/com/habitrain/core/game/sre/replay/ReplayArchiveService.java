@@ -304,12 +304,24 @@ public final class ReplayArchiveService {
             if (s.archive == null) s.tryOpenArchiveOnIoThread();
             if (s.archive == null) throw new IOException(s.lockBusy
                     ? "A previous replay archive writer is still draining" : "Replay archive initialization failed");
+            VisualTape.Metrics visualMetrics = visuals.metrics();
+            long compressStart = System.nanoTime();
             Map<UUID, byte[]> compressedVisuals = visuals.compress(data.replay().participants().stream()
                     .map(LastMatchReplay.Participant::id).collect(java.util.stream.Collectors.toSet()));
+            long compressNanos = System.nanoTime() - compressStart;
+            long writeStart = System.nanoTime();
             if (!saveWithQuotaFallback(s.archive, roundId, finishedAt, map.manifest().hash(),
                     ReplayArchiveData.encode(data), map.patches(), voice, compressedVisuals)) {
                 throw new IOException("Replay does not fit the archive quota");
             }
+            long writeNanos = System.nanoTime() - writeStart;
+            ReplayBoardService.recordArchiveTiming(roundId, compressNanos, writeNanos, visualMetrics);
+            LOG.debug("Archived replay {} (visualBytes={} [cam={} hud={} out={} part={} world={} state={} savedHudDiff={}], compressMs={}, writeMs={})",
+                    roundId, visualMetrics.totalBytes(), visualMetrics.cameraBytes(), visualMetrics.hudBytes(),
+                    visualMetrics.outlinesBytes(), visualMetrics.particleBytes(), visualMetrics.worldEventBytes(),
+                    visualMetrics.playerStateBytes(), visualMetrics.hudDiffSavedBytes(),
+                    String.format(Locale.ROOT, "%.2f", compressNanos / 1_000_000.0),
+                    String.format(Locale.ROOT, "%.2f", writeNanos / 1_000_000.0));
             s.refreshArchiveSnapshot(s.archive);
             return null;
         });

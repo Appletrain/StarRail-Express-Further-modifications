@@ -237,4 +237,46 @@ class TicketUiGeometryTest {
         assertEquals(InventoryMenuEntryPatcher.MAP_ROTATION_KEY,
                 TicketInventoryLayer.keyOf(withSettingsOnly.get(1).label()));
     }
+
+    @Test
+    void carryOnSlotFramesStayInsideRackAndRenderDuringTicketEntranceRotation() throws Exception {
+        for (float scale : new float[] {0.75f, 1.0f, 1.25f, 4.0f / 3.0f, 1.5f, 1.6f}) {
+            int ticketX = 80;
+            int ticketY = 40;
+            float rackLeft = ticketX + 26.0f * scale;
+            float rackRight = ticketX + 210.0f * scale;
+            float rackTop = ticketY + 123.0f * scale;
+            float rackBottom = ticketY + 145.0f * scale;
+            float pad = 1.0f * scale;
+            float size = 16.0f * scale;
+            int prevX = Integer.MIN_VALUE;
+            for (int i = 0; i < 9; i++) {
+                int x = TicketInventoryLayer.slotFrameX(ticketX, i, scale);
+                int y = TicketInventoryLayer.slotFrameY(ticketY, scale);
+                assertTrue(x > prevX, "Slot frames must advance left-to-right");
+                assertTrue(x - pad >= rackLeft - 0.51f && x + size + pad <= rackRight + 0.51f,
+                        "Slot " + i + " exceeded carry-on rack horizontally at scale " + scale);
+                assertTrue(y - pad >= rackTop - 0.51f && y + size + pad <= rackBottom + 0.51f,
+                        "Slot " + i + " exceeded carry-on rack vertically at scale " + scale);
+                prevX = x;
+            }
+        }
+
+        java.nio.file.Path layerSource = java.nio.file.Path.of(
+                "src/main/java/com/habitrain/core/client/gui/TicketInventoryLayer.java");
+        if (java.nio.file.Files.isRegularFile(layerSource)) {
+            String src = java.nio.file.Files.readString(layerSource, java.nio.charset.StandardCharsets.UTF_8);
+            int start = src.indexOf("private void drawSlotFrames(");
+            assertTrue(start > 0, "drawSlotFrames must exist");
+            int end = src.indexOf("private void updateParticipation(", start);
+            assertTrue(end > start, "updateParticipation boundary must follow drawSlotFrames");
+            String body = src.substring(start, end);
+            assertFalse(body.contains("if (ticketRot != 0.0f) {\n            return;"),
+                    "drawSlotFrames must not suppress carry-on slot frames during entrance rotation");
+            assertTrue(body.contains("Axis.ZP.rotationDegrees(ticketRot)"),
+                    "drawSlotFrames must rotate around the ticket center in lockstep with drawTicket");
+            assertTrue(body.contains("boolean hover = settled &&"),
+                    "drawSlotFrames must only highlight hover after entrance rotation settles");
+        }
+    }
 }

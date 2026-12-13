@@ -104,12 +104,21 @@ public final class LustComponent implements RoleComponent, ServerTickingComponen
 
     public static Set<UUID> getCharmed(ServerLevel level) {
         if (level == null) return Set.of();
-        Set<UUID> result = new HashSet<>(CHARMED_BY_LEVEL.getOrDefault(level, Set.of()));
+        Set<UUID> tracked = CHARMED_BY_LEVEL.get(level);
+        Collection<UUID> modified = Set.of();
         if (HabiModifiers.CHARMED != null) {
             try {
-                result.addAll(WorldModifierComponent.getInstance(level).getAllWithModifier(HabiModifiers.CHARMED));
+                modified = WorldModifierComponent.getInstance(level).getAllWithModifier(HabiModifiers.CHARMED);
             } catch (Throwable ignored) {}
         }
+        boolean hasTracked = tracked != null && !tracked.isEmpty();
+        boolean hasModified = modified != null && !modified.isEmpty();
+        if (!hasTracked && !hasModified) {
+            return Set.of();
+        }
+        Set<UUID> result = new HashSet<>();
+        if (hasTracked) result.addAll(tracked);
+        if (hasModified) result.addAll(modified);
         return Set.copyOf(result);
     }
 
@@ -362,25 +371,30 @@ public final class LustComponent implements RoleComponent, ServerTickingComponen
             if (entry.alive()) aliveCharmedIds.add(entry.id());
         }
         Set<ServerPlayer> ownerSet = owners.isEmpty() ? Set.of() : new HashSet<>(owners);
+        Set<UUID> next = new HashSet<>();
         for (ServerPlayer viewer : players) {
             LustComponent state = KEY.get(viewer);
-            Set<UUID> next = new HashSet<>();
+            next.clear();
             boolean viewerIsOwner = ownerSet.contains(viewer);
             if (isAliveParticipant(viewer)) {
                 boolean viewerIsCharmed = charmedIds.contains(viewer.getUUID());
-                for (ServerPlayer owner : owners) {
-                    UUID chosen = KEY.get(owner).selected;
-                    if (owner == viewer) {
-                        next.addAll(aliveCharmedIds);
-                    } else if (viewerIsCharmed) {
-                        if (chosen != null && aliveCharmedIds.contains(chosen)) {
-                            next.add(chosen);
+                if (viewerIsOwner || viewerIsCharmed) {
+                    for (ServerPlayer owner : owners) {
+                        UUID chosen = KEY.get(owner).selected;
+                        if (owner == viewer) {
+                            next.addAll(aliveCharmedIds);
+                        } else if (viewerIsCharmed) {
+                            if (chosen != null && aliveCharmedIds.contains(chosen)) {
+                                next.add(chosen);
+                            }
+                            if (viewer.getUUID().equals(chosen)) next.add(owner.getUUID());
                         }
-                        if (viewer.getUUID().equals(chosen)) next.add(owner.getUUID());
                     }
                 }
             }
-            next.remove(viewer.getUUID());
+            if (!next.isEmpty()) {
+                next.remove(viewer.getUUID());
+            }
             List<CharmEntry> nextRoster = viewerIsOwner ? marked : List.of();
             if (!state.highlights.equals(next) || !state.roster.equals(nextRoster)) {
                 state.highlights.clear();
@@ -392,6 +406,7 @@ public final class LustComponent implements RoleComponent, ServerTickingComponen
     }
 
     @Override public void serverTick() {
+        if (nauseaAt <= 0 && revivalToken == null) return;
         if (!(player instanceof ServerPlayer self)) return;
         var game = SREGameWorldComponent.KEY.get(self.level());
         if (!game.isRunning()) return;

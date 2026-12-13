@@ -49,6 +49,8 @@ public final class PassengerManifestController {
     private static boolean initialized;
     private static @Nullable ApplePassengerManifestView sharedView;
     private static StageMachineState stageState = StageMachineState.INITIAL;
+    /** Monotonic client tick epoch (20 Hz) used by {@link ApplePassengerManifestView} to avoid per-frame roster rebuilds. */
+    private static long clientTickEpoch;
     /** 实机自动化测试用模拟 Tab 按住开关（默认关闭）。 */
     private static boolean simulatedTabHeld;
 
@@ -72,6 +74,10 @@ public final class PassengerManifestController {
 
     public static StageMachineState stageState() {
         return stageState;
+    }
+
+    public static long clientTickEpoch() {
+        return clientTickEpoch;
     }
 
     public static void setSimulatedTabHeldForTest(boolean held) {
@@ -270,7 +276,7 @@ public final class PassengerManifestController {
                 stageState, takeoverAllowed, noBlockingScreen, tabDown, closeDone);
 
         if (!takeoverAllowed || !noBlockingScreen) {
-            if (sharedView != null && sharedView.isOpened()) {
+            if (sharedView != null && (sharedView.isOpened() || sharedView.hasCachedData())) {
                 sharedView.resetSessionState();
             }
             return;
@@ -279,7 +285,7 @@ public final class PassengerManifestController {
         if (stageState.stage() == Stage.HUD_PEEK) {
             ApplePassengerManifestView view = sharedView();
             view.ensureOpened(prevStage == Stage.DORMANT);
-            view.refreshData(mc, viewer);
+            view.refreshDataIfNeeded(mc, viewer, clientTickEpoch);
             renderViewSafely(g, mc, view);
         } else if (stageState.stage() == Stage.HUD_CLOSING && sharedView != null) {
             sharedView.beginClosing(prevStage == Stage.HUD_PEEK);
@@ -353,7 +359,7 @@ public final class PassengerManifestController {
 
         ApplePassengerManifestView view = sharedView();
         view.ensureOpened(false);
-        view.refreshData(mc, viewer);
+        view.refreshDataIfNeeded(mc, viewer, clientTickEpoch);
         ArchiveSounds.toggle();
         view.triggerUnlockPulse();
 
@@ -394,6 +400,7 @@ public final class PassengerManifestController {
     }
 
     public static void tick(Minecraft mc) {
+        clientTickEpoch++;
         if (mc == null) {
             return;
         }
@@ -407,7 +414,8 @@ public final class PassengerManifestController {
                 mc.setScreen(null);
                 return;
             }
-            if (stageState.stage() != Stage.DORMANT) {
+            if (stageState.stage() != Stage.DORMANT
+                    || (sharedView != null && sharedView.hasCachedData())) {
                 reset();
             }
         }

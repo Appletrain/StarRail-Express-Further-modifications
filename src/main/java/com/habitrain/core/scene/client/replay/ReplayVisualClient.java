@@ -8,12 +8,43 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.joml.Vector3f;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.*;
 
 public final class ReplayVisualClient {
+    private static final class ScratchBuffer extends ByteArrayOutputStream {
+        final DataOutputStream out = new DataOutputStream(this);
+
+        ScratchBuffer(int initialCapacity) {
+            super(initialCapacity);
+        }
+
+        boolean matches(byte[] previous) {
+            return previous != null && Arrays.equals(buf, 0, count, previous, 0, previous.length);
+        }
+
+        void trim(int maxCapacity) {
+            reset();
+            if (buf.length > maxCapacity) {
+                buf = new byte[maxCapacity];
+            }
+        }
+    }
+
     private static volatile UUID round;
+    private static volatile UUID stoppedRound;
     private static final byte[] EMPTY = new byte[0];
+    private static final byte[] EMPTY_HUD = new VisualFrames.Hud(1, 1, List.of()).encode();
+    private static final byte[] EMPTY_OUTLINES = new byte[]{0, 0};
     private static byte[] previousCamera = EMPTY, previousHud = EMPTY, pendingHud = EMPTY;
+    private static final ArrayList<VisualFrames.Draw> DRAW_SCRATCH = new ArrayList<>(64);
+    private static final Vector3f START_SCRATCH = new Vector3f();
+    private static final Vector3f END_SCRATCH = new Vector3f();
+    private static final ScratchBuffer CAMERA_SCRATCH = new ScratchBuffer(64);
+    private static final ScratchBuffer HUD_SCRATCH = new ScratchBuffer(2048);
     private static List<VisualFrames.Draw> commands;
     private static int width, height;
     private static float opticalFov;
@@ -32,17 +63,34 @@ public final class ReplayVisualClient {
     }
     static byte[] drainOutlines() {
         synchronized (seen) {
-            byte[] encoded = VisualTape.bytes(out -> {
-                out.writeShort(seen.size());
-                for (var entry : seen.entrySet()) {
-                    out.writeLong(entry.getKey().getMostSignificantBits());
-                    out.writeLong(entry.getKey().getLeastSignificantBits());
-                    out.writeInt(entry.getValue());
-                }
-            });
+            int count = seen.size();
+            if (count == 0) {
+                return EMPTY_OUTLINES;
+            }
+            byte[] encoded = new byte[2 + count * 20];
+            encoded[0] = (byte) (count >>> 8);
+            encoded[1] = (byte) count;
+            int pos = 2;
+            for (var entry : seen.entrySet()) {
+                UUID key = entry.getKey();
+                putLongBE(encoded, pos, key.getMostSignificantBits());
+                putLongBE(encoded, pos + 8, key.getLeastSignificantBits());
+                putIntBE(encoded, pos + 16, entry.getValue());
+                pos += 20;
+            }
             seen.clear();
             return encoded;
         }
+    }
+    private static void putIntBE(byte[] out, int off, int value) {
+        out[off] = (byte) (value >>> 24);
+        out[off + 1] = (byte) (value >>> 16);
+        out[off + 2] = (byte) (value >>> 8);
+        out[off + 3] = (byte) value;
+    }
+    private static void putLongBE(byte[] out, int off, long value) {
+        putIntBE(out, off, (int) (value >>> 32));
+        putIntBE(out, off + 4, (int) value);
     }
     static void clearOutlines() {
         synchronized (seen) {
@@ -59,10 +107,7 @@ public final class ReplayVisualClient {
     private ReplayVisualClient() {}
     public static void register() {
         ClientPlayNetworking.registerGlobalReceiver(VisualPackets.Session.TYPE, (packet, context) -> {
-            if (!packet.active() && !packet.round().equals(round)) return;
-            reset();
-            if (packet.active()) {
-                round = packet.round();
+            if (handleSession(packet)) {
                 context.player().displayClientMessage(Component.literal("本局第一人称视角和对局界面将在赛后供所有玩家观看"), false);
             }
         });
@@ -76,27 +121,87 @@ public final class ReplayVisualClient {
         });
         ClientTickEvents.END_CLIENT_TICK.register(ReplayVisualClient::tick);
     }
-    private static void reset() { round = null; suspended = false; commands = null; previousCamera = previousHud = pendingHud = previousOutlines = EMPTY; opticalFov = 0; clearOutlines(); }
+    static boolean handleSession(VisualPackets.Session packet) {
+        if (packet == null || packet.round() == null) return false;
+        if (!packet.active()) {
+            if (round == null || packet.round().equals(round)) {
+                stoppedRound = packet.round();
+            }
+            if (packet.round().equals(round)) {
+                resetActiveState();
+            }
+            return false;
+        }
+        if (packet.round().equals(stoppedRound)) {
+            return false;
+        }
+        reset();
+        round = packet.round();
+        return true;
+    }
+    static UUID activeRoundForTest() { return round; }
+    static UUID stoppedRoundForTest() { return stoppedRound; }
+    static void resetForTest() { reset(); }
+
+    /** Round-end client fallback: stop uploading if Session(false) was missed, without clearing stoppedRound. */
+    public static void onClientGameFinished() {
+        UUID active = round;
+        if (active != null) {
+            stoppedRound = active;
+        }
+        resetActiveState();
+    }
+
+    /** Connection/world-switch session reset. */
+    public static void resetSession() {
+        reset();
+    }
+
+    private static void resetActiveState() {
+        round = null;
+        suspended = false;
+        commands = null;
+        DRAW_SCRATCH.clear();
+        DRAW_SCRATCH.trimToSize();
+        HUD_SCRATCH.trim(4096);
+        CAMERA_SCRATCH.reset();
+        previousCamera = previousHud = pendingHud = previousOutlines = EMPTY;
+        opticalFov = 0;
+        clearOutlines();
+    }
+    private static void reset() { resetActiveState(); stoppedRound = null; }
     public static boolean recording() { return round != null && !ReplayExportClient.foreground() && !ReplayForegroundWorld.rendering(); }
     public static void begin(GuiGraphics graphics) {
         commands = null;
         if (!recording() || !io.wifi.utils.client.betterrender.OptimizedTextRenderer.INSTANCE.isTickDirty()) return;
         var client = Minecraft.getInstance();
         if (client.screen != null || client.options.hideGui) return;
-        width = graphics.guiWidth(); height = graphics.guiHeight(); commands = new ArrayList<>();
+        width = graphics.guiWidth(); height = graphics.guiHeight();
+        DRAW_SCRATCH.clear();
+        commands = DRAW_SCRATCH;
     }
     public static void draw(GuiGraphics graphics, int kind, float x, float y, float xx, float yy, int color, String text, float[] uv) {
         if (commands == null || commands.size() >= 256 || text.length() > 512) return;
         var matrix = graphics.pose().last().pose();
-        var start = matrix.transformPosition(x, y, 0f, new Vector3f());
-        var end = matrix.transformPosition(xx, yy, 0f, new Vector3f());
+        var start = matrix.transformPosition(x, y, 0f, START_SCRATCH);
+        var end = matrix.transformPosition(xx, yy, 0f, END_SCRATCH);
         commands.add(new VisualFrames.Draw(kind, start.x, start.y, end.x, end.y, color, text, uv));
     }
     public static boolean collecting() { return commands != null; }
     public static void end() {
         if (commands == null) return;
-        var hud = new VisualFrames.Hud(width, height, commands).encode(); commands = null;
-        if (hud.length <= VisualTape.MAX_EVENT) pendingHud = hud;
+        try {
+            HUD_SCRATCH.reset();
+            VisualFrames.writeHud(HUD_SCRATCH.out, width, height, commands);
+            if (HUD_SCRATCH.size() <= VisualTape.MAX_EVENT && !HUD_SCRATCH.matches(pendingHud)) {
+                pendingHud = HUD_SCRATCH.toByteArray();
+            }
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        } finally {
+            commands = null;
+            DRAW_SCRATCH.clear();
+        }
     }
     private static void tick(Minecraft client) {
         if (round == null || client.player == null || client.level == null || !ClientPlayNetworking.canSend(VisualPackets.Frame.TYPE)) return;
@@ -111,17 +216,42 @@ public final class ReplayVisualClient {
         var mood=io.wifi.starrailexpress.client.SREClient.moodComponent;
         int filters=(mood!=null && mood.isLowerThanDepressed()?1:0) | (io.wifi.starrailexpress.client.SREClient.getLooseEndPenalty()?2:0);
         var renderer=(com.habitrain.core.client.mixin.ReplayHandHeights)client.gameRenderer.itemInHandRenderer;
-        var hands=new VisualFrames.Hands(unit(renderer.habitrain$oldMain()),unit(renderer.habitrain$main()),unit(renderer.habitrain$oldOff()),unit(renderer.habitrain$off()),unit(client.player.oAttackAnim),unit(client.player.attackAnim),client.player.swingingArm==net.minecraft.world.InteractionHand.OFF_HAND);
         float fov = opticalFov > 0 ? opticalFov : client.options.fov().get();
         fov = Float.isFinite(fov) ? Math.clamp(fov, 1f, 179f) : 70f;
-        var cameraBytes = new VisualFrames.Camera(pos.x, pos.y, pos.z, camera.getYRot(), camera.getXRot(), fov, client.player.isSpectator(), client.options.hideGui,filters,hands).encode();
-        byte[] hud = client.screen == null && !client.options.hideGui ? pendingHud : new VisualFrames.Hud(1, 1, List.of()).encode();
-        byte[] viewChange = Arrays.equals(cameraBytes, previousCamera) ? EMPTY : cameraBytes;
-        byte[] hudChange = Arrays.equals(hud, previousHud) ? EMPTY : hud;
+        CAMERA_SCRATCH.reset();
+        try {
+            VisualFrames.writeCamera(
+                    CAMERA_SCRATCH.out,
+                    pos.x, pos.y, pos.z,
+                    camera.getYRot(), camera.getXRot(), fov,
+                    client.player.isSpectator(), client.options.hideGui,
+                    filters,
+                    true,
+                    unit(renderer.habitrain$oldMain()), unit(renderer.habitrain$main()),
+                    unit(renderer.habitrain$oldOff()), unit(renderer.habitrain$off()),
+                    unit(client.player.oAttackAnim), unit(client.player.attackAnim),
+                    client.player.swingingArm == net.minecraft.world.InteractionHand.OFF_HAND
+            );
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+        byte[] viewChange;
+        if (CAMERA_SCRATCH.matches(previousCamera)) {
+            viewChange = EMPTY;
+        } else {
+            byte[] cameraBytes = CAMERA_SCRATCH.toByteArray();
+            previousCamera = cameraBytes;
+            viewChange = cameraBytes;
+        }
+        byte[] hud = client.screen == null && !client.options.hideGui ? pendingHud : EMPTY_HUD;
+        byte[] hudChange = (hud == previousHud || Arrays.equals(hud, previousHud)) ? EMPTY : hud;
+        if (hudChange.length > 0) previousHud = hud;
         byte[] outlines = drainOutlines();
-        byte[] colors=Arrays.equals(outlines,previousOutlines)?EMPTY:outlines; previousOutlines=outlines;
-        if (viewChange.length > 0 || hudChange.length > 0 || colors.length > 0) ClientPlayNetworking.send(new VisualPackets.Frame(round, viewChange, hudChange,colors));
-        previousCamera = cameraBytes; previousHud = hud;
+        byte[] colors = (outlines == previousOutlines || Arrays.equals(outlines, previousOutlines)) ? EMPTY : outlines;
+        previousOutlines = outlines;
+        if (viewChange.length > 0 || hudChange.length > 0 || colors.length > 0) {
+            ClientPlayNetworking.send(new VisualPackets.Frame(round, viewChange, hudChange, colors));
+        }
     }
     static float unit(float value) { return Float.isFinite(value) ? Math.clamp(value, 0f, 1f) : 0f; }
     static void paint(Minecraft client, GuiGraphics graphics, VisualFrames.Hud hud) {

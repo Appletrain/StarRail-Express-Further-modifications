@@ -4,6 +4,7 @@ import com.habitrain.core.api.role.v2.RoleKey;
 import com.habitrain.core.api.role.v2.behavior.RoleScope;
 import com.habitrain.core.api.role.v2.definition.PatchPriority;
 
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Objects;
 
@@ -18,6 +19,7 @@ import java.util.Objects;
  */
 public final class ManagedHookEntry {
     private static final int CIRCUIT_THRESHOLD = 5;
+    private static final int SAMPLE_WINDOW = 256;
 
     private final String providerId;
     private final String entryId;
@@ -32,6 +34,12 @@ public final class ManagedHookEntry {
     private volatile boolean broken;
     private volatile long invocations;
     private volatile long lastNanos;
+    private long totalNanos;
+    private long maxNanos;
+    private long overBudgetCount;
+    private long[] sampleNanos;
+    private int sampleCursor;
+    private int sampleCount;
 
     public ManagedHookEntry(
             String providerId,
@@ -58,24 +66,56 @@ public final class ManagedHookEntry {
     public HookType type() { return type; }
     public Object callback() { return callback; }
 
-    synchronized boolean isCircuitBroken(long activeEpoch) {
-        alignEpoch(activeEpoch);
-        return broken;
+    boolean isCircuitBroken(long activeEpoch) {
+        if (circuitEpoch == activeEpoch) {
+            return broken;
+        }
+        synchronized (this) {
+            alignEpoch(activeEpoch);
+            return broken;
+        }
     }
 
     synchronized void recordSuccess(long activeEpoch, long nanos) {
+        recordSuccess(activeEpoch, nanos, RoleEventDispatcher.DEFAULT_BUDGET_NANOS);
+    }
+
+    synchronized void recordSuccess(long activeEpoch, long nanos, long budgetNanos) {
         alignEpoch(activeEpoch);
         consecutiveFailures = 0;
-        invocations++;
-        lastNanos = nanos;
+        recordTiming(nanos, budgetNanos);
     }
 
     synchronized void recordFailure(long activeEpoch, long nanos) {
+        recordFailure(activeEpoch, nanos, RoleEventDispatcher.DEFAULT_BUDGET_NANOS);
+    }
+
+    synchronized void recordFailure(long activeEpoch, long nanos, long budgetNanos) {
         alignEpoch(activeEpoch);
-        invocations++;
-        lastNanos = nanos;
+        recordTiming(nanos, budgetNanos);
         if (++consecutiveFailures >= CIRCUIT_THRESHOLD) {
             broken = true;
+        }
+    }
+
+    private void recordTiming(long nanos, long budgetNanos) {
+        long clamped = nanos < 0L ? 0L : nanos;
+        invocations++;
+        lastNanos = clamped;
+        totalNanos += clamped;
+        if (clamped > maxNanos) {
+            maxNanos = clamped;
+        }
+        if (clamped > budgetNanos) {
+            overBudgetCount++;
+        }
+        if (sampleNanos == null) {
+            sampleNanos = new long[SAMPLE_WINDOW];
+        }
+        sampleNanos[sampleCursor] = clamped;
+        sampleCursor = (sampleCursor + 1) & (SAMPLE_WINDOW - 1);
+        if (sampleCount < SAMPLE_WINDOW) {
+            sampleCount++;
         }
     }
 
@@ -83,19 +123,44 @@ public final class ManagedHookEntry {
         if (circuitEpoch != activeEpoch || invocations == 0L) {
             return null;
         }
+        long p50 = lastNanos;
+        long p95 = lastNanos;
+        long p99 = lastNanos;
+        if (sampleNanos != null && sampleCount > 0) {
+            long[] sorted = Arrays.copyOf(sampleNanos, sampleCount);
+            Arrays.sort(sorted);
+            p50 = percentile(sorted, 0.50D);
+            p95 = percentile(sorted, 0.95D);
+            p99 = percentile(sorted, 0.99D);
+        }
         return new com.habitrain.core.api.role.v2.HookPerfEntry(
                 role, type.name().toLowerCase(java.util.Locale.ROOT),
                 consecutiveFailures, broken, invocations, lastNanos, budgetNanos,
-                providerId, entryId);
+                providerId, entryId,
+                totalNanos, maxNanos, p50, p95, p99, overBudgetCount);
+    }
+
+    private static long percentile(long[] sorted, double ratio) {
+        if (sorted.length == 0) {
+            return 0L;
+        }
+        int rank = (int) Math.ceil(sorted.length * ratio) - 1;
+        int idx = Math.max(0, Math.min(sorted.length - 1, rank));
+        return sorted[idx];
     }
 
     private void alignEpoch(long activeEpoch) {
         if (circuitEpoch != activeEpoch) {
-            circuitEpoch = activeEpoch;
             consecutiveFailures = 0;
             broken = false;
             invocations = 0L;
             lastNanos = 0L;
+            totalNanos = 0L;
+            maxNanos = 0L;
+            overBudgetCount = 0L;
+            sampleCursor = 0;
+            sampleCount = 0;
+            circuitEpoch = activeEpoch;
         }
     }
 

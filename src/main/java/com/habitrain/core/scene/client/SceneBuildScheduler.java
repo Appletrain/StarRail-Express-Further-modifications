@@ -76,6 +76,7 @@ public final class SceneBuildScheduler {
 
     private final LongSupplier clockNanos;
     private final SceneBuildBudget budget;
+    private final SceneRenderTelemetry telemetry = new SceneRenderTelemetry();
     private final List<Task> tasks = new ArrayList<>();
     private long sequence;
     private boolean pumping;
@@ -137,6 +138,7 @@ public final class SceneBuildScheduler {
             if (available <= 0L || tasks.isEmpty()) return;
 
             long deadline = start + available;
+            telemetry.beginPumpFrame();
             while (true) {
                 Task task = pickNextTask();
                 if (task == null) break;
@@ -151,8 +153,10 @@ public final class SceneBuildScheduler {
                 if (done) tasks.remove(task);
                 if (clockNanos.getAsLong() >= deadline) break;
             }
-            budget.consume(clockNanos.getAsLong() - start);
-            lastPumpNanos = clockNanos.getAsLong() - start;
+            long elapsed = Math.max(0L, clockNanos.getAsLong() - start);
+            budget.consume(elapsed);
+            lastPumpNanos = elapsed;
+            telemetry.endPumpFrame(elapsed, available);
         } finally {
             pumping = false;
         }
@@ -165,6 +169,22 @@ public final class SceneBuildScheduler {
     /** 最近一次 pump 实际消耗的纳秒数（供诊断）。 */
     public long lastPumpNanos() {
         return lastPumpNanos;
+    }
+
+    public long peakPumpNanos() {
+        return telemetry.peakPumpNanos();
+    }
+
+    public long peakFrameUploadNanos() {
+        return telemetry.peakFrameUploadNanos();
+    }
+
+    public SceneRenderTelemetry telemetry() {
+        return telemetry;
+    }
+
+    void recordUpload(long uploadNanos, long uploadedBytes) {
+        telemetry.recordBufferUpload(uploadNanos, uploadedBytes);
     }
 
     public long availableBudgetNanos() {

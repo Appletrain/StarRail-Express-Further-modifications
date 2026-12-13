@@ -159,6 +159,7 @@ public final class CrimeScapegoatComponent implements RoleComponent, ServerTicki
     public void serverTick() {
         if (!(player instanceof ServerPlayer self) || self.level().isClientSide) return;
         if (converted) return;
+        if (mechanismCooldownTicks <= 0 && knifeWindowTicks <= 0 && forcedHotbarSlot == -1) return;
         if (!HabiRoles.isHabiRole(self, HabiRoles.CRIME_SCAPEGOAT)
                 || !com.habitrain.core.game.sre.role.sins.ServerAimTargeting.isAliveParticipant(self)) {
             if (knifeWindowTicks > 0 || forcedHotbarSlot != -1) {

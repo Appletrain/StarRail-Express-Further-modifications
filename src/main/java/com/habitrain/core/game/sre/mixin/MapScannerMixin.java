@@ -18,6 +18,6 @@ public class MapScannerMixin {
             return;
         }
         AreasWorldComponent areas = AreasWorldComponent.KEY.get(serverLevel);
-        CustomTaskBlockScanner.scan(serverLevel, areas);
+        CustomTaskBlockScanner.ensureCurrent(serverLevel, areas);
     }
 }

@@ -86,7 +86,7 @@ public final class ApplePassengerManifestScreen extends Screen {
         view.ensureOpened(false);
 
         ViewerContext viewer = PassengerManifestController.captureViewerContext(this.minecraft);
-        view.refreshData(this.minecraft, viewer);
+        view.refreshDataIfNeeded(this.minecraft, viewer, PassengerManifestController.clientTickEpoch());
 
         ManifestGeometry geo = ApplePassengerManifestView.solveGeometry(
                 this.width, this.height, Math.max(1, view.filteredEntries().size()));
@@ -133,7 +133,7 @@ public final class ApplePassengerManifestScreen extends Screen {
         view.setSearchQuery(text);
         if (this.minecraft != null) {
             ViewerContext viewer = PassengerManifestController.captureViewerContext(this.minecraft);
-            view.refreshData(this.minecraft, viewer);
+            view.refreshDataIfNeeded(this.minecraft, viewer, PassengerManifestController.clientTickEpoch());
         }
         if (searchBox != null) {
             boolean noMatch = view.filteredEntries().isEmpty() && !view.searchQuery().isEmpty();
@@ -157,6 +157,7 @@ public final class ApplePassengerManifestScreen extends Screen {
             tabHeldOnEnter = false;
             PassengerManifestController.notifyInteractiveScreenActive(false);
         }
+        view.refreshDataIfNeeded(this.minecraft, viewer, PassengerManifestController.clientTickEpoch());
     }
 
     @Override
@@ -174,7 +175,7 @@ public final class ApplePassengerManifestScreen extends Screen {
             PassengerManifestController.notifyInteractiveScreenActive(false);
         }
 
-        view.refreshData(this.minecraft, viewer);
+        view.refreshDataIfNeeded(this.minecraft, viewer, PassengerManifestController.clientTickEpoch());
 
         view.render(g, this.minecraft, this.width, this.height, mouseX, mouseY, true, () -> {
             syncSearchBoxBounds(view.geometry());
@@ -441,6 +442,7 @@ public final class ApplePassengerManifestScreen extends Screen {
             conn.send(new ServerboundTeleportToEntityPacket(entry.uuid()));
             ArchiveSounds.apply();
         }
+        view.invalidateRosterCache();
         beginCloseToGame();
     }
 

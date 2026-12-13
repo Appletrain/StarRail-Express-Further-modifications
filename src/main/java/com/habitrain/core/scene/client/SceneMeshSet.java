@@ -9,7 +9,10 @@ import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.lwjgl.system.MemoryUtil;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -61,21 +64,36 @@ public final class SceneMeshSet implements AutoCloseable {
     private final List<Batch> batches = new ArrayList<>();
     private final Map<Layer, SortedBuffer> layerSorts = new EnumMap<>(Layer.class);
     private final Map<SceneMaterialKey, SortedBuffer> customSorts = new LinkedHashMap<>();
-    private static final float SORT_THRESHOLD_SQ = 0.25f;
     private static long currentRenderFrameSeq = 0L;
+    private static int frameTranslucentSorts;
+    private static int frameTranslucentSortCacheHits;
+    private static int frameTranslucentIndexUploads;
+    private static long frameTranslucentSortNanos;
+    private static final Vector3f LOCAL_CAMERA_SCRATCH = new Vector3f();
+    private static final Matrix4f COMPENSATED_MV_SCRATCH = new Matrix4f();
 
     static void beginRenderFrame(long seq) {
         currentRenderFrameSeq = seq;
+        frameTranslucentSorts = 0;
+        frameTranslucentSortCacheHits = 0;
+        frameTranslucentIndexUploads = 0;
+        frameTranslucentSortNanos = 0L;
     }
 
     static void endRenderFrame() {
         currentRenderFrameSeq = 0L;
     }
 
+    static int frameTranslucentSorts() { return frameTranslucentSorts; }
+    static int frameTranslucentSortCacheHits() { return frameTranslucentSortCacheHits; }
+    static int frameTranslucentIndexUploads() { return frameTranslucentIndexUploads; }
+    static long frameTranslucentSortNanos() { return frameTranslucentSortNanos; }
+
     private ByteBufferBuilder sortScratch;
+    private boolean hasCustomTranslucent;
     private static final class SortedBuffer {
         final SceneTransparencySort state;
-        float x = Float.NaN, y, z;
+        final SceneTranslucentSortCache cache = new SceneTranslucentSortCache();
         SortedBuffer(SceneTransparencySort state) { this.state = state; }
     }
     public void setSortState(Layer layer, SceneMaterialKey material, SceneTransparencySort sort) {
@@ -85,16 +103,49 @@ public final class SceneMeshSet implements AutoCloseable {
     }
     private void sort(VertexBuffer buffer, SortedBuffer sort) {
         if (sort == null) return;
-        var camera = SceneShaders.localCamera();
-        if (Float.isFinite(sort.x) && camera.distanceSquared(sort.x, sort.y, sort.z) < SORT_THRESHOLD_SQ) return;
+        Vector3f camera = SceneShaders.localCameraInto(LOCAL_CAMERA_SCRATCH);
+        SceneTranslucentSortCache.LookupResult lookup = sort.cache.lookup(camera.x, camera.y, camera.z);
+        if (lookup.outcome() == SceneTranslucentSortCache.LookupOutcome.GPU_ALREADY_CURRENT) {
+            return;
+        }
+        long startNanos = System.nanoTime();
         if (sortScratch == null) sortScratch = new ByteBufferBuilder(4096);
+        if (lookup.outcome() == SceneTranslucentSortCache.LookupOutcome.CPU_CACHE_HIT
+                && lookup.cachedIndexBytes() != null) {
+            byte[] cached = lookup.cachedIndexBytes();
+            long ptr = sortScratch.reserve(cached.length);
+            MemoryUtil.memByteBuffer(ptr, cached.length).put(cached);
+            try (var indices = sortScratch.build()) {
+                if (indices != null) {
+                    buffer.uploadIndexBuffer(indices);
+                    frameTranslucentIndexUploads++;
+                }
+            } finally {
+                sortScratch.clear();
+            }
+            frameTranslucentSortCacheHits++;
+            frameTranslucentSortNanos += Math.max(0L, System.nanoTime() - startNanos);
+            return;
+        }
         try (var indices = sort.state.buildSortedIndexBuffer(sortScratch,
                 VertexSorting.byDistance(camera.x, camera.y, camera.z))) {
-            if (indices != null) buffer.uploadIndexBuffer(indices);
+            if (indices != null) {
+                ByteBuffer bb = indices.byteBuffer();
+                byte[] copy = null;
+                if (bb != null && bb.remaining() > 0
+                        && bb.remaining() <= SceneTranslucentSortCache.MAX_CACHEABLE_BYTES) {
+                    copy = new byte[bb.remaining()];
+                    bb.slice().get(copy);
+                }
+                buffer.uploadIndexBuffer(indices);
+                sort.cache.recordSorted(camera.x, camera.y, camera.z, copy);
+                frameTranslucentSorts++;
+                frameTranslucentIndexUploads++;
+            }
         } finally {
             sortScratch.clear();
         }
-        sort.x = camera.x; sort.y = camera.y; sort.z = camera.z;
+        frameTranslucentSortNanos += Math.max(0L, System.nanoTime() - startNanos);
     }
     private volatile boolean closed = false;
     private long estimatedBytes;
@@ -122,6 +173,27 @@ public final class SceneMeshSet implements AutoCloseable {
         if (old != null) {
             old.close();
         }
+        if (buffer != null && materialKey.isTranslucent()) {
+            hasCustomTranslucent = true;
+        } else if (materialKey.isTranslucent()) {
+            recomputeHasCustomTranslucent();
+        }
+    }
+
+    private void recomputeHasCustomTranslucent() {
+        boolean any = false;
+        for (Map.Entry<SceneMaterialKey, VertexBuffer> entry : customBuffers.entrySet()) {
+            if (entry.getValue() != null && entry.getKey().isTranslucent()) {
+                any = true;
+                break;
+            }
+        }
+        hasCustomTranslucent = any;
+    }
+
+    /** O(1) check whether this mesh set owns any translucent layer or translucent custom material. */
+    public boolean hasAnyTranslucent() {
+        return !closed && (buffers.get(Layer.TRANSLUCENT) != null || hasCustomTranslucent);
     }
 
     public VertexBuffer getCustomBuffer(SceneMaterialKey materialKey) {
@@ -294,9 +366,9 @@ public final class SceneMeshSet implements AutoCloseable {
                 && (chunkOffsetX != 0.0f || chunkOffsetY != 0.0f || chunkOffsetZ != 0.0f)) {
             shader.CHUNK_OFFSET.set(chunkOffsetX, chunkOffsetY, chunkOffsetZ);
             try {
-                Matrix4f compensatedModelView = new Matrix4f(modelViewMatrix)
+                COMPENSATED_MV_SCRATCH.set(modelViewMatrix)
                         .translate(-chunkOffsetX, -chunkOffsetY, -chunkOffsetZ);
-                buffer.drawWithShader(compensatedModelView, projectionMatrix, shader);
+                buffer.drawWithShader(COMPENSATED_MV_SCRATCH, projectionMatrix, shader);
             } finally {
                 shader.CHUNK_OFFSET.set(0.0f, 0.0f, 0.0f);
             }
@@ -349,6 +421,7 @@ public final class SceneMeshSet implements AutoCloseable {
             }
         }
         customBuffers.clear();
+        hasCustomTranslucent = false;
 
     }
 

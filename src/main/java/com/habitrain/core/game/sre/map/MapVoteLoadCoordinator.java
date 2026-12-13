@@ -321,14 +321,19 @@ public final class MapVoteLoadCoordinator {
     /** Reads the same counters used by SRE's {@code message.sre.reseting} action-bar percentage. */
     private static void updateUpstreamResetProgress(ServerLevel level, MapVoteLoadProgress progress) {
         for (ServerTaskInfoClasses.ServerTaskInfo task : GameUtils.serverTaskQueue) {
-            if (task instanceof ServerTaskInfoClasses.FullTrainResetTask
+            if (task == null || task.cancelled || task.finished) {
+                continue;
+            }
+            if (task instanceof ServerTaskInfoClasses.FullTrainResetTask full
+                    && full.shouldStartGame
                     && task instanceof FullTrainResetTaskAccessor accessor
                     && accessor.habitrain$getServerWorld() == level) {
                 progress.fullReset(MapResetProgressPercent.from(
                         accessor.habitrain$getProgress(), accessor.habitrain$getTotalProgress()).orElse(0));
                 return;
             }
-            if (task instanceof ServerTaskInfoClasses.OnlySomeBlockResetTask
+            if (task instanceof ServerTaskInfoClasses.OnlySomeBlockResetTask partial
+                    && partial.shouldStartGame
                     && task instanceof OnlySomeBlockResetTaskAccessor accessor
                     && accessor.habitrain$getWorld() == level) {
                 progress.blockReset(MapResetProgressPercent.from(

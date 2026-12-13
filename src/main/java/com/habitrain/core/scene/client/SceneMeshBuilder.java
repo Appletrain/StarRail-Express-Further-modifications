@@ -409,6 +409,7 @@ public final class SceneMeshBuilder {
                               BufferBuilder builder, ByteBufferBuilder byteBuilder) {}
         private List<Upload> pendingUploads = List.of();
         private int uploadCursor;
+        private long ewmaUploadNanos;
         /** 批次下标 → 该批的网格集合（惰性创建，只有真的产出几何才会有）。 */
         private final Map<Integer, SceneMeshSet> batchTargets = new LinkedHashMap<>();
         private final Map<Integer, SceneVertexBounds> batchBounds = new LinkedHashMap<>();
@@ -472,6 +473,8 @@ public final class SceneMeshBuilder {
                     if (!stepSections(deadlineNanos)) return false;
                     sectionsDone = true;
                     beginUpload();
+                    // 避免在同一帧把刚耗尽预算的 CPU 烘焙与首次 GPU 上传叠在一起拉高峰值帧时间
+                    if (System.nanoTime() >= deadlineNanos) return false;
                 }
                 return stepUpload(deadlineNanos);
             } catch (Throwable t) {
@@ -1367,8 +1370,16 @@ public final class SceneMeshBuilder {
          */
         private boolean stepUpload(long deadlineNanos) throws Throwable {
             try {
+                int uploadedThisStep = 0;
                 while (uploadCursor < pendingUploads.size()) {
+                    long remaining = deadlineNanos - System.nanoTime();
+                    if (SceneRenderTelemetry.shouldYieldBeforeNextUpload(
+                            uploadedThisStep, remaining, ewmaUploadNanos)) {
+                        return false;
+                    }
                     Upload upload = pendingUploads.get(uploadCursor++);
+                    long uploadStartNanos = System.nanoTime();
+                    long uploadedBytes = 0L;
                     try {
                         MeshData data = upload.builder().build();
                         if (data != null) {
@@ -1395,12 +1406,19 @@ public final class SceneMeshBuilder {
                                 long bytes = (long) data.drawState().vertexCount() * stride;
                                 if (sort != null) bytes += sort.indexBytes();
                                 else if (data.indexBuffer() != null) bytes += data.indexBuffer().remaining();
+                                uploadedBytes = bytes;
                                 storeUpload(upload, uploadBuffer(data), bytes, sort);
                             }
                         }
                     } finally {
                         releaseUploadedCpuBuilder(upload);
                     }
+                    long uploadElapsed = Math.max(0L, System.nanoTime() - uploadStartNanos);
+                    if (uploadedBytes > 0L) {
+                        SceneBuildScheduler.getInstance().recordUpload(uploadElapsed, uploadedBytes);
+                        ewmaUploadNanos = SceneRenderTelemetry.updateEwmaUploadNanos(ewmaUploadNanos, uploadElapsed);
+                    }
+                    uploadedThisStep++;
                     if (System.nanoTime() >= deadlineNanos) return false;
                 }
                 finishBatches();

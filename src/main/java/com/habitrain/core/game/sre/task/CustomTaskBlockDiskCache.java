@@ -112,7 +112,12 @@ public final class CustomTaskBlockDiskCache {
         if (level == null || mapName == null || mapName.isBlank()) {
             return null;
         }
-        return getCacheFile(level.getServer(), mapName);
+        String dimId = level.dimension().location().toString();
+        if ("minecraft:overworld".equals(dimId)) {
+            return getCacheFile(level.getServer(), mapName);
+        }
+        String safeDim = dimId.replaceAll("[^A-Za-z0-9._-]", "_");
+        return getCacheFile(level.getServer(), mapName + "__" + safeDim);
     }
 
     public static File getCacheFile(MinecraftServer server, String mapName) {

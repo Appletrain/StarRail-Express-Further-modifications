@@ -53,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -492,13 +493,112 @@ public final class ApplePassengerManifestView implements AutoCloseable {
     private float motionScale = 1.0f;
     private @Nullable ShowcaseOverride showcaseOverride;
 
+    // 按变更/按 Tick 刷新缓存与性能计数（S5-01）
+    public record PerfStats(
+            long refreshRequests,
+            long fullRebuilds,
+            long filterOnlyRebuilds,
+            long cacheHits,
+            long permissionClears,
+            long renderFrames
+    ) {}
+
+    private boolean hasCachedData;
+    private boolean filterOrSearchDirty = true;
+    private @Nullable ShowcaseOverride cachedShowcaseOverride;
+    private @Nullable UUID cachedPossessedUuid;
+    private long lastEvaluatedTickEpoch = Long.MIN_VALUE;
+    private long lastTelemetryTickEpoch = Long.MIN_VALUE;
+    private long lastRosterFingerprint;
+    private int lastCountdownSec = Integer.MIN_VALUE;
+    private boolean lastCountdownPostRound;
+    private @Nullable GameMode lastTelemetryGameMode;
+    private @Nullable String lastTelemetryMapName;
+
+    private long perfRefreshRequests;
+    private long perfFullRebuilds;
+    private long perfFilterOnlyRebuilds;
+    private long perfCacheHits;
+    private long perfPermissionClears;
+    private long perfRenderFrames;
+
     public ApplePassengerManifestView() {
     }
 
+    public PerfStats perfStats() {
+        return new PerfStats(
+                perfRefreshRequests,
+                perfFullRebuilds,
+                perfFilterOnlyRebuilds,
+                perfCacheHits,
+                perfPermissionClears,
+                perfRenderFrames
+        );
+    }
+
+    public void resetPerfStats() {
+        perfRefreshRequests = 0L;
+        perfFullRebuilds = 0L;
+        perfFilterOnlyRebuilds = 0L;
+        perfCacheHits = 0L;
+        perfPermissionClears = 0L;
+        perfRenderFrames = 0L;
+    }
+
+    public boolean hasCachedData() {
+        return hasCachedData || !allEntries.isEmpty() || !filteredEntries.isEmpty();
+    }
+
+    public void invalidateRosterCache() {
+        hasCachedData = false;
+        filterOrSearchDirty = true;
+        lastEvaluatedTickEpoch = Long.MIN_VALUE;
+        lastTelemetryTickEpoch = Long.MIN_VALUE;
+        lastRosterFingerprint = 0L;
+    }
+
+    public void clearCachedRoster() {
+        allEntries.clear();
+        filteredEntries.clear();
+        filterCounts.clear();
+        for (int i = 0; i < factionAliveCounts.length; i++) {
+            factionAliveCounts[i] = 0;
+        }
+        totalAliveCount = 0;
+        totalSpectatingCount = 0;
+        currentGlobalTier = Tier.SCOPED_VISIBLE;
+        lastViewerContext = null;
+        cachedPossessedUuid = null;
+        cachedShowcaseOverride = null;
+        hasCachedData = false;
+        filterOrSearchDirty = true;
+        lastEvaluatedTickEpoch = Long.MIN_VALUE;
+        lastTelemetryTickEpoch = Long.MIN_VALUE;
+        lastRosterFingerprint = 0L;
+        lastCountdownSec = Integer.MIN_VALUE;
+        lastCountdownPostRound = false;
+        lastTelemetryGameMode = null;
+        lastTelemetryMapName = null;
+        countdownText = "--:--";
+        countdownFrozen = false;
+        situationModeAndMap = "";
+        pendingTooltipLines = null;
+        pinnedOverflowPlayerUuid = null;
+        hoveredOverflowPlayerUuid = null;
+        keyboardFocusIndex = -1;
+        knownEliminatedState.clear();
+        eliminationStampAtMs.clear();
+    }
+
     public void setShowcaseOverride(@Nullable ShowcaseOverride showcaseOverride) {
-        this.showcaseOverride = showcaseOverride;
-        this.knownEliminatedState.clear();
-        this.eliminationStampAtMs.clear();
+        if (this.showcaseOverride != showcaseOverride) {
+            this.showcaseOverride = showcaseOverride;
+            clearCachedRoster();
+        } else {
+            this.knownEliminatedState.clear();
+            this.eliminationStampAtMs.clear();
+            invalidateRosterCache();
+        }
     }
 
     public @Nullable ShowcaseOverride showcaseOverride() {
@@ -513,6 +613,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         FilterTab sanitized = PassengerRoleVisibilityPolicy.sanitizeFilterTab(currentGlobalTier, next);
         if (sanitized != this.activeFilter) {
             this.activeFilter = sanitized;
+            this.filterOrSearchDirty = true;
             this.targetScroll = 0.0f;
             this.filterChangedAtMs = Util.getMillis();
             this.pinnedOverflowPlayerUuid = null;
@@ -532,6 +633,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         String normalized = query == null ? "" : query;
         if (!normalized.equals(this.searchQuery)) {
             this.searchQuery = normalized;
+            this.filterOrSearchDirty = true;
             this.targetScroll = 0.0f;
             this.filterChangedAtMs = Util.getMillis();
             this.pinnedOverflowPlayerUuid = null;
@@ -674,6 +776,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         openedAtMs = -1L;
         closingAtMs = -1L;
         unlockPulseAtMs = -1L;
+        filterChangedAtMs = -1L;
         lastFrameMs = -1L;
         lastOverlayAlpha = 0.0f;
         interactiveBlend = 0.0f;
@@ -681,15 +784,22 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         targetScroll = 0.0f;
         maxScroll = 0.0f;
         draggingScrollbar = false;
+        activeFilter = FilterTab.ALL;
+        searchQuery = "";
+        highlightedPlayerUuid = null;
         pinnedOverflowPlayerUuid = null;
         hoveredOverflowPlayerUuid = null;
         keyboardFocusIndex = -1;
-        knownEliminatedState.clear();
-        eliminationStampAtMs.clear();
+        geometry = null;
+        pendingTooltipLines = null;
+        popoverTagBounds.clear();
+        clearCachedRoster();
         cardHoverMap.clear();
         roleChipHoverMap.clear();
         possessHoverMap.clear();
         modifierTagHoverMap.clear();
+        knownEliminatedState.clear();
+        eliminationStampAtMs.clear();
     }
 
     public void scrollByWheel(double wheelDeltaY) {
@@ -727,7 +837,94 @@ public final class ApplePassengerManifestView implements AutoCloseable {
     // ==================== 实时数据聚合与权限过滤 ====================
 
     public void refreshData(Minecraft mc, ViewerContext viewer) {
+        refreshDataIfNeeded(mc, viewer, PassengerManifestController.clientTickEpoch());
+    }
+
+    public void refreshDataIfNeeded(@Nullable Minecraft mc, @Nullable ViewerContext viewer, long tickEpoch) {
+        perfRefreshRequests++;
+        boolean showcaseMode = showcaseOverride != null;
+        boolean showcaseChanged = showcaseOverride != cachedShowcaseOverride;
+        UUID possessedUuid = resolvePossessedUuid(mc);
+        boolean sameTick = (tickEpoch == lastEvaluatedTickEpoch);
+
+        boolean liveFingerprintChanged = false;
+        long liveFingerprint = lastRosterFingerprint;
+        if (!showcaseMode && hasCachedData && !sameTick && !showcaseChanged
+                && Objects.equals(lastViewerContext, viewer)
+                && Objects.equals(cachedPossessedUuid, possessedUuid)
+                && PassengerRoleVisibilityPolicy.shouldTakeOverTab(viewer)) {
+            Tier tier = PassengerRoleVisibilityPolicy.evaluateGlobalTier(viewer);
+            liveFingerprint = computeLiveRosterFingerprint(mc, viewer, tier, possessedUuid);
+            liveFingerprintChanged = (liveFingerprint != lastRosterFingerprint);
+        }
+
+        PassengerManifestCachePolicy.Decision decision = PassengerManifestCachePolicy.decide(
+                hasCachedData,
+                showcaseMode,
+                showcaseChanged,
+                lastViewerContext,
+                viewer,
+                cachedPossessedUuid,
+                possessedUuid,
+                lastEvaluatedTickEpoch,
+                tickEpoch,
+                liveFingerprintChanged,
+                filterOrSearchDirty
+        );
+
+        switch (decision.action()) {
+            case CLEAR_ONLY -> {
+                perfPermissionClears++;
+                clearCachedRoster();
+            }
+            case CLEAR_AND_REBUILD -> {
+                if (decision.permissionRevokedOrDowngraded()) {
+                    perfPermissionClears++;
+                }
+                clearCachedRoster();
+                rebuildFullRoster(mc, viewer, possessedUuid, tickEpoch, false, 0L);
+            }
+            case FULL_REBUILD -> rebuildFullRoster(mc, viewer, possessedUuid, tickEpoch,
+                    liveFingerprintChanged, liveFingerprint);
+            case REFILTER_ONLY -> {
+                perfFilterOnlyRebuilds++;
+                if (!showcaseMode && tickEpoch != lastTelemetryTickEpoch) {
+                    refreshSituationTelemetry(mc);
+                    lastTelemetryTickEpoch = tickEpoch;
+                }
+                reapplyFilterAndSearch();
+                lastEvaluatedTickEpoch = tickEpoch;
+                filterOrSearchDirty = false;
+            }
+            case NONE -> {
+                perfCacheHits++;
+                if (!showcaseMode && tickEpoch != lastTelemetryTickEpoch) {
+                    refreshSituationTelemetry(mc);
+                    lastTelemetryTickEpoch = tickEpoch;
+                }
+                lastEvaluatedTickEpoch = tickEpoch;
+            }
+        }
+    }
+
+    private static @Nullable UUID resolvePossessedUuid(@Nullable Minecraft mc) {
+        if (mc == null || mc.player == null) {
+            return null;
+        }
+        Entity cam = mc.getCameraEntity();
+        return (cam != null && cam != mc.player) ? cam.getUUID() : null;
+    }
+
+    private void rebuildFullRoster(@Nullable Minecraft mc,
+                                   @Nullable ViewerContext viewer,
+                                   @Nullable UUID possessedUuid,
+                                   long tickEpoch,
+                                   boolean hasPrecomputedFingerprint,
+                                   long precomputedFingerprint) {
+        perfFullRebuilds++;
         this.lastViewerContext = viewer;
+        this.cachedPossessedUuid = possessedUuid;
+        this.cachedShowcaseOverride = showcaseOverride;
         allEntries.clear();
         filteredEntries.clear();
         for (int i = 0; i < factionAliveCounts.length; i++) {
@@ -745,10 +942,15 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             this.countdownFrozen = showcaseOverride.timeFrozen();
             this.situationModeAndMap = showcaseOverride.modeAndMapLabel();
             allEntries.addAll(showcaseOverride.entries());
+            this.lastRosterFingerprint = 0L;
         } else {
             this.currentGlobalTier = PassengerRoleVisibilityPolicy.evaluateGlobalTier(viewer);
             refreshSituationTelemetry(mc);
+            lastTelemetryTickEpoch = tickEpoch;
             collectLivePassengers(mc, viewer, this.currentGlobalTier);
+            this.lastRosterFingerprint = hasPrecomputedFingerprint
+                    ? precomputedFingerprint
+                    : computeLiveRosterFingerprint(mc, viewer, this.currentGlobalTier, possessedUuid);
         }
 
         // 防侧信道锁死：一旦不再具备全局明牌权限，立即回退任何阵营/词条敏感筛选耳片
@@ -776,16 +978,24 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             }
         }
 
-        // 计算各筛选耳片数量并筛选当前可见乘员
+        reapplyFilterAndSearch();
+        this.hasCachedData = true;
+        this.filterOrSearchDirty = false;
+        this.lastEvaluatedTickEpoch = tickEpoch;
+    }
+
+    private void reapplyFilterAndSearch() {
+        filteredEntries.clear();
+        this.activeFilter = PassengerRoleVisibilityPolicy.sanitizeFilterTab(currentGlobalTier, this.activeFilter);
         for (FilterTab tab : FilterTab.values()) {
             filterCounts.put(tab, 0);
         }
-
+        List<FilterTab> visibleTabs = PassengerRoleVisibilityPolicy.visibleFilterTabs(currentGlobalTier);
         for (PassengerEntry entry : allEntries) {
             if (!matchesSearchSanitized(entry)) {
                 continue;
             }
-            for (FilterTab tab : PassengerRoleVisibilityPolicy.visibleFilterTabs(currentGlobalTier)) {
+            for (FilterTab tab : visibleTabs) {
                 if (matchesFilterTab(entry, tab)) {
                     filterCounts.merge(tab, 1, Integer::sum);
                 }
@@ -794,13 +1004,127 @@ public final class ApplePassengerManifestView implements AutoCloseable {
                 filteredEntries.add(entry);
             }
         }
+        if (keyboardFocusIndex >= filteredEntries.size()) {
+            keyboardFocusIndex = filteredEntries.isEmpty() ? -1 : filteredEntries.size() - 1;
+        }
     }
 
-    private void refreshSituationTelemetry(Minecraft mc) {
-        countdownText = "--:--";
-        countdownFrozen = false;
-        situationModeAndMap = "";
+    private long computeLiveRosterFingerprint(@Nullable Minecraft mc,
+                                              @Nullable ViewerContext viewer,
+                                              Tier globalTier,
+                                              @Nullable UUID possessedUuid) {
+        if (mc == null || mc.player == null || viewer == null) {
+            return 0L;
+        }
+        long hash = 0x9E3779B97F4A7C15L;
+        hash = mixHash(hash, globalTier.ordinal());
+        hash = mixHash(hash, possessedUuid != null ? possessedUuid.hashCode() : 0L);
+
+        SREGameWorldComponent gameComp = SREClient.gameComponent;
+        WorldModifierComponent modComp = SREClient.modifierComponent;
+        Map<UUID, HashSet<SREModifier>> allMods = modComp != null ? modComp.getModifiers() : null;
+        UUID selfUuid = mc.player.getUUID();
+        boolean selfResting = EliminatedRestPromptState.isResting();
+
+        ClientPacketListener conn = mc.getConnection();
+        Collection<PlayerInfo> source = null;
+        if (conn != null) {
+            Collection<PlayerInfo> listed = conn.getListedOnlinePlayers();
+            source = (listed != null && !listed.isEmpty()) ? listed : conn.getOnlinePlayers();
+        }
+
+        boolean selfSeen = false;
+        int count = 0;
+        if (source != null) {
+            for (PlayerInfo info : source) {
+                if (info == null || info.getProfile() == null || info.getProfile().getId() == null) {
+                    continue;
+                }
+                UUID uuid = info.getProfile().getId();
+                if (uuid.equals(selfUuid)) {
+                    selfSeen = true;
+                }
+                count++;
+                hash = mixPlayerFingerprint(hash, mc, viewer, globalTier, gameComp, modComp, allMods,
+                        uuid, info, selfUuid, selfResting);
+            }
+        }
+        if (!selfSeen) {
+            count++;
+            hash = mixPlayerFingerprint(hash, mc, viewer, globalTier, gameComp, modComp, allMods,
+                    selfUuid, null, selfUuid, selfResting);
+        }
+        hash = mixHash(hash, count);
+        if (!viewer.gameRunning() && RoundTextRenderer.endTime > 0) {
+            hash = mixHash(hash, RoundTextRenderer.lastRole.size());
+        }
+        return hash;
+    }
+
+    private static long mixPlayerFingerprint(long hash,
+                                             Minecraft mc,
+                                             ViewerContext viewer,
+                                             Tier globalTier,
+                                             @Nullable SREGameWorldComponent gameComp,
+                                             @Nullable WorldModifierComponent modComp,
+                                             @Nullable Map<UUID, HashSet<SREModifier>> allMods,
+                                             UUID uuid,
+                                             @Nullable PlayerInfo info,
+                                             UUID selfUuid,
+                                             boolean selfResting) {
+        boolean isSelf = uuid.equals(selfUuid);
+        Player entity = mc.level != null ? mc.level.getPlayerByUUID(uuid) : (isSelf ? mc.player : null);
+        boolean resting = isSelf && selfResting;
+        boolean alive = resolvePassengerAliveState(
+                uuid, isSelf, resting, info, entity, modComp, viewer.gameRunning(), Map.of());
+
+        SRERole rawRole = gameComp != null ? gameComp.getRole(uuid) : null;
+        if (rawRole == null && !viewer.gameRunning() && RoundTextRenderer.endTime > 0) {
+            rawRole = RoundTextRenderer.lastRole.get(uuid);
+        }
+        String name = info != null && info.getProfile() != null ? info.getProfile().getName()
+                : (entity != null ? entity.getGameProfile().getName() : null);
+        PlayerSkin skin = info != null ? info.getSkin() : null;
+        int latency = info != null ? Math.max(0, info.getLatency()) : 0;
+
+        long playerHash = uuid.getMostSignificantBits() ^ uuid.getLeastSignificantBits();
+        playerHash = mixHash(playerHash, name != null ? name.hashCode() : 0L);
+        playerHash = mixHash(playerHash, skin != null ? System.identityHashCode(skin.texture()) : 0L);
+        playerHash = mixHash(playerHash, latency);
+        playerHash = mixHash(playerHash, (alive ? 1L : 0L) | (resting ? 2L : 0L));
+        playerHash = mixHash(playerHash, System.identityHashCode(rawRole));
+        playerHash = mixHash(playerHash, System.identityHashCode(entity));
+
+        if (allMods != null) {
+            HashSet<SREModifier> playerMods = allMods.get(uuid);
+            if (playerMods != null && !playerMods.isEmpty()) {
+                long modXor = playerMods.size();
+                for (SREModifier mod : playerMods) {
+                    if (mod != null) {
+                        modXor ^= (System.identityHashCode(mod) * 0x9E3779B97F4A7C15L);
+                    }
+                }
+                playerHash = mixHash(playerHash, modXor);
+            }
+        }
+        // Order-independent combine so non-deterministic PlayerInfo collection iteration never causes false rebuilds
+        return hash + Long.rotateLeft(playerHash * 0xBF58476D1CE4E5B9L, 17);
+    }
+
+    private static long mixHash(long h, long value) {
+        h ^= value + 0x9E3779B97F4A7C15L + (h << 6) + (h >>> 2);
+        return h;
+    }
+
+    private void refreshSituationTelemetry(@Nullable Minecraft mc) {
         if (mc == null || mc.level == null) {
+            countdownText = "--:--";
+            countdownFrozen = false;
+            situationModeAndMap = "";
+            lastCountdownSec = Integer.MIN_VALUE;
+            lastCountdownPostRound = false;
+            lastTelemetryGameMode = null;
+            lastTelemetryMapName = null;
             return;
         }
         SREGameWorldComponent game = SREClient.gameComponent;
@@ -809,33 +1133,50 @@ public final class ApplePassengerManifestView implements AutoCloseable {
                 SREGameTimeComponent timeComp = SREGameTimeComponent.KEY.get(mc.level);
                 if (timeComp != null) {
                     int totalSec = Math.max(0, timeComp.getTime() / 20);
-                    countdownText = String.format(Locale.ROOT, "%02d:%02d", totalSec / 60, totalSec % 60);
-                    countdownFrozen = timeComp.isTimeFrozen();
+                    boolean frozen = timeComp.isTimeFrozen();
+                    if (totalSec != lastCountdownSec || lastCountdownPostRound) {
+                        lastCountdownSec = totalSec;
+                        lastCountdownPostRound = false;
+                        countdownText = String.format(Locale.ROOT, "%02d:%02d", totalSec / 60, totalSec % 60);
+                    }
+                    countdownFrozen = frozen;
                 }
             } catch (Throwable ignored) {
             }
         } else if (RoundTextRenderer.endTime > 0) {
-            countdownText = Component.translatable("screen.habitrain_core.passenger_manifest.post_round").getString();
+            if (!lastCountdownPostRound) {
+                lastCountdownPostRound = true;
+                lastCountdownSec = Integer.MIN_VALUE;
+                countdownText = Component.translatable("screen.habitrain_core.passenger_manifest.post_round").getString();
+            }
+            countdownFrozen = false;
+        } else if (lastCountdownSec != Integer.MIN_VALUE || lastCountdownPostRound) {
+            lastCountdownSec = Integer.MIN_VALUE;
+            lastCountdownPostRound = false;
+            countdownText = "--:--";
+            countdownFrozen = false;
         }
 
-        String modeLabel = "";
-        if (game != null && game.getGameMode() != null) {
-            GameMode gm = game.getGameMode();
-            if (gm.identifier != null) {
+        GameMode gm = game != null ? game.getGameMode() : null;
+        String mapName = (SREClient.areaComponent != null && SREClient.areaComponent.mapName != null
+                && !SREClient.areaComponent.mapName.isBlank())
+                ? SREClient.areaComponent.mapName
+                : "";
+        if (gm != lastTelemetryGameMode || !Objects.equals(mapName, lastTelemetryMapName)) {
+            lastTelemetryGameMode = gm;
+            lastTelemetryMapName = mapName;
+            String modeLabel = "";
+            if (gm != null && gm.identifier != null) {
                 String path = gm.identifier.getPath();
                 String key = "gamemode.starrailexpress." + path;
                 Component tr = Component.translatable(key);
                 modeLabel = tr.getString().equals(key) ? path.toUpperCase(Locale.ROOT) : tr.getString();
             }
-        }
-        String mapLabel = (SREClient.areaComponent != null && SREClient.areaComponent.mapName != null
-                && !SREClient.areaComponent.mapName.isBlank())
-                ? SREClient.areaComponent.mapName
-                : "";
-        if (!modeLabel.isEmpty() && !mapLabel.isEmpty()) {
-            situationModeAndMap = modeLabel + " \u00B7 " + mapLabel;
-        } else {
-            situationModeAndMap = !mapLabel.isEmpty() ? mapLabel : modeLabel;
+            if (!modeLabel.isEmpty() && !mapName.isEmpty()) {
+                situationModeAndMap = modeLabel + " \u00B7 " + mapName;
+            } else {
+                situationModeAndMap = !mapName.isEmpty() ? mapName : modeLabel;
+            }
         }
     }
 
@@ -933,14 +1274,21 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             int roleType = exposedRole != null ? PlayerRoleWeightManager.getRoleType(exposedRole) : 0;
             RoleFactionDisplay faction = exposedRole != null ? RoleFactionDisplay.classify(exposedRole) : null;
 
-            List<SREModifier> visibleMods = new ArrayList<>();
+            List<SREModifier> visibleMods = List.of();
             if (modComp != null && (access.allModifiersVisible() || access.displayableModifiersVisible())) {
-                for (SREModifier mod : HMLModifiers.MODIFIERS) {
-                    if (mod != null && modComp.isModifier(uuid, mod)) {
-                        boolean hidden = WorldModifierComponent.isHiddenModifier(mod);
-                        if (access.canSeeModifier(hidden)) {
-                            visibleMods.add(mod);
+                HashSet<SREModifier> playerMods = modComp.getModifiers().get(uuid);
+                if (playerMods != null && !playerMods.isEmpty()) {
+                    List<SREModifier> collected = new ArrayList<>(playerMods.size());
+                    for (SREModifier mod : HMLModifiers.MODIFIERS) {
+                        if (mod != null && playerMods.contains(mod)) {
+                            boolean hidden = WorldModifierComponent.isHiddenModifier(mod);
+                            if (access.canSeeModifier(hidden)) {
+                                collected.add(mod);
+                            }
                         }
+                    }
+                    if (!collected.isEmpty()) {
+                        visibleMods = List.copyOf(collected);
                     }
                 }
             }
@@ -952,7 +1300,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
                     uuid, playerName, skin, latency,
                     isSelf, alive, resting, isPossessed, canPossess,
                     access, exposedRole, roleType, faction,
-                    List.copyOf(visibleMods), entity
+                    visibleMods, entity
             ));
         }
 
@@ -1078,6 +1426,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         if (mc == null || openedAtMs < 0L) {
             return;
         }
+        perfRenderFrames++;
         Font font = mc.font;
         long now = Util.getMillis();
         lightweight = ClientVisualPreferences.isLightweightInventory();

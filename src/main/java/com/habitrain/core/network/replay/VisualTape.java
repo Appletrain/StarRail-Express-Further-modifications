@@ -14,6 +14,7 @@ public final class VisualTape {
     public static final int SERVER_CAMERA = 14;
     public static final int CORPSE = 15;
     public static final int ENTITY_POSE = 16, ENTITY_APPEARANCE = 17;
+    public static final int MAX_KIND = ENTITY_APPEARANCE;
     private VisualTape() {}
 
     public interface Writer { void write(DataOutputStream out) throws IOException; }
@@ -24,23 +25,131 @@ public final class VisualTape {
         return bytes.toByteArray();
     }
 
+    /** Per-category and per-kind byte & event breakdown for a visual tape. */
+    public record Metrics(
+            long totalBytes,
+            int totalEvents,
+            long worldStreamBytes,
+            long playerStreamBytes,
+            long cameraBytes,
+            long hudBytes,
+            long outlinesBytes,
+            long particleBytes,
+            long worldEventBytes,
+            long playerStateBytes,
+            long hudDiffSavedBytes,
+            int streamCount,
+            int closedStreamCount,
+            boolean limited,
+            boolean roundFull,
+            long[] bytesByKindSnapshot,
+            int[] countByKindSnapshot
+    ) {
+        public long bytesForKind(int kind) {
+            return kind >= 0 && kind < bytesByKindSnapshot.length ? bytesByKindSnapshot[kind] : 0L;
+        }
+
+        public int countForKind(int kind) {
+            return kind >= 0 && kind < countByKindSnapshot.length ? countByKindSnapshot[kind] : 0;
+        }
+    }
+
+    /** Segmented byte sink eliminating doubling reallocations and wasted tail capacity on multi-MiB streams. */
+    private static final class ChunkedByteSink {
+        private static final int INITIAL_CHUNK_BYTES = 1024;
+        private static final int CHUNK_BYTES = 16 * 1024;
+        private final List<byte[]> chunks = new ArrayList<>();
+        private byte[] tail;
+        private int tailUsed;
+        private int totalSize;
+
+        int size() { return totalSize; }
+
+        void write(byte[] src, int off, int len) {
+            int remaining = len;
+            int srcPos = off;
+            while (remaining > 0) {
+                if (tail == null || tailUsed == tail.length) {
+                    int cap = chunks.isEmpty() ? INITIAL_CHUNK_BYTES : CHUNK_BYTES;
+                    tail = new byte[cap];
+                    chunks.add(tail);
+                    tailUsed = 0;
+                }
+                int take = Math.min(remaining, tail.length - tailUsed);
+                System.arraycopy(src, srcPos, tail, tailUsed, take);
+                tailUsed += take;
+                srcPos += take;
+                remaining -= take;
+            }
+            totalSize += len;
+        }
+
+        void writeTo(OutputStream out) throws IOException {
+            int count = chunks.size();
+            for (int i = 0; i < count; i++) {
+                byte[] chunk = chunks.get(i);
+                int n = (i == count - 1) ? tailUsed : chunk.length;
+                if (n > 0) out.write(chunk, 0, n);
+            }
+        }
+    }
+
     public static final class Builder {
         private static final int LIMIT_EVENTS = 400_000;
         private static final int END_VIEW_BYTES = 7;
         private static final int END_VIEW_RESERVE_ROUND = 128 * END_VIEW_BYTES;
-        private final Map<UUID, ByteArrayOutputStream> streams = new HashMap<>();
+        private static final byte[] EMPTY_PAYLOAD = new byte[0];
+        private final Map<UUID, ChunkedByteSink> streams = new HashMap<>();
         private int size;
+        private int totalEvents;
         private final Map<UUID, Integer> counts = new HashMap<>();
         private final Map<UUID, Integer> lastTicks = new HashMap<>();
         private final Map<UUID, byte[]> lastHud = new HashMap<>();
         private final Map<UUID, Integer> hudKey = new HashMap<>();
         private final Set<UUID> full = new HashSet<>();
         private final byte[] headerScratch = new byte[END_VIEW_BYTES];
+        private final long[] bytesByKind = new long[MAX_KIND + 1];
+        private final int[] countByKind = new int[MAX_KIND + 1];
+        private long worldStreamBytes;
+        private long playerStreamBytes;
+        private long hudDiffSavedBytes;
         private boolean limited;
+        private boolean roundFull;
         public int size() { return size; }
         public boolean limited() { return limited; }
         public void markLimited() { limited=true; }
-        public boolean writable(UUID subject) { return !full.contains(subject) && size < MAX_ROUND - END_VIEW_RESERVE_ROUND; }
+        public boolean isRoundFull() { return roundFull || size >= MAX_ROUND - END_VIEW_RESERVE_ROUND; }
+        public boolean isStreamFull(UUID subject) { return subject != null && full.contains(subject); }
+        public boolean writable(UUID subject) { return subject != null && !roundFull && !full.contains(subject) && size < MAX_ROUND - END_VIEW_RESERVE_ROUND; }
+        public Metrics metrics() {
+            long camera = bytesByKind[CAMERA] + bytesByKind[SERVER_CAMERA];
+            long hud = bytesByKind[HUD] + bytesByKind[HUD_DIFF];
+            long outlines = bytesByKind[OUTLINES];
+            long particles = bytesByKind[PARTICLES];
+            long worldEvents = bytesByKind[CLOCK] + bytesByKind[BLOCK] + bytesByKind[TILE]
+                    + bytesByKind[STATE] + bytesByKind[LEVEL_EVENT] + bytesByKind[CORPSE]
+                    + bytesByKind[ENTITY_POSE] + bytesByKind[ENTITY_APPEARANCE];
+            long playerState = bytesByKind[BODY] + bytesByKind[ITEMS] + bytesByKind[END_VIEW];
+            return new Metrics(
+                    size,
+                    totalEvents,
+                    worldStreamBytes,
+                    playerStreamBytes,
+                    camera,
+                    hud,
+                    outlines,
+                    particles,
+                    worldEvents,
+                    playerState,
+                    hudDiffSavedBytes,
+                    streams.size(),
+                    full.size(),
+                    limited,
+                    isRoundFull(),
+                    bytesByKind.clone(),
+                    countByKind.clone()
+            );
+        }
         public void closeLimited(UUID subject, int tick) {
             limited = true;
             if (subject == null || full.contains(subject)) return;
@@ -53,13 +162,21 @@ public final class VisualTape {
                     || size + END_VIEW_BYTES > MAX_ROUND) return;
             int safeTick = Math.max(Math.max(0, tick), lastTicks.getOrDefault(subject, 0));
             lastHud.remove(subject);
-            writeRecord(subject, stream, safeTick, END_VIEW, new byte[0]);
+            writeRecord(subject, stream, safeTick, END_VIEW, EMPTY_PAYLOAD);
         }
         public void append(UUID subject, int tick, int kind, byte[] payload) {
             if (full.contains(subject)) return;
             if (kind == HUD && lastHud.containsKey(subject) && tick-hudKey.getOrDefault(subject,0) < 100) {
                 byte[] diff = differenceIfSmaller(lastHud.get(subject), payload);
-                if (diff != null) { append(subject, tick, HUD_DIFF, diff); lastHud.put(subject, payload); return; }
+                if (diff != null) {
+                    int sizeBefore = size;
+                    append(subject, tick, HUD_DIFF, diff);
+                    if (size > sizeBefore) {
+                        hudDiffSavedBytes += Math.max(0, payload.length - diff.length);
+                    }
+                    lastHud.put(subject, payload);
+                    return;
+                }
             }
             if (kind == END_VIEW) lastHud.remove(subject);
             int length = END_VIEW_BYTES + payload.length;
@@ -67,11 +184,18 @@ public final class VisualTape {
             boolean reserveEndView = !WORLD.equals(subject) && kind != END_VIEW;
             int roundLimit = kind == END_VIEW ? MAX_ROUND : MAX_ROUND - END_VIEW_RESERVE_ROUND;
             int eventLimit = reserveEndView ? LIMIT_EVENTS - 1 : LIMIT_EVENTS;
-            if (size + length > roundLimit || counts.getOrDefault(subject, 0) >= eventLimit) {
+            if (size + length > roundLimit) {
+                if (kind != END_VIEW) {
+                    roundFull = true;
+                }
                 closeLimited(subject, tick);
                 return;
             }
-            var stream = streams.computeIfAbsent(subject, ignored -> new ByteArrayOutputStream());
+            if (counts.getOrDefault(subject, 0) >= eventLimit) {
+                closeLimited(subject, tick);
+                return;
+            }
+            var stream = streams.computeIfAbsent(subject, ignored -> new ChunkedByteSink());
             int streamLimit = reserveEndView ? MAX_STREAM - END_VIEW_BYTES : MAX_STREAM;
             if (stream.size() + length > streamLimit) {
                 closeLimited(subject, tick);
@@ -81,7 +205,7 @@ public final class VisualTape {
             writeRecord(subject, stream, safeTick, kind, payload);
             if (kind == HUD) { lastHud.put(subject, payload); hudKey.put(subject, safeTick); }
         }
-        private void writeRecord(UUID subject, ByteArrayOutputStream stream, int tick, int kind, byte[] payload) {
+        private void writeRecord(UUID subject, ChunkedByteSink stream, int tick, int kind, byte[] payload) {
             int len = payload.length;
             headerScratch[0] = (byte) (tick >>> 24);
             headerScratch[1] = (byte) (tick >>> 16);
@@ -94,7 +218,15 @@ public final class VisualTape {
             if (len > 0) {
                 stream.write(payload, 0, len);
             }
-            size += END_VIEW_BYTES + len;
+            int recordBytes = END_VIEW_BYTES + len;
+            size += recordBytes;
+            totalEvents++;
+            if (kind >= 0 && kind <= MAX_KIND) {
+                bytesByKind[kind] += recordBytes;
+                countByKind[kind]++;
+            }
+            if (WORLD.equals(subject)) worldStreamBytes += recordBytes;
+            else playerStreamBytes += recordBytes;
             counts.merge(subject, 1, Integer::sum);
             lastTicks.put(subject, tick);
         }
@@ -105,7 +237,7 @@ public final class VisualTape {
             Map<UUID, byte[]> result = new LinkedHashMap<>();
             for (var entry : streams.entrySet()) {
                 if (!WORLD.equals(entry.getKey()) && !participants.contains(entry.getKey())) continue;
-                var packed = new ByteArrayOutputStream();
+                var packed = new ByteArrayOutputStream(Math.max(256, entry.getValue().size() / 4));
                 try (var out = new DataOutputStream(new DeflaterOutputStream(packed))) {
                     out.writeInt(MAGIC); entry.getValue().writeTo(out);
                 }

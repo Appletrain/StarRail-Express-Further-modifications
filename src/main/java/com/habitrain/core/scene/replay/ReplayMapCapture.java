@@ -51,6 +51,7 @@ public final class ReplayMapCapture {
     private static final class ChunkWork {
         final ChunkPos pos;
         int y;
+        boolean initialVisited;
         ChunkWork(ChunkPos pos, int y) { this.pos = pos; this.y = y; }
     }
 
@@ -98,8 +99,13 @@ public final class ReplayMapCapture {
                 continue;
             }
             remaining.remove(key);
-            var liveChunk = chunk != null ? chunk : level.getChunkSource().getChunkNow(work.pos.x, work.pos.z);
-            if (liveChunk != null) initial.accept(liveChunk, work.y);
+            if (!work.initialVisited) {
+                var liveChunk = chunk != null ? chunk : level.getChunkSource().getChunkNow(work.pos.x, work.pos.z);
+                if (liveChunk != null) {
+                    work.initialVisited = true;
+                    initial.accept(liveChunk, work.y);
+                }
+            }
             original.remove(key);
             PalettedContainer<BlockState> states = frozen;
             if (states == null && chunk != null) {

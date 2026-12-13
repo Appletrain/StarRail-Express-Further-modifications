@@ -109,12 +109,26 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
     private volatile int lastConfiguredOrbitInstances = 0;
     private volatile int lastVisibleOrbitInstances = 0;
     private long renderFrameSeq = 0L;
+    private final SceneRenderTelemetry renderTelemetry = new SceneRenderTelemetry();
     private final Vector3f scratchBatchCenter = new Vector3f();
-    private final Vector3f scratchFrustumPoint = new Vector3f();
-    private final List<VisibleBatch> visibleBatchScratch = new ArrayList<>();
+    private final double[] scratchWorldAabb = new double[6];
+    private final double[] scratchAnchorPos = new double[3];
+    private final List<RenderSubmission> submissionScratch = new ArrayList<>();
+    private final List<RenderSubmission> translucentSubmissionScratch = new ArrayList<>();
+    private final List<VisibleBatchSlot> visibleBatchPool = new ArrayList<>();
+    private int visibleBatchCount;
     private final Set<SceneMaterialKey> customOpaqueKeyScratch = new LinkedHashSet<>();
 
-    private record VisibleBatch(SceneMeshSet mesh, float offsetX, float offsetY, float offsetZ) {}
+    private static final class VisibleBatchSlot {
+        SceneMeshSet mesh;
+        float offsetX;
+        float offsetY;
+        float offsetZ;
+    }
+
+    private static final Comparator<RenderSubmission> FAR_TO_NEAR_TRANSLUCENT =
+            Comparator.comparingDouble(RenderSubmission::camDistSq).reversed();
+
     private record AnchoredProfileCache(long revision, SceneProfile profile) {}
 
     private SceneRenderRuntime() {}
@@ -205,6 +219,17 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
 
     /** 最近一帧因视锥裁剪而未提交的批次估算字节数。 */
     public long getLastCulledBatchBytes() { return lastCulledBatchBytes; }
+
+    /** 合并渲染帧、显存峰值与网格上传调度器的完整性能遥测快照（S5-03）。 */
+    public SceneRenderTelemetry.Snapshot getRenderTelemetry() {
+        return renderTelemetry.combinedWithBuildTelemetry(SceneBuildScheduler.getInstance().telemetry());
+    }
+
+    /** 重置渲染、上传与显存峰值计数（供新一轮对照测试清零）。 */
+    public void resetRenderTelemetryPeaks() {
+        renderTelemetry.resetPeaks();
+        SceneBuildScheduler.getInstance().telemetry().resetPeaks();
+    }
 
     /** 见到的服务端场景协议版本；决定客户端能不能发起增量补丁协商。 */
     private volatile int lastServerProtocolVersion = com.habitrain.core.scene.network.SceneProtocol.LEGACY_VERSION;
@@ -656,13 +681,14 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
      * 不会与正在进行的绘制交错。</p>
      */
     private void enforceMeshBudget() {
+        long total = totalMeshBytes();
+        renderTelemetry.recordMeshBytes(total);
         long quota = meshCacheQuotaBytes;
         if (quota < 0L) {
             applyClientConfig();
             quota = meshCacheQuotaBytes;
         }
         if (quota <= 0L) return;
-        long total = totalMeshBytes();
         if (total <= quota) return;
 
         Set<String> wanted = wantedHashes();
@@ -681,6 +707,7 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
             removed.close();
             LOGGER.debug("按显存配额淘汰附加场景网格: hash={}", shortHash(hash));
         }
+        renderTelemetry.recordMeshBytes(total);
         if (total > quota) {
             LOGGER.debug("场景网格显存仍在配额之上（在用网格不可淘汰）: used={} MiB, quota={} MiB",
                     total / (1024 * 1024), quota / (1024 * 1024));
@@ -1028,86 +1055,118 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
         Frustum frustum = context.frustum();
         float partialTick = context.tickCounter().getGameTimeDeltaPartialTick(true);
 
-        List<RenderSubmission> submissions = new ArrayList<>();
+        long renderStartNanos = System.nanoTime();
+        List<RenderSubmission> submissions = submissionScratch;
+        submissions.clear();
+        translucentSubmissionScratch.clear();
 
-        boolean active = previewActive || (currentState != null && currentState.isActive());
-        if (active) {
-            String expectedHash = previewActive ? previewAssetHash : currentState.getAssetHash();
-            boolean primaryMeshReady = currentMeshSet != null && !currentMeshSet.isEmpty()
-                    && !currentMeshSet.isClosed() && expectedHash != null && !expectedHash.isBlank()
-                    && Objects.equals(expectedHash, loadedAssetHash);
-            SceneProfile profile = previewActive ? previewProfile : currentState.getProfile();
-            if (primaryMeshReady && profile != null && profile.isEnabled()) {
-                double elapsedSeconds;
-                if (previewActive) {
-                    elapsedSeconds = Math.max(0L, System.nanoTime() - previewStartNanos) / 1_000_000_000.0;
-                } else {
-                    long clientGameTime = mc.level != null ? mc.level.getGameTime() : 0L;
-                    elapsedSeconds = currentState.calculateElapsedSeconds(clientGameTime, partialTick);
+        try {
+            boolean active = previewActive || (currentState != null && currentState.isActive());
+            if (active) {
+                String expectedHash = previewActive ? previewAssetHash : currentState.getAssetHash();
+                boolean primaryMeshReady = currentMeshSet != null && !currentMeshSet.isEmpty()
+                        && !currentMeshSet.isClosed() && expectedHash != null && !expectedHash.isBlank()
+                        && Objects.equals(expectedHash, loadedAssetHash);
+                SceneProfile profile = previewActive ? previewProfile : currentState.getProfile();
+                if (primaryMeshReady && profile != null && profile.isEnabled()) {
+                    double elapsedSeconds;
+                    if (previewActive) {
+                        elapsedSeconds = Math.max(0L, System.nanoTime() - previewStartNanos) / 1_000_000_000.0;
+                    } else {
+                        long clientGameTime = mc.level != null ? mc.level.getGameTime() : 0L;
+                        elapsedSeconds = currentState.calculateElapsedSeconds(clientGameTime, partialTick);
+                    }
+                    collectSceneSubmissions(currentMeshSet, viewMatrix, camPos, frustum,
+                            profile, elapsedSeconds, true, submissions);
                 }
-                collectSceneSubmissions(currentMeshSet, viewMatrix, camPos, frustum,
-                        profile, elapsedSeconds, true, submissions);
             }
-        }
 
-        if (!previewActive) {
-            collectAdditionalScenes(viewMatrix, camPos, frustum, partialTick, submissions);
-            collectDynamicInstances(viewMatrix, camPos, frustum, partialTick, submissions);
-        }
-
-        if (submissions.isEmpty()) {
-            return;
-        }
-
-        try (var stateGuard = com.habitrain.core.client.render.ClientRenderState.capture()) {
-            SceneMeshSet.beginRenderFrame(++renderFrameSeq);
-            try {
-                int frameTotalBatches = 0;
-                int frameDrawnBatches = 0;
-                long frameCulledBatchBytes = 0L;
-                boolean anyBatched = false;
-
-                // 第一阶段：先绘制全部场景实例/副本的不透明与裁切层，防止后绘制副本的不透明面遮挡先绘制副本的半透明面
-                for (RenderSubmission sub : submissions) {
-                    if (sub.mesh().isBatched()) {
-                        anyBatched = true;
-                    }
-                    try (var modelScope = SceneShaders.model(sub.modelMatrix())) {
-                        BatchStats stats = drawMeshInstanceOpaque(
-                                sub.mesh(), sub.modelMatrix(), sub.modelView(), projectionMatrix,
-                                camPos, frustum, sub.chunkOffsetX(), sub.chunkOffsetY(), sub.chunkOffsetZ());
-                        frameTotalBatches += stats.total();
-                        frameDrawnBatches += stats.drawn();
-                        frameCulledBatchBytes += stats.culledBytes();
-                    }
-                }
-                if (anyBatched) {
-                    lastTotalBatches = frameTotalBatches;
-                    lastDrawnBatches = frameDrawnBatches;
-                    lastCulledBatchBytes = frameCulledBatchBytes;
-                }
-
-                // 第二阶段：收集启用了半透明渲染的全部实例/副本，按包围球中心离相机从远到近排序后统一绘制半透明层
-                List<RenderSubmission> translucentSubmissions = new ArrayList<>(submissions.size());
-                for (RenderSubmission sub : submissions) {
-                    if (sub.renderTranslucent()) {
-                        translucentSubmissions.add(sub);
-                    }
-                }
-                if (translucentSubmissions.size() > 1) {
-                    translucentSubmissions.sort(Comparator.comparingDouble((RenderSubmission sub) ->
-                            sub.bounds().distanceSquaredTo(camPos.x, camPos.y, camPos.z)).reversed());
-                }
-                for (RenderSubmission sub : translucentSubmissions) {
-                    try (var modelScope = SceneShaders.model(sub.modelMatrix())) {
-                        drawMeshInstanceTranslucent(
-                                sub.mesh(), sub.modelView(), projectionMatrix, true,
-                                sub.chunkOffsetX(), sub.chunkOffsetY(), sub.chunkOffsetZ());
-                    }
-                }
-            } finally {
-                SceneMeshSet.endRenderFrame();
+            if (!previewActive) {
+                collectAdditionalScenes(viewMatrix, camPos, frustum, partialTick, submissions);
+                collectDynamicInstances(viewMatrix, camPos, frustum, partialTick, submissions);
             }
+
+            if (submissions.isEmpty()) {
+                lastTotalBatches = 0;
+                lastDrawnBatches = 0;
+                lastCulledBatchBytes = 0L;
+                renderTelemetry.recordEmptyRenderFrame();
+                return;
+            }
+
+            try (var stateGuard = com.habitrain.core.client.render.ClientRenderState.capture()) {
+                SceneMeshSet.beginRenderFrame(++renderFrameSeq);
+                try {
+                    int frameTotalBatches = 0;
+                    int frameDrawnBatches = 0;
+                    long frameCulledBatchBytes = 0L;
+                    boolean anyBatched = false;
+
+                    // 第一阶段：先绘制全部场景实例/副本的不透明与裁切层，防止后绘制副本的不透明面遮挡先绘制副本的半透明面
+                    for (int i = 0; i < submissions.size(); i++) {
+                        RenderSubmission sub = submissions.get(i);
+                        if (sub.mesh().isBatched()) {
+                            anyBatched = true;
+                        }
+                        try (var modelScope = SceneShaders.model(sub.modelMatrix())) {
+                            drawMeshInstanceOpaque(
+                                    sub.mesh(), sub.modelMatrix(), sub.modelView(), projectionMatrix,
+                                    camPos, frustum, sub.chunkOffsetX(), sub.chunkOffsetY(), sub.chunkOffsetZ());
+                            frameTotalBatches += opaqueStepTotalBatches;
+                            frameDrawnBatches += opaqueStepDrawnBatches;
+                            frameCulledBatchBytes += opaqueStepCulledBatchBytes;
+                        }
+                    }
+                    if (anyBatched) {
+                        lastTotalBatches = frameTotalBatches;
+                        lastDrawnBatches = frameDrawnBatches;
+                        lastCulledBatchBytes = frameCulledBatchBytes;
+                    } else {
+                        lastTotalBatches = 0;
+                        lastDrawnBatches = 0;
+                        lastCulledBatchBytes = 0L;
+                    }
+
+                    // 第二阶段：仅收集真正持有半透明几何且启用了半透明渲染的实例/副本，按预计算距离从远到近排序后统一绘制
+                    for (int i = 0; i < submissions.size(); i++) {
+                        RenderSubmission sub = submissions.get(i);
+                        if (sub.renderTranslucent() && sub.mesh().hasAnyTranslucent()) {
+                            translucentSubmissionScratch.add(sub);
+                        }
+                    }
+                    if (translucentSubmissionScratch.size() > 1) {
+                        translucentSubmissionScratch.sort(FAR_TO_NEAR_TRANSLUCENT);
+                    }
+                    for (int i = 0; i < translucentSubmissionScratch.size(); i++) {
+                        RenderSubmission sub = translucentSubmissionScratch.get(i);
+                        try (var modelScope = SceneShaders.model(sub.modelMatrix())) {
+                            drawMeshInstanceTranslucent(
+                                    sub.mesh(), sub.modelView(), projectionMatrix, true,
+                                    sub.chunkOffsetX(), sub.chunkOffsetY(), sub.chunkOffsetZ());
+                        }
+                    }
+
+                    long renderElapsedNanos = Math.max(0L, System.nanoTime() - renderStartNanos);
+                    renderTelemetry.recordFrameRender(
+                            frameTotalBatches,
+                            frameDrawnBatches,
+                            Math.max(0, frameTotalBatches - frameDrawnBatches),
+                            frameCulledBatchBytes,
+                            submissions.size(),
+                            translucentSubmissionScratch.size(),
+                            SceneMeshSet.frameTranslucentSorts(),
+                            SceneMeshSet.frameTranslucentSortCacheHits(),
+                            SceneMeshSet.frameTranslucentIndexUploads(),
+                            SceneMeshSet.frameTranslucentSortNanos(),
+                            renderElapsedNanos
+                    );
+                } finally {
+                    SceneMeshSet.endRenderFrame();
+                }
+            }
+        } finally {
+            submissions.clear();
+            translucentSubmissionScratch.clear();
         }
     }
 
@@ -1216,18 +1275,24 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
     }
 
     /** 解析锚点目标的世界坐标；目标不在本地世界时返回 {@code null}（调用方回退静态原点）。 */
-    private static double[] resolveAnchorPosition(SceneInstanceAnchor anchor) {
+    private double[] resolveAnchorPosition(SceneInstanceAnchor anchor) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return null;
         if (anchor.isPlayer()) {
             var player = mc.level.getPlayerByUUID(anchor.playerId());
             if (player == null) return null;
-            return new double[]{player.getX(), player.getY(), player.getZ()};
+            scratchAnchorPos[0] = player.getX();
+            scratchAnchorPos[1] = player.getY();
+            scratchAnchorPos[2] = player.getZ();
+            return scratchAnchorPos;
         }
         if (anchor.isEntity()) {
             var entity = mc.level.getEntity(anchor.entityId());
             if (entity == null) return null;
-            return new double[]{entity.getX(), entity.getY(), entity.getZ()};
+            scratchAnchorPos[0] = entity.getX();
+            scratchAnchorPos[1] = entity.getY();
+            scratchAnchorPos[2] = entity.getZ();
+            return scratchAnchorPos;
         }
         return null;
     }
@@ -1245,20 +1310,25 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
             SceneAmbientSoundController.getInstance().retainOnly(Map.of());
             return;
         }
-        String dimensionKey = mc.level.dimension().location().toString();
-        Map<String, SceneSoundSettings> desired = new java.util.LinkedHashMap<>();
+        List<SceneInstance> instances = sortedDynamicInstances;
+        Map<String, SceneSoundSettings> desired = null;
         SceneShakeSettings bestShake = null;
-        for (SceneInstance instance : sortedDynamicInstances) {
-            if (!instance.belongsTo(dimensionKey)) continue;
-            SceneProfile profile = instance.profile();
-            if (profile == null || !profile.isEnabled()) continue;
-            SceneSoundSettings sound = profile.getOutsideSound();
-            if (sound != null && sound.isEnabled()) {
-                desired.put(SceneAmbientSoundController.instanceKey(instance.id()), sound);
-            }
-            if (profile.getShake() != null && profile.getShake().isEnabled()) {
-                // sortedDynamicInstances 已按 priority 升序：取最后一个 = 渲染层级最高者。
-                bestShake = profile.getShake();
+        if (!instances.isEmpty()) {
+            String dimensionKey = mc.level.dimension().location().toString();
+            for (int i = 0, n = instances.size(); i < n; i++) {
+                SceneInstance instance = instances.get(i);
+                if (!instance.belongsTo(dimensionKey)) continue;
+                SceneProfile profile = instance.profileRaw();
+                if (profile == null || !profile.isEnabled()) continue;
+                SceneSoundSettings sound = profile.getOutsideSound();
+                if (sound != null && sound.isEnabled()) {
+                    if (desired == null) desired = new java.util.LinkedHashMap<>();
+                    desired.put(SceneAmbientSoundController.instanceKey(instance.id()), sound);
+                }
+                if (profile.getShake() != null && profile.getShake().isEnabled()) {
+                    // sortedDynamicInstances 已按 priority 升序：取最后一个 = 渲染层级最高者。
+                    bestShake = profile.getShake();
+                }
             }
         }
 
@@ -1270,7 +1340,7 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
         }
 
         // 维修模式/无实例时清空，其余保持"期望集合"，音轨自身负责淡入淡出。
-        SceneAmbientSoundController.getInstance().retainOnly(desired);
+        SceneAmbientSoundController.getInstance().retainOnly(desired == null ? Map.of() : desired);
     }
 
     private void collectAdditionalScenes(Matrix4f viewMatrix, Vec3 camPos, Frustum frustum,
@@ -1327,7 +1397,8 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
         float chunkOffsetY = computeChunkOffset(renderY, bounds.centerY() - camPos.y, sizeY, rot, false, 0.0);
         float chunkOffsetZ = computeChunkOffset(renderZ, bounds.centerZ() - camPos.z, sizeZ, rot, false, 0.0);
 
-        out.add(new RenderSubmission(mesh, modelMatrix, modelView, bounds, renderTranslucent,
+        out.add(new RenderSubmission(mesh, modelMatrix, modelView,
+                bounds.distanceSquaredTo(camPos.x, camPos.y, camPos.z), renderTranslucent,
                 chunkOffsetX, chunkOffsetY, chunkOffsetZ));
     }
 
@@ -1343,12 +1414,40 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
         return (float) (relativeCenterAxis - localCenterAxis);
     }
 
-    private record BatchStats(int total, int drawn, long culledBytes) {}
+    private int opaqueStepTotalBatches;
+    private int opaqueStepDrawnBatches;
+    private long opaqueStepCulledBatchBytes;
 
-    private BatchStats drawMeshInstanceOpaque(SceneMeshSet mesh, Matrix4f modelMatrix, Matrix4f modelView,
-                                              Matrix4f projMat, Vec3 camPos, Frustum frustum,
-                                              float chunkOffsetX, float chunkOffsetY, float chunkOffsetZ) {
-        if (mesh == null) return new BatchStats(0, 0, 0L);
+    private VisibleBatchSlot acquireVisibleBatchSlot(SceneMeshSet mesh, float offsetX, float offsetY, float offsetZ) {
+        VisibleBatchSlot slot;
+        if (visibleBatchCount < visibleBatchPool.size()) {
+            slot = visibleBatchPool.get(visibleBatchCount);
+        } else {
+            slot = new VisibleBatchSlot();
+            visibleBatchPool.add(slot);
+        }
+        visibleBatchCount++;
+        slot.mesh = mesh;
+        slot.offsetX = offsetX;
+        slot.offsetY = offsetY;
+        slot.offsetZ = offsetZ;
+        return slot;
+    }
+
+    private void releaseVisibleBatchSlots() {
+        for (int i = 0; i < visibleBatchCount; i++) {
+            visibleBatchPool.get(i).mesh = null;
+        }
+        visibleBatchCount = 0;
+    }
+
+    private void drawMeshInstanceOpaque(SceneMeshSet mesh, Matrix4f modelMatrix, Matrix4f modelView,
+                                        Matrix4f projMat, Vec3 camPos, Frustum frustum,
+                                        float chunkOffsetX, float chunkOffsetY, float chunkOffsetZ) {
+        opaqueStepTotalBatches = 0;
+        opaqueStepDrawnBatches = 0;
+        opaqueStepCulledBatchBytes = 0L;
+        if (mesh == null) return;
         if (mesh.isBatched()) {
             int total = 0;
             int drawn = 0;
@@ -1356,7 +1455,7 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
             boolean hasSolid = false;
             boolean hasCutoutMipped = false;
             boolean hasCutout = false;
-            visibleBatchScratch.clear();
+            visibleBatchCount = 0;
             customOpaqueKeyScratch.clear();
             try {
                 for (SceneMeshSet.Batch batch : mesh.batches()) {
@@ -1376,30 +1475,30 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
                     float batchOffsetZ = scratchBatchCenter.z - bCenterZ;
 
                     SceneMeshSet batchMesh = batch.mesh();
-                    visibleBatchScratch.add(new VisibleBatch(batchMesh, batchOffsetX, batchOffsetY, batchOffsetZ));
+                    acquireVisibleBatchSlot(batchMesh, batchOffsetX, batchOffsetY, batchOffsetZ);
                     if (!hasSolid && batchMesh.hasLayer(SceneMeshSet.Layer.SOLID)) hasSolid = true;
                     if (!hasCutoutMipped && batchMesh.hasLayer(SceneMeshSet.Layer.CUTOUT_MIPPED)) hasCutoutMipped = true;
                     if (!hasCutout && batchMesh.hasLayer(SceneMeshSet.Layer.CUTOUT)) hasCutout = true;
                     batchMesh.collectCustomOpaqueKeys(customOpaqueKeyScratch);
                 }
                 if (hasSolid) {
-                    drawBatchedOpaqueLayer(visibleBatchScratch, SceneMeshSet.Layer.SOLID, RenderType.solid(), modelView, projMat);
+                    drawBatchedOpaqueLayer(visibleBatchPool, visibleBatchCount, SceneMeshSet.Layer.SOLID, RenderType.solid(), modelView, projMat);
                 }
                 if (hasCutoutMipped) {
-                    drawBatchedOpaqueLayer(visibleBatchScratch, SceneMeshSet.Layer.CUTOUT_MIPPED, RenderType.cutoutMipped(), modelView, projMat);
+                    drawBatchedOpaqueLayer(visibleBatchPool, visibleBatchCount, SceneMeshSet.Layer.CUTOUT_MIPPED, RenderType.cutoutMipped(), modelView, projMat);
                 }
                 if (hasCutout) {
-                    drawBatchedOpaqueLayer(visibleBatchScratch, SceneMeshSet.Layer.CUTOUT, RenderType.cutout(), modelView, projMat);
+                    drawBatchedOpaqueLayer(visibleBatchPool, visibleBatchCount, SceneMeshSet.Layer.CUTOUT, RenderType.cutout(), modelView, projMat);
                 }
                 for (SceneMaterialKey key : customOpaqueKeyScratch) {
                     RenderType rt = key.toRenderType();
                     rt.setupRenderState();
                     try {
                         ShaderInstance baseShader = RenderSystem.getShader();
-                        for (int i = 0; i < visibleBatchScratch.size(); i++) {
-                            VisibleBatch vb = visibleBatchScratch.get(i);
-                            vb.mesh().drawBoundCustomMaterial(key, modelView, projMat, baseShader,
-                                    vb.offsetX(), vb.offsetY(), vb.offsetZ());
+                        for (int i = 0; i < visibleBatchCount; i++) {
+                            VisibleBatchSlot vb = visibleBatchPool.get(i);
+                            vb.mesh.drawBoundCustomMaterial(key, modelView, projMat, baseShader,
+                                    vb.offsetX, vb.offsetY, vb.offsetZ);
                         }
                     } finally {
                         VertexBuffer.unbind();
@@ -1407,10 +1506,13 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
                     }
                 }
             } finally {
-                visibleBatchScratch.clear();
+                releaseVisibleBatchSlots();
                 customOpaqueKeyScratch.clear();
             }
-            return new BatchStats(total, drawn, culledBytes);
+            opaqueStepTotalBatches = total;
+            opaqueStepDrawnBatches = drawn;
+            opaqueStepCulledBatchBytes = culledBytes;
+            return;
         }
         mesh.renderLayer(SceneMeshSet.Layer.SOLID, modelView, projMat, RenderType.solid(),
                 chunkOffsetX, chunkOffsetY, chunkOffsetZ);
@@ -1420,18 +1522,17 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
                 chunkOffsetX, chunkOffsetY, chunkOffsetZ);
         mesh.renderCustomOpaqueBatches(modelView, projMat,
                 chunkOffsetX, chunkOffsetY, chunkOffsetZ);
-        return new BatchStats(0, 0, 0L);
     }
 
-    private static void drawBatchedOpaqueLayer(List<VisibleBatch> batches, SceneMeshSet.Layer layer,
+    private static void drawBatchedOpaqueLayer(List<VisibleBatchSlot> batches, int count, SceneMeshSet.Layer layer,
                                                RenderType renderType, Matrix4f modelView, Matrix4f projMat) {
         renderType.setupRenderState();
         try {
             ShaderInstance baseShader = RenderSystem.getShader();
-            for (int i = 0; i < batches.size(); i++) {
-                VisibleBatch vb = batches.get(i);
-                vb.mesh().drawBoundLayer(layer, modelView, projMat, baseShader,
-                        vb.offsetX(), vb.offsetY(), vb.offsetZ());
+            for (int i = 0; i < count; i++) {
+                VisibleBatchSlot vb = batches.get(i);
+                vb.mesh.drawBoundLayer(layer, modelView, projMat, baseShader,
+                        vb.offsetX, vb.offsetY, vb.offsetZ);
             }
         } finally {
             VertexBuffer.unbind();
@@ -1452,36 +1553,47 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
     /**
      * 批次的世界 AABB 是否与视锥相交。
      *
-     * <p>{@code modelMatrix} 把本地坐标映射到<b>相机相对</b>坐标，所以先变换再补回相机位置，
-     * 得到 frustum 期望的世界坐标。8 个角点全部参与：场景可以带枢轴旋转，只取两个对角点会
-     * 在旋转后得到错误的包围盒。</p>
+     * <p>{@code modelMatrix} 是纯仿射变换（平移 + 旋转），使用 Arvo 分量极值展开直接求变换后世界 AABB，
+     * 数学上与逐一变换 8 个角点严格等价，同时避免 8 次矩阵-向量乘法与临时向量写入。</p>
      */
     private boolean isBatchInFrustum(SceneMeshSet.Batch batch, Matrix4f modelMatrix,
                                      Vec3 camPos, Frustum frustum) {
         if (frustum == null) return true;
-        double minX = Double.POSITIVE_INFINITY;
-        double minY = Double.POSITIVE_INFINITY;
-        double minZ = Double.POSITIVE_INFINITY;
-        double maxX = Double.NEGATIVE_INFINITY;
-        double maxY = Double.NEGATIVE_INFINITY;
-        double maxZ = Double.NEGATIVE_INFINITY;
-        for (int corner = 0; corner < 8; corner++) {
-            scratchFrustumPoint.set(
-                    (corner & 1) == 0 ? (float) batch.minX() : (float) batch.maxX(),
-                    (corner & 2) == 0 ? (float) batch.minY() : (float) batch.maxY(),
-                    (corner & 4) == 0 ? (float) batch.minZ() : (float) batch.maxZ());
-            modelMatrix.transformPosition(scratchFrustumPoint);
-            double x = scratchFrustumPoint.x + camPos.x;
-            double y = scratchFrustumPoint.y + camPos.y;
-            double z = scratchFrustumPoint.z + camPos.z;
-            minX = Math.min(minX, x);
-            minY = Math.min(minY, y);
-            minZ = Math.min(minZ, z);
-            maxX = Math.max(maxX, x);
-            maxY = Math.max(maxY, y);
-            maxZ = Math.max(maxZ, z);
-        }
-        return ((FrustumAccessor) frustum).habitrain$cubeInFrustum(minX, minY, minZ, maxX, maxY, maxZ);
+        transformAffineAabb(
+                modelMatrix,
+                batch.minX(), batch.minY(), batch.minZ(),
+                batch.maxX(), batch.maxY(), batch.maxZ(),
+                camPos.x, camPos.y, camPos.z,
+                scratchWorldAabb);
+        return ((FrustumAccessor) frustum).habitrain$cubeInFrustum(
+                scratchWorldAabb[0], scratchWorldAabb[1], scratchWorldAabb[2],
+                scratchWorldAabb[3], scratchWorldAabb[4], scratchWorldAabb[5]);
+    }
+
+    static void transformAffineAabb(
+            Matrix4f m,
+            double minX, double minY, double minZ,
+            double maxX, double maxY, double maxZ,
+            double camX, double camY, double camZ,
+            double[] out6
+    ) {
+        double a00 = m.m00() * minX, b00 = m.m00() * maxX;
+        double a10 = m.m10() * minY, b10 = m.m10() * maxY;
+        double a20 = m.m20() * minZ, b20 = m.m20() * maxZ;
+        out6[0] = Math.min(a00, b00) + Math.min(a10, b10) + Math.min(a20, b20) + m.m30() + camX;
+        out6[3] = Math.max(a00, b00) + Math.max(a10, b10) + Math.max(a20, b20) + m.m30() + camX;
+
+        double a01 = m.m01() * minX, b01 = m.m01() * maxX;
+        double a11 = m.m11() * minY, b11 = m.m11() * maxY;
+        double a21 = m.m21() * minZ, b21 = m.m21() * maxZ;
+        out6[1] = Math.min(a01, b01) + Math.min(a11, b11) + Math.min(a21, b21) + m.m31() + camY;
+        out6[4] = Math.max(a01, b01) + Math.max(a11, b11) + Math.max(a21, b21) + m.m31() + camY;
+
+        double a02 = m.m02() * minX, b02 = m.m02() * maxX;
+        double a12 = m.m12() * minY, b12 = m.m12() * maxY;
+        double a22 = m.m22() * minZ, b22 = m.m22() * maxZ;
+        out6[2] = Math.min(a02, b02) + Math.min(a12, b12) + Math.min(a22, b22) + m.m32() + camZ;
+        out6[5] = Math.max(a02, b02) + Math.max(a12, b12) + Math.max(a22, b22) + m.m32() + camZ;
     }
 
     private void collectOrbitSubmissions(SceneMeshSet mesh, Matrix4f viewMatrix, Vec3 camPos,
@@ -1531,7 +1643,8 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
             float chunkOffsetZ = computeChunkOffset(renderZ, bounds.centerZ() - camPos.z, sizeZ,
                     rot, transform.rotateModelWithOrbit(), transform.deltaAngleDegrees());
 
-            out.add(new RenderSubmission(mesh, modelMatrix, modelView, bounds, renderTranslucent,
+            out.add(new RenderSubmission(mesh, modelMatrix, modelView,
+                    bounds.distanceSquaredTo(camPos.x, camPos.y, camPos.z), renderTranslucent,
                     chunkOffsetX, chunkOffsetY, chunkOffsetZ));
         }
 
@@ -1544,19 +1657,19 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
             SceneMeshSet mesh,
             Matrix4f modelMatrix,
             Matrix4f modelView,
-            SceneInstanceBounds bounds,
+            double camDistSq,
             boolean renderTranslucent,
             float chunkOffsetX,
             float chunkOffsetY,
             float chunkOffsetZ
     ) {}
 
-    private static void applyOrbitRotation(PoseStack poseStack, SceneOrbitAxis axis, double deltaDegrees) {
+    private static void applyOrbitRotation(Matrix4f mat, SceneOrbitAxis axis, double deltaDegrees) {
         if (Math.abs(deltaDegrees) < 1.0e-5) return;
         switch (axis) {
-            case Y -> poseStack.mulPose(Axis.YP.rotationDegrees((float) -deltaDegrees));
-            case X -> poseStack.mulPose(Axis.XP.rotationDegrees((float) deltaDegrees));
-            case Z -> poseStack.mulPose(Axis.ZP.rotationDegrees((float) -deltaDegrees));
+            case Y -> mat.rotateY((float) Math.toRadians(-deltaDegrees));
+            case X -> mat.rotateX((float) Math.toRadians(deltaDegrees));
+            case Z -> mat.rotateZ((float) Math.toRadians(-deltaDegrees));
         }
     }
 
@@ -1568,10 +1681,9 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
                                           double[] pivot, SceneRotation rotation,
                                           SceneOrbitAxis orbitAxis, double orbitDeltaDegrees,
                                           boolean rotateWithOrbit) {
-        PoseStack poseStack = new PoseStack();
-        poseStack.translate(x, y, z);
+        Matrix4f mat = new Matrix4f().translation((float) x, (float) y, (float) z);
         if (rotateWithOrbit && Math.abs(orbitDeltaDegrees) > 1.0e-4) {
-            applyOrbitRotation(poseStack,
+            applyOrbitRotation(mat,
                     orbitAxis != null ? orbitAxis : SceneOrbitAxis.Y, orbitDeltaDegrees);
         }
 
@@ -1579,25 +1691,25 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
         double py = pivot != null && pivot.length > 1 ? pivot[1] : 0.0;
         double pz = pivot != null && pivot.length > 2 ? pivot[2] : 0.0;
         if (px != 0.0 || py != 0.0 || pz != 0.0) {
-            poseStack.translate(px, py, pz);
-            applyRotation(poseStack, rotation);
-            poseStack.translate(-px, -py, -pz);
+            mat.translate((float) px, (float) py, (float) pz);
+            applyRotation(mat, rotation);
+            mat.translate((float) -px, (float) -py, (float) -pz);
         } else {
-            applyRotation(poseStack, rotation);
+            applyRotation(mat, rotation);
         }
-        return new Matrix4f(poseStack.last().pose());
+        return mat;
     }
 
-    private static void applyRotation(PoseStack poseStack, SceneRotation rot) {
+    private static void applyRotation(Matrix4f mat, SceneRotation rot) {
         if (rot == null) return;
         if (rot.yawDegrees() != 0) {
-            poseStack.mulPose(Axis.YP.rotationDegrees((float) rot.yawDegrees()));
+            mat.rotateY((float) Math.toRadians(rot.yawDegrees()));
         }
         if (rot.pitchDegrees() != 0) {
-            poseStack.mulPose(Axis.XP.rotationDegrees((float) rot.pitchDegrees()));
+            mat.rotateX((float) Math.toRadians(rot.pitchDegrees()));
         }
         if (rot.rollDegrees() != 0) {
-            poseStack.mulPose(Axis.ZP.rotationDegrees((float) rot.rollDegrees()));
+            mat.rotateZ((float) Math.toRadians(rot.rollDegrees()));
         }
     }
 
@@ -1744,6 +1856,7 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
         loadedAssetHash = "";
         if (current != null) current.close();
         if (prepared != null) prepared.close();
+        renderTelemetry.recordMeshBytes(totalMeshBytes());
         // Complete callbacks only after the old ownership has been fully detached.
         for (CompletableFuture<SceneMeshBuilder.MeshBuildResult> build : builds) {
             build.cancel(false);
@@ -1782,11 +1895,19 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
         additionalMeshUseSeq.clear();
         lastConfiguredOrbitInstances = 0;
         lastVisibleOrbitInstances = 0;
+        lastTotalBatches = 0;
+        lastDrawnBatches = 0;
+        lastCulledBatchBytes = 0L;
         manifestsByHash.clear();
         manifestsByMap.clear();
         compatibilityReportsByHash.clear();
         primaryPrefetchWaiters.clear();
+        lastCompatibilityReport = new SceneCompatibilityReport();
+        publishPolicy = com.habitrain.core.api.scene.model.ScenePublishPolicy.STRICT;
+        visibleBatchPool.clear();
+        visibleBatchCount = 0;
         clearMesh();
+        renderTelemetry.resetAll();
     }
 
     private static String shortHash(String hash) {

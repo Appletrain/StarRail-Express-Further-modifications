@@ -21,6 +21,19 @@ public final class SreSceneContextResolver implements SceneContextResolver {
         return MapVoteLoadCoordinator.isLoading(level);
     }
 
+    /** Zero-allocation hot-path probe for lobby tick transitions without constructing a SceneContext. */
+    public static boolean isMatchActiveOrPreparing(ServerLevel level) {
+        if (level == null) return false;
+        if (MapVoteLoadCoordinator.isLoading(level)) return true;
+        try {
+            var gameWorld = io.wifi.starrailexpress.cca.SREGameWorldComponent.KEY.get(level);
+            return gameWorld != null && gameWorld.isRunning();
+        } catch (Throwable t) {
+            LOGGER.debug("读取 SREGameWorldComponent 失败", t);
+            return false;
+        }
+    }
+
     @Override
     public SceneContext resolve(ServerLevel level) {
         if (level == null) {

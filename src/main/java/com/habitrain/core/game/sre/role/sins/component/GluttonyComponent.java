@@ -241,6 +241,7 @@ public final class GluttonyComponent implements RoleComponent, ServerTickingComp
         if (player.level().isClientSide) return;
         if (!(player instanceof ServerPlayer self)) return;
         if (self.isSpectator() || !self.isAlive()) return;
+        if (buffs.isEmpty() && self.getActiveEffectsMap().isEmpty()) return;
         if (!isGluttony(self)) return;
 
         tickBuffs(self);
@@ -281,6 +282,7 @@ public final class GluttonyComponent implements RoleComponent, ServerTickingComp
     }
 
     private void scrubDebuffs(ServerPlayer self) {
+        if (self.getActiveEffectsMap().isEmpty()) return;
         for (Holder<MobEffect> debuff : CLEARABLE_DEBUFFS) {
             MobEffectInstance active = self.getEffect(debuff);
             if (active == null) continue;
