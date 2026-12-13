@@ -2,6 +2,7 @@ package com.habitrain.core.client.gui;
 
 import com.habitrain.core.api.role.v2.RoleFactionDisplay;
 import com.habitrain.core.client.EliminatedRestPromptState;
+import com.habitrain.core.game.sre.rest.ClientRestingPlayersState;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.PassengerRoleVisibilityPolicy.FilterTab;
 import com.habitrain.core.client.gui.PassengerRoleVisibilityPolicy.TargetAccess;
@@ -1074,7 +1075,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
                                              boolean selfResting) {
         boolean isSelf = uuid.equals(selfUuid);
         Player entity = mc.level != null ? mc.level.getPlayerByUUID(uuid) : (isSelf ? mc.player : null);
-        boolean resting = isSelf && selfResting;
+        boolean resting = ClientRestingPlayersState.isResting(uuid) || (isSelf && selfResting);
         boolean alive = resolvePassengerAliveState(
                 uuid, isSelf, resting, info, entity, modComp, viewer.gameRunning(), Map.of());
 
@@ -1252,7 +1253,8 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             }
 
             int latency = info != null ? Math.max(0, info.getLatency()) : 0;
-            boolean resting = isSelf && EliminatedRestPromptState.isResting();
+            boolean resting = ClientRestingPlayersState.isResting(uuid)
+                    || (isSelf && EliminatedRestPromptState.isResting());
 
             boolean alive = resolvePassengerAliveState(
                     uuid, isSelf, resting, info, entity, modComp, viewer.gameRunning(), roundEndDeadMap);

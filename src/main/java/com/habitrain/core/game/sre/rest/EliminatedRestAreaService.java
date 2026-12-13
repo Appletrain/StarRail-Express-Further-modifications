@@ -4,6 +4,7 @@ import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.game.sre.voice.VoiceGroupService;
 import com.habitrain.core.misc.EffectOwnershipTracker;
 import com.habitrain.core.network.EliminatedRestPromptPayload;
+import com.habitrain.core.network.RestingPlayersSyncPayload;
 import com.mojang.brigadier.context.CommandContext;
 import io.wifi.starrailexpress.cca.AreasWorldComponent;
 import io.wifi.starrailexpress.cca.ExtraSlotComponent;
@@ -21,6 +22,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
@@ -32,9 +34,11 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import org.agmas.noellesroles.init.ModEffects;
+import org.jetbrains.annotations.Nullable;
 import pro.fazeclan.river.stupid_express.modifier.refugee.cca.RefugeeComponent;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -115,13 +119,17 @@ public final class EliminatedRestAreaService {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             ServerPlayer player = handler.getPlayer();
             if (player != null) {
-                if (isResting(player)) {
+                boolean wasResting = isResting(player);
+                if (wasResting) {
                     if (EffectOwnershipTracker.release(player.getUUID(), ModEffects.SKILL_BANED, REST_SKILL_SEAL_OWNER)) {
                         player.removeEffect(ModEffects.SKILL_BANED);
                     }
                     clearPlayerInventoryAndEffects(player);
                 }
                 handleDisconnect(player.getUUID());
+                if (wasResting) {
+                    RestingPlayersSyncPayload.broadcast(server, RESTING_MATCH_LEVELS.keySet());
+                }
             }
         });
         com.habitrain.core.api.role.v2.SkillTargetGuardApi.registerServerGuard((caster, targetUuid) -> {
@@ -147,6 +155,8 @@ public final class EliminatedRestAreaService {
             }
             restoreAfterReconnect(player, server);
             syncPrompt(player, true);
+            RestingPlayersSyncPayload.sendTo(player, RESTING_MATCH_LEVELS.keySet());
+            refreshGameModeViewForRecipient(player, server);
         });
         ServerTickEvents.END_SERVER_TICK.register(EliminatedRestAreaService::syncPromptStates);
 
@@ -205,6 +215,17 @@ public final class EliminatedRestAreaService {
      */
     public static boolean isResting(ServerPlayer player) {
         return player != null && RESTING_MATCH_LEVELS.containsKey(player.getUUID());
+    }
+
+    /** Fast-path guard for outbound {@code ClientboundPlayerInfoUpdatePacket} rewriting. */
+    public static boolean hasAnyRestingOrEntering() {
+        return !RESTING_MATCH_LEVELS.isEmpty() || !ENTERING_REST_PLAYERS.isEmpty();
+    }
+
+    /** True while {@code playerId} is either already resting or mid-transition into rest. */
+    public static boolean isRestingOrEntering(@Nullable UUID playerId) {
+        return playerId != null
+                && (RESTING_MATCH_LEVELS.containsKey(playerId) || ENTERING_REST_PLAYERS.contains(playerId));
     }
 
     /** The physical spectator-to-adventure transition while entering rest is not a revival. */
@@ -323,6 +344,7 @@ public final class EliminatedRestAreaService {
         HabiTrainCore.LOGGER.info(
                 "[EliminatedRest] {} cleared eliminated/rest state for upstream revival in {}",
                 player.getGameProfile().getName(), player.serverLevel().dimension().location());
+        refreshVisibilityOnLeaveRest(player, player.getServer());
         syncPrompt(player, true);
     }
 
@@ -359,13 +381,16 @@ public final class EliminatedRestAreaService {
             return;
         }
         restoreStashedLoadout(player);
-        RESTING_MATCH_LEVELS.remove(playerId);
+        boolean wasResting = RESTING_MATCH_LEVELS.remove(playerId) != null;
         ELIMINATED_PLAYERS.remove(playerId);
         ELIMINATED_MATCH_LEVELS.remove(playerId);
         REVIVING_PLAYERS.remove(playerId);
         PROMPT_STATES.remove(playerId);
         TOGGLE_COOLDOWN_UNTIL.remove(playerId);
         VoiceGroupService.resetPlayerVoiceGroup(playerId);
+        if (wasResting) {
+            refreshVisibilityOnLeaveRest(player, player.getServer());
+        }
         syncPrompt(player, true);
     }
 
@@ -462,8 +487,11 @@ public final class EliminatedRestAreaService {
             SREGameWorldComponent matchWorld = matchLevel == null
                     ? null : SREGameWorldComponent.KEY.get(matchLevel);
             if (matchLevel == null || matchWorld == null || !matchWorld.isRunning()) {
-                RESTING_MATCH_LEVELS.remove(player.getUUID());
+                boolean wasResting = RESTING_MATCH_LEVELS.remove(player.getUUID()) != null;
                 clearPlayerInventoryAndEffects(player);
+                if (wasResting) {
+                    refreshVisibilityOnLeaveRest(player, player.getServer());
+                }
                 syncPrompt(player, true);
                 return ToggleResult.NOT_RUNNING;
             }
@@ -505,12 +533,19 @@ public final class EliminatedRestAreaService {
         keepRestSkillSeal(player);
         ENTERING_REST_PLAYERS.add(player.getUUID());
         try {
-            player.setGameMode(GameType.ADVENTURE);
+            // Record rest occupancy BEFORE setGameMode(ADVENTURE) so outbound UPDATE_GAME_MODE
+            // packets are immediately spoofed to SPECTATOR for non-resting match players while
+            // staying real ADVENTURE for self and co-resting players.
             RESTING_MATCH_LEVELS.put(player.getUUID(), matchLevel.dimension());
             ELIMINATED_MATCH_LEVELS.putIfAbsent(player.getUUID(), matchLevel.dimension());
+            player.setGameMode(GameType.ADVENTURE);
+        } catch (Throwable t) {
+            RESTING_MATCH_LEVELS.remove(player.getUUID());
+            throw t;
         } finally {
             ENTERING_REST_PLAYERS.remove(player.getUUID());
         }
+        refreshVisibilityOnEnterRest(player, player.getServer());
         VoiceGroupService.ensureSpectatorVoiceGroup(player.getUUID());
         org.agmas.noellesroles.game.roles.innocence.singer.SingerPlayerComponent.onPlayerStopped(player);
         org.agmas.noellesroles.game.roles.innocence.singer.SingerPlayerComponent.stopAllMusicForPlayer(player);
@@ -548,7 +583,52 @@ public final class EliminatedRestAreaService {
                 spawn == null ? "<missing>" : "(" + spawn.pos.x + ", " + spawn.pos.y + ", " + spawn.pos.z + ")");
 
         VoiceGroupService.ensureSpectatorVoiceGroup(player.getUUID());
+        refreshGameModeViewForRecipient(player, player.getServer());
+        RestingPlayersSyncPayload.broadcast(player.getServer(), RESTING_MATCH_LEVELS.keySet());
         syncPrompt(player, true);
+    }
+
+    private static void refreshVisibilityOnEnterRest(ServerPlayer player, @Nullable MinecraftServer server) {
+        if (player == null || server == null) {
+            return;
+        }
+        refreshGameModeViewForRecipient(player, server);
+        RestingPlayersSyncPayload.broadcast(server, RESTING_MATCH_LEVELS.keySet());
+    }
+
+    private static void refreshVisibilityOnLeaveRest(ServerPlayer player, @Nullable MinecraftServer server) {
+        if (player == null || server == null) {
+            return;
+        }
+        if (server.getPlayerList() != null) {
+            server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(
+                    ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE, player));
+        }
+        refreshGameModeViewForRecipient(player, server);
+        RestingPlayersSyncPayload.broadcast(server, RESTING_MATCH_LEVELS.keySet());
+    }
+
+    private static void refreshGameModeViewForRecipient(@Nullable ServerPlayer recipient,
+                                                        @Nullable MinecraftServer server) {
+        if (recipient == null || recipient.connection == null || server == null
+                || server.getPlayerList() == null || RESTING_MATCH_LEVELS.isEmpty()) {
+            return;
+        }
+        List<ServerPlayer> otherResters = new ArrayList<>();
+        UUID recipientId = recipient.getUUID();
+        for (UUID restingId : RESTING_MATCH_LEVELS.keySet()) {
+            if (restingId.equals(recipientId)) {
+                continue;
+            }
+            ServerPlayer other = server.getPlayerList().getPlayer(restingId);
+            if (other != null) {
+                otherResters.add(other);
+            }
+        }
+        if (!otherResters.isEmpty()) {
+            recipient.connection.send(new ClientboundPlayerInfoUpdatePacket(
+                    EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE), otherResters));
+        }
     }
 
     private static AreasWorldComponent.PosWithOrientation getPostGameSpawn(ServerLevel level) {
@@ -790,6 +870,7 @@ public final class EliminatedRestAreaService {
             return;
         }
         Set<UUID> affected = playersBoundToDimension(dimension);
+        List<ServerPlayer> formerResters = new ArrayList<>();
         if (server != null) {
             boolean otherMatchRunning = false;
             for (ServerLevel lvl : server.getAllLevels()) {
@@ -814,12 +895,25 @@ public final class EliminatedRestAreaService {
                 if (player != null) {
                     if (RESTING_MATCH_LEVELS.containsKey(playerId)) {
                         clearPlayerInventoryAndEffects(player);
+                        formerResters.add(player);
                     }
                     EliminatedRestPromptPayload.sendTo(player, false, false, false);
                 }
             }
         }
         dropRoundState(affected);
+        if (server != null && !formerResters.isEmpty()) {
+            if (server.getPlayerList() != null) {
+                server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(
+                        EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE), formerResters));
+            }
+            if (!RESTING_MATCH_LEVELS.isEmpty()) {
+                for (ServerPlayer former : formerResters) {
+                    refreshGameModeViewForRecipient(former, server);
+                }
+            }
+            RestingPlayersSyncPayload.broadcast(server, RESTING_MATCH_LEVELS.keySet());
+        }
     }
 
     private static Set<UUID> playersBoundToDimension(ResourceKey<Level> dimension) {

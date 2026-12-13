@@ -40,6 +40,7 @@ public final class NetworkRegistrar {
         SlothSleepRosterPayload.register(); count++;
         LustActionPayload.register(); count++;
         EliminatedRestPromptPayload.register(); count++;
+        RestingPlayersSyncPayload.register(); count++;
         MenuGatePayload.register(); count++;
         RepairModeSyncPayload.register(); count++;
         RoleActionC2SPayload.register(); count++;

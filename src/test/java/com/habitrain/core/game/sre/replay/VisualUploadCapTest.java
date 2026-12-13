@@ -4,6 +4,7 @@ import com.habitrain.core.api.scene.model.SceneBounds;
 import com.habitrain.core.network.replay.VisualFrames;
 import com.habitrain.core.network.replay.VisualPackets;
 import com.habitrain.core.network.replay.VisualTape;
+import net.minecraft.server.level.ServerPlayer;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -28,6 +29,64 @@ class VisualUploadCapTest {
 
     private static byte[] cameraPayload(float yaw) {
         return new VisualFrames.Camera(1.0, 64.0, 2.0, yaw, 0f, 70f, false, false).encode();
+    }
+
+    @Test
+    void ordinaryDeparturePausesOnceAndCanRejoinTheSameRound() {
+        UUID round = UUID.randomUUID(), playerId = UUID.randomUUID();
+        var messages = new ArrayList<String>();
+        var sender = new MatchVisualRecorder.SessionSender() {
+            public void send(UUID id, ServerPlayer player, VisualPackets.Session session) {
+                messages.add(session.active() ? "start" : "stop");
+            }
+            public void pause(UUID id, ServerPlayer player, UUID pausedRound) {
+                assertEquals(round, pausedRound);
+                assertEquals(playerId, id);
+                messages.add("pause");
+            }
+        };
+        var recorder = new MatchVisualRecorder(round, new SceneBounds(0, 0, 0, 32, 32, 32), sender);
+        try {
+            recorder.joinContributorForTest(playerId);
+            recorder.leave(playerId, null, 1);
+            recorder.leave(playerId, null, 2);
+            assertFalse(recorder.isContributorActive(playerId));
+            assertFalse(recorder.isContributorClosed(playerId));
+            recorder.joinContributorForTest(playerId);
+            assertTrue(recorder.isContributorActive(playerId));
+            assertEquals(List.of("start", "pause", "start"), messages);
+        } finally {
+            recorder.stop(null, 3);
+        }
+    }
+
+    @Test
+    void limitReachedWithAPendingFrameTakesPrecedenceOverPause() {
+        UUID round = UUID.randomUUID(), playerId = UUID.randomUUID();
+        var sent = new ArrayList<SentSession>();
+        var sender = new MatchVisualRecorder.SessionSender() {
+            @Override public void send(UUID id, ServerPlayer player, VisualPackets.Session session) {
+                sent.add(new SentSession(id, session.round(), session.active()));
+            }
+            @Override public void pause(UUID id, ServerPlayer player, UUID pausedRound) {
+                fail("A closed stream must not be paused");
+            }
+        };
+        var recorder = new MatchVisualRecorder(round, new SceneBounds(0, 0, 0, 32, 32, 32), sender);
+        try {
+            recorder.joinContributorForTest(playerId);
+            recorder.recordFrame(playerId, 1, new VisualPackets.Frame(round, cameraPayload(45), new byte[0], new byte[0]));
+            // Another writer closes the stream before leave() flushes this tick's camera.
+            recorder.tape.closeLimited(playerId, 1);
+            recorder.leave(playerId, null, 1);
+            recorder.leave(playerId, null, 2);
+            recorder.joinContributorForTest(playerId);
+            assertTrue(recorder.isContributorClosed(playerId));
+            assertFalse(recorder.isContributorActive(playerId));
+            assertEquals(List.of(new SentSession(playerId, round, true), new SentSession(playerId, round, false)), sent);
+        } finally {
+            recorder.stop(null, 3);
+        }
     }
 
     @Test

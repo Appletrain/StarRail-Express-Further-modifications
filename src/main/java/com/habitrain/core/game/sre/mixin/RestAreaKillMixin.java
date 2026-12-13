@@ -1,5 +1,6 @@
 package com.habitrain.core.game.sre.mixin;
 
+import com.habitrain.core.game.sre.rest.ClientRestingPlayersState;
 import com.habitrain.core.game.sre.rest.EliminatedRestAreaService;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -68,6 +69,11 @@ public class RestAreaKillMixin {
         return isResting(player) || original.call(player);
     }
 
+    @WrapMethod(method = "isPlayerSpectatingOrCreative", remap = false)
+    private static boolean habitrain$restingIsSpectatingOrCreativeWithSplit(Player player, Operation<Boolean> original) {
+        return isResting(player) || original.call(player);
+    }
+
     @WrapMethod(method = "isPlayerSpectatingOrCreativeIgnoreShitSplit", remap = false)
     private static boolean habitrain$restingIsSpectatingOrCreative(Player player, Operation<Boolean> original) {
         return isResting(player) || original.call(player);
@@ -104,6 +110,10 @@ public class RestAreaKillMixin {
     }
 
     private static boolean isResting(Player player) {
-        return player instanceof ServerPlayer serverPlayer && EliminatedRestAreaService.isResting(serverPlayer);
+        if (player instanceof ServerPlayer serverPlayer) {
+            return EliminatedRestAreaService.isResting(serverPlayer);
+        }
+        return player != null && player.level() != null && player.level().isClientSide()
+                && ClientRestingPlayersState.isResting(player.getUUID());
     }
 }

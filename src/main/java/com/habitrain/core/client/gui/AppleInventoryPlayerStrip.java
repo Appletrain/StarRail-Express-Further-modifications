@@ -5,6 +5,7 @@ import com.habitrain.core.client.gui.InventoryShopLayoutAccess.CustomSeatState;
 import com.habitrain.core.client.gui.InventoryShopLayoutAccess.SeatBadgeKind;
 import com.habitrain.core.client.tailor.DollTailorClient;
 import com.habitrain.core.client.tailor.DollTailorPlayerWidget;
+import com.habitrain.core.game.sre.rest.ClientRestingPlayersState;
 import com.habitrain.core.game.sre.role.sins.component.LustComponent;
 import com.habitrain.core.game.sre.role.tailor.DollTailorRules;
 import com.habitrain.core.network.DollTailorStatePayload;
@@ -1531,7 +1532,8 @@ public final class AppleInventoryPlayerStrip {
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.getNullable(self);
             boolean selected = ab != null && ab.duration > 0 && skw.targetUUID.equals(ab.targetUUID);
             int cdSec = ab != null && ab.cooldown > 0 ? ab.cooldown / 20 : 0;
-            boolean alive = skw.targetPlayer != null && skw.targetPlayer.getGameMode() == GameType.ADVENTURE;
+            boolean alive = skw.targetPlayer != null && skw.targetPlayer.getGameMode() == GameType.ADVENTURE
+                    && !ClientRestingPlayersState.isResting(skw.targetUUID);
             boolean dimmed = !alive || cdSec > 0 || self.hasEffect(ModEffects.SAFE_TIME);
             return buildPlayerInfoSeat(skw.targetPlayer, readDisplayText(skw),
                     false, selected, cdSec, 0, dimmed, null);
@@ -1635,7 +1637,9 @@ public final class AppleInventoryPlayerStrip {
         Component hoverExtra = extraReason;
 
         // Classify role widget's displayText (dead / killer teammate / alive)
-        if (info != null && info.getGameMode() != GameType.ADVENTURE) {
+        boolean infoResting = info != null && info.getProfile() != null
+                && ClientRestingPlayersState.isResting(info.getProfile().getId());
+        if (info != null && (infoResting || info.getGameMode() != GameType.ADVENTURE)) {
             kind = SeatBadgeKind.DEAD;
             shortTag = Component.translatable("inventory.habitrain_core.player_strip.badge.dead").getString();
             if (hoverExtra == null && displayText != null && !displayText.getString().isEmpty()) {

@@ -11,6 +11,8 @@ import com.habitrain.core.client.gui.VoteLaunchOverlayState;
 import com.habitrain.core.client.gui.VoteLaunchSession;
 import com.habitrain.core.client.gui.VoteLaunchTransitionScreen;
 import com.habitrain.core.game.sre.map.MapVoteLoadCoordinator;
+import com.habitrain.core.game.sre.replay.VisualDimensionProbe;
+import com.habitrain.core.scene.client.replay.ReplayVisualClient;
 import com.habitrain.core.game.sre.match.ServerMatchContext;
 import com.habitrain.core.game.sre.match.SingleMatchGate;
 import com.habitrain.core.game.sre.mode.ForcedReadyJoinGate;
@@ -35,6 +37,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
@@ -58,7 +61,7 @@ public final class CoreVoteClientProbe implements ClientModInitializer {
 
         boolean usesProbeMode() { return this == STOP || this == FAILURE || this == SUCCESS; }
     }
-    private enum Step { OPEN, JOIN, VOTE, RESULT, CONFIRMED, ABORTED, LAUNCHED, RETURNED, LEAVE, DONE }
+    private enum Step { OPEN, VISUAL_START, VISUAL_LEAVE, VISUAL_RETURN, VISUAL_STOP, JOIN, VOTE, RESULT, CONFIRMED, ABORTED, LAUNCHED, RETURNED, LEAVE, DONE }
 
     private static final class ProbeMode extends GameMode {
         private final RuntimeException failure = new IllegalStateException("Expected initialization failure");
@@ -79,6 +82,7 @@ public final class CoreVoteClientProbe implements ClientModInitializer {
         }
     }
 
+    private final VisualDimensionProbe visual = new VisualDimensionProbe();
     private final ProbeMode mode = new ProbeMode();
     private Attempt attempt = Attempt.MISSING;
     private Step step;
@@ -116,7 +120,7 @@ public final class CoreVoteClientProbe implements ClientModInitializer {
     private void advance(Step next) {
         step = next;
         int timeout = switch (next) {
-            case OPEN, JOIN -> 90;
+            case OPEN, VISUAL_START, VISUAL_LEAVE, VISUAL_RETURN, JOIN -> 90;
             case ABORTED -> 5;
             default -> 25;
         };
@@ -136,10 +140,34 @@ public final class CoreVoteClientProbe implements ClientModInitializer {
         switch (step) {
             case OPEN -> {
                 if (!client.isGameLoadFinished() || client.getOverlay() != null) return;
-                advance(Step.JOIN);
+                advance(Step.VISUAL_START);
                 createWorld(client);
             }
+            case VISUAL_START -> {
+                if (client.level == null || client.player == null || client.screen != null) return;
+                check(!ReplayVisualClient.recording(), "Stale replay session");
+                submit(client, visual::start);
+                advance(Step.VISUAL_LEAVE);
+            }
+            case VISUAL_LEAVE -> {
+                if (!ReplayVisualClient.recording()) return;
+                submit(client, visual::leave);
+                advance(Step.VISUAL_RETURN);
+            }
+            case VISUAL_RETURN -> {
+                if (client.level == null || client.level.dimension() != Level.NETHER
+                        || client.screen != null || ReplayVisualClient.recording()) return;
+                submit(client, visual::rejoin);
+                advance(Step.VISUAL_STOP);
+            }
+            case VISUAL_STOP -> {
+                if (client.level == null || client.level.dimension() != Level.OVERWORLD
+                        || client.screen != null || !ReplayVisualClient.recording()) return;
+                submit(client, visual::finish);
+                advance(Step.JOIN);
+            }
             case JOIN -> {
+                if (ReplayVisualClient.recording()) return;
                 if (client.level == null || client.player == null || client.screen != null) return;
                 checkIdle();
                 result = new CompletableFuture<>();

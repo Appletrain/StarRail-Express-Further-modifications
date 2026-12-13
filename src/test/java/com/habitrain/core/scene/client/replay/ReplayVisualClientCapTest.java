@@ -16,6 +16,31 @@ class ReplayVisualClientCapTest {
     }
 
     @Test
+    void dimensionReturnResumesOnlyAnUncappedUnfinishedRound() {
+        UUID id = UUID.randomUUID();
+        var start = new VisualPackets.Session(id, true);
+        var pause = new VisualPackets.Pause(id);
+        assertTrue(ReplayVisualClient.handleSession(start));
+        ReplayVisualClient.handlePause(new VisualPackets.Pause(UUID.randomUUID()));
+        assertEquals(id, ReplayVisualClient.activeRoundForTest(), "late pause from another round");
+        ReplayVisualClient.handlePause(pause);
+        assertNull(ReplayVisualClient.activeRoundForTest());
+        assertNull(ReplayVisualClient.stoppedRoundForTest());
+        assertTrue(ReplayVisualClient.handleSession(start));
+        assertEquals(id, ReplayVisualClient.activeRoundForTest());
+
+        ReplayVisualClient.handlePause(pause);
+        ReplayVisualClient.handleSession(new VisualPackets.Session(id, false));
+        ReplayVisualClient.handlePause(pause);
+        assertFalse(ReplayVisualClient.handleSession(start), "pause cannot undo a terminal stop");
+        ReplayVisualClient.resetSession();
+        assertTrue(ReplayVisualClient.handleSession(start));
+        ReplayVisualClient.handlePause(pause);
+        ReplayVisualClient.onClientGameFinished();
+        assertFalse(ReplayVisualClient.handleSession(start), "round ended while away");
+    }
+
+    @Test
     void stopSessionHaltsCaptureBlocksSameRoundRestartAndAllowsNextRound() {
         UUID round1 = UUID.randomUUID();
         UUID round2 = UUID.randomUUID();

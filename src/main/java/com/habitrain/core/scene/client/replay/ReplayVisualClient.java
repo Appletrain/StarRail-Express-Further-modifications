@@ -36,6 +36,7 @@ public final class ReplayVisualClient {
 
     private static volatile UUID round;
     private static volatile UUID stoppedRound;
+    private static UUID pausedRound;
     private static final byte[] EMPTY = new byte[0];
     private static final byte[] EMPTY_HUD = new VisualFrames.Hud(1, 1, List.of()).encode();
     private static final byte[] EMPTY_OUTLINES = new byte[]{0, 0};
@@ -111,6 +112,7 @@ public final class ReplayVisualClient {
                 context.player().displayClientMessage(Component.literal("本局第一人称视角和对局界面将在赛后供所有玩家观看"), false);
             }
         });
+        ClientPlayNetworking.registerGlobalReceiver(VisualPackets.Pause.TYPE, (packet, context) -> handlePause(packet));
         ClientPlayNetworking.registerGlobalReceiver(VisualPackets.Page.TYPE, (packet, context) -> {
             var video = ReplayExportClient.current();
             if (video != null && video.running() && video.roundId().equals(packet.round())) video.visuals.accept(packet);
@@ -121,11 +123,20 @@ public final class ReplayVisualClient {
         });
         ClientTickEvents.END_CLIENT_TICK.register(ReplayVisualClient::tick);
     }
+    static void handlePause(VisualPackets.Pause packet) {
+        if (round != null && round.equals(packet.round())) {
+            pausedRound = round;
+            resetActiveState();
+        }
+    }
+
     static boolean handleSession(VisualPackets.Session packet) {
         if (packet == null || packet.round() == null) return false;
         if (!packet.active()) {
-            if (round == null || packet.round().equals(round)) {
+            if (packet.round().equals(round) || packet.round().equals(pausedRound)
+                    || (round == null && pausedRound == null && stoppedRound == null)) {
                 stoppedRound = packet.round();
+                pausedRound = null;
             }
             if (packet.round().equals(round)) {
                 resetActiveState();
@@ -145,9 +156,10 @@ public final class ReplayVisualClient {
 
     /** Round-end client fallback: stop uploading if Session(false) was missed, without clearing stoppedRound. */
     public static void onClientGameFinished() {
-        UUID active = round;
+        UUID active = round != null ? round : pausedRound;
         if (active != null) {
             stoppedRound = active;
+            pausedRound = null;
         }
         resetActiveState();
     }
@@ -169,7 +181,7 @@ public final class ReplayVisualClient {
         opticalFov = 0;
         clearOutlines();
     }
-    private static void reset() { resetActiveState(); stoppedRound = null; }
+    private static void reset() { resetActiveState(); stoppedRound = pausedRound = null; }
     public static boolean recording() { return round != null && !ReplayExportClient.foreground() && !ReplayForegroundWorld.rendering(); }
     public static void begin(GuiGraphics graphics) {
         commands = null;

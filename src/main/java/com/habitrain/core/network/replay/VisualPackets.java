@@ -12,6 +12,11 @@ public final class VisualPackets {
         public static final Type<Session> TYPE = new Type<>(HabiTrainCore.id("visual_session"));
         public Type<Session> type() { return TYPE; }
     }
+    /** A temporary absence from the recorded dimension. Session(false) remains terminal. */
+    public record Pause(UUID round) implements CustomPacketPayload {
+        public static final Type<Pause> TYPE = new Type<>(HabiTrainCore.id("visual_pause"));
+        public Type<Pause> type() { return TYPE; }
+    }
     public record Frame(UUID round, byte[] camera, byte[] hud, byte[] outlines) implements CustomPacketPayload {
         public static final Type<Frame> TYPE = new Type<>(HabiTrainCore.id("visual_frame"));
         public Type<Frame> type() { return TYPE; }
@@ -26,6 +31,8 @@ public final class VisualPackets {
     }
     public static void register() {
         PayloadTypeRegistry.playS2C().register(Session.TYPE, StreamCodec.ofMember((p,b) -> { b.writeUUID(p.round); b.writeBoolean(p.active); }, b -> new Session(b.readUUID(), b.readBoolean())));
+        PayloadTypeRegistry.playS2C().register(Pause.TYPE, StreamCodec.ofMember(
+                (p, b) -> b.writeUUID(p.round), b -> new Pause(b.readUUID())));
         PayloadTypeRegistry.playC2S().register(Frame.TYPE, StreamCodec.ofMember((p,b) -> { b.writeUUID(p.round); b.writeByteArray(p.camera); b.writeByteArray(p.hud); b.writeByteArray(p.outlines); }, b -> new Frame(b.readUUID(), b.readByteArray(64), b.readByteArray(VisualTape.MAX_EVENT), b.readByteArray(2+128*20))));
         PayloadTypeRegistry.playC2S().register(Request.TYPE, StreamCodec.ofMember((p,b) -> { b.writeUUID(p.round); b.writeUUID(p.subject); b.writeInt(p.offset); }, b -> new Request(b.readUUID(), b.readUUID(), b.readInt())));
         PayloadTypeRegistry.playS2C().register(Page.TYPE, StreamCodec.ofMember((p,b) -> { b.writeUUID(p.round); b.writeUUID(p.subject); b.writeInt(p.offset); b.writeInt(p.total); b.writeByteArray(p.data); }, b -> new Page(b.readUUID(), b.readUUID(), b.readInt(), b.readInt(), b.readByteArray(VisualTape.PAGE))));

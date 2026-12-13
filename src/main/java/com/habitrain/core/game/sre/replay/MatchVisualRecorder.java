@@ -28,6 +28,15 @@ final class MatchVisualRecorder {
     @FunctionalInterface
     interface SessionSender {
         void send(UUID playerId, ServerPlayer player, VisualPackets.Session session);
+
+        default void pause(UUID playerId, ServerPlayer player, UUID round) {
+            if (player != null && ServerPlayNetworking.canSend(player, VisualPackets.Pause.TYPE)) {
+                ServerPlayNetworking.send(player, new VisualPackets.Pause(round));
+            } else {
+                // Older clients understand only the terminal stop. Never leave them uploading.
+                send(playerId, player, new VisualPackets.Session(round, false));
+            }
+        }
     }
 
     private static final SessionSender DEFAULT_SESSION_SENDER = (id, player, session) -> {
@@ -338,23 +347,31 @@ final class MatchVisualRecorder {
     }
 
     void leave(ServerPlayer player, int tick) {
-        UUID id = player.getUUID();
+        leave(player.getUUID(), player, tick);
+    }
+
+    void leave(UUID id, ServerPlayer player, int tick) {
         bodies.remove(id);
         fallbackCameras.remove(id);
         equipment.remove(id);
-        if (!contributors.remove(id)) {
+        if (!contributors.contains(id)) {
             pendingFrames.remove(id);
             activeViews.remove(id);
             return;
         }
-        flushPendingFrame(id, player, player.serverLevel());
+        // Keep membership until the last frame has been flushed. If that frame hits a
+        // cap, closeOnLimit must send the single terminal stop, never a resumable pause.
+        ServerLevel level = player == null ? null : player.serverLevel();
+        flushPendingFrame(id, player, level);
+        if (!contributors.contains(id)) return;
         activeViews.remove(id);
-        if (tape.writable(id)) {
-            tape.append(id, tick, END_VIEW, new byte[0]);
-        } else {
-            tape.closeLimited(id, tick);
+        if (tape.writable(id)) tape.append(id, tick, END_VIEW, new byte[0]);
+        if (!tape.writable(id)) {
+            closeOnLimit(id, tick, player, level);
+            return;
         }
-        sessionSender.send(id, player, new VisualPackets.Session(round, false));
+        contributors.remove(id);
+        sessionSender.pause(id, player, round);
     }
 
     void stop(ServerLevel level, int tick) {

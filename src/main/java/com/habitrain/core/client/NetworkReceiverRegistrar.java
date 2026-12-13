@@ -14,7 +14,9 @@ import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.client.cache.ClientTaskBlockCache;
 import com.habitrain.core.network.ActiveTaskPayload;
 import com.habitrain.core.network.CustomTaskBlockPayload;
+import com.habitrain.core.game.sre.rest.ClientRestingPlayersState;
 import com.habitrain.core.network.EliminatedRestPromptPayload;
+import com.habitrain.core.network.RestingPlayersSyncPayload;
 import com.habitrain.core.network.FullConfigSyncPayload;
 import com.habitrain.core.network.MenuGatePayload;
 import com.habitrain.core.network.MapVoteLaunchAbortPayload;
@@ -133,6 +135,9 @@ public class NetworkReceiverRegistrar {
         ClientPlayNetworking.registerGlobalReceiver(EliminatedRestPromptPayload.TYPE, (payload, context) ->
                 executeIfConnected(context, () -> EliminatedRestPromptState.update(
                         payload.visible(), payload.canToggle(), payload.eliminated())));
+
+        ClientPlayNetworking.registerGlobalReceiver(RestingPlayersSyncPayload.TYPE, (payload, context) ->
+                executeIfConnected(context, () -> ClientRestingPlayersState.update(payload.restingPlayers())));
 
         // 4) 接收服务端光影白名单同步（仅更新内存，不触发 save 回调）
         ClientPlayNetworking.registerGlobalReceiver(ShaderConfigPayload.TYPE, (payload, context) -> {

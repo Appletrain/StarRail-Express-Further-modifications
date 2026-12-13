@@ -1,5 +1,6 @@
 package com.habitrain.core.client;
 
+import com.habitrain.core.game.sre.rest.ClientRestingPlayersState;
 import io.wifi.starrailexpress.event.OnOpenInventory;
 import io.wifi.starrailexpress.event.client.OnGameFinishedClient;
 import io.wifi.starrailexpress.event.client.OnGameStartedClient;
@@ -74,6 +75,7 @@ public final class EliminatedRestPromptState {
 
     public static void clear() {
         update(false, false, false);
+        ClientRestingPlayersState.clear();
     }
 
     public static void registerLifecycle() {

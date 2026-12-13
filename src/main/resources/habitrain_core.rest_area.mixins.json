@@ -4,7 +4,9 @@
   "compatibilityLevel": "JAVA_21",
   "plugin": "com.habitrain.core.mixin.HabiMixinPlugin",
   "mixins": [
-    "RestAreaServerPlayerMixin"
+    "RestAreaServerPlayerMixin",
+    "RestAreaPlayerInfoPacketAccessor",
+    "RestAreaPlayerInfoPacketMixin"
   ],
   "injectors": {
     "defaultRequire": 1
