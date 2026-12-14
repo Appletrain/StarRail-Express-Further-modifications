@@ -825,6 +825,26 @@ public final class AppleInventoryCrewDocket {
         return false;
     }
 
+    /**
+     * 求解展开态身份密笺要求右侧商店保持避让的最小左边界 {@code minLeft}；
+     * 若密笺未显示或与商店纵向区间无交集则返回 {@code 0}。
+     */
+    public static int solveShopAvoidMinLeft(
+            @Nullable DocketGeometry geo,
+            @Nullable TicketShopLayout baseShop
+    ) {
+        if (geo == null || !geo.visible() || baseShop == null) {
+            return 0;
+        }
+        int docketTop = geo.docketY();
+        int docketBottom = geo.docketY() + geo.docketH();
+        if (docketBottom <= TicketShopLayout.TOP_MARGIN - 4 || docketTop >= baseShop.hotbarTop() + 4) {
+            return 0;
+        }
+        int gap = Math.max(8, Math.round(10.0f * geo.uiScale()));
+        return geo.docketX() + geo.docketW() + gap;
+    }
+
     /** 局部纸面空间内的词条命中矩形。 */
     private record LocalTagHitRect(int localX, int localY, int w, int h, int index, SREModifier modifier) {
         boolean contains(float lx, float ly) {
@@ -873,6 +893,8 @@ public final class AppleInventoryCrewDocket {
     private float modScroll;
     private float targetModScroll;
     private long lastFrameMs = -1L;
+    private float lastStepDt = 0.016f;
+    private boolean animationSteppedThisFrame;
     private boolean trayBlockingPointer;
 
     private @Nullable List<Component> pendingTooltipLines;
@@ -902,6 +924,8 @@ public final class AppleInventoryCrewDocket {
         this.tagHoverMap.clear();
         this.lastHoveredTargetId = Integer.MIN_VALUE;
         this.lastFrameMs = -1L;
+        this.lastStepDt = 0.016f;
+        this.animationSteppedThisFrame = false;
     }
 
     /** 依据持久化偏好初始化展开/收纳与回形针夹持状态（默认固定展开，零开屏延迟）。 */
@@ -958,6 +982,7 @@ public final class AppleInventoryCrewDocket {
         this.pinHover = 0.0f;
         this.pinPress = 0.0f;
         this.pendingLaunchActive = false;
+        this.animationSteppedThisFrame = false;
     }
 
     public void onRemoved() {
@@ -969,6 +994,8 @@ public final class AppleInventoryCrewDocket {
         this.targetModScroll = 0.0f;
         this.lastHoveredTargetId = Integer.MIN_VALUE;
         this.lastFrameMs = -1L;
+        this.lastStepDt = 0.016f;
+        this.animationSteppedThisFrame = false;
     }
 
     public void tick(Screen parentScreen) {
@@ -988,6 +1015,7 @@ public final class AppleInventoryCrewDocket {
     ) {
         this.hostScreen = screen;
         this.trayBlockingPointer = trayBlockingPointer;
+        this.animationSteppedThisFrame = false;
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (player == null || SREClient.gameComponent == null || !SREClient.gameComponent.isRunning()) {
@@ -1164,6 +1192,96 @@ public final class AppleInventoryCrewDocket {
         return active && geometry.pullOutDrawerMode();
     }
 
+    public boolean isActive() {
+        return active && geometry.visible();
+    }
+
+    public DocketGeometry currentGeometry() {
+        return geometry;
+    }
+
+    /** 当前密笺展开进度 {@code [0, 1]}，供商店避让动画与密笺弹簧保持同相联动。 */
+    public float currentSlide() {
+        return active && geometry.visible() ? Mth.clamp(drawerSlide, 0.0f, 1.0f) : 0.0f;
+    }
+
+    public int shopAvoidMinLeft(@Nullable TicketShopLayout baseShop) {
+        return active ? solveShopAvoidMinLeft(geometry, baseShop) : 0;
+    }
+
+    /**
+     * 在本帧背景与商店渲染前推进二阶弹簧与纸张状态，确保身份密笺与商店避让动画零帧差同步。
+     */
+    public void advanceAnimation(int mouseX, int mouseY) {
+        if (!active || !geometry.visible() || animationSteppedThisFrame) {
+            return;
+        }
+        boolean anim = isAnimatedMode();
+        long now = Util.getMillis();
+        float dt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.001f, 0.06f);
+        lastFrameMs = now;
+        lastStepDt = dt;
+        animationSteppedThisFrame = true;
+
+        boolean pointerEngaged = !trayBlockingPointer && isPointerEngagingDrawer(
+                geometry, drawerSlide, drawerSlide,
+                drawerPinned || pendingLaunchActive, draggingScrollbar, mouseX, mouseY);
+
+        boolean wantOpen;
+        if (pointerEngaged) {
+            hoverExitSinceMs = -1L;
+            wantOpen = true;
+        } else if (drawerSlide > 0.03f) {
+            if (hoverExitSinceMs < 0L) {
+                hoverExitSinceMs = now;
+            }
+            wantOpen = anim && (now - hoverExitSinceMs < HOVER_EXIT_GRACE_MS);
+        } else {
+            hoverExitSinceMs = -1L;
+            wantOpen = false;
+        }
+
+        if (wantOpen && !drawerOpeningDirection && drawerSlide < 0.82f) {
+            drawerOpeningDirection = true;
+            if (anim && now - lastDrawerSoundMs > 300L) {
+                lastDrawerSoundMs = now;
+                playPaperSlideSound(true);
+            }
+        } else if (!wantOpen && drawerOpeningDirection && drawerSlide > 0.28f) {
+            drawerOpeningDirection = false;
+            if (anim && now - lastDrawerSoundMs > 300L) {
+                lastDrawerSoundMs = now;
+                playPaperSlideSound(false);
+            }
+        } else if (wantOpen && drawerSlide <= 0.015f && now - lastDrawerSoundMs > 320L) {
+            drawerOpeningDirection = true;
+            if (anim) {
+                lastDrawerSoundMs = now;
+                playPaperSlideSound(true);
+            }
+        }
+
+        float[] nextSpring = stepSlideSpring(drawerSlide, drawerSlideVel, wantOpen, dt, anim);
+        drawerSlide = nextSpring[0];
+        drawerSlideVel = nextSpring[1];
+        readingLight = stepReadingLight(readingLight, drawerSlide, drawerSlideVel, wantOpen, dt, anim);
+
+        boolean activePress = pressingRole || pressingTagIndex >= 0 || pendingLaunchActive;
+        pressAnim = anim ? DecoArt.approach(pressAnim, activePress ? 1.0f : 0.0f, dt, 26.0f)
+                : (activePress ? 1.0f : 0.0f);
+
+        pinAnim = anim
+                ? DecoArt.approach(pinAnim, drawerPinned ? 1.0f : 0.0f, dt, 18.0f)
+                : (drawerPinned ? 1.0f : 0.0f);
+        pinPress = anim
+                ? DecoArt.approach(pinPress, 0.0f, dt, 18.0f)
+                : 0.0f;
+
+        this.modScroll = anim
+                ? DecoArt.approach(this.modScroll, this.targetModScroll, dt, 16.0f)
+                : this.targetModScroll;
+    }
+
     private boolean isAnimatedMode() {
         Minecraft mc = Minecraft.getInstance();
         return !ClientVisualPreferences.isLightweightInventory()
@@ -1241,76 +1359,20 @@ public final class AppleInventoryCrewDocket {
         boolean lightweight = ClientVisualPreferences.isLightweightInventory();
         boolean anim = !lightweight && mc.options.screenEffectScale().get() > 0.01;
 
+        if (!animationSteppedThisFrame) {
+            advanceAnimation(mouseX, mouseY);
+        }
         long now = Util.getMillis();
-        float dt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.001f, 0.06f);
-        lastFrameMs = now;
+        float dt = lastStepDt;
 
         List<Component> nextTooltip = null;
         int nextTooltipAccent = pendingTooltipAccent;
         int nextTooltipAnchorY = pendingTooltipAnchorY;
         liveTagRects.clear();
 
-        boolean pointerEngaged = !trayBlockingPointer && isPointerEngagingDrawer(
-                geometry, drawerSlide, drawerSlide,
-                drawerPinned || pendingLaunchActive, draggingScrollbar, mouseX, mouseY);
-
-        boolean wantOpen;
-        if (pointerEngaged) {
-            hoverExitSinceMs = -1L;
-            wantOpen = true;
-        } else if (drawerSlide > 0.03f) {
-            if (hoverExitSinceMs < 0L) {
-                hoverExitSinceMs = now;
-            }
-            wantOpen = anim && (now - hoverExitSinceMs < HOVER_EXIT_GRACE_MS);
-        } else {
-            hoverExitSinceMs = -1L;
-            wantOpen = false;
-        }
-
-        if (wantOpen && !drawerOpeningDirection && drawerSlide < 0.82f) {
-            drawerOpeningDirection = true;
-            if (anim && now - lastDrawerSoundMs > 300L) {
-                lastDrawerSoundMs = now;
-                playPaperSlideSound(true);
-            }
-        } else if (!wantOpen && drawerOpeningDirection && drawerSlide > 0.28f) {
-            drawerOpeningDirection = false;
-            if (anim && now - lastDrawerSoundMs > 300L) {
-                lastDrawerSoundMs = now;
-                playPaperSlideSound(false);
-            }
-        } else if (wantOpen && drawerSlide <= 0.015f && now - lastDrawerSoundMs > 320L) {
-            drawerOpeningDirection = true;
-            if (anim) {
-                lastDrawerSoundMs = now;
-                playPaperSlideSound(true);
-            }
-        }
-
-        float[] nextSpring = stepSlideSpring(drawerSlide, drawerSlideVel, wantOpen, dt, anim);
-        drawerSlide = nextSpring[0];
-        drawerSlideVel = nextSpring[1];
-        readingLight = stepReadingLight(readingLight, drawerSlide, drawerSlideVel, wantOpen, dt, anim);
-
         PaperPose pose = solvePaperPose(geometry, drawerSlide, drawerSlideVel, anim);
         int dw = geometry.docketW();
         int dh = geometry.docketH();
-
-        boolean activePress = pressingRole || pressingTagIndex >= 0 || pendingLaunchActive;
-        pressAnim = anim ? DecoArt.approach(pressAnim, activePress ? 1.0f : 0.0f, dt, 26.0f)
-                : (activePress ? 1.0f : 0.0f);
-
-        pinAnim = anim
-                ? DecoArt.approach(pinAnim, drawerPinned ? 1.0f : 0.0f, dt, 18.0f)
-                : (drawerPinned ? 1.0f : 0.0f);
-        pinPress = anim
-                ? DecoArt.approach(pinPress, 0.0f, dt, 18.0f)
-                : 0.0f;
-
-        this.modScroll = anim
-                ? DecoArt.approach(this.modScroll, this.targetModScroll, dt, 16.0f)
-                : this.targetModScroll;
 
         boolean canUseArchiveShader = !lightweight && TicketShaders.archiveMaterial() != null;
 

@@ -294,6 +294,9 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
         habitrain$initializing = false;
         habitrain$syncTicketState();
         refreshShopLayout();
+        if (habitrain$gameView() && habitrain$crewDocket != null) {
+            habitrain$syncCrewDocketAndShopAvoidance(-10000, -10000, false, true, false);
+        }
         if (habitrain$isPlayerStripActive()) {
             habitrain$playerStrip.syncAndPrepare(self, habitrain$coreExcludedButtons(),
                     this.y, habitrain$trayScale(), false, EliminatedRestPromptState.isResting());
@@ -401,12 +404,16 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
             }
 
             if (habitrain$crewDocket != null) {
-                habitrain$crewDocket.prepareFrame(self, this.x, this.y,
-                        habitrain$expandedShop ? habitrain$shop.currentLayout() : null,
-                        shopWidgets,
-                        stripActive ? List.of() : habitrain$directRoleWidgets.keySet(),
-                        trayHover);
+                int prevHotbarY = this.y;
+                boolean prevPointerBlocked = pointerBlocked;
+                habitrain$syncCrewDocketAndShopAvoidance(mouseX, mouseY, true, false, trayHover);
                 pointerBlocked = trayHover || habitrain$crewDocket.isBlockingUnderlyingPointer(mouseX, mouseY);
+                if (stripActive && habitrain$playerStrip != null
+                        && (this.y != prevHotbarY || pointerBlocked != prevPointerBlocked)) {
+                    habitrain$playerStrip.syncAndPrepare(
+                            self, habitrain$coreExcludedButtons(), this.y, habitrain$trayScale(),
+                            pointerBlocked, EliminatedRestPromptState.isResting());
+                }
             }
             habitrain$shop.beginFrame(self.getShopEntries(), pointerBlocked);
         } else {
@@ -421,6 +428,38 @@ public abstract class LimitedInventoryTicketMixin extends LimitedHandledScreen<I
                     habitrain$playerStrip.restoreHiddenWidgets(this);
                 }
             }
+        }
+    }
+
+    @Unique
+    private void habitrain$syncCrewDocketAndShopAvoidance(
+            int mouseX, int mouseY, boolean advanceAnim, boolean snap, boolean trayHover
+    ) {
+        if (habitrain$crewDocket == null) {
+            return;
+        }
+        LimitedInventoryScreen self = (LimitedInventoryScreen) (Object) this;
+        boolean stripActive = habitrain$isPlayerStripActive();
+        TicketShopLayout baseShop = habitrain$expandedShop && habitrain$shop != null
+                ? habitrain$shop.baseLayout()
+                : null;
+        int baseHotbarY = baseShop != null ? baseShop.hotbarY() : this.y;
+        habitrain$crewDocket.prepareFrame(self, this.x, baseHotbarY,
+                baseShop,
+                shopWidgets,
+                stripActive ? List.of() : habitrain$directRoleWidgets.keySet(),
+                trayHover);
+        if (advanceAnim) {
+            habitrain$crewDocket.advanceAnimation(mouseX, mouseY);
+        }
+        if (habitrain$expandedShop && habitrain$shop != null && baseShop != null) {
+            boolean docketActive = habitrain$crewDocket.isActive();
+            int minLeft = docketActive ? habitrain$crewDocket.shopAvoidMinLeft(baseShop) : 0;
+            TicketShopLayout avoided = minLeft > 0
+                    ? TicketShopLayout.fitAvoidingLeft(baseShop, this.width, this.height, minLeft)
+                    : baseShop;
+            habitrain$shop.syncDocketAvoidance(avoided, habitrain$crewDocket.currentSlide(), docketActive, snap);
+            this.y = habitrain$shop.currentHotbarY();
         }
     }
 

@@ -84,6 +84,11 @@ public final class HabiRoleShops {
         return List.of(new ShopEntry(HabiRoleItems.createRedApple(),
                 com.habitrain.core.game.sre.role.shop.SnakeFruitPricePolicy.APPLE_PRICE, ShopEntry.Type.TOOL) {
             @Override
+            public int getPurchaseCooldownTicks() {
+                return com.habitrain.core.game.sre.role.shop.ApplePurchaseCooldown.DURATION_TICKS;
+            }
+
+            @Override
             public boolean canBuy(@NotNull Player player) {
                 if (!super.canBuy(player)) return false;
                 long remaining = SnakeFruitService.purchaseCooldownTicks(player);

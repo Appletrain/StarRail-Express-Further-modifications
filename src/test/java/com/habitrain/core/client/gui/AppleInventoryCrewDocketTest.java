@@ -424,4 +424,87 @@ class AppleInventoryCrewDocketTest {
             assertFalse(AppleInventoryCrewDocket.isPointOnPaperclip(geo, restPose, 0.0f, topLoopScreen[0], topLoopScreen[1]));
         }
     }
+
+    @Test
+    void shopYieldsToExpandedDocketAndAnimatesWithoutMidFlightOverlapAcrossResolutions() {
+        int[][] viewports = {
+                {427, 240, 3},
+                {480, 270, 4},
+                {512, 384, 2},
+                {640, 360, 3},
+                {800, 450, 2},
+                {960, 540, 2}
+        };
+        int[] shopCounts = {1, 5, 6, 7, 11, 25};
+
+        for (int[] vp : viewports) {
+            int sw = vp[0];
+            int sh = vp[1];
+            double gs = vp[2];
+            int hotbarLeft = (sw - 176) / 2;
+
+            for (int count : shopCounts) {
+                for (boolean roleSel : new boolean[]{false, true}) {
+                    Optional<TicketShopLayout> fitted = TicketShopLayout.fit(sw, sh, count, roleSel);
+                    if (fitted.isEmpty()) {
+                        continue;
+                    }
+                    TicketShopLayout baseShop = fitted.get();
+                    int roleMinX = roleSel ? Math.max(8, (sw - Math.min(288, sw - 16)) / 2 - 4) : Integer.MAX_VALUE;
+                    DocketGeometry geo = AppleInventoryCrewDocket.solveDocketBounds(
+                            sw, sh, gs, hotbarLeft, baseShop.hotbarY(),
+                            baseShop.left(), roleMinX, true, 4, 1);
+                    assertTrue(geo.visible());
+
+                    int minLeft = AppleInventoryCrewDocket.solveShopAvoidMinLeft(geo, baseShop);
+                    assertTrue(minLeft > geo.docketX() + geo.docketW(),
+                            "Active docket beside shop must request positive horizontal clearance");
+
+                    TicketShopLayout avoidedShop = TicketShopLayout.fitAvoidingLeft(baseShop, sw, sh, minLeft);
+                    String ctx = sw + "x" + sh + " scale=" + gs + " count=" + count + " roleSel=" + roleSel;
+
+                    // Endpoint 1 (docket expanded): zero overlap with expanded docket and inside screen right margin
+                    assertTrue(avoidedShop.left() >= minLeft,
+                            "Expanded docket overlaps avoided shop: " + ctx + " minLeft=" + minLeft + " shopLeft=" + avoidedShop.left());
+                    assertTrue(avoidedShop.left() + avoidedShop.width() <= sw - TicketShopLayout.RIGHT_EDGE_MARGIN,
+                            "Avoided shop overflows right margin: " + ctx);
+                    assertEquals(TicketShopLayout.SHOP_HOTBAR_GAP, avoidedShop.hotbarTop() - avoidedShop.shopBottom(), ctx);
+                    if (roleSel) {
+                        assertTrue(avoidedShop.playerStripBottom() <= sh - TicketShopLayout.BOTTOM_MARGIN, ctx);
+                    } else {
+                        assertTrue(avoidedShop.hotbarBottom() <= sh - TicketShopLayout.BOTTOM_MARGIN, ctx);
+                    }
+
+                    // Full spring trajectory 0 -> 1 -> 0 at 60 FPS: strictly zero overlap on every single frame
+                    float slide = 0.0f;
+                    float vel = 0.0f;
+                    float dt = 1.0f / 60.0f;
+                    for (int frameIdx = 0; frameIdx < 135; frameIdx++) {
+                        boolean wantOpen = frameIdx < 45;
+                        float[] next = AppleInventoryCrewDocket.stepSlideSpring(slide, vel, wantOpen, dt, true);
+                        slide = next[0];
+                        vel = next[1];
+                        float clampedSlide = Math.max(0.0f, Math.min(1.0f, slide));
+
+                        PaperPose pose = AppleInventoryCrewDocket.solvePaperPose(geo, slide, vel, true);
+                        int[] paperVis = AppleInventoryCrewDocket.solveVisibleScreenBounds(pose, geo.docketW(), geo.docketH());
+                        int paperMaxX = paperVis[0] + paperVis[2];
+
+                        TicketShopLayout.InterpolatedFrame shopFrame =
+                                TicketShopLayout.interpolate(baseShop, avoidedShop, clampedSlide);
+                        assertTrue(paperMaxX <= shopFrame.left() + 0.5f,
+                                "Mid-flight overlap at frame=" + frameIdx + " slide=" + slide + " " + ctx
+                                        + " paperMaxX=" + paperMaxX + " shopLeft=" + shopFrame.left());
+                        assertTrue(shopFrame.left() + shopFrame.width() <= sw - TicketShopLayout.RIGHT_EDGE_MARGIN + 0.5f,
+                                "Mid-flight right overflow at frame=" + frameIdx + " " + ctx);
+                    }
+                    // After retraction settles, shop returns to exact normal centered layout
+                    TicketShopLayout.InterpolatedFrame settledClosed =
+                            TicketShopLayout.interpolate(baseShop, avoidedShop, Math.max(0.0f, Math.min(1.0f, slide)));
+                    assertEquals(baseShop.left(), settledClosed.left(), 1.0e-3f, ctx);
+                    assertEquals(baseShop.width(), settledClosed.width(), 1.0e-3f, ctx);
+                }
+            }
+        }
+    }
 }

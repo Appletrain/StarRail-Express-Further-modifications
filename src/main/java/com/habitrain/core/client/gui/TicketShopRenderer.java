@@ -5,8 +5,10 @@ import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
 import io.wifi.starrailexpress.client.SREClient;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen.StoreItemWidget;
+import io.wifi.starrailexpress.client.util.TMMItemTooltips;
 import io.wifi.starrailexpress.shop.client.ShopPriceClientCache;
 import io.wifi.starrailexpress.util.ShopEntry;
 import net.minecraft.ChatFormatting;
@@ -86,10 +88,14 @@ public final class TicketShopRenderer {
     private static final float HOVER_DAMP_RATE = 18.0f;
 
     private final Minecraft mc = Minecraft.getInstance();
-    private @Nullable TicketShopLayout layout;
+    private @Nullable TicketShopLayout baseLayout;
+    private @Nullable TicketShopLayout avoidedLayout;
+    private @Nullable TicketShopLayout.InterpolatedFrame frame;
+    private float avoidProgress;
     private List<StoreItemWidget> managedWidgets = List.of();
     private List<ShopEntry> liveEntries = List.of();
     private final Map<StoreItemWidget, Float> hoverProgress = new IdentityHashMap<>();
+    private final Map<StoreItemWidget, float[]> animatedCardPos = new IdentityHashMap<>();
     private @Nullable StoreItemWidget hovered;
     private @Nullable ShopEntry hoveredEntry;
     private @Nullable Price hoveredPrice;
@@ -104,10 +110,13 @@ public final class TicketShopRenderer {
 
     public void layout(TicketShopLayout layout, List<StoreItemWidget> widgets,
                        @Nullable Button previous, @Nullable Button next) {
-        this.layout = layout;
+        this.baseLayout = layout;
+        this.avoidedLayout = layout;
+        this.avoidProgress = 0.0f;
+        this.frame = TicketShopLayout.interpolate(layout, layout, 0.0f);
         this.managedWidgets = widgets != null ? widgets : List.of();
         this.hovered = null;
-        int maxScroll = layout.maxScrollPx();
+        int maxScroll = this.frame.maxScrollPx();
         this.targetScrollY = Mth.clamp(this.targetScrollY, 0.0f, maxScroll);
         this.scrollY = Mth.clamp(this.scrollY, 0.0f, maxScroll);
         applyWidgetPositions();
@@ -117,27 +126,69 @@ public final class TicketShopRenderer {
         hidePageButton(next);
     }
 
-    private void applyWidgetPositions() {
-        if (layout == null) {
+    /**
+     * Synchronizes the shop's smooth left-avoidance state with the crew docket's live spring progress.
+     * When the docket is active, locks directly to its second-order spring progress so both panels move in
+     * exact phase with zero lag and zero mid-flight overlap; if the docket deactivates mid-screen, eases
+     * smoothly back to the centered expanded layout.
+     */
+    public void syncDocketAvoidance(
+            @Nullable TicketShopLayout nextAvoidedLayout,
+            float targetAvoidProgress,
+            boolean docketActive,
+            boolean snap
+    ) {
+        if (baseLayout == null) {
             return;
         }
-        int roundedScroll = Math.round(scrollY);
-        int vpTop = layout.viewportTop();
-        int vpBot = layout.viewportBottom();
+        float clampedTarget = Mth.clamp(targetAvoidProgress, 0.0f, 1.0f);
+        boolean anim = !snap && !ClientVisualPreferences.isLightweightInventory()
+                && mc.options != null && mc.options.screenEffectScale().get() > 0.01;
+        if (docketActive) {
+            this.avoidedLayout = nextAvoidedLayout != null ? nextAvoidedLayout : baseLayout;
+            this.avoidProgress = clampedTarget;
+        } else if (!anim || this.avoidProgress <= 0.001f) {
+            this.avoidProgress = 0.0f;
+            this.avoidedLayout = baseLayout;
+        } else {
+            this.avoidProgress = DecoArt.approach(this.avoidProgress, 0.0f, lastDt, 10.0f);
+            if (this.avoidProgress <= 0.001f) {
+                this.avoidProgress = 0.0f;
+                this.avoidedLayout = baseLayout;
+            }
+        }
+        this.frame = TicketShopLayout.interpolate(baseLayout, avoidedLayout, avoidProgress);
+        int maxScroll = this.frame.maxScrollPx();
+        this.targetScrollY = Mth.clamp(this.targetScrollY, 0.0f, maxScroll);
+        this.scrollY = Mth.clamp(this.scrollY, 0.0f, maxScroll);
+        applyWidgetPositions();
+    }
+
+    private void applyWidgetPositions() {
+        animatedCardPos.clear();
+        if (baseLayout == null || frame == null) {
+            return;
+        }
+        float vpTop = frame.viewportTop();
+        float vpBot = frame.viewportBottom();
+        boolean scissorCards = frame.shouldScissorCards();
+        int cardW = baseLayout.cardWidth();
+        int cardH = baseLayout.cardHeight();
         for (int i = 0; i < managedWidgets.size(); i++) {
             StoreItemWidget widget = managedWidgets.get(i);
-            if (i >= layout.count()) {
+            if (i >= baseLayout.count()) {
                 widget.visible = false;
                 widget.active = false;
                 continue;
             }
-            int cx = layout.cardX(i);
-            int cy = layout.cardY(i, roundedScroll);
-            boolean inView = !layout.scrollable()
-                    || (cy + layout.cardHeight() > vpTop + 1 && cy < vpBot - 1);
-            widget.setWidth(layout.cardWidth());
-            widget.setHeight(layout.cardHeight());
-            widget.setPosition(cx, cy);
+            float fx = frame.cardX(i);
+            float fy = frame.cardY(i, scrollY);
+            animatedCardPos.put(widget, new float[]{fx, fy});
+            boolean inView = !scissorCards
+                    || (fy + cardH > vpTop + 1.0f && fy < vpBot - 1.0f);
+            widget.setWidth(cardW);
+            widget.setHeight(cardH);
+            widget.setPosition(Math.round(fx), Math.round(fy));
             widget.visible = inView;
             widget.active = inView;
         }
@@ -152,8 +203,12 @@ public final class TicketShopRenderer {
     }
 
     public void clearLayout() {
-        layout = null;
+        baseLayout = null;
+        avoidedLayout = null;
+        frame = null;
+        avoidProgress = 0.0f;
         managedWidgets = List.of();
+        animatedCardPos.clear();
         hovered = null;
         hoveredEntry = null;
         hoveredPrice = null;
@@ -168,16 +223,36 @@ public final class TicketShopRenderer {
         draggingScrollbar = false;
     }
 
+    /** Returns the un-avoided centered base layout (used by {@link AppleInventoryCrewDocket} to avoid feedback loops). */
+    public @Nullable TicketShopLayout baseLayout() {
+        return baseLayout;
+    }
+
     public @Nullable TicketShopLayout currentLayout() {
-        return layout;
+        return frame != null ? frame.activeLayout() : baseLayout;
+    }
+
+    public @Nullable TicketShopLayout.InterpolatedFrame currentFrame() {
+        return frame;
+    }
+
+    public int currentHotbarY() {
+        if (frame != null) {
+            return frame.hotbarY();
+        }
+        return baseLayout != null ? baseLayout.hotbarY() : 0;
+    }
+
+    public float avoidanceProgress() {
+        return avoidProgress;
     }
 
     public boolean contains(double mouseX, double mouseY) {
-        return layout != null && layout.contains(mouseX, mouseY);
+        return frame != null && frame.contains(mouseX, mouseY);
     }
 
     public boolean isScrollable() {
-        return layout != null && layout.scrollable() && layout.maxScrollPx() > 0;
+        return frame != null && frame.scrollable() && frame.maxScrollPx() > 0;
     }
 
     /**
@@ -185,7 +260,7 @@ public final class TicketShopRenderer {
      * preventing clicks on the clipped-out top/bottom edge of a partially scrolled {@link StoreItemWidget}.
      */
     public boolean shouldConsumeNonViewportClick(double mouseX, double mouseY, int button) {
-        if (layout == null || !layout.contains(mouseX, mouseY)) {
+        if (frame == null || !frame.contains(mouseX, mouseY)) {
             return false;
         }
         if (button == 0 && isScrollable() && isOverScrollbar(mouseX, mouseY)) {
@@ -193,7 +268,7 @@ public final class TicketShopRenderer {
             updateScrollFromPointerY(mouseY);
             return true;
         }
-        return layout.scrollable() && !layout.containsInViewport(mouseX, mouseY);
+        return frame.shouldScissorCards() && !frame.containsInViewport(mouseX, mouseY);
     }
 
     public boolean mouseDragged(double mouseX, double mouseY, int button) {
@@ -213,14 +288,14 @@ public final class TicketShopRenderer {
     }
 
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollYDelta) {
-        if (!isScrollable() || layout == null || !layout.contains(mouseX, mouseY)) {
+        if (!isScrollable() || frame == null || baseLayout == null || !frame.contains(mouseX, mouseY)) {
             return false;
         }
         if (Math.abs(scrollYDelta) < 1.0e-4) {
             return false;
         }
-        float step = (layout.cardHeight() + layout.gap()) * 0.85f;
-        targetScrollY = Mth.clamp(targetScrollY - (float) scrollYDelta * step, 0.0f, layout.maxScrollPx());
+        float step = (baseLayout.cardHeight() + baseLayout.gap()) * 0.85f;
+        targetScrollY = Mth.clamp(targetScrollY - (float) scrollYDelta * step, 0.0f, frame.maxScrollPx());
         if (ClientVisualPreferences.isLightweightInventory()) {
             scrollY = targetScrollY;
             applyWidgetPositions();
@@ -229,23 +304,23 @@ public final class TicketShopRenderer {
     }
 
     private boolean isOverScrollbar(double mouseX, double mouseY) {
-        if (layout == null || !layout.scrollable()) {
+        if (frame == null || !isScrollable()) {
             return false;
         }
-        int sbRight = layout.trayLeft() + layout.trayWidth();
-        int sbLeft = sbRight - 9;
+        float sbRight = frame.trayLeft() + frame.trayWidth();
+        float sbLeft = sbRight - 9.0f;
         return mouseX >= sbLeft && mouseX <= sbRight
-                && mouseY >= layout.trayTop() && mouseY <= layout.trayTop() + layout.trayHeight();
+                && mouseY >= frame.trayTop() && mouseY <= frame.trayTop() + frame.trayHeight();
     }
 
     private void updateScrollFromPointerY(double mouseY) {
-        if (layout == null || !isScrollable()) {
+        if (frame == null || !isScrollable()) {
             return;
         }
-        float trackTop = layout.trayTop() + 4.0f;
-        float trackH = Math.max(12.0f, layout.trayHeight() - 8.0f);
-        float maxScroll = layout.maxScrollPx();
-        float thumbH = computeThumbHeight(trackH, layout);
+        float trackTop = frame.trayTop() + 4.0f;
+        float trackH = Math.max(12.0f, frame.trayHeight() - 8.0f);
+        float maxScroll = frame.maxScrollPx();
+        float thumbH = computeThumbHeight(trackH, frame.activeLayout());
         float travel = Math.max(1.0f, trackH - thumbH);
         float ratio = Mth.clamp(((float) mouseY - trackTop - thumbH * 0.5f) / travel, 0.0f, 1.0f);
         targetScrollY = ratio * maxScroll;
@@ -269,8 +344,8 @@ public final class TicketShopRenderer {
         this.lastDt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.001f, 0.08f);
         this.lastFrameMs = now;
 
-        if (layout != null) {
-            int maxScroll = layout.maxScrollPx();
+        if (frame != null) {
+            int maxScroll = frame.maxScrollPx();
             targetScrollY = Mth.clamp(targetScrollY, 0.0f, maxScroll);
             if (ClientVisualPreferences.isLightweightInventory() || Math.abs(targetScrollY - scrollY) < 0.2f) {
                 scrollY = targetScrollY;
@@ -283,26 +358,29 @@ public final class TicketShopRenderer {
     }
 
     public void renderPanel(GuiGraphics g) {
-        if (layout == null || layout.count() == 0) {
+        if (baseLayout == null || frame == null || baseLayout.count() == 0) {
             return;
         }
         boolean lightweight = ClientVisualPreferences.isLightweightInventory();
-        float x = layout.left();
-        float y = layout.top();
-        float w = layout.width();
-        float h = layout.height();
-        float headerH = layout.header();
-        float tx = layout.trayLeft();
-        float ty = layout.trayTop();
-        float tw = layout.trayWidth();
-        float th = layout.trayHeight();
+        boolean morphing = frame.isMorphing();
+        float motionPulse = morphing && !lightweight ? Mth.sin(frame.progress() * Mth.PI) : 0.0f;
+        float x = frame.left();
+        float y = frame.top();
+        float w = frame.width();
+        float h = frame.height();
+        float headerH = baseLayout.header();
+        float tx = frame.trayLeft();
+        float ty = frame.trayTop();
+        float tw = frame.trayWidth();
+        float th = frame.trayHeight();
 
         GuiGeo geo = GuiGeo.begin(g);
 
-        // 1. Soft multi-band drop shadow beneath the leather supply box
+        // 1. Soft multi-band drop shadow beneath the leather supply box (subtly lifts while gliding)
         if (!lightweight) {
+            float shadowBoost = 1.0f + 0.24f * motionPulse;
             for (int i = 3; i >= 1; i--) {
-                float spread = i * 1.4f;
+                float spread = i * 1.4f * shadowBoost;
                 geo.convexV(
                         RailArt.chamfer(x - spread * 0.6f, y + 1.5f + spread * 0.5f,
                                 w + spread * 1.2f, h + spread * 0.7f, 4.0f + spread * 0.6f),
@@ -337,9 +415,16 @@ public final class TicketShopRenderer {
         geo.diamond(x + w * 0.5f, ruleY, 2.2f, 1.5f, RailArt.BRASS_LIGHT);
 
         // 3.5 / 4. Double Brushed-Brass Chamfer Border & 4 Corner Micro-Rivets (F6 简洁模式收敛为单线利落边框)
-        geo.outline(RailArt.chamfer(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 4.0f), 1.0f, RailArt.BRASS_DIM);
+        int outerRimColor = motionPulse > 0.01f
+                ? GuiGeo.lerpColor(RailArt.BRASS_DIM, RailArt.BRASS_LIGHT, 0.28f * motionPulse)
+                : RailArt.BRASS_DIM;
+        geo.outline(RailArt.chamfer(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f, 4.0f), 1.0f, outerRimColor);
         if (!lightweight) {
             geo.outline(RailArt.chamfer(x + 2.0f, y + 2.0f, w - 4.0f, h - 4.0f, 3.0f), 0.6f, CASE_INNER_TRIM);
+            if (motionPulse > 0.01f) {
+                geo.line(x + 1.2f, y + 5.0f, x + 1.2f, y + h - 5.0f, 0.8f,
+                        RailArt.a(RailArt.CHAMPAGNE, 0.42f * motionPulse));
+            }
             drawCornerRivets(geo, x, y, w, h);
         }
 
@@ -353,17 +438,17 @@ public final class TicketShopRenderer {
 
         // Procedural sinusoidal TicketArt security guilloche across the velvet floor (alpha <= 0.10)
         if (!lightweight) {
-            drawTrayGuilloche(geo, tx + 4.0f, ty + 3.0f, tw - 8.0f - layout.scrollbarGutter(), th - 6.0f);
+            drawTrayGuilloche(geo, tx + 4.0f, ty + 3.0f, tw - 8.0f - frame.scrollbarGutter(), th - 6.0f);
         }
 
         // Art Deco brass guide-rail filigree in flanking pockets when the last row is 1 card shorter
-        if (!layout.scrollable()) {
-            drawLastRowFlankingRails(geo, layout);
+        if (frame.flankingRailAlpha() > 0.02f) {
+            drawLastRowFlankingRails(geo, frame);
         }
 
         // 2px Brushed-Brass Vertical Scrollbar inside the right tray gutter when scrollable
-        if (isScrollable()) {
-            drawVerticalScrollbar(geo, layout);
+        if (frame.scrollbarAlpha() > 0.02f && frame.maxScrollPx() > 0) {
+            drawVerticalScrollbar(geo, frame, frame.scrollbarAlpha());
         }
 
         Font font = mc.font;
@@ -384,23 +469,36 @@ public final class TicketShopRenderer {
 
         geo.end();
 
-        // Crisp 1.0f native integer-pixel header typography
-        int titleX = Math.round(x + sideSpace);
-        int titleY = Math.round(y + (headerH - 1.0f - font.lineHeight) * 0.5f);
-        g.drawString(font, title, titleX, titleY, HEADER_TITLE_INK, false);
+        // Crisp 1.0f native integer-pixel header typography when settled, sub-pixel smooth while gliding
+        float titleFx = x + sideSpace;
+        float titleFy = y + (headerH - 1.0f - font.lineHeight) * 0.5f;
+        if (morphing) {
+            g.pose().pushPose();
+            try {
+                g.pose().translate(titleFx, titleFy, 0.0f);
+                g.drawString(font, title, 0, 0, HEADER_TITLE_INK, false);
+            } finally {
+                g.pose().popPose();
+            }
+        } else {
+            g.drawString(font, title, Math.round(titleFx), Math.round(titleFy), HEADER_TITLE_INK, false);
+        }
 
         // Item-count / visible scroll range micro-tag in header (e.g. "1–8 / 12" when scrollable)
         if (w >= 176.0f) {
-            String countTag = buildHeaderCountTag(layout);
+            TicketShopLayout activeLayout = frame.activeLayout();
+            String countTag = buildHeaderCountTag(activeLayout);
             float tagScale = TicketArt.crispAscii(0.75f);
             float tagW = font.width(countTag) * tagScale;
             float rightSlotX = x + w - 8.0f - tagW;
-            if (rightSlotX > titleX + titleW + 6.0f) {
-                int tagCol = isScrollable()
+            if (rightSlotX > titleFx + titleW + 6.0f) {
+                int tagCol = activeLayout.scrollable()
                         ? RailArt.a(RailArt.BRASS_LIGHT, 0.90f)
                         : RailArt.a(RailArt.TEXT_MUTED, 0.82f);
                 TicketArt.drawScaled(g, font, Component.literal(countTag),
-                        TicketArt.snap(rightSlotX), TicketArt.snap(y + (headerH - 1.0f - 8.0f * tagScale) * 0.5f),
+                        morphing ? rightSlotX : TicketArt.snap(rightSlotX),
+                        morphing ? (y + (headerH - 1.0f - 8.0f * tagScale) * 0.5f)
+                                : TicketArt.snap(y + (headerH - 1.0f - 8.0f * tagScale) * 0.5f),
                         tagScale, tagCol);
             }
         }
@@ -410,13 +508,14 @@ public final class TicketShopRenderer {
     }
 
     private String buildHeaderCountTag(TicketShopLayout l) {
-        if (!isScrollable()) {
+        if (!l.scrollable() || l.maxScrollPx() <= 0) {
             return String.valueOf(l.count());
         }
         int rowPitch = l.cardHeight() + l.gap();
-        int firstRow = Mth.clamp((int) Math.floor((scrollY + rowPitch * 0.35f) / Math.max(1, rowPitch)),
+        float clampedScroll = Mth.clamp(scrollY, 0.0f, l.maxScrollPx());
+        int firstRow = Mth.clamp((int) Math.floor((clampedScroll + rowPitch * 0.35f) / Math.max(1, rowPitch)),
                 0, Math.max(0, l.totalRows() - 1));
-        int lastRow = Mth.clamp((int) Math.floor((scrollY + l.viewportCardsHeight() - rowPitch * 0.25f) / Math.max(1, rowPitch)),
+        int lastRow = Mth.clamp((int) Math.floor((clampedScroll + l.viewportCardsHeight() - rowPitch * 0.25f) / Math.max(1, rowPitch)),
                 firstRow, l.totalRows() - 1);
         int firstItem = Math.min(l.count(), firstRow * l.columns() + 1);
         int lastItem = Math.min(l.count(), (lastRow + 1) * l.columns());
@@ -427,25 +526,26 @@ public final class TicketShopRenderer {
      * 在所有商品卡片绘制完毕后叠加视口顶/底渐隐暗幕与高反差滑块，确保滚动截断处自然消隐且余量一目了然。
      */
     public void renderViewportOverlay(GuiGraphics g) {
-        if (layout == null || !isScrollable()) {
+        if (frame == null || frame.scrollbarAlpha() <= 0.02f || frame.maxScrollPx() <= 0) {
             return;
         }
-        float vx0 = layout.trayLeft() + 1.0f;
-        float vx1 = layout.trayLeft() + layout.trayWidth() - layout.scrollbarGutter() - 1.0f;
-        float vy0 = layout.viewportTop();
-        float vy1 = layout.viewportBottom();
-        float maxScroll = Math.max(1.0f, layout.maxScrollPx());
+        float sbAlpha = frame.scrollbarAlpha();
+        float vx0 = frame.trayLeft() + 1.0f;
+        float vx1 = frame.trayLeft() + frame.trayWidth() - frame.scrollbarGutter() - 1.0f;
+        float vy0 = frame.viewportTop();
+        float vy1 = frame.viewportBottom();
+        float maxScroll = Math.max(1.0f, frame.maxScrollPx());
 
         GuiGeo geo = GuiGeo.begin(g);
         if (scrollY > 1.0f) {
-            float fadeA = Mth.clamp(scrollY / 14.0f, 0.0f, 1.0f);
+            float fadeA = Mth.clamp(scrollY / 14.0f, 0.0f, 1.0f) * sbAlpha;
             float fh = Math.min(10.0f, (vy1 - vy0) * 0.22f);
             geo.rectV(vx0, vy0, vx1, vy0 + fh,
                     RailArt.a(0xFF050914, 0.88f * fadeA), RailArt.a(0xFF050914, 0.0f));
         }
         if (scrollY < maxScroll - 1.0f) {
             float rem = maxScroll - scrollY;
-            float fadeA = Mth.clamp(rem / 14.0f, 0.0f, 1.0f);
+            float fadeA = Mth.clamp(rem / 14.0f, 0.0f, 1.0f) * sbAlpha;
             float fh = Math.min(11.0f, (vy1 - vy0) * 0.24f);
             geo.rectV(vx0, vy1 - fh, vx1, vy1,
                     RailArt.a(0xFF050914, 0.0f), RailArt.a(0xFF050914, 0.92f * fadeA));
@@ -454,7 +554,7 @@ public final class TicketShopRenderer {
             int hintCol = RailArt.a(RailArt.BRASS_LIGHT, 0.72f * fadeA);
             geo.tri(cx - 2.4f, cy - 1.3f, hintCol, cx + 2.4f, cy - 1.3f, hintCol, cx, cy + 1.1f, hintCol);
         }
-        drawVerticalScrollbar(geo, layout);
+        drawVerticalScrollbar(geo, frame, sbAlpha);
         geo.end();
     }
 
@@ -486,11 +586,12 @@ public final class TicketShopRenderer {
             float phase = TicketArt.hash(913 + k * 17) * Mth.TWO_PI;
             int ink = (k & 1) == 0 ? waveInk : brassInk;
             float prevX = gx;
-            float prevY = base + Mth.sin(gx * 0.09f + phase) * amp;
+            float prevY = base + Mth.sin(phase) * amp;
             for (float cx = gx + step; cx <= gx + gw + 0.01f; cx += step) {
                 float clampedX = Math.min(gx + gw, cx);
-                float cy = base + Mth.sin(clampedX * 0.09f + phase) * amp
-                        + Mth.sin(clampedX * 0.037f + phase * 1.6f) * (amp * 0.45f);
+                float relX = clampedX - gx;
+                float cy = base + Mth.sin(relX * 0.09f + phase) * amp
+                        + Mth.sin(relX * 0.037f + phase * 1.6f) * (amp * 0.45f);
                 geo.line(prevX, prevY, clampedX, cy, 0.55f, ink);
                 prevX = clampedX;
                 prevY = cy;
@@ -498,7 +599,8 @@ public final class TicketShopRenderer {
         }
     }
 
-    private static void drawLastRowFlankingRails(GuiGeo geo, TicketShopLayout l) {
+    private static void drawLastRowFlankingRails(GuiGeo geo, TicketShopLayout.InterpolatedFrame f) {
+        TicketShopLayout l = f.activeLayout();
         int lastRowIdx = l.totalRows() - 1;
         if (lastRowIdx <= 0) {
             return;
@@ -508,64 +610,73 @@ public final class TicketShopRenderer {
         if (lastRowCount <= 0 || lastRowCount >= l.columns()) {
             return;
         }
-        float trayInnerLeft = l.left() + l.padding();
-        float trayInnerRight = l.left() + l.width() - l.padding() - l.scrollbarGutter();
-        float firstCardLeft = l.cardX(lastRowStart);
-        float lastCardRight = l.cardX(l.count() - 1) + l.cardWidth();
-        float midY = l.cardY(lastRowStart) + l.cardHeight() * 0.5f;
+        float alpha = f.flankingRailAlpha();
+        float trayInnerLeft = f.left() + l.padding();
+        float trayInnerRight = f.left() + f.width() - l.padding() - f.scrollbarGutter();
+        float firstCardLeft = f.cardX(lastRowStart);
+        float lastCardRight = f.cardX(l.count() - 1) + l.cardWidth();
+        float midY = f.cardY(lastRowStart, 0.0f) + l.cardHeight() * 0.5f;
 
-        drawGuideRailSegment(geo, trayInnerLeft + 2.0f, firstCardLeft - 5.0f, midY, true);
-        drawGuideRailSegment(geo, lastCardRight + 5.0f, trayInnerRight - 2.0f, midY, false);
+        drawGuideRailSegment(geo, trayInnerLeft + 2.0f, firstCardLeft - 5.0f, midY, true, alpha);
+        drawGuideRailSegment(geo, lastCardRight + 5.0f, trayInnerRight - 2.0f, midY, false, alpha);
     }
 
-    private static void drawGuideRailSegment(GuiGeo geo, float x0, float x1, float cy, boolean leftSide) {
+    private static void drawGuideRailSegment(GuiGeo geo, float x0, float x1, float cy, boolean leftSide, float alpha) {
         float span = x1 - x0;
-        if (span < 10.0f) {
+        if (span < 10.0f || alpha <= 0.02f) {
             return;
         }
-        int railColor = 0x2E8A6A35;
-        int diamondColor = 0x4CD0A658;
+        int railColor = RailArt.a(0xFF8A6A35, 0.18f * alpha);
+        int tickColor = RailArt.a(0xFF8A6A35, 0.13f * alpha);
+        int diamondColor = RailArt.a(0xFFD0A658, 0.30f * alpha);
         geo.line(x0, cy - 1.5f, x1, cy - 1.5f, 0.55f, railColor);
         geo.line(x0, cy + 1.5f, x1, cy + 1.5f, 0.55f, railColor);
         for (float sx = x0 + 2.5f; sx < x1 - 2.0f; sx += 4.5f) {
-            geo.rect(sx, cy - 2.4f, sx + 0.9f, cy + 2.4f, 0x228A6A35);
+            geo.rect(sx, cy - 2.4f, sx + 0.9f, cy + 2.4f, tickColor);
         }
         float stopX = leftSide ? x1 - 1.5f : x0 + 1.5f;
         geo.diamond(stopX, cy, 1.8f, 1.8f, diamondColor);
     }
 
-    private void drawVerticalScrollbar(GuiGeo geo, TicketShopLayout l) {
+    private void drawVerticalScrollbar(GuiGeo geo, TicketShopLayout.InterpolatedFrame f, float alpha) {
+        if (alpha <= 0.02f) {
+            return;
+        }
+        TicketShopLayout l = f.activeLayout();
         float trackW = 3.0f;
-        float trackX = l.trayLeft() + l.trayWidth() - trackW - 2.2f;
-        float trackTop = l.trayTop() + 3.5f;
-        float trackH = Math.max(12.0f, l.trayHeight() - 7.0f);
-        geo.rect(trackX - 0.5f, trackTop - 0.5f, trackX + trackW + 0.5f, trackTop + trackH + 0.5f, 0xDF020409);
+        float trackX = f.trayLeft() + f.trayWidth() - trackW - 2.2f;
+        float trackTop = f.trayTop() + 3.5f;
+        float trackH = Math.max(12.0f, f.trayHeight() - 7.0f);
+        geo.rect(trackX - 0.5f, trackTop - 0.5f, trackX + trackW + 0.5f, trackTop + trackH + 0.5f,
+                RailArt.a(0xFF020409, 0.87f * alpha));
         geo.rectOutline(trackX - 0.5f, trackTop - 0.5f, trackX + trackW + 0.5f, trackTop + trackH + 0.5f,
-                0.55f, 0x728A6A35);
+                0.55f, RailArt.a(0xFF8A6A35, 0.45f * alpha));
 
-        float maxScroll = Math.max(1.0f, l.maxScrollPx());
+        float maxScroll = Math.max(1.0f, f.maxScrollPx());
         float thumbH = computeThumbHeight(trackH, l);
         float travel = Math.max(0.0f, trackH - thumbH);
         float thumbY = trackTop + travel * Mth.clamp(scrollY / maxScroll, 0.0f, 1.0f);
-        int thumbTopCol = draggingScrollbar ? 0xFFFFFFFF : RailArt.CHAMPAGNE;
-        int thumbBotCol = draggingScrollbar ? RailArt.CHAMPAGNE : RailArt.BRASS;
+        int thumbTopCol = RailArt.a(draggingScrollbar ? 0xFFFFFFFF : RailArt.CHAMPAGNE, alpha);
+        int thumbBotCol = RailArt.a(draggingScrollbar ? RailArt.CHAMPAGNE : RailArt.BRASS, alpha);
         geo.rectV(trackX, thumbY, trackX + trackW, thumbY + thumbH, thumbTopCol, thumbBotCol);
         if (thumbH >= 10.0f) {
             float midY = thumbY + thumbH * 0.5f;
-            geo.line(trackX + 0.5f, midY - 1.2f, trackX + trackW - 0.5f, midY - 1.2f, 0.45f, 0x883A2810);
-            geo.line(trackX + 0.5f, midY + 1.2f, trackX + trackW - 0.5f, midY + 1.2f, 0.45f, 0x883A2810);
+            int gripCol = RailArt.a(0xFF3A2810, 0.53f * alpha);
+            geo.line(trackX + 0.5f, midY - 1.2f, trackX + trackW - 0.5f, midY - 1.2f, 0.45f, gripCol);
+            geo.line(trackX + 0.5f, midY + 1.2f, trackX + trackW - 0.5f, midY + 1.2f, 0.45f, gripCol);
         }
     }
 
     public void renderItem(StoreItemWidget widget, GuiGraphics g, int mouseX, int mouseY) {
-        if (layout == null || widget.getWidth() <= 0 || widget.getHeight() <= 0) {
+        if (baseLayout == null || frame == null || widget.getWidth() <= 0 || widget.getHeight() <= 0) {
             return;
         }
         ShopEntry entry = widget.index >= 0 && widget.index < liveEntries.size()
                 ? liveEntries.get(widget.index) : widget.entry;
         Price price = priceOf(widget, entry);
 
-        boolean inViewport = !layout.scrollable() || layout.containsInViewport(mouseX, mouseY);
+        boolean scissored = frame.shouldScissorCards();
+        boolean inViewport = !scissored || frame.containsInViewport(mouseX, mouseY);
         boolean selected = !pointerBlocked && inViewport && widget.isHoveredOrFocused();
         if (selected) {
             hovered = widget;
@@ -588,10 +699,12 @@ public final class TicketShopRenderer {
         float cooldownPct = 0.0f;
         int cooldownRemainingSec = 0;
         if (mc.player != null && !entry.stack().isEmpty()) {
-            ItemCooldowns cds = mc.player.getCooldowns();
-            cooldownPct = cds.getCooldownPercent(entry.stack().getItem(), 0.0f);
-            if (cooldownPct > 0.001f) {
-                cooldownRemainingSec = resolveRemainingCooldownSeconds(cds, entry.stack().getItem());
+            SREPlayerShopComponent shopComp = SREPlayerShopComponent.KEY.getNullable(mc.player);
+            if (shopComp != null) {
+                cooldownPct = shopComp.getShopCooldownPercent(entry, 0.0f);
+                if (cooldownPct > 0.001f) {
+                    cooldownRemainingSec = shopComp.getShopCooldownRemainingSeconds(entry);
+                }
             }
         }
         boolean onCooldown = cooldownPct > 0.001f;
@@ -600,18 +713,20 @@ public final class TicketShopRenderer {
         float w = widget.getWidth();
         float h = widget.getHeight();
         float liftY = lightweight ? 0.0f : (-1.2f * hoverT);
+        float[] cardPos = animatedCardPos.get(widget);
+        float drawX = cardPos != null ? cardPos[0] : widget.getX();
+        float drawY = cardPos != null ? cardPos[1] : widget.getY();
 
-        boolean scissored = layout.scrollable();
         if (scissored) {
             g.enableScissor(
-                    layout.trayLeft() + 1,
-                    layout.viewportTop(),
-                    layout.trayLeft() + layout.trayWidth() - 1,
-                    layout.viewportBottom());
+                    Math.round(frame.trayLeft() + 1.0f),
+                    Math.round(frame.viewportTop()),
+                    Math.round(frame.trayLeft() + frame.trayWidth() - 1.0f),
+                    Math.round(frame.viewportBottom()));
         }
         g.pose().pushPose();
         try {
-            g.pose().translate(widget.getX(), widget.getY() + liftY, 0.0f);
+            g.pose().translate(drawX, drawY + liftY, 0.0f);
 
             int paperTop = muted
                     ? GuiGeo.lerpColor(STUB_MUTED_TOP, 0xFF1F2840, hoverT * 0.65f)
@@ -706,12 +821,11 @@ public final class TicketShopRenderer {
             TicketArt.drawCentered(g, font, Component.literal(shownName),
                     TicketArt.snap(w * 0.5f), TicketArt.snap(nameY), nameScale, nameInk);
 
-            // Crisp 16x16 item stack centered in medallion at (16, 17)
+            // Crisp 16x16 item stack centered in medallion at (16, 17).
+            // Do not call renderItemDecorations here: vanilla draws handheld ItemCooldowns wipe boxes on top of shop cards.
             int itemX = Math.round((w - 16.0f) * 0.5f);
             int itemY = 17;
             g.renderItem(entry.stack(), itemX, itemY);
-            // Suppress default oversized stack-count text so we can tuck count cleanly inside the circular medallion
-            g.renderItemDecorations(font, entry.stack(), itemX, itemY, "");
 
             int stackCount = entry.stack().getCount();
             if (stackCount > 1 && !onCooldown) {
@@ -937,7 +1051,8 @@ public final class TicketShopRenderer {
         if (hovered == null || hoveredEntry == null || hoveredPrice == null || pointerBlocked) {
             return;
         }
-        List<Component> lines = new ArrayList<>(Screen.getTooltipFromItem(mc, hoveredEntry.stack()));
+        List<Component> lines = new ArrayList<>(
+                TMMItemTooltips.withShopTooltipContext(() -> Screen.getTooltipFromItem(mc, hoveredEntry.stack())));
         boolean affordable = canAfford(hoveredEntry, hoveredPrice.effective());
         lines.add(Component.translatable("inventory.habitrain_core.ticket.shop.price", hoveredPrice.effective())
                 .withStyle(affordable ? ChatFormatting.GOLD : ChatFormatting.RED));
@@ -955,15 +1070,20 @@ public final class TicketShopRenderer {
                     .withStyle(discounted ? ChatFormatting.GREEN : ChatFormatting.RED));
         }
         if (mc.player != null && !hoveredEntry.stack().isEmpty()) {
-            ItemCooldowns cds = mc.player.getCooldowns();
-            float cd = cds.getCooldownPercent(hoveredEntry.stack().getItem(), 0.0f);
-            if (cd > 0.001f && !hasExistingCooldownTooltipLine(lines)) {
-                int sec = resolveRemainingCooldownSeconds(cds, hoveredEntry.stack().getItem());
-                if (sec > 0) {
-                    lines.add(Component.translatable("tip.cooldown", sec + "s").withStyle(ChatFormatting.GRAY));
-                } else {
-                    lines.add(Component.translatable("inventory.habitrain_core.ticket.cooldown",
-                            Math.round(cd * 100.0f)).withStyle(ChatFormatting.GRAY));
+            SREPlayerShopComponent shopComp = SREPlayerShopComponent.KEY.getNullable(mc.player);
+            if (shopComp != null) {
+                float cd = shopComp.getShopCooldownPercent(hoveredEntry, 0.0f);
+                if (cd > 0.001f && !hasExistingCooldownTooltipLine(lines)) {
+                    int sec = shopComp.getShopCooldownRemainingSeconds(hoveredEntry);
+                    if (sec > 0 && !SREPlayerShopComponent.usesItemCooldownAsShopCooldown(hoveredEntry)) {
+                        lines.add(Component.translatable("message.tip.purchase_cooldown", sec)
+                                .withStyle(ChatFormatting.GRAY));
+                    } else if (sec > 0) {
+                        lines.add(Component.translatable("tip.cooldown", sec + "s").withStyle(ChatFormatting.GRAY));
+                    } else {
+                        lines.add(Component.translatable("inventory.habitrain_core.ticket.cooldown",
+                                Math.round(cd * 100.0f)).withStyle(ChatFormatting.GRAY));
+                    }
                 }
             }
         }

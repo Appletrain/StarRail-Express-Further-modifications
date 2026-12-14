@@ -130,5 +130,71 @@ class TicketShopLayoutTest {
         assertTrue(TicketShopLayout.fit(640, 110, 4, true).isEmpty());
         assertTrue(TicketShopLayout.fit(800, 450, Integer.MAX_VALUE, true).isEmpty());
     }
+
+    @Test
+    void shopYieldsHorizontallyWithoutReflowWhenRemainingWidthFitsAndReflowsWhenNarrowed() {
+        // 640x360 (1080p GUI Scale 3) with 7 items (matches screenshot scenario):
+        // Base shop sits centered at left=126 (width=388); expanded crew docket extends to ~174 -> minLeft=184.
+        TicketShopLayout base640 = TicketShopLayout.fit(640, 360, 7, false).orElseThrow();
+        assertEquals(7, base640.columns());
+        assertEquals(1, base640.rows());
+        assertTrue(base640.left() < 184);
+
+        TicketShopLayout avoided640 = TicketShopLayout.fitAvoidingLeft(base640, 640, 360, 184);
+        assertEquals(7, avoided640.columns(), "640x360 has plenty of right-hand room to keep 7 columns");
+        assertEquals(1, avoided640.rows());
+        assertTrue(avoided640.left() >= 184, "Avoided shop must clear expanded docket");
+        assertTrue(avoided640.left() + avoided640.width() <= 640 - TicketShopLayout.RIGHT_EDGE_MARGIN);
+        assertEquals(base640.hotbarY(), avoided640.hotbarY());
+
+        // Narrow viewport where base 5-column shop (width=280) cannot fit right of docket (minLeft=162, safeWidth=257):
+        // Shop must reflow to fewer columns while avoiding, and expand back when docket retracts.
+        TicketShopLayout base427 = TicketShopLayout.fit(427, 240, 5, false).orElseThrow();
+        assertEquals(5, base427.columns());
+        TicketShopLayout avoided427 = TicketShopLayout.fitAvoidingLeft(base427, 427, 240, 162);
+        assertTrue(avoided427.columns() < base427.columns(), "Narrowed shop should reflow columns to fit");
+        assertTrue(avoided427.left() >= 162);
+        assertTrue(avoided427.left() + avoided427.width() <= 427 - TicketShopLayout.RIGHT_EDGE_MARGIN);
+        assertEquals(TicketShopLayout.SHOP_HOTBAR_GAP, avoided427.hotbarTop() - avoided427.shopBottom());
+        assertTrue(avoided427.hotbarBottom() <= 240 - TicketShopLayout.BOTTOM_MARGIN);
+
+        // Wide viewport where centered shop already clears docket: returns exact base layout unchanged
+        TicketShopLayout base960 = TicketShopLayout.fit(960, 540, 7, false).orElseThrow();
+        TicketShopLayout avoided960 = TicketShopLayout.fitAvoidingLeft(base960, 960, 540, 228);
+        assertEquals(base960, avoided960);
+    }
+
+    @Test
+    void interpolatedFrameKeepsAllCardsInsideTrayAndSnapsCleanlyAtEndpoints() {
+        TicketShopLayout base = TicketShopLayout.fit(427, 240, 5, false).orElseThrow();
+        TicketShopLayout avoided = TicketShopLayout.fitAvoidingLeft(base, 427, 240, 162);
+        assertNotEquals(base, avoided);
+
+        TicketShopLayout.InterpolatedFrame f0 = TicketShopLayout.interpolate(base, avoided, 0.0f);
+        assertFalse(f0.isMorphing());
+        assertEquals(base.left(), f0.left(), 1.0e-4f);
+        assertEquals(base.width(), f0.width(), 1.0e-4f);
+        assertEquals(base.hotbarY(), f0.hotbarY());
+
+        TicketShopLayout.InterpolatedFrame f1 = TicketShopLayout.interpolate(base, avoided, 1.0f);
+        assertFalse(f1.isMorphing());
+        assertEquals(avoided.left(), f1.left(), 1.0e-4f);
+        assertEquals(avoided.width(), f1.width(), 1.0e-4f);
+        assertEquals(avoided.hotbarY(), f1.hotbarY());
+
+        for (int step = 1; step < 20; step++) {
+            float p = step / 20.0f;
+            TicketShopLayout.InterpolatedFrame mid = TicketShopLayout.interpolate(base, avoided, p);
+            assertTrue(mid.isMorphing());
+            assertTrue(mid.left() >= base.left() && mid.left() <= avoided.left());
+            assertTrue(mid.left() + mid.width() <= 427 - TicketShopLayout.RIGHT_EDGE_MARGIN + 0.01f);
+            for (int i = 0; i < base.count(); i++) {
+                float cx = mid.cardX(i);
+                assertTrue(cx >= mid.trayLeft() - 0.01f, "Card left escaped tray at p=" + p);
+                assertTrue(cx + base.cardWidth() <= mid.trayLeft() + mid.trayWidth() + 0.01f,
+                        "Card right escaped tray at p=" + p);
+            }
+        }
+    }
 }
 
