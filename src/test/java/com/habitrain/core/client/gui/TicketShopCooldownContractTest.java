@@ -63,4 +63,64 @@ class TicketShopCooldownContractTest {
         assertFalse(renderTooltipCalls.stream().anyMatch(c -> c.endsWith("/ItemCooldowns.getCooldownPercent")),
                 "renderTooltip must not read vanilla ItemCooldowns directly: " + renderTooltipCalls);
     }
+
+    @Test
+    void cooldownCountdownTextRendersAboveItemDepthPlane() throws Exception {
+        assertTrue(TicketShopRenderer.ITEM_OVERLAY_TEXT_Z >= 200.0f && TicketShopRenderer.ITEM_OVERLAY_TEXT_Z < 210.0f,
+                "ITEM_OVERLAY_TEXT_Z must sit above renderItem (150) and below tray/docket overlays (210+)");
+
+        List<Float> postItemTranslateZs = new ArrayList<>();
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream(
+                "com/habitrain/core/client/gui/TicketShopRenderer.class")) {
+            assertNotNull(in, "TicketShopRenderer.class must exist on test classpath");
+            new ClassReader(in).accept(new ClassVisitor(Opcodes.ASM9) {
+                @Override
+                public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                                 String signature, String[] exceptions) {
+                    if (!"renderItem".equals(name)) {
+                        return null;
+                    }
+                    return new MethodVisitor(Opcodes.ASM9) {
+                        boolean seenRenderItem;
+                        Float lastFloatConst;
+
+                        @Override
+                        public void visitInsn(int opcode) {
+                            if (opcode == Opcodes.FCONST_0) {
+                                lastFloatConst = 0.0f;
+                            } else if (opcode == Opcodes.FCONST_1) {
+                                lastFloatConst = 1.0f;
+                            } else if (opcode == Opcodes.FCONST_2) {
+                                lastFloatConst = 2.0f;
+                            }
+                        }
+
+                        @Override
+                        public void visitLdcInsn(Object value) {
+                            if (value instanceof Float f) {
+                                lastFloatConst = f;
+                            }
+                        }
+
+                        @Override
+                        public void visitMethodInsn(int opcode, String owner, String mName, String mDesc, boolean isItf) {
+                            if (owner.endsWith("/GuiGraphics") && "renderItem".equals(mName)) {
+                                seenRenderItem = true;
+                            } else if (seenRenderItem && owner.endsWith("/PoseStack")
+                                    && "translate".equals(mName) && "(FFF)V".equals(mDesc)
+                                    && lastFloatConst != null) {
+                                postItemTranslateZs.add(lastFloatConst);
+                            }
+                            lastFloatConst = null;
+                        }
+                    };
+                }
+            }, 0);
+        }
+
+        long elevatedTranslates = postItemTranslateZs.stream().filter(z -> z >= 200.0f).count();
+        assertTrue(elevatedTranslates >= 2,
+                "Both stack-count badge and cooldown text after renderItem must translate Z >= 200.0f, found: "
+                        + postItemTranslateZs);
+    }
 }

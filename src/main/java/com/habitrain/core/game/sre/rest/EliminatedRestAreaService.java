@@ -140,10 +140,19 @@ public final class EliminatedRestAreaService {
             }
             if (caster != null && caster.getServer() != null) {
                 ServerPlayer target = caster.getServer().getPlayerList().getPlayer(targetUuid);
-                if (target != null && (isResting(target)
-                        || com.habitrain.core.game.sre.mode.RepairModeManager.isRepairer(target)
-                        || com.habitrain.core.internal.FakePlayerGuards.isFakePlayer(target))) {
-                    return true;
+                if (target != null) {
+                    if (isResting(target)
+                            || com.habitrain.core.game.sre.mode.RepairModeManager.isRepairer(target)) {
+                        return true;
+                    }
+                    SREGameWorldComponent targetGame = SREGameWorldComponent.KEY.getNullable(target.level());
+                    SREGameWorldComponent casterGame = SREGameWorldComponent.KEY.getNullable(caster.level());
+                    boolean realMatchRunning = (targetGame != null && targetGame.isRunning())
+                            || (casterGame != null && casterGame.isRunning());
+                    if (com.habitrain.core.internal.FakePlayerGuards.shouldBlockAsSkillTarget(
+                            target, realMatchRunning)) {
+                        return true;
+                    }
                 }
             }
             return false;

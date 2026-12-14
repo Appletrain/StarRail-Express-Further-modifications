@@ -86,6 +86,8 @@ public final class TicketShopRenderer {
 
     private static final float SCROLL_DAMP_RATE = 18.0f;
     private static final float HOVER_DAMP_RATE = 18.0f;
+    /** Matches vanilla {@code GuiGraphics#renderItemDecorations} Z-plane so overlay text sits above {@code renderItem} (Z=150) and below tray/docket overlays (Z>=210). */
+    static final float ITEM_OVERLAY_TEXT_Z = 200.0f;
 
     private final Minecraft mc = Minecraft.getInstance();
     private @Nullable TicketShopLayout baseLayout;
@@ -840,8 +842,11 @@ public final class TicketShopRenderer {
                 GuiGeo badge = GuiGeo.begin(g);
                 badge.rect(cntRight - cntW - 1.2f, cntTop - 0.6f, cntRight + 0.8f, cntTop + cntH + 0.2f, 0xCC060B16);
                 badge.end();
+                g.pose().pushPose();
+                g.pose().translate(0.0f, 0.0f, ITEM_OVERLAY_TEXT_Z);
                 TicketArt.drawScaled(g, font, Component.literal(cntStr),
                         TicketArt.snap(cntRight - cntW), TicketArt.snap(cntTop), cntScale, RailArt.CHAMPAGNE);
+                g.pose().popPose();
             }
 
             if (onCooldown) {
@@ -860,7 +865,7 @@ public final class TicketShopRenderer {
                     float secW = font.width(secStr) * secScale;
                     float secY = medCy - (8.0f * secScale) * 0.5f + 0.3f;
                     g.pose().pushPose();
-                    g.pose().translate(TicketArt.snap(medCx - secW * 0.5f), TicketArt.snap(secY), 0.0f);
+                    g.pose().translate(TicketArt.snap(medCx - secW * 0.5f), TicketArt.snap(secY), ITEM_OVERLAY_TEXT_Z);
                     g.pose().scale(secScale, secScale, 1.0f);
                     g.drawString(font, secStr, 0, 0, 0xFFF4EAD2, true);
                     g.pose().popPose();

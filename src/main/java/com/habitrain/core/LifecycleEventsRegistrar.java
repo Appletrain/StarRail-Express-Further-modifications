@@ -90,6 +90,7 @@ public final class LifecycleEventsRegistrar {
             });
             // 角色扩展在配置加载后编译，确保读取真实配置而非默认值。
             com.habitrain.core.role.extension.RoleExtensionLifecycleHandler.rebuildAfterConfigLoad();
+            com.habitrain.core.role.config.LegacyV2SpawnInfoMigration.migrateLoadedRoles();
             LOGGER.info("配置已加载，共 {} 个已注册任务（注册表已冻结）", TaskRegistry.size());
 
             // Seed modeMapVote defaults so ModMenu maps list is usable before first vote.

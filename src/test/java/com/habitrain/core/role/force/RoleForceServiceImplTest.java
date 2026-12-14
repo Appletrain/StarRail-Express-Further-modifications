@@ -57,5 +57,37 @@ class RoleForceServiceImplTest {
         assertTrue(RoleForceServiceImpl.isSelfSelectable(RoleKey.of("test", "allowed"), allowed, catalog));
         assertFalse(RoleForceServiceImpl.isSelfSelectable(RoleKey.of("test", "blocked"), blocked, null));
         assertFalse(FakePlayerGuards.isFakePlayer(null));
+        assertFalse(FakePlayerGuards.shouldBlockAsSkillTarget(null, true));
+    }
+
+    @Test
+    void skillTargetGuardAllowsCarpetBotsAndTrainingDummiesOutsideRealMatches() {
+        // Real player: never blocked by fake-player guard
+        assertFalse(FakePlayerGuards.shouldBlockAsSkillTarget(
+                false, Set.of(), "net.minecraft.server.level.ServerPlayer", "ServerGamePacketListenerImpl", true));
+        assertFalse(FakePlayerGuards.shouldBlockAsSkillTarget(
+                false, Set.of(), "net.minecraft.server.level.ServerPlayer", "ServerGamePacketListenerImpl", false));
+
+        // Carpet fake players: valid test targets both in matches and practice
+        assertFalse(FakePlayerGuards.shouldBlockAsSkillTarget(
+                false, Set.of(), "carpet.patches.EntityPlayerMPFake", "NetHandlerPlayServerFake", true));
+        assertFalse(FakePlayerGuards.shouldBlockAsSkillTarget(
+                false, Set.of(), "carpet.patches.EntityPlayerMPFake", "NetHandlerPlayServerFake", false));
+
+        // QiHai training dummies: targetable in training ground, blocked during real matches
+        assertFalse(FakePlayerGuards.shouldBlockAsSkillTarget(
+                false, Set.of("qihai_training_dummy"),
+                "io.qihai.content.entity.TrainingDummyFakePlayer",
+                "io.qihai.content.entity.DummyPlayPacketListener", false));
+        assertTrue(FakePlayerGuards.shouldBlockAsSkillTarget(
+                false, Set.of("qihai_training_dummy"),
+                "io.qihai.content.entity.TrainingDummyFakePlayer",
+                "io.qihai.content.entity.DummyPlayPacketListener", true));
+
+        // Generic Fabric FakePlayer and habitrain:fake_player remain blocked
+        assertTrue(FakePlayerGuards.shouldBlockAsSkillTarget(
+                true, Set.of(), "net.fabricmc.fabric.api.entity.FakePlayer", null, false));
+        assertTrue(FakePlayerGuards.shouldBlockAsSkillTarget(
+                false, Set.of(FakePlayerGuards.FAKE_PLAYER_TAG), "net.minecraft.server.level.ServerPlayer", null, false));
     }
 }

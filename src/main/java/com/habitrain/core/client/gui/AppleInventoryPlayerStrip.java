@@ -1797,7 +1797,8 @@ public final class AppleInventoryPlayerStrip {
         // Classify role widget's displayText (dead / killer teammate / alive)
         boolean infoResting = info != null && info.getProfile() != null
                 && ClientRestingPlayersState.isResting(info.getProfile().getId());
-        if (info != null && (infoResting || info.getGameMode() != GameType.ADVENTURE)) {
+        GameType infoGameMode = info != null ? info.getGameMode() : null;
+        if (info != null && (infoResting || (infoGameMode != GameType.ADVENTURE && infoGameMode != GameType.SURVIVAL))) {
             kind = SeatBadgeKind.DEAD;
             shortTag = Component.translatable("inventory.habitrain_core.player_strip.badge.dead").getString();
             if (hoverExtra == null && displayText != null && !displayText.getString().isEmpty()) {
