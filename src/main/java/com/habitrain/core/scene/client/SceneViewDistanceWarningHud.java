@@ -1,5 +1,8 @@
 package com.habitrain.core.scene.client;
 
+import com.habitrain.core.client.config.ClientVisualPreferences;
+import com.habitrain.core.client.gui.GuiGeo;
+import com.habitrain.core.client.gui.NocturnalMotion;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
@@ -10,9 +13,16 @@ import net.minecraft.util.FormattedCharSequence;
 
 import java.util.List;
 
-/** Independent center-screen warning that does not consume Minecraft's title queue. */
+/**
+ * Independent center-screen warning plaque styled in Midnight-Morocco Leather &amp; Dual Antique-Brass
+ * ({@code #F4EAD2} / {@code #D0A658} / {@code #E6A945}) without consuming Minecraft's title queue.
+ */
 @Environment(EnvType.CLIENT)
 public final class SceneViewDistanceWarningHud {
+    public static final int PARCHMENT_TEXT_RGB = 0xF4EAD2;
+    public static final int ANTIQUE_BRASS_RGB = 0xD0A658;
+    public static final int TUNGSTEN_WARN_RGB = 0xE6A945;
+
     private static final int SHOW_TICKS = 5 * 20;
     private static final int FADE_TICKS = 10;
     private static Component message;
@@ -55,32 +65,56 @@ public final class SceneViewDistanceWarningHud {
         int x = (screenWidth - panelWidth) / 2;
         int y = (screenHeight - panelHeight) / 2;
 
-        int elapsed = SHOW_TICKS - remainingTicks;
-        float fadeIn = Math.min(1.0f, elapsed / (float) FADE_TICKS);
-        float fadeOut = Math.min(1.0f, remainingTicks / (float) FADE_TICKS);
-        int alpha = Math.max(0, Math.min(255, Math.round(255.0f * Math.min(fadeIn, fadeOut))));
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        float fade;
+        if (lowMotion) {
+            fade = 1.0f;
+        } else {
+            int elapsed = SHOW_TICKS - remainingTicks;
+            float fadeIn = Math.min(1.0f, elapsed / (float) FADE_TICKS);
+            float fadeOut = Math.min(1.0f, remainingTicks / (float) FADE_TICKS);
+            fade = Math.clamp(Math.min(fadeIn, fadeOut), 0.0f, 1.0f);
+        }
+        int alpha = Math.round(255.0f * fade);
         if (alpha <= 0) return;
 
-        int background = withAlpha(0x171A20, Math.round(alpha * 0.86f));
-        int border = withAlpha(0xD89B2B, alpha);
-        int iconColor = withAlpha(0xE3A72F, alpha);
-        int textColor = withAlpha(0xF4F1EA, alpha);
-        graphics.fill(x, y, x + panelWidth, y + panelHeight, background);
-        graphics.fill(x, y, x + panelWidth, y + 1, border);
-        graphics.fill(x, y + panelHeight - 1, x + panelWidth, y + panelHeight, border);
-        graphics.fill(x, y, x + 1, y + panelHeight, border);
-        graphics.fill(x + panelWidth - 1, y, x + panelWidth, y + panelHeight, border);
+        int iconCx = x + 18;
+        int iconCy = y + panelHeight / 2;
 
-        int iconX = x + 11;
-        int iconY = y + (panelHeight - 14) / 2;
-        graphics.fill(iconX, iconY, iconX + 14, iconY + 14, iconColor);
-        graphics.drawCenteredString(font, "!", iconX + 7, iconY + 3, withAlpha(0x2A1C08, alpha));
+        GuiGeo.pushAlpha(fade);
+        try {
+            GuiGeo geo = GuiGeo.begin(graphics);
+            NocturnalMotion.drawDualBrassLeatherBox(
+                    geo, x, y, panelWidth, panelHeight, 4.5f,
+                    0xF0121C32, 0xF6090F1D,
+                    0xFFF4D894, 0xFF8A6A35, 0x84D0A658,
+                    1.0f, lowMotion);
+            NocturnalMotion.drawChamferTopCrown(
+                    geo, x, y, panelWidth, 4.5f, 1.0f, 4.0f, 0x26E6A945, 0x00000000);
 
-        int textX = x + 36;
-        int textY = y + (panelHeight - contentHeight) / 2;
-        for (FormattedCharSequence line : lines) {
-            graphics.drawString(font, line, textX, textY, textColor, false);
-            textY += font.lineHeight + 2;
+            // Chamfered brass-amber warning badge setting
+            NocturnalMotion.drawMiteredChamferFill(
+                    geo, iconCx - 7.5f, iconCy - 7.5f, 15.0f, 15.0f, 3.0f, 0xEE2B1E0D, 0xF4181006);
+            NocturnalMotion.drawMiteredChamferRing(
+                    geo, iconCx - 7.5f, iconCy - 7.5f, 15.0f, 15.0f, 3.0f, 0.9f, 0xFFF4D894, 0xFFD0A658);
+            geo.end();
+        } finally {
+            GuiGeo.popAlpha();
+        }
+
+        int bangColor = withAlpha(0xFFF4D894, alpha);
+        if (NocturnalMotion.isSafeTextAlpha(bangColor)) {
+            graphics.drawCenteredString(font, "!", iconCx, iconCy - 4, bangColor);
+        }
+
+        int textColor = withAlpha(PARCHMENT_TEXT_RGB, alpha);
+        if (NocturnalMotion.isSafeTextAlpha(textColor)) {
+            int textX = x + 34;
+            int textY = y + (panelHeight - contentHeight) / 2;
+            for (FormattedCharSequence line : lines) {
+                graphics.drawString(font, line, textX, textY, textColor, true);
+                textY += font.lineHeight + 2;
+            }
         }
     }
 

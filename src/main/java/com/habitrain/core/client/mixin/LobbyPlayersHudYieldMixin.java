@@ -1,7 +1,15 @@
 package com.habitrain.core.client.mixin;
 
+import com.habitrain.core.client.gui.GameEndTransitionScreen;
+import com.habitrain.core.client.gui.LustRevivalScreen;
 import com.habitrain.core.client.gui.MapResetProgressHud;
+import com.habitrain.core.client.gui.OptionVoteScreen;
 import com.habitrain.core.client.gui.TicketInventoryLayer;
+import com.habitrain.core.client.gui.VoteLaunchOverlayState;
+import com.habitrain.core.client.gui.menu.ConfigMenuScreen;
+import com.habitrain.core.client.idiot.IdiotVisualScreen;
+import com.habitrain.core.client.role.RoleScreen;
+import com.habitrain.core.scene.client.replay.ReplayHistoryScreen;
 import io.wifi.starrailexpress.client.gui.LobbyPlayersRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,7 +27,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class LobbyPlayersHudYieldMixin {
     @Inject(method = "renderHud", at = @At("HEAD"), cancellable = true)
     private static void habitrain$yieldToResetProgress(CallbackInfo ci) {
-        if (MapResetProgressHud.isOccupyingTop() || TicketInventoryLayer.isOccupyingScreen()) {
+        if (MapResetProgressHud.isOccupyingTop()
+                || TicketInventoryLayer.isOccupyingScreen()
+                || VoteLaunchOverlayState.isActive()
+                || OptionVoteScreen.isOccupyingTopHud()
+                || GameEndTransitionScreen.shouldYieldLobbyTopHud()
+                || RoleScreen.isOccupyingTopHud()
+                || LustRevivalScreen.isOccupyingTopHud()
+                || IdiotVisualScreen.isOccupyingTopHud()
+                || ConfigMenuScreen.isOccupyingTopHud()
+                || ReplayHistoryScreen.isOccupyingTopHud()) {
             ci.cancel();
         }
     }

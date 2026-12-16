@@ -68,12 +68,12 @@ public class OutGameLobbyEnvPage implements ConfigPage {
         if (widgetsInitialized) return;
         widgetsInitialized = true;
 
-        profileTickField = new EditBox(font, -10000, -10000, 56, 14, Component.literal(""));
+        profileTickField = MenuTheme.editBox(font, -10000, -10000, 56, 14, Component.literal(""));
         profileTickField.setMaxLength(5);
         profileTickField.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
         profileTickField.setEditable(editable);
 
-        profileFogEndField = new EditBox(font, -10000, -10000, 56, 14, Component.literal(""));
+        profileFogEndField = MenuTheme.editBox(font, -10000, -10000, 56, 14, Component.literal(""));
         profileFogEndField.setMaxLength(8);
         profileFogEndField.setFilter(v -> v.isEmpty() || v.matches("\\d*\\.?\\d*"));
         profileFogEndField.setEditable(editable);

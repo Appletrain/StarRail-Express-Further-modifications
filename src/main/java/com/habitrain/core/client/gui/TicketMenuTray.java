@@ -1,7 +1,9 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.client.gui.menu.MenuPermissions;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.math.Axis;
+import org.jetbrains.annotations.Nullable;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -42,7 +44,9 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
     private static final long OPEN_MS = 300L;
     private static final long STAGGER_MS = 38L;
     private static final long CLOSE_MS = 150L;
-    private static final long ACTION_DELAY_MS = 200L;
+    private static final long PAGE_SLIDE_MS = 170L;
+    private static final float HOTBAR_FOCUS_OMEGA = 24.0f;
+    private static final float HOTBAR_FOCUS_ZETA = 0.90f;
 
     private final Minecraft mc = Minecraft.getInstance();
     private final TicketPerformanceButton modeButton;
@@ -80,6 +84,29 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
     private float pagerY;
     private float pagerLeft;
     private float pagerRight;
+    private @Nullable InGameInventoryChoreography choreography;
+    private final NocturnalMotion.Spring1D hotbarFocusSpring = new NocturnalMotion.Spring1D(0.0f);
+    private boolean hotbarFocusInitialized;
+    private final float[] hotbarSlotHover = new float[9];
+    private long lastStripFrameAt = -1L;
+    private long pageFlipAt = -1L;
+    private int pageFlipDir;
+
+    public void bindChoreography(@Nullable InGameInventoryChoreography choreography) {
+        this.choreography = choreography;
+    }
+
+    public void openMenuForAudit() {
+        if (toggle != null && !open) {
+            toggle.accept(true);
+        }
+        this.open = true;
+        this.changedAt = Math.max(0L, Util.getMillis() - 2000L);
+        this.pageFlipAt = -1L;
+        for (Entry entry : entries) {
+            entry.progress = 1.0f;
+        }
+    }
 
     public TicketMenuTray(TicketPerformanceButton modeButton, TicketShopStyleButton shopStyleButton) {
         this.modeButton = modeButton;
@@ -109,6 +136,13 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         // A newly closed album is already at rest, not the start of a closing animation.
         changedAt = open ? Util.getMillis() : -1L;
         lastFrameAt = -1L;
+        lastStripFrameAt = -1L;
+        hotbarFocusInitialized = false;
+        pageFlipAt = -1L;
+        pageFlipDir = 0;
+        for (int i = 0; i < hotbarSlotHover.length; i++) {
+            hotbarSlotHover[i] = 0.0f;
+        }
         bookHovered = false;
         bookHover = 0.0f;
     }
@@ -189,71 +223,140 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
 
     // ==================== 快捷栏票条 ====================
 
-    /** 替换上游 176×32 的快捷栏底图（统一对局「午夜餐车 · 黑蓝皮革与双层拉丝黄铜」材质）；物品仍画在 (x+8+18i, y+8)。 */
+    /** 替换上游 176×32 的快捷栏底图（统一对局「午夜餐车 · 黑蓝皮革与双层拉丝黄铜」材质 + Spring1D 黄铜滑轨焦点框）。 */
     public void renderStrip(GuiGraphics g, int x, int y, int mouseX, int mouseY) {
-        LocalPlayer player = mc.player;
-        int selected = player == null ? -1 : player.getInventory().selected;
-        long now = Util.getMillis();
-        g.pose().pushPose();
-        try {
-        g.pose().translate(x, y, 0.0f);
-        GuiGeo geo = GuiGeo.begin(g);
-        if (!lightweight) {
-            for (int layer = 3; layer >= 1; layer--) {
-                float e = layer * 1.4f;
-                geo.convexV(RailArt.chamfer(-e, -e * 0.6f + 1.0f, STRIP_W + e * 2.0f, STRIP_H + e * 1.8f, 4.0f + e),
-                        -e, STRIP_H + e * 1.8f,
-                        RailArt.a(0xFF000000, 0.11f), RailArt.a(0xFF000000, 0.17f));
-            }
-            geo.convexV(RailArt.chamfer(0, 0, STRIP_W, STRIP_H, 4.0f), 0, STRIP_H, 0xF2111A30, 0xF5090E1C);
-            geo.convexV(new float[] {4, 0.6f, STRIP_W - 4, 0.6f, STRIP_W - 1, 3.6f, 1, 3.6f},
-                    0.6f, 3.6f, 0x20A3B4DA, 0x00A3B4DA);
-            geo.outline(RailArt.chamfer(0, 0, STRIP_W, STRIP_H, 4.0f), 0.85f, RailArt.BRASS_DIM);
-            geo.outline(RailArt.chamfer(2.2f, 2.2f, STRIP_W - 4.4f, STRIP_H - 4.4f, 2.6f), 0.55f, 0x55D0A658);
-            float[][] rivets = {{4.0f, 4.0f}, {STRIP_W - 4.0f, 4.0f}, {4.0f, STRIP_H - 4.0f}, {STRIP_W - 4.0f, STRIP_H - 4.0f}};
-            for (float[] rv : rivets) {
-                geo.disc(rv[0] + 0.25f, rv[1] + 0.3f, 0.85f, 0xAA04060D);
-                geo.disc(rv[0], rv[1], 0.62f, RailArt.BRASS_LIGHT);
-            }
-        } else {
-            geo.convexV(RailArt.chamfer(0, 0, STRIP_W, STRIP_H, 3.0f), 0, STRIP_H, 0xF40E1629, 0xF6090E1C);
-            geo.outline(RailArt.chamfer(0, 0, STRIP_W, STRIP_H, 3.0f), 0.9f, RailArt.BRASS_DIM);
+        float hotbarAlpha = choreography != null ? choreography.hotbarAlpha() : 1.0f;
+        int hotbarOffsetYPx = choreography != null ? choreography.hotbarOffsetYPx() : 0;
+        if (hotbarAlpha <= 0.015f) {
+            return;
         }
-        for (int i = 0; i < 9; i++) {
-            float fx = 7.0f + i * 18.0f;
-            float fy = 6.0f;
-            boolean sel = i == selected;
-            boolean hover = mouseX >= x + fx && mouseX < x + fx + 18.0f && mouseY >= y + fy && mouseY < y + fy + 18.0f;
-            // Keep slot well centered around upstream item (x+8+18i, y+8 -> 16x16 at y=8..24 -> bezel y=7..25)
-            fy = 7.0f;
-            geo.rectV(fx, fy, fx + 18.0f, fy + 18.0f, 0xDC050913, 0xCC0A1222);
+        LocalPlayer player = mc.player;
+        int selected = player == null ? -1 : Mth.clamp(player.getInventory().selected, 0, 8);
+        long now = Util.getMillis();
+        float stripDt = lastStripFrameAt < 0L ? 0.016f : Mth.clamp((now - lastStripFrameAt) / 1000.0f, 0.001f, 0.08f);
+        lastStripFrameAt = now;
+
+        if (selected >= 0) {
+            if (!hotbarFocusInitialized || lightweight) {
+                hotbarFocusSpring.snap((float) selected);
+                hotbarFocusInitialized = true;
+            } else {
+                hotbarFocusSpring.step((float) selected, stripDt, HOTBAR_FOCUS_OMEGA, HOTBAR_FOCUS_ZETA, false);
+            }
+        }
+        float drawY = y + hotbarOffsetYPx;
+        float hoverBlend = lightweight ? 1.0f : (1.0f - (float) Math.exp(-18.0f * stripDt));
+
+        g.pose().pushPose();
+        GuiGeo.pushAlpha(hotbarAlpha);
+        try {
+            g.pose().translate(x, drawY, 0.0f);
+            GuiGeo geo = GuiGeo.begin(g);
             if (!lightweight) {
-                geo.rect(fx, fy, fx + 18.0f, fy + 1.4f, 0x59000000);
+                for (int layer = 3; layer >= 1; layer--) {
+                    float e = layer * 1.4f;
+                    NocturnalMotion.drawMiteredChamferFill(geo,
+                            -e, -e * 0.6f + 1.0f, STRIP_W + e * 2.0f, STRIP_H + e * 1.8f,
+                            NocturnalMotion.outerChamfer(4.0f, e),
+                            RailArt.a(0xFF000000, 0.11f), RailArt.a(0xFF000000, 0.17f));
+                }
+                NocturnalMotion.drawMiteredChamferFill(geo, 0, 0, STRIP_W, STRIP_H, 4.0f, 0xF2111A30, 0xF5090E1C);
+                geo.convexV(new float[]{4, 0.6f, STRIP_W - 4, 0.6f, STRIP_W - 1, 3.6f, 1, 3.6f},
+                        0.6f, 3.6f, 0x20A3B4DA, 0x00A3B4DA);
+                NocturnalMotion.drawMiteredChamferRing(geo, 0, 0, STRIP_W, STRIP_H, 4.0f, 0.85f,
+                        RailArt.BRASS, RailArt.BRASS_DIM);
+                float innerIn = 2.2f;
+                NocturnalMotion.drawMiteredChamferRing(geo,
+                        innerIn, innerIn, STRIP_W - innerIn * 2.0f, STRIP_H - innerIn * 2.0f,
+                        NocturnalMotion.innerChamfer(4.0f, innerIn), 0.55f,
+                        0x55D0A658, RailArt.a(RailArt.BRASS_DIM, 0.28f));
+                float[][] rivets = {{4.0f, 4.0f}, {STRIP_W - 4.0f, 4.0f}, {4.0f, STRIP_H - 4.0f}, {STRIP_W - 4.0f, STRIP_H - 4.0f}};
+                for (float[] rv : rivets) {
+                    geo.disc(rv[0] + 0.25f, rv[1] + 0.3f, 0.85f, 0xAA04060D);
+                    geo.disc(rv[0], rv[1], 0.62f, RailArt.BRASS_LIGHT);
+                }
+            } else {
+                NocturnalMotion.drawMiteredChamferFill(geo, 0, 0, STRIP_W, STRIP_H, 3.0f, 0xF40E1629, 0xF6090E1C);
+                NocturnalMotion.drawMiteredChamferRing(geo, 0, 0, STRIP_W, STRIP_H, 3.0f, 0.9f,
+                        RailArt.BRASS_DIM, RailArt.BRASS_DIM);
             }
-            int edge = sel ? RailArt.BRASS_LIGHT : RailArt.a(hover ? RailArt.BRASS : RailArt.BRASS_DIM, hover ? 1.0f : 0.72f);
-            geo.rectOutline(fx, fy, fx + 18.0f, fy + 18.0f, sel ? 0.95f : 0.55f, edge);
-            if (sel) {
-                geo.rect(fx + 3.5f, fy - 1.1f, fx + 14.5f, fy - 0.2f, RailArt.CHAMPAGNE);
+            for (int i = 0; i < 9; i++) {
+                float fx = 7.0f + i * 18.0f;
+                boolean hover = mouseX >= x + fx && mouseX < x + fx + 18.0f
+                        && mouseY >= drawY + 6.0f && mouseY < drawY + 25.0f;
+                hotbarSlotHover[i] = lightweight ? (hover ? 1.0f : 0.0f)
+                        : Mth.lerp(hoverBlend, hotbarSlotHover[i], hover ? 1.0f : 0.0f);
+                float hv = hotbarSlotHover[i];
+                float fy = 7.0f;
+                geo.rectV(fx, fy, fx + 18.0f, fy + 18.0f, 0xDC050913,
+                        GuiGeo.lerpColor(0xCC0A1222, 0xD815233E, hv));
+                if (!lightweight) {
+                    geo.rect(fx, fy, fx + 18.0f, fy + 1.4f, 0x59000000);
+                }
+                int edge = GuiGeo.lerpColor(RailArt.a(RailArt.BRASS_DIM, 0.72f), RailArt.BRASS, hv);
+                geo.rectOutline(fx, fy, fx + 18.0f, fy + 18.0f, 0.55f + 0.20f * hv, edge);
             }
+            if (selected >= 0) {
+                float focusX = 7.0f + hotbarFocusSpring.pos() * 18.0f;
+                float fy = 7.0f;
+                if (!lightweight) {
+                    geo.rectV(focusX + 0.5f, fy + 9.0f, focusX + 17.5f, fy + 17.5f, 0x00F2D794, 0x24F2D794);
+                }
+                geo.rectOutline(focusX, fy, focusX + 18.0f, fy + 18.0f, 1.0f, RailArt.BRASS_LIGHT);
+                geo.rect(focusX + 3.5f, fy - 1.1f, focusX + 14.5f, fy - 0.2f, RailArt.CHAMPAGNE);
+            }
+            geo.end();
+            Font font = mc.font;
+            float tiny = TicketArt.crispAscii(0.5f);
+            for (int i = 0; i < 9; i++) {
+                boolean sel = i == selected;
+                int rawNumCol = sel ? RailArt.CHAMPAGNE : RailArt.a(RailArt.TEXT_MUTED, 0.80f);
+                int numCol = NocturnalMotion.withScaledAlpha(rawNumCol, hotbarAlpha);
+                if (NocturnalMotion.isSafeTextAlpha(numCol)) {
+                    TicketArt.drawCentered(g, font, TicketTextCache.HOTBAR_NUMBERS[i],
+                            7.0f + i * 18.0f + 9.0f, 25.8f, tiny, numCol);
+                }
+            }
+            if (!lightweight && selected >= 0) {
+                GuiGeo glow = GuiGeo.glow(g);
+                float breathe = 0.75f + 0.25f * Mth.sin(now / 420.0f);
+                float focusCenterX = 16.0f + hotbarFocusSpring.pos() * 18.0f;
+                glow.softGlow(focusCenterX, 16.0f, 14.5f, 14.5f, RailArt.BRASS_LIGHT,
+                        Math.round(38 * breathe * hotbarAlpha));
+                glow.end();
+            }
+            g.flush();
+        } finally {
+            GuiGeo.popAlpha();
+            g.pose().popPose();
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+        }
+    }
+
+    /**
+     * Veils the 9 in-game hotbar {@code 16x16} {@code ItemStack} icons rendered by {@code LimitedHandledScreen}
+     * when {@code 0.08f <= hotbarAlpha < 0.98f} so 3D lit item quads fade cleanly in lockstep with the hotbar case.
+     */
+    public void renderHotbarItemTransitionVeil(GuiGraphics g, int x, int y) {
+        if (choreography == null) {
+            return;
+        }
+        float hotbarAlpha = choreography.hotbarAlpha();
+        if (hotbarAlpha >= 0.98f || hotbarAlpha < 0.08f) {
+            return;
+        }
+        int drawY = y + choreography.hotbarOffsetYPx();
+        float veilAlpha = Mth.clamp((1.0f - hotbarAlpha) * 0.92f, 0.0f, 0.96f);
+        int topCol = RailArt.a(0xFF050913, veilAlpha);
+        int botCol = RailArt.a(0xFF0A1222, veilAlpha);
+        GuiGeo geo = GuiGeo.begin(g);
+        for (int i = 0; i < 9; i++) {
+            float sx = x + 8.0f + i * 18.0f;
+            float sy = drawY + 8.0f;
+            geo.rectV(sx, sy, sx + 16.0f, sy + 16.0f, topCol, botCol);
         }
         geo.end();
-        Font font = mc.font;
-        float tiny = TicketArt.crispAscii(0.5f);
-        for (int i = 0; i < 9; i++) {
-            boolean sel = i == selected;
-            int numCol = sel ? RailArt.CHAMPAGNE : RailArt.a(RailArt.TEXT_MUTED, 0.80f);
-            TicketArt.drawCentered(g, font, TicketTextCache.HOTBAR_NUMBERS[i],
-                    7.0f + i * 18.0f + 9.0f, 25.8f, tiny, numCol);
-        }
-        if (!lightweight && selected >= 0 && selected < 9) {
-            GuiGeo glow = GuiGeo.glow(g);
-            float breathe = 0.75f + 0.25f * Mth.sin(now / 420.0f);
-            glow.softGlow(16.0f + selected * 18.0f, 16.0f, 14.5f, 14.5f, RailArt.BRASS_LIGHT, Math.round(38 * breathe));
-            glow.end();
-        }
-        } finally {
-            g.pose().popPose();
-        }
+        RenderSystem.enableDepthTest();
     }
 
     /**
@@ -281,6 +384,11 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
     // ==================== 邮票册 ====================
 
     public void renderTray(GuiGraphics g, int mouseX, int mouseY) {
+        float trayAlpha = choreography != null ? choreography.trayBookAlpha() : 1.0f;
+        float trayOffsetY = choreography != null ? choreography.trayBookOffsetY() : 0.0f;
+        if (trayAlpha <= 0.015f) {
+            return;
+        }
         long now = Util.getMillis();
         clockText.update(System.currentTimeMillis());
         if (texts.refreshLanguage()) {
@@ -339,8 +447,13 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
                     shake = Mth.sin(d * 34.0f) * 2.4f * (1.0f - d);
                 }
             }
-            e.gx = right - STAMP_W * k - column * (STAMP_W + 5.0f) * k - (lightweight ? 0 : e.hover * 7.0f - shake) * k;
-            e.gy = Mth.lerp(p, startY, restY);
+            float flipSlideX = 0.0f;
+            if (!lightweight && pageFlipAt >= 0L && now - pageFlipAt < PAGE_SLIDE_MS) {
+                float flipT = TransitionFx.clamp01((now - pageFlipAt) / (float) PAGE_SLIDE_MS);
+                flipSlideX = pageFlipDir * (1.0f - TransitionFx.easeOutCubic(flipT)) * 16.0f * k;
+            }
+            e.gx = right - STAMP_W * k - column * (STAMP_W + 5.0f) * k - (lightweight ? 0 : e.hover * 7.0f - shake) * k + flipSlideX;
+            e.gy = Mth.lerp(p, startY, restY) + trayOffsetY;
         }
         int previous = hovered;
         hovered = active && open ? entryAt(mouseX, mouseY) : -1;
@@ -351,33 +464,41 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         bookHovered = active && (keyboardIndex == -1 || bookAt(mouseX, mouseY));
         bookHover += ((bookHovered ? 1.0f : 0.0f) - bookHover) * (dt <= 0.0f ? 1.0f : 1.0f - (float) Math.exp(-dt * 14.0f));
 
+        float flipAlpha = 1.0f;
+        if (!lightweight && pageFlipAt >= 0L && now - pageFlipAt < PAGE_SLIDE_MS) {
+            float flipT = TransitionFx.clamp01((now - pageFlipAt) / (float) PAGE_SLIDE_MS);
+            flipAlpha = 0.35f + 0.65f * TransitionFx.easeOutCubic(flipT);
+        }
         for (int i = end - 1; !settledClosed && i >= start; i--) {
             Entry e = entries.get(i);
             if (e.progress > 0.02f) {
-                drawEntry(g, font, e, now);
+                drawEntry(g, font, e, now, trayAlpha * flipAlpha);
             }
         }
-        drawBook(g, font, bookX, bookY, now);
-        drawPager(g, font, right, bookY);
+        drawBook(g, font, bookX, bookY + trayOffsetY, now, trayAlpha);
+        drawPager(g, font, right, bookY + trayOffsetY, trayAlpha);
     }
 
-    private void drawPager(GuiGraphics g, Font font, float right, float bookY) {
+    private void drawPager(GuiGraphics g, Font font, float right, float bookY, float trayAlpha) {
         pagerY = bookY - (perColumn * (STAMP_H + STAMP_GAP) + 16.0f) * k;
         pagerRight = right;
         pagerLeft = right - STAMP_W * k;
         if (!open || pages <= 1) return;
         GuiGeo geo = GuiGeo.begin(g);
-        geo.rect(pagerLeft, pagerY, pagerRight, pagerY + 14.0f * k, 0xDD0A1330);
-        int left = page > 0 ? RailArt.BRASS_LIGHT : RailArt.TEXT_FAINT;
-        int next = page < pages - 1 ? RailArt.BRASS_LIGHT : RailArt.TEXT_FAINT;
+        geo.rect(pagerLeft, pagerY, pagerRight, pagerY + 14.0f * k, NocturnalMotion.withScaledAlpha(0xDD0A1330, trayAlpha));
+        int left = NocturnalMotion.withScaledAlpha(page > 0 ? RailArt.BRASS_LIGHT : RailArt.TEXT_FAINT, trayAlpha);
+        int next = NocturnalMotion.withScaledAlpha(page < pages - 1 ? RailArt.BRASS_LIGHT : RailArt.TEXT_FAINT, trayAlpha);
         geo.tri(pagerLeft + 4 * k, pagerY + 7 * k, left,
                 pagerLeft + 9 * k, pagerY + 3 * k, left, pagerLeft + 9 * k, pagerY + 11 * k, left);
         geo.tri(pagerRight - 4 * k, pagerY + 7 * k, next,
                 pagerRight - 9 * k, pagerY + 11 * k, next, pagerRight - 9 * k, pagerY + 3 * k, next);
         geo.end();
-        TicketArt.drawCentered(g, font, Component.literal((page + 1) + " / " + pages),
-                (pagerLeft + pagerRight) / 2.0f, pagerY + 3.0f * k,
-                StampArt.crispDu("0", 1.0f, k) * k, RailArt.CHAMPAGNE);
+        int pgInk = NocturnalMotion.withScaledAlpha(RailArt.CHAMPAGNE, trayAlpha);
+        if (NocturnalMotion.isSafeTextAlpha(pgInk)) {
+            TicketArt.drawCentered(g, font, Component.literal((page + 1) + " / " + pages),
+                    (pagerLeft + pagerRight) / 2.0f, pagerY + 3.0f * k,
+                    StampArt.crispDu("0", 1.0f, k) * k, pgInk);
+        }
     }
 
     private void changePage(int delta) {
@@ -385,12 +506,15 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         if (next == page) return;
         releaseResources();
         page = next;
-        changedAt = Util.getMillis();
+        long now = Util.getMillis();
+        pageFlipAt = lightweight ? -1L : now;
+        pageFlipDir = delta > 0 ? 1 : -1;
+        changedAt = Math.max(0L, now - OPEN_MS - entries.size() * STAGGER_MS - 50L);
         hovered = -1;
         keyboardIndex = -2;
         pending = null;
         for (Entry entry : entries) {
-            entry.progress = 0.0f;
+            entry.progress = 1.0f;
             entry.hover = 0.0f;
         }
         TicketSounds.slide(1.1f);
@@ -401,14 +525,15 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
                 && mouseX >= pagerLeft && mouseX < pagerRight;
     }
 
-    private void drawEntry(GuiGraphics g, Font font, Entry e, long now) {
+    private void drawEntry(GuiGraphics g, Font font, Entry e, long now, float alphaMul) {
         if (e.face == null) {
             e.face = buildFace(font, e);
         }
         boolean locked = isEntryLocked(e);
         if (locked != e.face.locked()) e.face = e.face.withLocked(locked);
         StampArt.Face face = e.face;
-        float alpha = TransitionFx.clamp01(e.progress * 3.0f);
+        float alpha = TransitionFx.clamp01(e.progress * 3.0f) * Mth.clamp(alphaMul, 0.0f, 1.0f);
+        if (alpha <= 0.02f) return;
         float tilt = lightweight ? 0 : ((e.number & 1) == 0 ? 1.2f : -1.2f) * (1.0f - e.hover);
         float scale = lightweight ? 1 : 1.0f + 0.04f * e.hover;
         g.pose().pushPose();
@@ -433,10 +558,12 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
     }
 
     /** 邮票册：深红皮面、黄铜包角、缝线，册口露出几枚邮票的齿边。 */
-    private void drawBook(GuiGraphics g, Font font, float x, float y, long now) {
+    private void drawBook(GuiGraphics g, Font font, float x, float y, long now, float bookAlpha) {
+        if (bookAlpha <= 0.02f) return;
         float lift = lightweight ? 0 : bookHover * 1.5f;
         float time = lightweight ? 0 : now / 1000.0f;
         g.pose().pushPose();
+        GuiGeo.pushAlpha(bookAlpha);
         try {
         g.pose().translate(x, y - lift * k, 0.0f);
         g.pose().scale(k, k, 1.0f);
@@ -490,13 +617,20 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         float total = font.width(title) * s + subW;
         float left = 8.0f + (BOOK_W - 18.0f - total) / 2.0f;
         float ty = (BOOK_H - 8.0f * s) / 2.0f;
-        TicketArt.drawScaled(g, font, title, left, ty, s, RailArt.CHAMPAGNE);
-        if (!sub.isBlank()) {
-            TicketArt.drawTrackedLeft(g, font, sub, left + font.width(title) * s + 3.0f, ty + 8.0f * s - 8.0f * subScale,
-                    subScale, RailArt.a(RailArt.BRASS_LIGHT, 0.8f));
+        int titleInk = NocturnalMotion.withScaledAlpha(RailArt.CHAMPAGNE, bookAlpha);
+        if (NocturnalMotion.isSafeTextAlpha(titleInk)) {
+            TicketArt.drawScaled(g, font, title, left, ty, s, titleInk);
         }
+        int subInk = NocturnalMotion.withScaledAlpha(RailArt.a(RailArt.BRASS_LIGHT, 0.8f), bookAlpha);
+        if (!sub.isBlank() && NocturnalMotion.isSafeTextAlpha(subInk)) {
+            TicketArt.drawTrackedLeft(g, font, sub, left + font.width(title) * s + 3.0f, ty + 8.0f * s - 8.0f * subScale,
+                    subScale, subInk);
+        }
+        g.flush();
         } finally {
+            GuiGeo.popAlpha();
             g.pose().popPose();
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
         }
     }
 
@@ -604,8 +738,8 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         e.clickedAt = now;
         visited.add(e.key);
         TicketSounds.postmark();
-        pending = e;
-        pendingAt = now + ACTION_DELAY_MS;
+        pending = null;
+        e.source.onPress();
         return true;
     }
 

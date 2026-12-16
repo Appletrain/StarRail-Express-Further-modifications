@@ -101,7 +101,7 @@ public class HabiTrainCoreClient implements ClientModInitializer {
                 .registerReloadListener(new com.habitrain.core.scene.client.SceneResourceReloadListener());
         com.habitrain.core.scene.client.compat.builtin.BuiltinClientSceneAdapters.registerClient();
 
-        // 投稿职业客户端钩子（替罪羊本能伪装等）
+        // 投稿职业客户端钩子（替罪羊本能伪装、懒惰沉睡暂停帷幕等）
         HabiRoleClientHooks.init();
         com.habitrain.core.client.tailor.DollTailorClient.init();
         com.habitrain.core.client.idiot.IdiotClient.init();
@@ -116,14 +116,26 @@ public class HabiTrainCoreClient implements ClientModInitializer {
                 com.habitrain.core.client.gui.AppleRoleArchiveScreen::new);
         org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry.setSuppressDefaultInventoryIntroOverlay(true);
         io.wifi.starrailexpress.client.gui.SleeperModalChrome.setLowMotionSupplier(
-                com.habitrain.core.client.config.ClientVisualPreferences::isLightweightInventory);
+                com.habitrain.core.client.config.ClientVisualPreferences::isLowMotionEnabled);
         io.wifi.starrailexpress.client.gui.SleeperModalChrome.setLowMotionToggleHandler(() -> {
-            boolean next = !com.habitrain.core.client.config.ClientVisualPreferences.isLightweightInventory();
-            com.habitrain.core.client.config.ClientVisualPreferences.setLightweightInventory(next);
+            com.habitrain.core.client.config.ClientVisualPreferences.toggleLowMotion();
             net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
             if (mc != null && mc.getSoundManager() != null) {
                 mc.getSoundManager().play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(
                         net.minecraft.sounds.SoundEvents.UI_BUTTON_CLICK.value(), 1.48f, 0.20f));
+            }
+        });
+        // 星夜快车 ESC 乘务暂停中枢 -> L2 哈比列车配置中心（严格遵守专用服务器 MenuAccessGuard 门控契约）
+        io.wifi.starrailexpress.client.gui.screen.NocturnalPauseConsole.setConfigCenterPredicate(() -> true);
+        io.wifi.starrailexpress.client.gui.screen.NocturnalPauseConsole.setConfigCenterOpener(parent -> {
+            net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc == null) {
+                return;
+            }
+            if (com.habitrain.core.client.gui.menu.MenuPermissions.canOpenFullModMenu()) {
+                mc.setScreen(new com.habitrain.core.client.gui.menu.ConfigMenuScreen(parent));
+            } else {
+                mc.setScreen(new io.wifi.ConfigCompact.ui.SettingMenuScreen(parent, true));
             }
         });
         com.habitrain.core.client.gui.PassengerManifestController.init();

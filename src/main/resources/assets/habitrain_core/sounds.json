@@ -1,13 +1,15 @@
 {
   "last_stop.intro": { "sounds": [{ "name": "habitrain_core:last_stop/intro", "preload": true }] },
-  "last_stop.theme.default": { "sounds": [{ "name": "habitrain_core:last_stop/theme_default", "stream": true }] },
-  "last_stop.theme.passengers": { "sounds": [{ "name": "habitrain_core:last_stop/theme_passengers", "stream": true }] },
-  "last_stop.theme.killers": { "sounds": [{ "name": "habitrain_core:last_stop/theme_killers", "stream": true }] },
-  "last_stop.theme.gambler": { "sounds": [{ "name": "habitrain_core:last_stop/theme_gambler", "stream": true }] },
-  "last_stop.theme.recorder": { "sounds": [{ "name": "habitrain_core:last_stop/theme_recorder", "stream": true }] },
-  "last_stop.theme.nian_shou": { "sounds": [{ "name": "habitrain_core:last_stop/theme_nian_shou", "stream": true }] },
-  "last_stop.theme.greed": { "sounds": [{ "name": "habitrain_core:last_stop/theme_greed", "stream": true }] },
-  "last_stop.theme.sloth": { "sounds": [{ "name": "habitrain_core:last_stop/theme_sloth", "stream": true }] },
+  "last_stop.theme.default": { "sounds": [{ "name": "habitrain_core:last_stop/stamp", "preload": true }] },
+  "last_stop.theme.passengers": { "sounds": [{ "name": "habitrain_core:last_stop/stamp", "preload": true }] },
+  "last_stop.theme.killers": { "sounds": [{ "name": "habitrain_core:last_stop/stamp", "preload": true }] },
+  "last_stop.theme.gambler": { "sounds": [{ "name": "habitrain_core:last_stop/stamp", "preload": true }] },
+  "last_stop.theme.recorder": { "sounds": [{ "name": "habitrain_core:last_stop/stamp", "preload": true }] },
+  "last_stop.theme.nian_shou": { "sounds": [{ "name": "habitrain_core:last_stop/stamp", "preload": true }] },
+  "last_stop.theme.greed": { "sounds": [{ "name": "habitrain_core:last_stop/stamp", "preload": true }] },
+  "last_stop.theme.sloth": { "sounds": [{ "name": "habitrain_core:last_stop/stamp", "preload": true }] },
+  "last_stop.mvp": { "sounds": [{ "name": "habitrain_core:last_stop/mvp", "preload": true }] },
+  "last_stop.no_mvp": { "sounds": [{ "name": "habitrain_core:last_stop/no_mvp", "preload": true }] },
   "last_stop.sfx.brake": {
     "subtitle": "subtitles.habitrain_core.last_stop.brake",
     "sounds": [{ "name": "habitrain_core:last_stop/sfx_brake", "preload": true }]
@@ -23,10 +25,6 @@
   "last_stop.sfx.stamp": {
     "subtitle": "subtitles.habitrain_core.last_stop.stamp",
     "sounds": [{ "name": "habitrain_core:last_stop/sfx_stamp", "preload": true }]
-  },
-  "last_stop.sfx.bell": {
-    "subtitle": "subtitles.habitrain_core.last_stop.bell",
-    "sounds": [{ "name": "habitrain_core:last_stop/sfx_bell", "preload": true }]
   },
   "last_stop.sfx.heartbeat": {
     "subtitle": "subtitles.habitrain_core.last_stop.heartbeat",
@@ -48,43 +46,43 @@
   "round_boarding_innocent": {
     "subtitle": "subtitles.habitrain_core.round_boarding",
     "sounds": [
-      { "name": "habitrain_core:round_boarding_innocent", "preload": true }
+      { "name": "habitrain_core:round_boarding", "preload": true }
     ]
   },
   "round_boarding_vigilante": {
     "subtitle": "subtitles.habitrain_core.round_boarding",
     "sounds": [
-      { "name": "habitrain_core:round_boarding_vigilante", "preload": true }
+      { "name": "habitrain_core:round_boarding", "preload": true }
     ]
   },
   "round_boarding_killer": {
     "subtitle": "subtitles.habitrain_core.round_boarding",
     "sounds": [
-      { "name": "habitrain_core:round_boarding_killer", "preload": true }
+      { "name": "habitrain_core:round_boarding", "preload": true }
     ]
   },
   "round_boarding_mafia": {
     "subtitle": "subtitles.habitrain_core.round_boarding",
     "sounds": [
-      { "name": "habitrain_core:round_boarding_mafia", "preload": true }
+      { "name": "habitrain_core:round_boarding", "preload": true }
     ]
   },
   "round_boarding_neutral": {
     "subtitle": "subtitles.habitrain_core.round_boarding",
     "sounds": [
-      { "name": "habitrain_core:round_boarding_neutral", "preload": true }
+      { "name": "habitrain_core:round_boarding", "preload": true }
     ]
   },
   "round_boarding_neutral_innocent": {
     "subtitle": "subtitles.habitrain_core.round_boarding",
     "sounds": [
-      { "name": "habitrain_core:round_boarding_neutral_innocent", "preload": true }
+      { "name": "habitrain_core:round_boarding", "preload": true }
     ]
   },
   "round_boarding_neutral_killer": {
     "subtitle": "subtitles.habitrain_core.round_boarding",
     "sounds": [
-      { "name": "habitrain_core:round_boarding_neutral_killer", "preload": true }
+      { "name": "habitrain_core:round_boarding", "preload": true }
     ]
   },
   "backpack_search": {

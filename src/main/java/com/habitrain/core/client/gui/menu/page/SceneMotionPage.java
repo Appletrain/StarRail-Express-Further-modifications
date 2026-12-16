@@ -564,7 +564,7 @@ public class SceneMotionPage implements ConfigPage {
     }
 
     private void initWidgets() {
-        backgroundNameField = new EditBox(font, 0, 0, 160, FIELD_HEIGHT,
+        backgroundNameField = MenuTheme.editBox(font, 0, 0, 160, FIELD_HEIGHT,
                 Component.translatable("screen.habitrain_core.scene_motion.background_name"));
         backgroundNameField.setMaxLength(32);
         speedField = field("speed");
@@ -588,7 +588,7 @@ public class SceneMotionPage implements ConfigPage {
         loopDistField = field("loop_distance");
         renderMaxDistField = field("render_distance");
 
-        soundIdField = new EditBox(font, 0, 0, 160, FIELD_HEIGHT,
+        soundIdField = MenuTheme.editBox(font, 0, 0, 160, FIELD_HEIGHT,
                 Component.translatable("screen.habitrain_core.scene_motion.sound_id"));
         // EditBox 默认只允许 32 个字符，会把默认 ID
         // "habitrain_core:moving_scene_outside" 静默截断为不存在的音效。
@@ -635,7 +635,7 @@ public class SceneMotionPage implements ConfigPage {
     }
 
     private EditBox field(String suffix) {
-        return new EditBox(font, 0, 0, 64, FIELD_HEIGHT,
+        return MenuTheme.editBox(font, 0, 0, 64, FIELD_HEIGHT,
                 Component.translatable("screen.habitrain_core.scene_motion." + suffix));
     }
 
@@ -1198,11 +1198,13 @@ public class SceneMotionPage implements ConfigPage {
         int contentViewportHeight = Math.max(1, y + h - contentTop);
 
         scroll.setBounds(x, contentTop, w, contentViewportHeight);
-        scroll.setContentHeight(Math.max(renderedContentHeight, contentViewportHeight));
+        if (renderedContentHeight > 0) {
+            scroll.setContentHeight(renderedContentHeight);
+        }
 
         int innerWidth = Math.max(1, Math.min(620, w - PAGE_PADDING * 2 - 6));
         int innerX = x + (w - innerWidth) / 2 - 2;
-        int sy = scroll.getContentY() + 4;
+        int sy = scroll.getContentY();
         int contentStartY = sy;
 
         g.enableScissor(x + 2, contentTop, x + w - 7, contentTop + contentViewportHeight);
@@ -1869,7 +1871,7 @@ public class SceneMotionPage implements ConfigPage {
         } finally {
             g.disableScissor();
         }
-        renderedContentHeight = Math.max(contentViewportHeight, sy - contentStartY + 8);
+        renderedContentHeight = Math.max(0, sy - contentStartY);
         scroll.setContentHeight(renderedContentHeight);
         scroll.render(g);
         mapDropdown.renderOverlay(g, mx, my, delta, y + h);

@@ -95,27 +95,27 @@ public class InGameEnvPage implements ConfigPage {
         if (widgetsInitialized) return;
         widgetsInitialized = true;
 
-        profileTickField = new EditBox(font, -10000, -10000, 56, 14, Component.literal(""));
+        profileTickField = MenuTheme.editBox(font, -10000, -10000, 56, 14, Component.literal(""));
         profileTickField.setMaxLength(5);
         profileTickField.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
         profileTickField.setEditable(editable);
 
-        profileFogEndField = new EditBox(font, -10000, -10000, 56, 14, Component.literal(""));
+        profileFogEndField = MenuTheme.editBox(font, -10000, -10000, 56, 14, Component.literal(""));
         profileFogEndField.setMaxLength(8);
         profileFogEndField.setFilter(v -> v.isEmpty() || v.matches("\\d*\\.?\\d*"));
         profileFogEndField.setEditable(editable);
 
-        goodTickField = new EditBox(font, -10000, -10000, 56, 14, Component.literal(""));
+        goodTickField = MenuTheme.editBox(font, -10000, -10000, 56, 14, Component.literal(""));
         goodTickField.setMaxLength(5);
         goodTickField.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
         goodTickField.setEditable(editable);
 
-        otherTickField = new EditBox(font, -10000, -10000, 56, 14, Component.literal(""));
+        otherTickField = MenuTheme.editBox(font, -10000, -10000, 56, 14, Component.literal(""));
         otherTickField.setMaxLength(5);
         otherTickField.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
         otherTickField.setEditable(editable);
 
-        minPlayersField = new EditBox(font, -10000, -10000, 48, 14, Component.literal(""));
+        minPlayersField = MenuTheme.editBox(font, -10000, -10000, 48, 14, Component.literal(""));
         minPlayersField.setMaxLength(4);
         minPlayersField.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
         minPlayersField.setEditable(editable);

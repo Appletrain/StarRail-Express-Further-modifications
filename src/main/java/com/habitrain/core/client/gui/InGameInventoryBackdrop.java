@@ -5,6 +5,7 @@ import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.util.Mth;
 
 import java.lang.reflect.Method;
 
@@ -50,11 +51,22 @@ public final class InGameInventoryBackdrop {
         return alpha <= 0 ? 0 : (alpha << 24);
     }
 
+    public static int computeBackdropArgb(long elapsedMs, boolean animated, float exitMultiplier) {
+        int baseAlpha = computeDimAlpha(elapsedMs, animated);
+        int scaled = Mth.clamp(Math.round(baseAlpha * Mth.clamp(exitMultiplier, 0.0f, 1.0f)), 0, TARGET_DIM_ALPHA);
+        return scaled <= 0 ? 0 : (scaled << 24);
+    }
+
     public static void render(GuiGraphics graphics, int width, int height, long elapsedMs, boolean animated) {
+        render(graphics, width, height, elapsedMs, animated, 1.0f);
+    }
+
+    public static void render(GuiGraphics graphics, int width, int height, long elapsedMs, boolean animated,
+                              float exitMultiplier) {
         if (graphics == null || width <= 0 || height <= 0) {
             return;
         }
-        int argb = computeBackdropArgb(elapsedMs, animated);
+        int argb = computeBackdropArgb(elapsedMs, animated, exitMultiplier);
         if ((argb >>> 24) == 0) {
             return;
         }

@@ -1,14 +1,24 @@
-# 《夜车终站》原创结算音频
+# 对局钢琴与车票拟音
 
-`render.cjs` 用合成乐器与程序化拟音生成 48 kHz 立体声 WAV，无外部音源。序奏和盖章后的八种编配保留压低的钢琴与站钟，不把胜利段写成凯旋乐。七个独立音效由结算屏跟随动画触发，不烘入音乐。游戏内通过主音量控制，不需要 Node.js 或编码器。
+开场与结算取自巴赫《D 小调托卡塔与赋格》BWV 565 的钢琴改编。公版乐谱、钢琴单音出处和许可随模组分发，见 `src/main/resources/assets/habitrain_core/round_piano_credits.txt`。声音文件采用 48 kHz 立体声 Ogg Vorbis，均预加载。游戏使用主音量。
 
-- 有 MVP 时，人影开始浮现才交叉淡入 `sfx_bell`。低钟、次低频和铁轨摩擦在显形的 2.2 秒内升高；完全显形及其后 300 毫秒的红脉冲，各触发一次 `sfx_heartbeat`。没有 MVP 时跳过这一段。
-- 退场开始时淡出前一段配乐，点燃时强制停止剩余配乐。`sfx_ember` 是不足 0.6 秒的短促干声，只有票纸点燃时的噼啪，不加持续气声、低音或混响；点火声结束后，燃尽和余灰阶段留白。
+## 音轨与画面
 
-重新生成时，从模组目录运行 `node tools/last_stop_audio/render.cjs build/last-stop-audio`。用带 Vorbis 编码支持的 `oggenc` 或 FFmpeg 编码所有 WAV；例如单条：
+| 文件（相对 `assets/habitrain_core/sounds/`） | 何时开始 | 时长 |
+| --- | --- | --- |
+| `round_boarding.ogg` | 开局触发 `UI_RISER` | 4.00 秒 |
+| `last_stop/intro.ogg` | 结算屏首次打开 | 6.45 秒 |
+| `last_stop/stamp.ogg` | 第 3.75 秒盖章 | 3.30 秒 |
+| `last_stop/no_mvp.ogg` | 盖章时还没有 MVP 数据，与盖章和弦同时启动 | 3.40 秒 |
+| `last_stop/mvp.ogg` | MVP 开始打字，最早在第 4.65 秒 | 7.70 秒 |
 
-```sh
-oggenc -q 4.5 -o src/main/resources/assets/habitrain_core/sounds/last_stop/intro.ogg build/last-stop-audio/intro.wav
-```
+报幕的四次落键依次点亮黄铜扣、揭晓职业、展开职责、显示人数和跳跃规则。钢琴在第 4 秒结束，报幕文字保持到第 5.4 秒再淡出，装饰在第 6 秒收完。
 
-保留对应文件名（`intro`、`theme_*`、`sfx_*`），只分发 `.ogg`。修改素材后检查削波、声道和结尾，进游戏确认印章处衔接与音效时序。
+结算各分轨保留自身的混响尾音，可以叠放。MVP 数据迟到时，打字和显影顺延，短尾奏在 120 毫秒内淡出。双心跳跟随显形脉冲，点火时停止所有先前声音，播放一次短纸火声，余灰阶段留白。
+
+## 维护
+
+- 各阵营的报幕事件共用 `round_boarding.ogg`，八个公开胜方事件共用 `stamp.ogg`。保留事件名供资源包单独覆盖。
+- 分轨仅含钢琴。刹车、纸响、落定、盖章、心跳、点火六种拟音由结算屏单独触发。请勿将带拟音的整段试听混音用作分轨。
+- `render.cjs` 是旧版工具，不能生成当前的钢琴分轨。维护已有拟音时仅取对应的 `sfx_*.ogg`，避免覆盖钢琴或恢复旧站钟。
+- 修改后在模组目录运行 `./gradlew build --no-daemon`，检查 `RoundWelcomeHudRendererTest` 和 `GameEndAudioTest`。客户端应检查正常、无 MVP、MVP 晚到三种流程，以及提前关屏、新局接管时的声音清理。

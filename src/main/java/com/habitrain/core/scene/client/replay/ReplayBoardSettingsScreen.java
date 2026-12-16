@@ -54,6 +54,9 @@ public final class ReplayBoardSettingsScreen extends Screen {
     private boolean conflicted;
     private Component status;
     private int left, top, panelWidth, panelHeight, rowStep, facingRowY;
+    private final com.habitrain.core.client.gui.NocturnalMotion.Spring1D drawerSpring = new com.habitrain.core.client.gui.NocturnalMotion.Spring1D(0.0f);
+    private boolean drawerInitialized;
+    private long lastEaseMs = -1L;
 
     public ReplayBoardSettingsScreen(ResourceLocation dimension, BlockPos pos, ReplayBoardSettings settings) {
         this(dimension, pos, settings, Direction.NORTH);
@@ -87,6 +90,11 @@ public final class ReplayBoardSettingsScreen extends Screen {
     }
 
     @Override protected void init() {
+        if (!drawerInitialized) {
+            drawerInitialized = true;
+            drawerSpring.snap(com.habitrain.core.client.config.ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+            lastEaseMs = net.minecraft.Util.getMillis();
+        }
         panelWidth = Math.min(368, width - 16);
         panelHeight = Math.min(308, height - 12);
         left = width > 600 ? width - panelWidth - 12 : (width - panelWidth) / 2;
@@ -294,10 +302,9 @@ public final class ReplayBoardSettingsScreen extends Screen {
     @Override public boolean isPauseScreen() { return false; }
 
     @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        g.fillGradient(0, 0, width, height, 0x50040810, 0x90040810);
-        g.fillGradient(left, top, left + panelWidth, top + panelHeight, 0xF2111A33, 0xF404060D);
-        g.renderOutline(left, top, panelWidth, panelHeight, ReplayPalette.BRASS);
-        g.renderOutline(left + 3, top + 3, panelWidth - 6, panelHeight - 6, 0x998A6A35);
+        boolean lowMotion = com.habitrain.core.client.config.ClientVisualPreferences.isLowMotionEnabled();
+        com.habitrain.core.client.gui.NocturnalMotion.drawDitheredVignette(g, width, height, 0.55f * Math.max(0.25f, drawerSpring.pos()));
+        ReplayDraw.guiModalFrame(g, left, top, panelWidth, panelHeight, 6.0f, Math.max(0.25f, drawerSpring.pos()), lowMotion);
 
         int cx = left + panelWidth / 2;
         int titleW = font.width(title);
@@ -315,6 +322,17 @@ public final class ReplayBoardSettingsScreen extends Screen {
     }
 
     @Override public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        long nowMs = net.minecraft.Util.getMillis();
+        boolean lowMotion = com.habitrain.core.client.config.ClientVisualPreferences.isLowMotionEnabled();
+        float dt = lastEaseMs < 0L ? 0.016f : net.minecraft.util.Mth.clamp((nowMs - lastEaseMs) / 1000.0f, 0.0f, 0.1f);
+        lastEaseMs = nowMs;
+        float ease = ReplayDraw.stepDrawerSpring(drawerSpring, 1.0f, dt, lowMotion);
+        int slideX = lowMotion ? 0 : Math.round((1.0f - ease) * 10.0f);
+        g.pose().pushPose();
+        if (slideX != 0) {
+            g.pose().translate((float) slideX, 0.0f, 0.0f);
+        }
+        try {
         super.render(g, mouseX, mouseY, delta);
         int cx = left + panelWidth / 2;
         g.drawCenteredString(font, title, cx, top + 11, ReplayPalette.BRASS_LIGHT);
@@ -330,6 +348,9 @@ public final class ReplayBoardSettingsScreen extends Screen {
         Component message = conflicted ? tr("conflict") : status != null ? status : draft() == null ? tr("invalid") : tr("hint_offsets");
         g.drawString(font, font.plainSubstrByWidth(message.getString(), panelWidth - 28), left + 14, hintY + 13,
                 conflicted || draft() == null ? ReplayPalette.RUBY : ReplayPalette.BRASS_LIGHT, false);
+        } finally {
+            g.pose().popPose();
+        }
     }
 
     private static void drawDiamond(GuiGraphics g, int x, int y, int color) {
@@ -347,24 +368,9 @@ public final class ReplayBoardSettingsScreen extends Screen {
         }
 
         @Override public void renderWidget(GuiGraphics g, int mouseX, int mouseY, float delta) {
-            boolean hover = active && isHoveredOrFocused();
-            int x0 = getX(), y0 = getY(), x1 = x0 + getWidth(), y1 = y0 + getHeight();
-            int topC, botC, border, text;
-            if (!active) {
-                topC = 0xFF0E1426; botC = 0xFF080C18; border = 0xFF3B3322; text = ReplayPalette.TEXT_FAINT;
-            } else if (selected || accentGold) {
-                topC = hover ? 0xFF56431D : 0xFF3E3015; botC = 0xFF1F170A;
-                border = ReplayPalette.BRASS_LIGHT; text = ReplayPalette.CHAMPAGNE;
-            } else if (hover) {
-                topC = 0xFF26365C; botC = 0xFF131D38; border = ReplayPalette.BRASS; text = 0xFFFFFFFF;
-            } else {
-                topC = 0xFF18233F; botC = 0xFF0C1326; border = ReplayPalette.BRASS_DIM; text = ReplayPalette.TEXT;
-            }
-            g.fillGradient(x0, y0, x1, y1, topC, botC);
-            g.renderOutline(x0, y0, getWidth(), getHeight(), border);
-            var font = Minecraft.getInstance().font;
-            String label = font.plainSubstrByWidth(getMessage().getString(), getWidth() - 4);
-            g.drawCenteredString(font, label, x0 + getWidth() / 2, y0 + (getHeight() - 8) / 2, text);
+            ReplayDraw.guiBrassPill(g, Minecraft.getInstance().font,
+                    getX(), getY(), getWidth(), getHeight(), getMessage(),
+                    active, active && isHoveredOrFocused(), selected || accentGold, false, false);
         }
     }
 }

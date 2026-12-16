@@ -124,9 +124,7 @@ public final class GreedPouchItem {
         // Also cover the Wathe bridge's plain Item letter/key registrations.
         if (path.equals("key") || path.endsWith("_key") || path.equals("letter")
                 || path.equals("note")) return false;
-        return !stack.has(DataComponents.FOOD)
-                && stack.getUseAnimation() != net.minecraft.world.item.UseAnim.EAT
-                && stack.getUseAnimation() != net.minecraft.world.item.UseAnim.DRINK;
+        return !HabiRoleItems.isFoodOrDrink(stack);
     }
 
     public static boolean isStolenByThief(@Nullable ItemStack stack) {

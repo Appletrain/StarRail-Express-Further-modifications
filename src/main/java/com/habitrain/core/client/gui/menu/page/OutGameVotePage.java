@@ -196,19 +196,19 @@ public class OutGameVotePage implements ConfigPage {
         widgetsInitialized = true;
         ModeMapVoteSettings s = settings();
 
-        modeDurationField = new EditBox(font, -10000, -10000, 48, 14, Component.literal(""));
+        modeDurationField = MenuTheme.editBox(font, -10000, -10000, 48, 14, Component.literal(""));
         modeDurationField.setMaxLength(3);
         modeDurationField.setValue(String.valueOf(s.modeDurationSeconds));
         modeDurationField.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
         modeDurationField.setEditable(editable);
 
-        mapDurationField = new EditBox(font, -10000, -10000, 48, 14, Component.literal(""));
+        mapDurationField = MenuTheme.editBox(font, -10000, -10000, 48, 14, Component.literal(""));
         mapDurationField.setMaxLength(3);
         mapDurationField.setValue(String.valueOf(s.mapDurationSeconds));
         mapDurationField.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
         mapDurationField.setEditable(editable);
 
-        drawCountField = new EditBox(font, -10000, -10000, 40, 14, Component.literal(""));
+        drawCountField = MenuTheme.editBox(font, -10000, -10000, 40, 14, Component.literal(""));
         drawCountField.setMaxLength(2);
         drawCountField.setValue(String.valueOf(s.playerCountOrDefault().drawCount));
         drawCountField.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
@@ -224,7 +224,7 @@ public class OutGameVotePage implements ConfigPage {
         for (String id : modeIds) {
             if (!modeNameFields.containsKey(id)) {
                 ModeVoteEntry e = s.modes.get(id);
-                EditBox box = new EditBox(font, -10000, -10000, 120, 14, Component.literal(""));
+                EditBox box = MenuTheme.editBox(font, -10000, -10000, 120, 14, Component.literal(""));
                 box.setMaxLength(64);
                 String dn = (e != null && e.displayName != null && !e.displayName.isEmpty())
                         ? e.displayName : resolveModeDisplay(id);
@@ -236,7 +236,7 @@ public class OutGameVotePage implements ConfigPage {
         }
         for (String id : mapIds) {
             if (!mapNameFields.containsKey(id)) {
-                EditBox box = new EditBox(font, -10000, -10000, 120, 14, Component.literal(""));
+                EditBox box = MenuTheme.editBox(font, -10000, -10000, 120, 14, Component.literal(""));
                 box.setMaxLength(64);
                 String dn = resolveMapDisplay(id);
                 box.setValue(dn);
@@ -253,7 +253,7 @@ public class OutGameVotePage implements ConfigPage {
         for (String id : mapIds) {
             if (!mapMinFields.containsKey(id)) {
                 MapVoteEntry e = s.maps.get(id);
-                EditBox box = new EditBox(font, -10000, -10000, 40, 14, Component.literal(""));
+                EditBox box = MenuTheme.editBox(font, -10000, -10000, 40, 14, Component.literal(""));
                 box.setMaxLength(3);
                 box.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
                 box.setValue(e != null && e.minPlayers > 0 ? String.valueOf(e.minPlayers) : "0");
@@ -262,7 +262,7 @@ public class OutGameVotePage implements ConfigPage {
             }
             if (!mapMaxFields.containsKey(id)) {
                 MapVoteEntry e = s.maps.get(id);
-                EditBox box = new EditBox(font, -10000, -10000, 40, 14, Component.literal(""));
+                EditBox box = MenuTheme.editBox(font, -10000, -10000, 40, 14, Component.literal(""));
                 box.setMaxLength(3);
                 box.setFilter(v -> v.isEmpty() || v.matches("\\d*"));
                 box.setValue(e != null && e.maxPlayers > 0 ? String.valueOf(e.maxPlayers) : "0");
@@ -346,7 +346,7 @@ public class OutGameVotePage implements ConfigPage {
         listHeight = listH;
         g.enableScissor(x, listTop, x + w, listTop + listH);
         try {
-            int cy = listTop + 6 - (int) scroll[0];
+            int cy = listTop + 8 - (int) scroll[0];
             int labelX = x + PAD;
 
             // ===== 总开关 =====
@@ -375,9 +375,10 @@ public class OutGameVotePage implements ConfigPage {
             mapDurationField.render(g, mx, my, delta);
             cy += ROW_H + SECTION_GAP;
 
-            contentHeight[0] = cy - listTop + (int) scroll[0];
+            contentHeight[0] = (cy - listTop + (int) scroll[0]) + 10;
             int maxScroll = Math.max(0, contentHeight[0] - listH);
             scroll[0] = Mth.clamp(scroll[0], 0, maxScroll);
+            MenuTheme.drawScrollFeather(g, x, listTop, Math.max(1, w - 5), listH, scroll[0], maxScroll);
             MenuTheme.drawScrollbar(g, x + w - 4, listTop, listH, scroll[0], maxScroll, 3);
         } finally {
             g.disableScissor();
@@ -390,7 +391,7 @@ public class OutGameVotePage implements ConfigPage {
         listHeight = listH;
         g.enableScissor(x, listTop, x + w, listTop + listH);
         try {
-            int cy = listTop + 6 - (int) scroll[1];
+            int cy = listTop + 8 - (int) scroll[1];
             int labelX = x + PAD;
             int innerW = w - PAD * 2 - 6;
 
@@ -462,9 +463,10 @@ public class OutGameVotePage implements ConfigPage {
             }
 
             cy += SECTION_GAP;
-            contentHeight[1] = cy - listTop + (int) scroll[1];
+            contentHeight[1] = (cy - listTop + (int) scroll[1]) + 10;
             int maxScroll = Math.max(0, contentHeight[1] - listH);
             scroll[1] = Mth.clamp(scroll[1], 0, maxScroll);
+            MenuTheme.drawScrollFeather(g, x, listTop, Math.max(1, w - 5), listH, scroll[1], maxScroll);
             MenuTheme.drawScrollbar(g, x + w - 4, listTop, listH, scroll[1], maxScroll, 3);
         } finally {
             g.disableScissor();
@@ -477,7 +479,7 @@ public class OutGameVotePage implements ConfigPage {
         listHeight = listH;
         g.enableScissor(x, listTop, x + w, listTop + listH);
         try {
-            int cy = listTop + 6 - (int) scroll[2];
+            int cy = listTop + 8 - (int) scroll[2];
             int labelX = x + PAD;
             int innerW = w - PAD * 2 - 6;
 
@@ -540,9 +542,10 @@ public class OutGameVotePage implements ConfigPage {
             }
 
             cy += SECTION_GAP;
-            contentHeight[2] = cy - listTop + (int) scroll[2];
+            contentHeight[2] = (cy - listTop + (int) scroll[2]) + 10;
             int maxScroll = Math.max(0, contentHeight[2] - listH);
             scroll[2] = Mth.clamp(scroll[2], 0, maxScroll);
+            MenuTheme.drawScrollFeather(g, x, listTop, Math.max(1, w - 5), listH, scroll[2], maxScroll);
             MenuTheme.drawScrollbar(g, x + w - 4, listTop, listH, scroll[2], maxScroll, 3);
         } finally {
             g.disableScissor();
@@ -555,7 +558,7 @@ public class OutGameVotePage implements ConfigPage {
         listHeight = listH;
         g.enableScissor(x, listTop, x + w, listTop + listH);
         try {
-            int cy = listTop + 6 - (int) scroll[3];
+            int cy = listTop + 8 - (int) scroll[3];
             int labelX = x + PAD;
             int innerW = w - PAD * 2 - 6;
 
@@ -610,9 +613,10 @@ public class OutGameVotePage implements ConfigPage {
             }
 
             cy += SECTION_GAP + 4;
-            contentHeight[3] = cy - listTop + (int) scroll[3];
+            contentHeight[3] = (cy - listTop + (int) scroll[3]) + 10;
             int maxScroll = Math.max(0, contentHeight[3] - listH);
             scroll[3] = Mth.clamp(scroll[3], 0, maxScroll);
+            MenuTheme.drawScrollFeather(g, x, listTop, Math.max(1, w - 5), listH, scroll[3], maxScroll);
             MenuTheme.drawScrollbar(g, x + w - 4, listTop, listH, scroll[3], maxScroll, 3);
         } finally {
             g.disableScissor();

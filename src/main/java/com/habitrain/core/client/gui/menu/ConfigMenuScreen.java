@@ -1,5 +1,8 @@
 package com.habitrain.core.client.gui.menu;
 
+import com.habitrain.core.client.config.ClientVisualPreferences;
+import com.habitrain.core.client.gui.GuiGeo;
+import com.habitrain.core.client.gui.NocturnalMotion;
 import com.habitrain.core.client.gui.menu.page.InGameBalancePage;
 import com.habitrain.core.client.gui.menu.page.InGameEnvPage;
 import com.habitrain.core.client.gui.menu.page.InGameMinigamesPage;
@@ -13,30 +16,41 @@ import com.habitrain.core.client.gui.menu.ui.SaveBar;
 import com.habitrain.core.client.gui.menu.ui.SubTabBar;
 import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.network.ConfigUpdateScope;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 
 /**
- * 哈比列车控制台根屏。
- *
- * <p>一级分类采用永久可见的左侧导航，二级分类和页面工具区位于右侧。页面切换、
- * 保存、只读权限和桥接契约保持不变；这个类只负责新的信息架构与统一视觉外壳。
+ * HabiTrain Core Nocturnal Sleeper Express root control console.
  */
 public class ConfigMenuScreen extends Screen {
 
+    public static final int PANEL_INNER_INSET = 3;
     public static final int TOP_IN_GAME = 0;
     public static final int TOP_OUT_GAME = 1;
     public static final int TOP_MODE = 2;
     public static final int TOP_OTHER = 3;
 
-    private static final String[] TOP_LABELS = {"游戏内", "游戏外", "游戏模式", "其他"};
-    private static final String[] TOP_HINTS = {"对局体验", "大厅与投票", "任务与角色", "扩展设置"};
+    private static final int TOP_COUNT = 4;
     private static final int[] TOP_ACCENTS = {
-        MenuTheme.ACCENT_MINT, MenuTheme.ACCENT_BLUE,
-        MenuTheme.ACCENT_AMBER, MenuTheme.TEXT_SECONDARY
+        MenuTheme.TUNGSTEN_GOLD,
+        MenuTheme.BRASS_HI,
+        MenuTheme.ACCENT_BLUE,
+        MenuTheme.EMERALD_WAX
     };
+
+    private static String topLabel(int idx) {
+        return Component.translatable("gui.habitrain_core.menu.top." + idx).getString();
+    }
+
+    private static String topHint(int idx) {
+        return Component.translatable("gui.habitrain_core.menu.top_hint." + idx).getString();
+    }
+
     private static String[] subLabels(int top) {
         return switch (top) {
             case TOP_IN_GAME -> new String[]{"小游戏", "数值平衡", "环境", "移动场景"};
@@ -88,11 +102,41 @@ public class ConfigMenuScreen extends Screen {
         SCENE_SETTINGS_ONLY
     }
 
-    private static final int HEADER_H = 50;
-    private static final int PAD = 10;
-    private static final int NAV_TOP = 56;
-    private static final int NAV_ITEM_H = 38;
-    private static final int NAV_GAP = 4;
+    public record WorkspaceLayout(
+            int navW,
+            int headerH,
+            int pad,
+            int navTop,
+            int navItemH,
+            int navGap,
+            int contentX,
+            int contentY,
+            int contentW,
+            int contentH,
+            int saveBarH,
+            boolean compact
+    ) {
+        public static WorkspaceLayout compute(int screenW, int screenH, boolean hasSubBar, boolean showSaveBar) {
+            boolean compact = screenH <= 285 || screenW <= 510;
+            int navW = Math.max(compact ? 102 : 112, Math.min(compact ? 116 : 138, screenW / 5));
+            int headerH = compact ? 38 : 46;
+            int pad = compact ? 7 : 10;
+            int navTop = compact ? 43 : 52;
+            int navItemH = compact ? 33 : 37;
+            int navGap = compact ? 3 : 4;
+            int saveBarH = showSaveBar ? SaveBar.adaptiveHeight(screenH) : 0;
+
+            int contentX = navW + pad;
+            int contentY = headerH + (hasSubBar ? (SubTabBar.H + (compact ? 4 : 6)) : (compact ? 3 : 5));
+            int contentW = Math.max(1, screenW - contentX - pad);
+            int bottomPad = showSaveBar ? 2 : pad;
+            int contentH = Math.max(1, screenH - contentY - bottomPad - saveBarH);
+            return new WorkspaceLayout(
+                    navW, headerH, pad, navTop, navItemH, navGap,
+                    contentX, contentY, contentW, contentH, saveBarH, compact
+            );
+        }
+    }
 
     private final Screen parent;
     private final AccessMode accessMode;
@@ -103,15 +147,16 @@ public class ConfigMenuScreen extends Screen {
 
     private ConfigPage[][] pages;
     private PendingSceneSession pendingSceneSession;
-    private final SubTabBar[] subBars = new SubTabBar[4];
-    private SaveBar saveBar;
+    private final SubTabBar[] subBars = new SubTabBar[TOP_COUNT];
+    private final SaveBar saveBar;
     private int subHitThisFrame = -1;
-    private net.minecraft.client.gui.components.Button idiotVisuals, replayStorage;
+    private Button idiotVisuals, replayStorage;
 
-    /**
-     * 场景配置器的数据包可能在屏幕交给 Minecraft 初始化之前到达。此时 Screen.font
-     * 尚未赋值，不能提前创建持有字体引用的配置页面，因此先保存数据并在首次创建页面时注入。
-     */
+    // Damped Spring1D sliding category indicator on left sidebar
+    private final NocturnalMotion.Spring1D navIndicatorY = new NocturnalMotion.Spring1D(0.0f);
+    private boolean navSpringInitialized;
+    private long lastNavFrameMs = -1L;
+
     private record PendingSceneSession(
             String editorMapKey,
             String editorBackgroundId,
@@ -126,8 +171,51 @@ public class ConfigMenuScreen extends Screen {
         this(parent, AccessMode.FULL);
     }
 
+    public ConfigMenuScreen(Screen parent, ConfigUpdateScope scope) {
+        this(parent, mapScopeToAccessMode(scope));
+        if (scope == ConfigUpdateScope.BACKPACK_TASKS) {
+            this.topTab = TOP_MODE;
+            this.subTab = 0;
+        } else if (scope == ConfigUpdateScope.BACKPACK_MAP_VOTE) {
+            this.topTab = TOP_OUT_GAME;
+            this.subTab = 0;
+        } else if (scope == ConfigUpdateScope.ADMIN_SCENE_TOOL) {
+            this.topTab = TOP_IN_GAME;
+            this.subTab = 3;
+        }
+    }
+
+    public static boolean isOccupyingTopHud() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc != null && (mc.screen instanceof ConfigMenuScreen
+                || mc.screen instanceof MinigameEditScreen
+                || mc.screen instanceof TaskEditScreen
+                || mc.screen instanceof MapVoteProfileScreen
+                || mc.screen instanceof ModeAllowedMapsScreen
+                || mc.screen instanceof ReplayArchiveSettingsScreen);
+    }
+
+    public void selectTabForAudit(int targetTop, int targetSub) {
+        this.topTab = Mth.clamp(targetTop, 0, TOP_COUNT - 1);
+        String[] subs = subLabels(this.topTab);
+        this.subTab = subs.length == 0 ? 0 : Mth.clamp(targetSub, 0, subs.length - 1);
+        this.navSpringInitialized = false;
+    }
+
+    private static AccessMode mapScopeToAccessMode(ConfigUpdateScope scope) {
+        if (scope == null) {
+            return AccessMode.FULL;
+        }
+        return switch (scope) {
+            case FULL_MOD_MENU -> AccessMode.FULL;
+            case BACKPACK_TASKS -> AccessMode.TASK_SETTINGS_ONLY;
+            case BACKPACK_MAP_VOTE -> AccessMode.MAP_VOTE_ONLY;
+            case ADMIN_SCENE_TOOL -> AccessMode.SCENE_SETTINGS_ONLY;
+        };
+    }
+
     private ConfigMenuScreen(Screen parent, AccessMode accessMode) {
-        super(Component.literal("哈比列车核心 — 控制台"));
+        super(Component.translatable("gui.habitrain_core.menu.title"));
         ConfigManager.getInstance().beginClientEditing();
         this.parent = parent;
         this.accessMode = accessMode;
@@ -151,16 +239,28 @@ public class ConfigMenuScreen extends Screen {
         ConfigUpdateContext.activate(updateSession());
         ConfigManager.getInstance().beginClientEditing();
         rebuildSubBars();
-        idiotVisuals = addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
-                Component.translatable("screen.habitrain_core.idiot.visuals"), button ->
-                        Minecraft.getInstance().setScreen(new com.habitrain.core.client.idiot.IdiotVisualScreen(this)))
-                .bounds(Math.max(8, width - 124), 31, Math.min(114, width - 16), 17).build());
+        navSpringInitialized = false;
+
+        WorkspaceLayout wl = currentLayout();
+        int btnH = wl.compact() ? 14 : 16;
+        int btnY = wl.compact() ? 4 : 6;
+        int rightEdge = width - wl.pad();
+        int idiotW = wl.compact() ? 68 : 84;
+        idiotVisuals = addRenderableWidget(MenuTheme.brassButton(
+                Component.translatable("screen.habitrain_core.idiot.visuals"),
+                button -> Minecraft.getInstance().setScreen(new com.habitrain.core.client.idiot.IdiotVisualScreen(this)),
+                Math.max(wl.contentX(), rightEdge - idiotW), btnY, idiotW, btnH,
+                MenuTheme.BRASS_MID));
+
         if (accessMode == AccessMode.FULL) {
-            int itemWidth = Math.min(112, (width - 28) / 3);
-            replayStorage = addRenderableWidget(net.minecraft.client.gui.components.Button.builder(
+            int storageW = wl.compact() ? 78 : 96;
+            replayStorage = addRenderableWidget(MenuTheme.brassButton(
                     Component.translatable("screen.habitrain_core.replay_storage.title"),
-                    button -> minecraft.setScreen(new ReplayArchiveSettingsScreen(this)))
-                    .bounds(width - 130 - itemWidth, 31, itemWidth, 17).build());
+                    button -> minecraft.setScreen(new ReplayArchiveSettingsScreen(this)),
+                    Math.max(wl.contentX(), idiotVisuals.getX() - 4 - storageW), btnY, storageW, btnH,
+                    MenuTheme.ACCENT_BLUE));
+        } else {
+            replayStorage = null;
         }
     }
 
@@ -170,7 +270,6 @@ public class ConfigMenuScreen extends Screen {
         super.removed();
     }
 
-    /** 公共 DLC 客户端桥接（抽奖优先反射本方法）：直接打开投票页。 */
     public static ConfigMenuScreen openVote(Screen parent) {
         ConfigMenuScreen screen = new ConfigMenuScreen(parent);
         screen.topTab = TOP_OUT_GAME;
@@ -178,7 +277,6 @@ public class ConfigMenuScreen extends Screen {
         return screen;
     }
 
-    /** SRE 背包入口：只允许访问游戏模式/任务配置页。 */
     public static ConfigMenuScreen openTaskSettings(Screen parent) {
         ConfigMenuScreen screen = new ConfigMenuScreen(parent, AccessMode.TASK_SETTINGS_ONLY);
         screen.topTab = TOP_MODE;
@@ -186,7 +284,6 @@ public class ConfigMenuScreen extends Screen {
         return screen;
     }
 
-    /** SRE 背包入口：地图设置，只允许访问地图轮换与投票。 */
     public static ConfigMenuScreen openMapSettings(Screen parent) {
         ConfigMenuScreen screen = new ConfigMenuScreen(parent, AccessMode.MAP_VOTE_ONLY);
         screen.topTab = TOP_OUT_GAME;
@@ -194,7 +291,6 @@ public class ConfigMenuScreen extends Screen {
         return screen;
     }
 
-    /** 场景配置器道具入口：直接定位到游戏内 -> 移动场景页。 */
     public static ConfigMenuScreen openSceneMotion(Screen parent, String editorMapKey, String runtimeMapKey,
                                                    String selectionMapKey,
                                                    com.habitrain.core.api.scene.model.SceneProfile profile,
@@ -264,6 +360,11 @@ public class ConfigMenuScreen extends Screen {
         return topTab == TOP_OTHER ? all[TOP_OTHER][0] : all[topTab][subTab];
     }
 
+    private WorkspaceLayout currentLayout() {
+        boolean showSave = font != null && currentPage().canSave();
+        return WorkspaceLayout.compute(width, height, topTab != TOP_OTHER, showSave);
+    }
+
     public Screen getParent() {
         return parent;
     }
@@ -293,7 +394,6 @@ public class ConfigMenuScreen extends Screen {
         return result;
     }
 
-    /** Dedicated map profile editor changed values also shown by the inline vote page. */
     public void refreshVoteMapEntry(String mapId) {
         ConfigPage[][] all = ensurePages();
         if (all[TOP_OUT_GAME][0] instanceof OutGameVotePage votePage) {
@@ -302,169 +402,241 @@ public class ConfigMenuScreen extends Screen {
     }
 
     @Override
+    public void renderBackground(GuiGraphics g, int mx, int my, float delta) {
+        // Zero vanilla double-blur; nocturnal sleeper backdrop is drawn cleanly inside render().
+    }
+
+    @Override
     public void render(GuiGraphics g, int mx, int my, float delta) {
-        renderBackground(g, mx, my, delta);
         if (!isScreenAllowed()) {
-            MenuTheme.drawBackdrop(g, width, height, MenuTheme.DANGER);
+            MenuTheme.drawBackdrop(g, width, height, MenuTheme.CORAL_WAX);
             drawLockedOverlay(g);
             if (idiotVisuals != null) idiotVisuals.render(g, mx, my, delta);
-        if (replayStorage != null) replayStorage.render(g, mx, my, delta);
+            if (replayStorage != null) replayStorage.render(g, mx, my, delta);
             return;
         }
-        int accent = activeAccent();
-        MenuTheme.drawBackdrop(g, width, height, accent);
-
-        int navW = navWidth();
-        drawSidebar(g, mx, my, navW);
-        drawWorkspaceHeader(g, navW, accent);
 
         ConfigPage page = currentPage();
-        int contentX = navW + PAD;
-        int contentY = HEADER_H;
-        int contentW = Math.max(1, width - contentX - PAD);
+        boolean showSaveBar = page.canSave();
+        WorkspaceLayout wl = WorkspaceLayout.compute(width, height, topTab != TOP_OTHER, showSaveBar);
+        int accent = activeAccent();
+
+        MenuTheme.drawBackdrop(g, width, height, accent);
+        drawSidebar(g, mx, my, wl);
+        drawWorkspaceHeader(g, wl, accent);
 
         if (topTab != TOP_OTHER) {
             subHitThisFrame = accessMode == AccessMode.TASK_SETTINGS_ONLY
-                    ? renderTaskSettingsOnlySubBar(g, contentX, contentW, mx, my)
+                    ? renderSingleLockedSubBar(g, wl.contentX(), wl.headerH(), wl.contentW(), subLabel(TOP_MODE, 0), TOP_ACCENTS[TOP_MODE], mx, my)
                     : accessMode == AccessMode.MAP_VOTE_ONLY
-                            ? renderMapVoteOnlySubBar(g, contentX, contentW, mx, my)
+                            ? renderSingleLockedSubBar(g, wl.contentX(), wl.headerH(), wl.contentW(), subLabel(TOP_OUT_GAME, 0), TOP_ACCENTS[TOP_OUT_GAME], mx, my)
                             : accessMode == AccessMode.SCENE_SETTINGS_ONLY
-                                    ? renderSceneSettingsOnlySubBar(g, contentX, contentW, mx, my)
-                            : subBars[topTab].render(g, font, contentX, HEADER_H, contentW, subTab, mx, my);
-            contentY += SubTabBar.H + 7;
+                                    ? renderSingleLockedSubBar(g, wl.contentX(), wl.headerH(), wl.contentW(), subLabel(TOP_IN_GAME, 3), TOP_ACCENTS[TOP_IN_GAME], mx, my)
+                                    : subBars[topTab].render(g, font, wl.contentX(), wl.headerH(), wl.contentW(), subTab, mx, my);
         } else {
             subHitThisFrame = -1;
-            contentY += 5;
         }
 
-        boolean showSaveBar = page.canSave();
-        int contentH = Math.max(1, height - contentY - PAD - (showSaveBar ? SaveBar.HEIGHT : 0));
-        MenuTheme.panel(g, contentX, contentY, contentW, contentH);
+        MenuTheme.panel(g, wl.contentX(), wl.contentY(), wl.contentW(), wl.contentH());
 
-        g.enableScissor(contentX + 1, contentY + 1, contentX + contentW - 1, contentY + contentH - 1);
+        g.enableScissor(wl.contentX() + PANEL_INNER_INSET, wl.contentY() + PANEL_INNER_INSET,
+                wl.contentX() + wl.contentW() - PANEL_INNER_INSET, wl.contentY() + wl.contentH() - PANEL_INNER_INSET);
         try {
-            page.render(g, mx, my, delta, contentX + 1, contentY + 1, contentW - 2, contentH - 2);
+            page.render(g, mx, my, delta,
+                    wl.contentX() + PANEL_INNER_INSET, wl.contentY() + PANEL_INNER_INSET,
+                    Math.max(1, wl.contentW() - PANEL_INNER_INSET * 2),
+                    Math.max(1, wl.contentH() - PANEL_INNER_INSET * 2));
         } finally {
             g.disableScissor();
         }
 
         if (showSaveBar) {
-            saveBar.render(g, font, contentX, contentW, height, accent,
+            saveBar.render(g, font, wl.contentX(), wl.contentW(), height, accent,
                     page.isSaveAllowed(), mx, my);
             if (ConfigManager.getInstance().hasClientConfigConflict()) {
-                int reloadX = contentX + Math.max(0, contentW - 226);
-                int reloadY = height - SaveBar.HEIGHT + 10;
-                g.fill(contentX, height - SaveBar.HEIGHT + 2, reloadX + 122, height, MenuTheme.BG_SIDEBAR);
-                MenuTheme.button(g, font, "放弃草稿并重载", reloadX, reloadY, 122, 22,
-                        MenuTheme.ACCENT_AMBER, true, MenuTheme.inBounds(mx, my, reloadX, reloadY, 122, 22));
+                int barH = wl.saveBarH();
+                int reloadW = Math.min(118, Math.max(88, wl.contentW() / 3));
+                int reloadH = Math.min(20, barH - 8);
+                int reloadX = wl.contentX() + Math.max(4, wl.contentW() - 104 - reloadW);
+                int reloadY = height - barH + (barH - reloadH) / 2;
+                String reloadLabel = Component.translatable("gui.habitrain_core.menu.conflict_reload").getString();
+                MenuTheme.button(g, font, reloadLabel, reloadX, reloadY, reloadW, reloadH,
+                        MenuTheme.TUNGSTEN_GOLD, true, MenuTheme.inBounds(mx, my, reloadX, reloadY, reloadW, reloadH));
             }
         }
         if (idiotVisuals != null) idiotVisuals.render(g, mx, my, delta);
         if (replayStorage != null) replayStorage.render(g, mx, my, delta);
     }
 
-    private void drawSidebar(GuiGraphics g, int mx, int my, int navW) {
-        g.fill(0, 0, navW, height, MenuTheme.BG_SIDEBAR);
-        g.fill(navW - 1, 0, navW, height, MenuTheme.BORDER);
+    private void drawSidebar(GuiGraphics g, int mx, int my, WorkspaceLayout wl) {
+        int navW = wl.navW();
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        long now = Util.getMillis();
 
-        g.drawString(font, "HABITRAIN", 12, 13, MenuTheme.TEXT_PRIMARY, false);
-        g.drawString(font, "CORE / CONTROL", 12, 28, MenuTheme.TEXT_DIM, false);
-        g.fill(12, 43, navW - 12, 44, MenuTheme.BORDER);
+        float targetNavY = wl.navTop() + topTab * (wl.navItemH() + wl.navGap());
+        if (!navSpringInitialized || now - lastNavFrameMs > 400L) {
+            navSpringInitialized = true;
+            navIndicatorY.snap(targetNavY);
+        } else {
+            float dt = Mth.clamp((now - lastNavFrameMs) / 1000.0f, 0.0f, 0.1f);
+            navIndicatorY.step(targetNavY, dt, 28.0f, 0.88f, lowMotion);
+        }
+        lastNavFrameMs = now;
 
-        for (int i = 0; i < TOP_LABELS.length; i++) {
-            int y = NAV_TOP + i * (NAV_ITEM_H + NAV_GAP);
-            boolean enabled;
-            if (accessMode == AccessMode.TASK_SETTINGS_ONLY) {
-                enabled = (i == TOP_MODE);
-            } else if (accessMode == AccessMode.MAP_VOTE_ONLY) {
-                enabled = (i == TOP_OUT_GAME);
-            } else if (accessMode == AccessMode.SCENE_SETTINGS_ONLY) {
-                enabled = (i == TOP_IN_GAME);
-            } else {
-                enabled = true;
-            }
+        GuiGeo geo = GuiGeo.begin(g);
+        geo.rectV(0, 0, navW, height, 0xF80B1224, 0xFC060A14);
+        geo.rect(navW - 1.2f, 0, navW, height, MenuTheme.BRASS_DIM);
+        geo.rect(navW - 2.2f, 0, navW - 1.2f, height, 0x55221A0E);
+        geo.rectH(10, wl.navTop() - 7, navW - 10, wl.navTop() - 6, MenuTheme.BRASS_MID, MenuTheme.BRASS_DARK);
+
+        for (int i = 0; i < TOP_COUNT; i++) {
+            int y = wl.navTop() + i * (wl.navItemH() + wl.navGap());
+            boolean enabled = isTopCategoryEnabled(i);
             boolean selected = enabled && i == topTab;
-            boolean hover = enabled && MenuTheme.inBounds(mx, my, 7, y, navW - 14, NAV_ITEM_H);
-            if (selected || hover) {
-                g.fill(7, y, navW - 7, y + NAV_ITEM_H,
-                        selected ? MenuTheme.BG_ROW_SELECTED : MenuTheme.BG_ROW_HOVER);
-                MenuTheme.outline(g, 7, y, navW - 14, NAV_ITEM_H,
-                        selected ? MenuTheme.withAlpha(TOP_ACCENTS[i], 0x75) : MenuTheme.BORDER_SOFT);
-            } else if (!enabled) {
-                g.fill(7, y, navW - 7, y + NAV_ITEM_H,
-                        MenuTheme.withAlpha(MenuTheme.BG_ROW_HOVER, 0x55));
-                MenuTheme.outline(g, 7, y, navW - 14, NAV_ITEM_H, MenuTheme.BORDER_SOFT);
+            boolean hover = enabled && MenuTheme.inBounds(mx, my, 6, y, navW - 12, wl.navItemH());
+            if (!selected) {
+                int topBg = !enabled ? 0x66070B14 : (hover ? MenuTheme.BG_ROW_HOVER : MenuTheme.VELVET_WELL_TOP);
+                int botBg = !enabled ? 0x6605080F : (hover ? MenuTheme.BG_PANEL : MenuTheme.VELVET_WELL_BOT);
+                NocturnalMotion.drawMiteredChamferFill(geo, 6, y, navW - 12, wl.navItemH(), 3.0f, topBg, botBg);
+                NocturnalMotion.drawMiteredChamferRing(geo, 6, y, navW - 12, wl.navItemH(), 3.0f, 0.7f,
+                        hover ? MenuTheme.BRASS_MID : MenuTheme.BRASS_DARK, 0x88322717);
             }
-            if (selected) g.fill(7, y, 10, y + NAV_ITEM_H, TOP_ACCENTS[i]);
-
-            String index = "0" + (i + 1);
-            g.drawString(font, index, 15, y + 8, selected ? TOP_ACCENTS[i] : MenuTheme.TEXT_DIM, false);
-            g.drawString(font, TOP_LABELS[i], 38, y + 7,
-                    selected ? MenuTheme.TEXT_PRIMARY : MenuTheme.TEXT_SECONDARY, false);
-            g.drawString(font, TOP_HINTS[i], 38, y + 21, MenuTheme.TEXT_DIM, false);
         }
 
-        String state = remoteEditable ? "● 可编辑" : "● 只读";
-        int stateColor = remoteEditable ? MenuTheme.ACCENT_MINT : MenuTheme.DANGER;
-        g.drawString(font, state, 12, height - 28, stateColor, false);
-        g.drawString(font, "ESC  返回", 12, height - 14, MenuTheme.TEXT_DIM, false);
+        // Spring1D sliding Antique Brass category bezel
+        float indY = navIndicatorY.pos();
+        int activeAcc = TOP_ACCENTS[topTab];
+        NocturnalMotion.drawMiteredChamferFill(geo, 6, indY, navW - 12, wl.navItemH(), 3.0f,
+                0xF21E2D4F, 0xF6111A30);
+        NocturnalMotion.drawMiteredChamferRing(geo, 6, indY, navW - 12, wl.navItemH(), 3.0f, 0.95f,
+                MenuTheme.BRASS_HI, activeAcc);
+        NocturnalMotion.drawMiteredChamferFill(geo, 7.8f, indY + 3.0f, 2.4f, wl.navItemH() - 6.0f, 0.9f,
+                MenuTheme.BRASS_HI, activeAcc);
+        geo.end();
+
+        g.drawString(font, "HABITRAIN", 10, wl.compact() ? 8 : 11, MenuTheme.BRASS_HI, false);
+        String brandSub = resolveBrandSubtitle(
+                Component.translatable("gui.habitrain_core.menu.brand_subtitle").getString(),
+                Component.translatable("gui.habitrain_core.menu.brand_subtitle_short").getString(),
+                navW, font::width);
+        g.drawString(font, brandSub, 10, wl.compact() ? 20 : 24, MenuTheme.TEXT_DIM, false);
+
+        for (int i = 0; i < TOP_COUNT; i++) {
+            int y = wl.navTop() + i * (wl.navItemH() + wl.navGap());
+            boolean enabled = isTopCategoryEnabled(i);
+            boolean selected = enabled && i == topTab;
+            int labelX = wl.compact() ? 28 : 32;
+            int maxTextW = Math.max(32, navW - labelX - 8);
+
+            String index = "0" + (i + 1);
+            NocturnalMotion.drawMonospaceDigits(g, font, index, 12, y + (wl.compact() ? 6 : 7),
+                    selected ? TOP_ACCENTS[i] : MenuTheme.TEXT_DIM, false);
+            g.drawString(font, font.plainSubstrByWidth(topLabel(i), maxTextW), labelX, y + (wl.compact() ? 5 : 6),
+                    selected ? MenuTheme.TEXT_PRIMARY : (enabled ? MenuTheme.TEXT_SECONDARY : MenuTheme.TEXT_DIM), false);
+            g.drawString(font, font.plainSubstrByWidth(topHint(i), maxTextW), labelX, y + (wl.compact() ? 18 : 20),
+                    selected ? MenuTheme.BRASS_MID : MenuTheme.TEXT_DIM, false);
+        }
+
+        String state = Component.translatable(remoteEditable
+                ? "gui.habitrain_core.menu.state_editable"
+                : "gui.habitrain_core.menu.state_readonly").getString();
+        int stateColor = remoteEditable ? MenuTheme.EMERALD_WAX : MenuTheme.CORAL_WAX;
+        String esc = Component.translatable("gui.habitrain_core.menu.esc_back").getString();
+        g.drawString(font, font.plainSubstrByWidth(state, navW - 16), 10, height - (wl.compact() ? 24 : 27), stateColor, false);
+        g.drawString(font, font.plainSubstrByWidth(esc, navW - 16), 10, height - (wl.compact() ? 12 : 14), MenuTheme.TEXT_DIM, false);
     }
 
-    private int renderTaskSettingsOnlySubBar(GuiGraphics g, int x, int w, int mx, int my) {
+    public static String resolveBrandSubtitle(
+            String fullSub,
+            String shortSub,
+            int navW,
+            java.util.function.ToIntFunction<String> widthFn
+    ) {
+        int maxSubW = Math.max(24, navW - 18); // x = 10 + >= 8px right margin
+        String safeFull = fullSub == null ? "" : fullSub;
+        if (widthFn.applyAsInt(safeFull) <= maxSubW) {
+            return safeFull;
+        }
+        String safeShort = (shortSub == null || shortSub.isBlank()) ? safeFull : shortSub;
+        if (widthFn.applyAsInt(safeShort) <= maxSubW) {
+            return safeShort;
+        }
+        int end = safeShort.length();
+        while (end > 0 && widthFn.applyAsInt(safeShort.substring(0, end)) > maxSubW) {
+            end--;
+        }
+        return safeShort.substring(0, end);
+    }
+
+    private boolean isTopCategoryEnabled(int i) {
+        if (accessMode == AccessMode.TASK_SETTINGS_ONLY) return i == TOP_MODE;
+        if (accessMode == AccessMode.MAP_VOTE_ONLY) return i == TOP_OUT_GAME;
+        if (accessMode == AccessMode.SCENE_SETTINGS_ONLY) return i == TOP_IN_GAME;
+        return true;
+    }
+
+    private int renderSingleLockedSubBar(GuiGraphics g, int x, int y, int w,
+                                         String label, int accent, int mx, int my) {
         int tabW = Math.max(60, Math.min(132, w));
-        boolean hover = MenuTheme.inBounds(mx, my, x, HEADER_H, tabW, SubTabBar.H);
-        MenuTheme.chip(g, font, subLabel(TOP_MODE, 0), x, HEADER_H,
-                tabW, SubTabBar.H, TOP_ACCENTS[TOP_MODE], true);
-        if (hover) MenuTheme.outline(g, x, HEADER_H, tabW, SubTabBar.H, TOP_ACCENTS[TOP_MODE]);
+        boolean hover = MenuTheme.inBounds(mx, my, x, y, tabW, SubTabBar.H);
+        MenuTheme.chip(g, font, label, x, y, tabW, SubTabBar.H, accent, true);
+        if (hover) MenuTheme.outline(g, x, y, tabW, SubTabBar.H, MenuTheme.BRASS_HI);
         return -1;
     }
 
-    private int renderMapVoteOnlySubBar(GuiGraphics g, int x, int w, int mx, int my) {
-        int tabW = Math.max(60, Math.min(132, w));
-        boolean hover = MenuTheme.inBounds(mx, my, x, HEADER_H, tabW, SubTabBar.H);
-        MenuTheme.chip(g, font, subLabel(TOP_OUT_GAME, 0), x, HEADER_H,
-                tabW, SubTabBar.H, TOP_ACCENTS[TOP_OUT_GAME], true);
-        if (hover) MenuTheme.outline(g, x, HEADER_H, tabW, SubTabBar.H, TOP_ACCENTS[TOP_OUT_GAME]);
-        return -1;
-    }
-
-    private int renderSceneSettingsOnlySubBar(GuiGraphics g, int x, int w, int mx, int my) {
-        int tabW = Math.max(60, Math.min(132, w));
-        boolean hover = MenuTheme.inBounds(mx, my, x, HEADER_H, tabW, SubTabBar.H);
-        MenuTheme.chip(g, font, subLabel(TOP_IN_GAME, 3), x, HEADER_H,
-                tabW, SubTabBar.H, TOP_ACCENTS[TOP_IN_GAME], true);
-        if (hover) MenuTheme.outline(g, x, HEADER_H, tabW, SubTabBar.H, TOP_ACCENTS[TOP_IN_GAME]);
-        return -1;
-    }
-
-    /** 门控未授权时覆盖整个场景的「当前为未授权的访问」提示。 */
     private void drawLockedOverlay(GuiGraphics g) {
-        g.fill(0, 0, width, height, 0xC0000000);
-        int boxW = Math.min(400, width - 40);
-        int boxH = 100;
+        NocturnalMotion.drawDitheredVignette(g, width, height, 0.92f);
+        int boxW = Math.min(396, width - 32);
+        int boxH = 104;
         int boxX = (width - boxW) / 2;
         int boxY = (height - boxH) / 2;
         MenuTheme.panel(g, boxX, boxY, boxW, boxH);
-        String title = "当前为未授权的访问";
-        String sub = "服务器管理员未授予你 Mod 菜单编辑权限";
-        String hint = "请联系管理员，或由后台控制台执行 /habi_api menugate add <你的名字>";
-        g.drawString(font, title, boxX + (boxW - font.width(title)) / 2, boxY + 28, MenuTheme.DANGER, false);
-        g.drawString(font, sub, boxX + (boxW - font.width(sub)) / 2, boxY + 52, MenuTheme.TEXT_SECONDARY, false);
-        g.drawString(font, hint, boxX + (boxW - font.width(hint)) / 2, boxY + 68, MenuTheme.TEXT_DIM, false);
-        String esc = "ESC  返回";
-        g.drawString(font, esc, width / 2 - font.width(esc) / 2, height - 18, MenuTheme.TEXT_DIM, false);
+        String lockedTitle = font.plainSubstrByWidth(
+                Component.translatable("gui.habitrain_core.menu.locked_title").getString(), boxW - 24);
+        String lockedSub = font.plainSubstrByWidth(
+                Component.translatable("gui.habitrain_core.menu.locked_subtitle").getString(), boxW - 24);
+        String lockedHint = font.plainSubstrByWidth(
+                Component.translatable("gui.habitrain_core.menu.locked_hint").getString(), boxW - 24);
+        String esc = Component.translatable("gui.habitrain_core.menu.esc_back").getString();
+        g.drawString(font, lockedTitle, boxX + (boxW - font.width(lockedTitle)) / 2, boxY + 24, MenuTheme.CORAL_WAX, false);
+        g.drawString(font, lockedSub, boxX + (boxW - font.width(lockedSub)) / 2, boxY + 48, MenuTheme.TEXT_SECONDARY, false);
+        g.drawString(font, lockedHint, boxX + (boxW - font.width(lockedHint)) / 2, boxY + 66, MenuTheme.TEXT_DIM, false);
+        g.drawString(font, esc, (width - font.width(esc)) / 2, height - 16, MenuTheme.TEXT_DIM, false);
     }
 
-    private void drawWorkspaceHeader(GuiGraphics g, int navW, int accent) {
-        int x = navW + PAD;
-        String label = activePageLabel();
-        g.drawString(font, label, x, 11, MenuTheme.TEXT_PRIMARY, false);
-        g.fill(x, 26, x + 20, 28, accent);
-        g.drawString(font, activePageHint(), x + 28, 22, MenuTheme.TEXT_SECONDARY, false);
+    private void drawWorkspaceHeader(GuiGraphics g, WorkspaceLayout wl, int accent) {
+        int x = wl.contentX();
+        int quickLeft = width - wl.pad();
+        if (idiotVisuals != null && idiotVisuals.visible) {
+            quickLeft = Math.min(quickLeft, idiotVisuals.getX() - 6);
+        }
+        if (replayStorage != null && replayStorage.visible) {
+            quickLeft = Math.min(quickLeft, replayStorage.getX() - 6);
+        }
 
-        String breadcrumb = TOP_LABELS[topTab] + (topTab == TOP_OTHER ? "" : "  /  " + label);
-        g.drawString(font, breadcrumb, width - PAD - font.width(breadcrumb), 11,
-                MenuTheme.TEXT_DIM, false);
+        String label = activePageLabel();
+        String breadcrumb = topLabel(topTab) + (topTab == TOP_OTHER ? "" : "  /  " + label);
+        int titleY = wl.compact() ? 6 : 8;
+        int hintY = wl.compact() ? 21 : 24;
+
+        int maxTopRowW = Math.max(40, quickLeft - x);
+        String fitLabel = font.plainSubstrByWidth(label, maxTopRowW);
+        g.drawString(font, fitLabel, x, titleY, MenuTheme.BRASS_HI, false);
+
+        int crumbAvail = quickLeft - (x + font.width(fitLabel) + 14);
+        if (crumbAvail >= 48) {
+            String fitCrumb = font.plainSubstrByWidth(breadcrumb, crumbAvail);
+            g.drawString(font, fitCrumb, quickLeft - font.width(fitCrumb), titleY, MenuTheme.TEXT_DIM, false);
+        }
+
+        GuiGeo geo = GuiGeo.begin(g);
+        NocturnalMotion.drawMiteredChamferFill(geo, x, hintY + 3, 16, 2.0f, 0.8f, MenuTheme.BRASS_HI, accent);
+        geo.diamond(x + 19.5f, hintY + 4.0f, 1.8f, accent);
+        geo.end();
+
+        int maxHintW = Math.max(40, width - wl.pad() - (x + 25));
+        String fitHint = font.plainSubstrByWidth(activePageHint(), maxHintW);
+        g.drawString(font, fitHint, x + 25, hintY, MenuTheme.TEXT_SECONDARY, false);
     }
 
     private String activePageLabel() {
@@ -486,24 +658,20 @@ public class ConfigMenuScreen extends Screen {
         return TOP_ACCENTS[topTab];
     }
 
-    private int navWidth() {
-        return Math.max(108, Math.min(138, width / 5));
-    }
-
     private int contentX() {
-        return navWidth() + PAD;
+        return currentLayout().contentX();
     }
 
     private int contentY() {
-        return HEADER_H + (topTab == TOP_OTHER ? 5 : SubTabBar.H + 7);
+        return currentLayout().contentY();
     }
 
     private int contentW() {
-        return Math.max(1, width - contentX() - PAD);
+        return currentLayout().contentW();
     }
 
     private int contentH() {
-        return Math.max(1, height - contentY() - PAD - (currentPage().canSave() ? SaveBar.HEIGHT : 0));
+        return currentLayout().contentH();
     }
 
     @Override
@@ -511,30 +679,37 @@ public class ConfigMenuScreen extends Screen {
         if (idiotVisuals != null && idiotVisuals.mouseClicked(mx, my, btn)) return true;
         if (replayStorage != null && replayStorage.mouseClicked(mx, my, btn)) return true;
         if (!isScreenAllowed()) return false;
-        if (currentPage().canSave() && ConfigManager.getInstance().hasClientConfigConflict()
-                && MenuTheme.inBounds(mx, my, contentX() + Math.max(0, contentW() - 226), height - SaveBar.HEIGHT + 10, 122, 22)) {
-            if (pages != null && pages[TOP_IN_GAME][3] instanceof com.habitrain.core.client.gui.menu.page.SceneMotionPage scenePage
-                    && scenePage.hasSessionContext()) {
-                pendingSceneSession = new PendingSceneSession(
-                        scenePage.getSelectedMapKey(),
-                        scenePage.getSelectedBackgroundId(),
-                        scenePage.getRuntimeMapKey(),
-                        scenePage.getSelectionMapKey(),
-                        null,
-                        scenePage.getCurrentSessionBounds(),
-                        scenePage.getCurrentDescriptor());
+
+        WorkspaceLayout wl = currentLayout();
+        if (currentPage().canSave() && ConfigManager.getInstance().hasClientConfigConflict()) {
+            int barH = wl.saveBarH();
+            int reloadW = Math.min(118, Math.max(88, wl.contentW() / 3));
+            int reloadH = Math.min(20, barH - 8);
+            int reloadX = wl.contentX() + Math.max(4, wl.contentW() - 104 - reloadW);
+            int reloadY = height - barH + (barH - reloadH) / 2;
+            if (MenuTheme.inBounds(mx, my, reloadX, reloadY, reloadW, reloadH)) {
+                if (pages != null && pages[TOP_IN_GAME][3] instanceof com.habitrain.core.client.gui.menu.page.SceneMotionPage scenePage
+                        && scenePage.hasSessionContext()) {
+                    pendingSceneSession = new PendingSceneSession(
+                            scenePage.getSelectedMapKey(),
+                            scenePage.getSelectedBackgroundId(),
+                            scenePage.getRuntimeMapKey(),
+                            scenePage.getSelectionMapKey(),
+                            null,
+                            scenePage.getCurrentSessionBounds(),
+                            scenePage.getCurrentDescriptor());
+                }
+                ConfigManager.getInstance().reloadClientDraft();
+                pages = null;
+                return true;
             }
-            ConfigManager.getInstance().reloadClientDraft();
-            pages = null;
-            return true;
         }
-        int navW = navWidth();
-        for (int i = 0; i < TOP_LABELS.length; i++) {
-            int y = NAV_TOP + i * (NAV_ITEM_H + NAV_GAP);
-            if (MenuTheme.inBounds(mx, my, 7, y, navW - 14, NAV_ITEM_H)) {
-                if (accessMode == AccessMode.TASK_SETTINGS_ONLY && i != TOP_MODE) return true;
-                if (accessMode == AccessMode.MAP_VOTE_ONLY && i != TOP_OUT_GAME) return true;
-                if (accessMode == AccessMode.SCENE_SETTINGS_ONLY && i != TOP_IN_GAME) return true;
+
+        int navW = wl.navW();
+        for (int i = 0; i < TOP_COUNT; i++) {
+            int y = wl.navTop() + i * (wl.navItemH() + wl.navGap());
+            if (MenuTheme.inBounds(mx, my, 6, y, navW - 12, wl.navItemH())) {
+                if (!isTopCategoryEnabled(i)) return true;
                 currentPage().flushPending();
                 boolean switched = i != topTab;
                 topTab = i;
@@ -545,7 +720,7 @@ public class ConfigMenuScreen extends Screen {
         }
 
         if (topTab != TOP_OTHER && subHitThisFrame >= 0
-                && my >= HEADER_H && my < HEADER_H + SubTabBar.H) {
+                && my >= wl.headerH() && my < wl.headerH() + SubTabBar.H) {
             if (accessMode == AccessMode.TASK_SETTINGS_ONLY && subHitThisFrame != 0) return true;
             if (subHitThisFrame != subTab) currentPage().flushPending();
             subTab = subHitThisFrame;
@@ -553,7 +728,7 @@ public class ConfigMenuScreen extends Screen {
             return true;
         }
 
-        if (currentPage().canSave() && saveBar.mouseClicked(mx, my, contentX(), contentW(), height,
+        if (currentPage().canSave() && saveBar.mouseClicked(mx, my, wl.contentX(), wl.contentW(), height,
                 currentPage().isSaveAllowed())) {
             MenuSounds.playClick();
             if (!remoteEditable || !MenuPermissions.canEditRemoteConfigs(configUpdateScope())) {
@@ -567,9 +742,11 @@ public class ConfigMenuScreen extends Screen {
             return true;
         }
 
-        if (MenuTheme.inBounds(mx, my, contentX(), contentY(), contentW(), contentH())) {
+        if (MenuTheme.inBounds(mx, my, wl.contentX(), wl.contentY(), wl.contentW(), wl.contentH())) {
             return currentPage().mouseClicked(mx, my, btn,
-                    contentX() + 1, contentY() + 1, contentW() - 2, contentH() - 2);
+                    wl.contentX() + PANEL_INNER_INSET, wl.contentY() + PANEL_INNER_INSET,
+                    Math.max(1, wl.contentW() - PANEL_INNER_INSET * 2),
+                    Math.max(1, wl.contentH() - PANEL_INNER_INSET * 2));
         }
         return super.mouseClicked(mx, my, btn);
     }
@@ -578,7 +755,9 @@ public class ConfigMenuScreen extends Screen {
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy) {
         if (!isScreenAllowed()) return false;
         return currentPage().mouseDragged(mx, my, btn, dx, dy,
-                contentX() + 1, contentY() + 1, contentW() - 2, contentH() - 2);
+                contentX() + PANEL_INNER_INSET, contentY() + PANEL_INNER_INSET,
+                Math.max(1, contentW() - PANEL_INNER_INSET * 2),
+                Math.max(1, contentH() - PANEL_INNER_INSET * 2));
     }
 
     @Override
@@ -592,7 +771,9 @@ public class ConfigMenuScreen extends Screen {
         if (!isScreenAllowed()) return false;
         if (MenuTheme.inBounds(mx, my, contentX(), contentY(), contentW(), contentH())) {
             return currentPage().mouseScrolled(mx, my, sx, sy,
-                    contentX() + 1, contentY() + 1, contentW() - 2, contentH() - 2);
+                    contentX() + PANEL_INNER_INSET, contentY() + PANEL_INNER_INSET,
+                    Math.max(1, contentW() - PANEL_INNER_INSET * 2),
+                    Math.max(1, contentH() - PANEL_INNER_INSET * 2));
         }
         return super.mouseScrolled(mx, my, sx, sy);
     }
@@ -600,12 +781,12 @@ public class ConfigMenuScreen extends Screen {
     @Override
     public boolean keyPressed(int key, int scan, int mod) {
         if (idiotVisuals != null && idiotVisuals.isFocused() && (key == 257 || key == 335 || key == 32)) {
-            idiotVisuals.onPress(); return true;
+            idiotVisuals.onPress();
+            return true;
         }
         if (key == 258) return super.keyPressed(key, scan, mod);
         if (!isScreenAllowed()) {
             if (key == 256) {
-                // 未授权时 ESC 只关闭菜单，不能触发 flushPending/saveConfigNow
                 Minecraft.getInstance().setScreen(parent);
                 return true;
             }
@@ -630,18 +811,11 @@ public class ConfigMenuScreen extends Screen {
     public void onClose() {
         ConfigPage page = currentPage();
         page.flushPending();
-        // SceneMotionPage keeps widget values in an isolated draft. Merely flushing the
-        // widgets does not copy that draft into ConfigManager, so closing after previewing
-        // used to save the old repository value. Keep the menu's existing auto-save-on-close
-        // contract and perform the same page commit as the Save button.
         if (page.isSaveAllowed() && remoteEditable && MenuPermissions.canEditRemoteConfigs(configUpdateScope())) {
             page.save();
             saveConfigNow();
         }
         ConfigManager.getInstance().endClientEditing();
-        // A live scene preview belongs to the client session, not to this disposable Screen.
-        // Keep it running after Save/Close so reopening the editor can truthfully show “预览中”.
-        // Map switches, game start and client/world lifecycle resets still stop it explicitly.
         ConfigUpdateContext.setCurrentScope(ConfigUpdateScope.FULL_MOD_MENU);
         ConfigUpdateContext.setCurrentSceneMapKey("");
         Minecraft.getInstance().setScreen(parent);

@@ -9,6 +9,7 @@ import io.wifi.starrailexpress.content.minigame.QuestMinigames;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import com.habitrain.core.client.gui.menu.MenuTheme;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
@@ -44,7 +45,7 @@ public class InGameMinigamesPage implements ConfigPage {
         this.root = root;
         this.font = font;
         this.editable = editable;
-        this.searchBox = new EditBox(font, 0, 0, 10, 14, Component.literal(""));
+        this.searchBox = MenuTheme.editBox(font, 0, 0, 10, 14, Component.literal(""));
         this.inputRouter = new EditBoxInputRouter(this.searchBox);
         this.area = new ScrollArea(0, 0, 0, 0);
         this.searchBox.setMaxLength(64);

@@ -1,34 +1,39 @@
 package com.habitrain.core.client.role.sre;
 
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.game.sre.role.HabiRoles;
-import com.habitrain.core.game.sre.role.sins.SevenSins;
 import com.habitrain.core.game.sre.role.sins.component.LustComponent;
+import com.habitrain.core.game.sre.role.sins.component.SlothComponent;
 import com.habitrain.core.game.sre.role.sins.component.WrathComponent;
+import com.mojang.blaze3d.systems.RenderSystem;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.event.client.CommonInstinctEvents;
 import io.wifi.starrailexpress.util.TrueFalseAndCustomResult;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 
 /**
- * 客户端职业钩子：色欲本能高亮、暴怒状态 HUD 与沉睡黑屏。
+ * 客户端职业钩子：色欲本能高亮、暴怒熔炉状态压力表 HUD 与懒惰沉睡黑屏帷幕（含 ESC / 设置子界面前置遮蔽）。
  */
 @Environment(EnvType.CLIENT)
 public final class HabiRoleClientHooks {
+    /** Deep nocturnal obsidian blackout curtain (#03050A) keeping the 3D world hidden behind PauseScreen. */
+    public static final int SLOTH_SLEEP_CURTAIN_ARGB = 0xFF03050A;
+
     private HabiRoleClientHooks() {}
 
     private static boolean registered;
 
     /** Pink for the viewer's authorized charm relationships. */
     private static final int DESIRE_HIGHLIGHT = 0xCC3399;
+
     public static void init() {
         if (registered) return;
         registered = true;
@@ -45,7 +50,27 @@ public final class HabiRoleClientHooks {
         HudRenderCallback.EVENT.register((graphics, tickDelta) -> {
             renderWrathHud(graphics);
         });
-        HabiTrainCore.LOGGER.info("[HabiRoleClientHooks] sin highlights, Wrath HUD and induced-sleep overlay registered");
+        // Draw opaque #03050A blackout curtain BEFORE any active Screen (such as PauseScreen / OptionsScreen)
+        // when the local player is a sleeping Sloth, hiding the live 3D room behind translucent pause chrome
+        // while allowing the menu UI itself to render crystal-clear on top.
+        ScreenEvents.AFTER_INIT.register((client, screen, scaledWidth, scaledHeight) -> {
+            ScreenEvents.beforeRender(screen).register((renderedScreen, graphics, mouseX, mouseY, tickDelta) -> {
+                renderSlothPreScreenCurtain(client, renderedScreen, graphics);
+            });
+        });
+        HabiTrainCore.LOGGER.info("[HabiRoleClientHooks] sin highlights, Wrath Boiler HUD and induced-sleep overlay registered");
+    }
+
+    private static void renderSlothPreScreenCurtain(Minecraft client, Screen screen, GuiGraphics graphics) {
+        if (client == null || graphics == null || screen == null || client.screen != screen) {
+            return;
+        }
+        if (!SlothComponent.isSleepingSloth(client.player)) {
+            return;
+        }
+        RenderSystem.disableDepthTest();
+        graphics.fill(0, 0, graphics.guiWidth(), graphics.guiHeight(), SLOTH_SLEEP_CURTAIN_ARGB);
+        graphics.flush();
     }
 
     private static TrueFalseAndCustomResult<Integer> sinInstinctHighlight(
@@ -76,37 +101,8 @@ public final class HabiRoleClientHooks {
     }
 
     private static void renderWrathHud(GuiGraphics graphics) {
-        Minecraft client = Minecraft.getInstance();
-        LocalPlayer player = client.player;
-        if (player == null || player.isSpectator() || client.options.hideGui
-                || client.screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen) return;
-        if (!HabiRoles.isHabiRole(player, SevenSins.WRATH)) return;
-
         try {
-            WrathComponent wrath = WrathComponent.KEY.get(player);
-            if (wrath == null) return;
-
-            Component rage = Component.translatable(
-                    "hud.habitrain_core.sin_wrath.rage",
-                    wrath.getRage(),
-                    wrath.getEffectStacks());
-            Component progress = wrath.isBerserkActive()
-                    ? Component.translatable(
-                            "hud.habitrain_core.sin_wrath.berserk",
-                            wrath.getBerserkTriggers())
-                    : Component.translatable(
-                            "hud.habitrain_core.sin_wrath.progress",
-                            wrath.getBerserkProgress(),
-                            wrath.getBerserkThreshold());
-
-            int right = graphics.guiWidth() - 12;
-            int bottom = graphics.guiHeight() - 54;
-            graphics.drawString(client.font, rage,
-                    right - client.font.width(rage), bottom - client.font.lineHeight - 4,
-                    0xFFE052, true);
-            graphics.drawString(client.font, progress,
-                    right - client.font.width(progress), bottom,
-                    wrath.isBerserkActive() ? 0xFF3B30 : 0xD8D8D8, true);
+            WrathBoilerHudRenderer.render(graphics);
         } catch (Throwable ignored) {
             // Client HUD is best-effort during disconnect and role resync.
         }

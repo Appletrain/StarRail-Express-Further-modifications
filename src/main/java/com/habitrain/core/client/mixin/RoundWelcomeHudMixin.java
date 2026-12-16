@@ -28,11 +28,8 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * 接管并美化上游 {@link RoundTextRenderer#renderHud} 对局开始中心欢迎报幕（{@code welcomeTime > 0}）。
- *
- * <p>严格保留上游 {@code OptimizedTextRenderer.INSTANCE.isTickDirty()} 节流、
- * {@link MapDetailsRenderer#renderHud} 调用时机、{@code isLooseEnds} 分支，
- * 以及对局结束（{@code endTime > 0}）的原有 HUD；仅在结算转场接管时跳过旧胜负钢琴。</p>
+ * 接管并美化上游 {@link RoundTextRenderer#renderHud} 对局开始中心欢迎报幕（{@code welcomeTime > 0}），
+ * 并在开局车票转场撕裂前锁存报幕时钟，防止开场展开帧被转场遮罩吞噬。
  */
 @Mixin(value = RoundTextRenderer.class, remap = false)
 public abstract class RoundWelcomeHudMixin {
@@ -67,7 +64,12 @@ public abstract class RoundWelcomeHudMixin {
 
     @Inject(method = "startWelcome", at = @At("TAIL"))
     private static void habitrain$captureWelcomeRole(CallbackInfo ci) {
-        RoundWelcomeHudRenderer.setAnnouncedRole(roleTexts);
+        RoundWelcomeHudRenderer.onUpstreamStartWelcome(roleTexts);
+    }
+
+    @Inject(method = "tick", at = @At("TAIL"))
+    private static void habitrain$reconcileRelayWelcomeClock(CallbackInfo ci) {
+        RoundWelcomeHudRenderer.afterUpstreamTick();
     }
 
     @WrapWithCondition(method = "tick", at = @At(value = "INVOKE", remap = true,

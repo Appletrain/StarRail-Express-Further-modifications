@@ -201,10 +201,12 @@ class SnakeFruitRuntimeTest {
     @Test void priceChangeIsImmediatelyToTheRightWithGreenOrRedStyle() {
         var discounted = AppleShopPriceDisplay.amount(200, 100);
         assertEquals("100 -50%", discounted.getString());
-        assertEquals(ChatFormatting.GREEN.getColor(), discounted.getSiblings().getFirst().getStyle().getColor().getValue());
+        assertEquals(com.habitrain.core.client.gui.TicketShopMotion.POSTMARK_DISCOUNT_INK & 0x00FFFFFF,
+                discounted.getSiblings().getFirst().getStyle().getColor().getValue());
         var increased = AppleShopPriceDisplay.amount(200, 600);
         assertEquals("600 +200%", increased.getString());
-        assertEquals(ChatFormatting.RED.getColor(), increased.getSiblings().getFirst().getStyle().getColor().getValue());
+        assertEquals(com.habitrain.core.client.gui.TicketShopMotion.POSTMARK_SURCHARGE_INK & 0x00FFFFFF,
+                increased.getSiblings().getFirst().getStyle().getColor().getValue());
         assertEquals("500 +∞%", AppleShopPriceDisplay.amount(0, 500).getString());
     }
 

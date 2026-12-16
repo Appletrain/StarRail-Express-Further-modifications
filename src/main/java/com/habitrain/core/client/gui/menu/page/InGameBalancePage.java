@@ -49,12 +49,12 @@ public class InGameBalancePage implements ConfigPage {
         this.mgGlobal = c.isMinigameGlobalEnabled();
         this.sheriffDivisor = c.getSheriffCountDivisor();
         this.blackoutGlobalCooldownSeconds = c.getBlackoutGlobalCooldownSeconds();
-        this.sheriffField = new EditBox(font, -10000, -10000, 60, 14, Component.literal(""));
+        this.sheriffField = MenuTheme.editBox(font, -10000, -10000, 60, 16, Component.literal(""));
         this.sheriffField.setMaxLength(3);
         this.sheriffField.setFilter(s -> s.isEmpty() || s.matches("\\d*"));
         this.sheriffField.setValue(String.valueOf(sheriffDivisor));
         this.sheriffField.setEditable(editable);
-        this.blackoutGlobalCooldownField = new EditBox(font, -10000, -10000, 72, 14,
+        this.blackoutGlobalCooldownField = MenuTheme.editBox(font, -10000, -10000, 72, 16,
                 Component.translatable("screen.habitrain_core.balance.blackout_global_cooldown"));
         this.blackoutGlobalCooldownField.setMaxLength(4);
         this.blackoutGlobalCooldownField.setFilter(s -> s.isEmpty() || s.matches("\\d*"));
@@ -99,7 +99,7 @@ public class InGameBalancePage implements ConfigPage {
             int contentStartY = area.getContentY();
             int cy = contentStartY;
             int labelX = x + PAD;
-            int sliderW = Math.min(360, w - PAD * 2);
+            int sliderW = Math.max(80, Math.min(340, w - PAD * 2 - 38));
 
             // ===== DLC 任务目标占比 =====
             g.drawString(font, "DLC 任务目标占比", labelX, cy, MenuTheme.TEXT_PRIMARY, false);
@@ -124,9 +124,9 @@ public class InGameBalancePage implements ConfigPage {
             cy += 18;
             g.drawString(font, "§7警长数量 = floor(玩家数 / 除数)，默认 6", labelX, cy, MenuTheme.TEXT_SECONDARY, false);
             cy += 18;
-            g.drawString(font, "除数:", labelX, cy + 2, 0xFFCCCCCC, false);
+            g.drawString(font, "除数:", labelX, cy + 4, MenuTheme.TEXT_SECONDARY, false);
             EditRow.render(g, mx, my, delta, sheriffField, labelX + 50, cy, 60);
-            g.drawString(font, "§7（点底部保存生效）", labelX + 118, cy + 2, 0xFF777777, false);
+            g.drawString(font, "§7（点底部保存生效）", labelX + 118, cy + 4, MenuTheme.TEXT_DIM, false);
             cy += ROW_H;
 
             // ===== 停电通用冷却 =====
@@ -138,19 +138,19 @@ public class InGameBalancePage implements ConfigPage {
                     labelX, cy, MenuTheme.TEXT_SECONDARY, false);
             cy += 18;
             Component cooldownLabel = Component.translatable("screen.habitrain_core.balance.cooldown");
-            g.drawString(font, cooldownLabel, labelX, cy + 2, 0xFFCCCCCC, false);
+            g.drawString(font, cooldownLabel, labelX, cy + 4, MenuTheme.TEXT_SECONDARY, false);
             int cooldownFieldX = labelX + font.width(cooldownLabel) + 8;
             EditRow.render(g, mx, my, delta, blackoutGlobalCooldownField, cooldownFieldX, cy, 72);
             g.drawString(font, Component.translatable("screen.habitrain_core.balance.seconds_range",
                             BlackoutGlobalCooldownRules.MAX_SECONDS),
-                    cooldownFieldX + 80, cy + 2, MenuTheme.TEXT_DIM, false);
+                    cooldownFieldX + 80, cy + 4, MenuTheme.TEXT_DIM, false);
             cy += ROW_H;
             g.drawString(font, Component.translatable("screen.habitrain_core.balance.blackout_global_cooldown.zero"),
                     labelX, cy - 8, MenuTheme.TEXT_DIM, false);
             cy += 12;
 
             // ===== 小游戏任务总开关 =====
-            cy = toggleRow(g, cy, labelX, "小游戏任务总开关",
+            cy = toggleRow(g, cy, labelX, w, "小游戏任务总开关",
                     "关闭后 SRE 将不再分配任何小游戏任务",
                     mgGlobal, "小游戏 · 已启用", "小游戏 · 已停用", "mg");
 
@@ -167,9 +167,9 @@ public class InGameBalancePage implements ConfigPage {
         return cy + 6;
     }
 
-    private int toggleRow(GuiGraphics g, int cy, int labelX, String title, String desc,
+    private int toggleRow(GuiGraphics g, int cy, int labelX, int w, String title, String desc,
                           boolean on, String onText, String offText, String action) {
-        g.fill(labelX - 2, cy - 2, labelX + 346, cy - 1, MenuTheme.BORDER);
+        g.fill(labelX - 2, cy - 2, labelX + Math.max(80, Math.min(346, w - PAD * 2)) + 2, cy - 1, MenuTheme.BORDER);
         cy += 6;
         g.drawString(font, title, labelX, cy, MenuTheme.TEXT_PRIMARY, false);
         cy += 18;

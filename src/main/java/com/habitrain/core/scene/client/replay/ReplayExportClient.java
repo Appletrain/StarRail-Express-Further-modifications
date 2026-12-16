@@ -396,7 +396,7 @@ public final class ReplayExportClient {
         GuiGraphics g = new GuiGraphics(client, client.renderBuffers().bufferSource());
         int width = Math.min(180, g.guiWidth() - 16);
         if (width <= 16) return;
-        int left = 12, right = left + width;
+        int left = 12;
         int top = 36;
         var font = client.font;
         Component status = video.saved() != null && !video.voiceExportRestricted()
@@ -406,17 +406,19 @@ public final class ReplayExportClient {
         boolean showCancelHint = video.running() && canCancelWithEscape(client);
         int bottom = barY + (showCancelHint ? 24 : 10);
 
-        g.fill(left, top, right, bottom, 0xEA0D1727);
-        g.renderOutline(left, top, width, bottom - top, ReplayPalette.BRASS_DIM);
+        ReplayDraw.guiModalFrame(g, left, top, width, bottom - top, 3.5f, 0.96f,
+                ClientVisualPreferences.isLowMotionEnabled());
         g.drawString(font, ReplayBoardTexts.tr("export.hud_title"), left + 8, top + 7, ReplayPalette.BRASS_LIGHT, false);
         int lineY = top + 20;
         for (var line : lines) {
             g.drawString(font, line, left + 8, lineY, ReplayPalette.TEXT, false);
             lineY += font.lineHeight;
         }
-        g.fill(left + 8, barY, right - 8, barY + 4, 0xFF313F53);
+        ReplayDraw.guiVelvetWell(g, left + 7, barY - 1, width - 14, 6, 1.8f, 1.0f);
         int filled = (int) ((width - 16) * video.displayProgress());
-        g.fill(left + 8, barY, left + 8 + filled, barY + 4, 0xFF52C5B9);
+        if (filled > 0) {
+            g.fill(left + 8, barY, left + 8 + filled, barY + 4, ReplayDraw.GUI_EMERALD_WAX);
+        }
         if (showCancelHint) {
             g.drawString(font, ReplayBoardTexts.tr("export.hud_cancel"), left + 8, barY + 10, ReplayPalette.TEXT_MUTED, false);
         }

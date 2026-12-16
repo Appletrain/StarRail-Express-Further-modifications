@@ -20,6 +20,7 @@ public class HudRegistrar {
 
         // HUD 渲染
         HudRenderCallback.EVENT.register((g, tickDelta) -> {
+            com.habitrain.core.client.render.BlackoutChoreographyController.renderHud(g);
             com.habitrain.core.client.gui.MapResetProgressHud.render(g);
             com.habitrain.core.client.gui.RoundWelcomeHudRenderer.render(g, tickDelta);
             com.habitrain.core.scene.client.SceneViewDistanceWarningHud.render(g);

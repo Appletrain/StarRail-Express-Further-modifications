@@ -40,6 +40,8 @@ public final class ReplayHistoryClient {
     private static final Map<PreparingBoard, Long> lastReady = new HashMap<>();
     private static Set<UUID> boardPins = Set.of();
     private static final Map<UUID, Integer> pinCounts = new HashMap<>();
+    private static @Nullable UUID auditRoundId;
+    private static @Nullable ClientReplayBoard.View auditViewOverride;
     private static long nextStats, nextLimit, nextRecording, nextColdControl;
     private static final java.util.concurrent.ThreadPoolExecutor CACHE_IO = createCacheIoExecutor();
 
@@ -286,7 +288,20 @@ public final class ReplayHistoryClient {
         });
     }
 
+    public static void setAuditPreviewOverride(@Nullable UUID roundId, @Nullable ClientReplayBoard.View view) {
+        auditRoundId = roundId;
+        auditViewOverride = view;
+    }
+
+    public static void clearAuditPreviewOverride() {
+        auditRoundId = null;
+        auditViewOverride = null;
+    }
+
     public static Phase phase(UUID id) {
+        if (id != null && id.equals(auditRoundId) && auditViewOverride != null) {
+            return Phase.READY;
+        }
         var r = rounds.get(id);
         return r == null ? Phase.LOADING : r.phase;
     }
@@ -311,6 +326,9 @@ public final class ReplayHistoryClient {
     }
 
     public static ClientReplayBoard.View watch(UUID id) {
+        if (id != null && id.equals(auditRoundId) && auditViewOverride != null) {
+            return auditViewOverride;
+        }
         Round r = rounds.get(id);
         if (r == null && supported()) {
             while (rounds.size() >= 6) {

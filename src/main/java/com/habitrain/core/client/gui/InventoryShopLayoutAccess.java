@@ -69,6 +69,13 @@ public interface InventoryShopLayoutAccess {
         return Integer.MAX_VALUE;
     }
 
+    default double @Nullable [] habitrain$playerStripPlaqueCenter(int index) {
+        return null;
+    }
+
+    default void habitrain$pinPlayerStripClickPulseForAudit(int index, float pulse01) {
+    }
+
     static int centerY(Screen screen) {
         return screen instanceof InventoryShopLayoutAccess access
                 ? access.habitrain$inventoryCenterY() : (screen.height - TicketShopLayout.HOTBAR_HEIGHT) / 2;

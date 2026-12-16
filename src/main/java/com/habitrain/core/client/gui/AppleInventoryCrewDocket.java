@@ -176,6 +176,71 @@ public final class AppleInventoryCrewDocket {
     }
 
     /**
+     * Returns the left-corridor X reserve (in GUI pixels) for {@link TicketShopLayout} and
+     * {@link AppleInventoryPlayerStrip} when the crew docket is pinned/expanded so compact viewports
+     * (e.g. {@code 480x270} GUI Scale 4) and multi-column shops ({@code 640x360}) maintain zero overlap.
+     */
+    public static int solveShopLeftReserve(int screenW, int screenH, double guiScale, boolean docketOccupyingLeft) {
+        if (!docketOccupyingLeft || screenW < 360 || screenH < 180) {
+            return 0;
+        }
+        float sc = solveUiScale(screenW, screenH, guiScale);
+        if (screenW < 560) {
+            int compactX = 4;
+            int compactW = screenW >= 460 ? 124 : 118;
+            return compactX + compactW + 6;
+        }
+        int docketX = Math.max(5, Math.round(LEFT_MARGIN * sc));
+        int minSideBySideW = Math.max(118, Math.round(138.0f * sc));
+        int rightClear = Math.max(6, Math.round(RIGHT_CLEARANCE * sc));
+        return docketX + minSideBySideW + rightClear;
+    }
+
+    /**
+     * Pure-function tiered eyebrow selector that chooses the richest docket header string fitting
+     * strictly within {@code maxLogicalWidth} so headers never truncate with {@code "..."} or {@code "…"}.
+     */
+    public static String selectFittingHeaderEyebrow(
+            java.util.function.ToIntFunction<String> widthMeasurer,
+            @Nullable String serialCode,
+            String eyebrowText,
+            @Nullable String pinnedText,
+            boolean pinned,
+            int maxLogicalWidth
+    ) {
+        String cleanSerial = serialCode == null ? "" : serialCode.trim();
+        String cleanEyebrow = eyebrowText == null ? "" : eyebrowText.trim();
+        String cleanPinned = (pinned && pinnedText != null) ? pinnedText.trim() : "";
+        int budget = Math.max(16, maxLogicalWidth);
+
+        List<String> candidates = new ArrayList<>(6);
+        if (!cleanSerial.isEmpty() && !cleanEyebrow.isEmpty() && !cleanPinned.isEmpty()) {
+            candidates.add(cleanSerial + " · " + cleanEyebrow + " · " + cleanPinned);
+        }
+        if (!cleanSerial.isEmpty() && !cleanEyebrow.isEmpty()) {
+            candidates.add(cleanSerial + " · " + cleanEyebrow);
+        }
+        if (!cleanEyebrow.isEmpty() && !cleanPinned.isEmpty()) {
+            candidates.add(cleanEyebrow + " · " + cleanPinned);
+        }
+        if (!cleanSerial.isEmpty() && !cleanPinned.isEmpty()) {
+            candidates.add(cleanSerial + " · " + cleanPinned);
+        }
+        if (!cleanEyebrow.isEmpty()) {
+            candidates.add(cleanEyebrow);
+        }
+        if (!cleanSerial.isEmpty()) {
+            candidates.add(cleanSerial);
+        }
+        for (String cand : candidates) {
+            if (widthMeasurer.applyAsInt(cand) <= budget) {
+                return cand;
+            }
+        }
+        return candidates.isEmpty() ? "" : candidates.getLast();
+    }
+
+    /**
      * 身份纸张在任意动画时刻的二维刚体位姿（以纸张右上角 {@code (u = docketW, v = 0)} 为屏幕锚点 {@code (trX, trY)}，
      * {@code angleDeg} 为顺时针旋转角度；完全展开落定时 {@code angleDeg == 0.0f} 以确保像素/点阵中文字形 100% 锐利）。
      */
@@ -254,17 +319,33 @@ public final class AppleInventoryCrewDocket {
         int effShopLeft = shopLeft > 0 ? shopLeft : Integer.MAX_VALUE;
         int effRoleMinX = roleSelectorMinX > 0 ? roleSelectorMinX : Integer.MAX_VALUE;
 
-        int docketX = Math.max(5, Math.round(LEFT_MARGIN * sc));
-        int rightClear = Math.max(4, Math.round(RIGHT_CLEARANCE * sc));
+        boolean compactViewport = screenW >= 360 && screenW < 560;
+        int docketX = compactViewport ? 4 : Math.max(5, Math.round(LEFT_MARGIN * sc));
+        int rightClear = screenW >= 360
+                ? Math.max(6, Math.round(RIGHT_CLEARANCE * sc))
+                : Math.max(4, Math.round(RIGHT_CLEARANCE * sc));
         int centerOccupiedLeft = Math.min(effHotbarLeft, Math.min(effShopLeft, effRoleMinX));
         int availLeftW = centerOccupiedLeft - (docketX + rightClear);
 
-        int minSideBySideW = Math.max(118, Math.round(138.0f * sc));
-        int idealW = Math.round(166.0f * sc);
+        int minSideBySideW = compactViewport
+                ? (screenW >= 460 ? 118 : 112)
+                : Math.max(118, Math.round(138.0f * sc));
+        int idealW = compactViewport
+                ? (screenW >= 460 ? 124 : 118)
+                : Math.round(166.0f * sc);
         int maxAllowedW = Math.max(MIN_EXPANDED_WIDTH, Math.min(MAX_EXPANDED_WIDTH, screenW - docketX - 12));
         int docketW;
-        if (availLeftW >= minSideBySideW) {
+        if (compactViewport) {
+            if (availLeftW >= MIN_EXPANDED_WIDTH) {
+                docketW = Mth.clamp(Math.min(idealW, availLeftW), MIN_EXPANDED_WIDTH, maxAllowedW);
+            } else {
+                docketW = Mth.clamp(idealW, MIN_EXPANDED_WIDTH, maxAllowedW);
+            }
+        } else if (availLeftW >= minSideBySideW) {
             docketW = Mth.clamp(Math.min(idealW + Math.round(14.0f * sc), availLeftW), minSideBySideW, maxAllowedW);
+        } else if (availLeftW >= MIN_EXPANDED_WIDTH) {
+            // Never jump up to idealW (166px) when availLeftW is 108..137px; strictly honor centerOccupiedLeft - rightClear!
+            docketW = Mth.clamp(availLeftW, MIN_EXPANDED_WIDTH, maxAllowedW);
         } else {
             docketW = Mth.clamp(idealW, MIN_EXPANDED_WIDTH, maxAllowedW);
         }
@@ -901,6 +982,15 @@ public final class AppleInventoryCrewDocket {
     private int pendingTooltipAccent = DecoArt.BRASS_BRIGHT;
     private int pendingTooltipAnchorY = -1;
     private float tooltipAlpha;
+    private @Nullable InGameInventoryChoreography choreography;
+
+    public void bindChoreography(@Nullable InGameInventoryChoreography choreography) {
+        this.choreography = choreography;
+    }
+
+    public boolean isPinnedOrExpanded() {
+        return drawerPinned || drawerSlide > 0.35f;
+    }
 
     public void onScreenInit() {
         boolean savedPinned = ClientVisualPreferences.isCrewDocketPinned();
@@ -928,13 +1018,19 @@ public final class AppleInventoryCrewDocket {
         this.animationSteppedThisFrame = false;
     }
 
-    /** 依据持久化偏好初始化展开/收纳与回形针夹持状态（默认固定展开，零开屏延迟）。 */
+    /**
+     * 依据持久化偏好初始化展开/收纳与回形针夹持状态：
+     * {@code F6} 低动效模式下固定态立即到位（{@code 1.0f}），常规动效模式下从 {@code 0.35f} 顺滑滑出并在落定瞬间点亮暖光。
+     */
     void syncInitialPinState(boolean pinned) {
+        boolean lowMotion = ClientVisualPreferences.isLightweightInventory();
         this.drawerPinned = pinned;
         this.pinAnim = pinned ? 1.0f : 0.0f;
-        this.drawerSlide = pinned ? 1.0f : 0.0f;
+        this.drawerSlide = pinned
+                ? (lowMotion ? 1.0f : InGameInventoryChoreography.PINNED_OPEN_INITIAL_SLIDE)
+                : 0.0f;
         this.drawerSlideVel = 0.0f;
-        this.readingLight = pinned ? 1.0f : 0.0f;
+        this.readingLight = (pinned && lowMotion) ? 1.0f : 0.0f;
         this.drawerOpeningDirection = pinned;
     }
 
@@ -1153,15 +1249,23 @@ public final class AppleInventoryCrewDocket {
         return minX;
     }
 
+    static int adjustTrackedRoleMinX(boolean stripManaged, int rawMinX) {
+        if (rawMinX >= Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        // Strip-managed screens report AppleInventoryPlayerStrip's exact outer border; legacy 30x30 head buttons protrude 4px
+        return stripManaged ? rawMinX : (rawMinX - 4);
+    }
+
     private static int resolveRoleSelectorMinX(
             LimitedInventoryScreen screen,
             List<? extends Button> shopWidgets,
             Collection<? extends Button> directRoleWidgets
     ) {
-        int minX = InventoryShopLayoutAccess.minTrackedWidgetLeft(screen, Integer.MAX_VALUE);
-        if (minX < Integer.MAX_VALUE) {
-            minX -= 4;
-        }
+        boolean stripManaged = InventoryShopLayoutAccess.isStripManagedScreen(screen);
+        int minX = adjustTrackedRoleMinX(
+                stripManaged,
+                InventoryShopLayoutAccess.minTrackedWidgetLeft(screen, Integer.MAX_VALUE));
         if (directRoleWidgets != null) {
             for (Button w : directRoleWidgets) {
                 if (w != null && w.visible && w.getWidth() > 0) {
@@ -1370,6 +1474,10 @@ public final class AppleInventoryCrewDocket {
         int nextTooltipAnchorY = pendingTooltipAnchorY;
         liveTagRects.clear();
 
+        float exitAlpha = choreography != null ? choreography.docketAlphaMultiplier() : 1.0f;
+        if (exitAlpha <= 0.02f) {
+            return;
+        }
         PaperPose pose = solvePaperPose(geometry, drawerSlide, drawerSlideVel, anim);
         int dw = geometry.docketW();
         int dh = geometry.docketH();
@@ -1397,7 +1505,12 @@ public final class AppleInventoryCrewDocket {
         if (overlayPass) {
             g.pose().translate(0.0f, 0.0f, 260.0f);
         }
+        GuiGeo.pushAlpha(exitAlpha);
         try {
+            if (exitAlpha < 0.999f) {
+                RenderSystem.enableBlend();
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, exitAlpha);
+            }
             // 进入旋转纸张局部坐标系：(0, 0) .. (dw, dh)，右上角锚定在屏幕 (pose.trX, pose.trY)
             g.pose().translate(pose.trX(), pose.trY(), 0.0f);
             if (Math.abs(pose.angleDeg()) > 0.01f) {
@@ -1410,9 +1523,9 @@ public final class AppleInventoryCrewDocket {
                     Mth.clamp(drawerSlide, 0.0f, 1.0f),
                     smoothLight, drawerPinned, canUseArchiveShader, lightweight);
 
-            float textReveal = anim
+            float textReveal = (anim
                     ? DecoArt.easeOutCubic(Mth.clamp((drawerSlide - 0.05f) / 0.36f, 0.0f, 1.0f))
-                    : (drawerSlide > 0.05f ? 1.0f : 0.0f);
+                    : (drawerSlide > 0.05f ? 1.0f : 0.0f)) * exitAlpha;
 
             if (textReveal > 0.02f) {
                 int localPadX = geometry.padX();
@@ -1471,6 +1584,7 @@ public final class AppleInventoryCrewDocket {
             }
             g.flush();
         } finally {
+            GuiGeo.popAlpha();
             g.pose().popPose();
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
             RenderSystem.enableDepthTest();
@@ -1713,19 +1827,24 @@ public final class AppleInventoryCrewDocket {
             }
         }
 
-        // 无主角色仅词条时的顶部眉题补齐（避让左上角回形针与右上角火漆）
+        // 无主角色仅词条时的顶部眉题补齐（避让左上角回形针与右上角火漆，自适应分级零截断省略号）
         if (!geometry.hasRoleSection() && slide01 > 0.08f) {
             float ebAlpha = DecoArt.easeOutCubic(Mth.clamp((slide01 - 0.08f) / 0.35f, 0.0f, 1.0f));
             float ebStartX = solveHeaderEyebrowStartX(geometry);
             float ebSc = TicketArt.crisp(0.58f * sc);
-            String ebStr = Component.translatable("inventory.habitrain_core.crew_docket.eyebrow").getString();
-            if (pinned) {
-                ebStr += " \u00B7 " + Component.translatable("inventory.habitrain_core.crew_docket.pinned").getString();
-            }
             float avail = Math.max(24.0f, (w - solveHeaderRightReserve(geometry)) - ebStartX);
-            DecoArt.scaled(g, font, TicketArt.fit(font, Component.literal(ebStr), avail / ebSc),
-                    ebStartX, 6.2f * sc, ebSc,
-                    DecoArt.a(DecoArt.PAPER_INK_SEPIA, 0.92f * ebAlpha), false);
+            String ebStr = selectFittingHeaderEyebrow(
+                    font::width,
+                    null,
+                    Component.translatable("inventory.habitrain_core.crew_docket.eyebrow").getString(),
+                    Component.translatable("inventory.habitrain_core.crew_docket.pinned").getString(),
+                    pinned,
+                    (int) Math.floor(avail / ebSc));
+            int ebArgb = DecoArt.a(DecoArt.PAPER_INK_SEPIA, 0.92f * ebAlpha);
+            if (NocturnalMotion.isSafeTextAlpha(ebArgb) && !ebStr.isEmpty()) {
+                DecoArt.scaled(g, font, Component.literal(ebStr),
+                        ebStartX, 6.2f * sc, ebSc, ebArgb, false);
+            }
         }
     }
 
@@ -1924,20 +2043,24 @@ public final class AppleInventoryCrewDocket {
             float headerRightX = Math.max(localIx + 36.0f, (geometry.docketW() - rightSealReserve));
             float eyebrowStartX = solveHeaderEyebrowStartX(geometry);
 
-            // 1) 顶部编号与密笺眉题（避让左上角回形针，固定态附带「已固定」微标）
+            // 1) 顶部编号与密笺眉题（避让左上角回形针，按可用净宽自动降级文案，彻底消除「已...」截断省略号）
             String serial = RoleArchiveCatalog.serialCode(RoleArchiveCatalog.safeIdentifierString(role));
-            String ebStr = serial + " \u00B7 "
-                    + Component.translatable("inventory.habitrain_core.crew_docket.eyebrow").getString();
-            if (drawerPinned) {
-                ebStr += " \u00B7 " + Component.translatable("inventory.habitrain_core.crew_docket.pinned").getString();
-            }
             float ebSc = TicketArt.crisp(0.55f * sc);
+            float ebAvail = Math.max(24.0f, headerRightX - eyebrowStartX);
+            String ebStr = selectFittingHeaderEyebrow(
+                    font::width,
+                    serial,
+                    Component.translatable("inventory.habitrain_core.crew_docket.eyebrow").getString(),
+                    Component.translatable("inventory.habitrain_core.crew_docket.pinned").getString(),
+                    drawerPinned,
+                    (int) Math.floor(ebAvail / ebSc));
             int ebCol = DecoArt.a(drawerPinned
                     ? DecoArt.mix(DecoArt.PAPER_INK_TITLE, accentInk, 0.55f)
                     : DecoArt.PAPER_INK_SEPIA, 0.92f * textAlpha);
-            float ebAvail = Math.max(24.0f, headerRightX - eyebrowStartX);
-            DecoArt.scaled(g, font, TicketArt.fit(font, Component.literal(ebStr), ebAvail / ebSc),
-                    eyebrowStartX, ty + 0.5f * sc, ebSc, ebCol, false);
+            if (NocturnalMotion.isSafeTextAlpha(ebCol) && !ebStr.isEmpty()) {
+                DecoArt.scaled(g, font, Component.literal(ebStr),
+                        eyebrowStartX, ty + 0.5f * sc, ebSc, ebCol, false);
+            }
 
             // 2) 左侧圆形细线徽章托座 + 代表物品（全程一致渲染，杜绝半途由纹章硬闪切为 3D 物品）
             float bodyTopY = ty + 7.6f * sc;

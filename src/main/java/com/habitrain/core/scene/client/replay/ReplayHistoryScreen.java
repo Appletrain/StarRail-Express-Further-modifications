@@ -86,6 +86,10 @@ public final class ReplayHistoryScreen extends Screen {
     private int rosterScroll;
     private boolean scrubbingTimeline;
     private long lastRemoteSeekMs;
+    private final com.habitrain.core.client.gui.NocturnalMotion.Spring1D screenSpring = new com.habitrain.core.client.gui.NocturnalMotion.Spring1D(0.0f);
+    private final com.habitrain.core.client.gui.NocturnalMotion.Spring1D rosterSpring = new com.habitrain.core.client.gui.NocturnalMotion.Spring1D(0.0f);
+    private boolean screenSpringInit;
+    private long lastEaseMs = -1L;
 
     // Layout geometry
     private int left, right, top, bottom;
@@ -135,6 +139,24 @@ public final class ReplayHistoryScreen extends Screen {
         return new ReplayHistoryScreen(parent, parsed, null, true);
     }
 
+    public static boolean isOccupyingTopHud() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc != null && (mc.screen instanceof ReplayHistoryScreen
+                || mc.screen instanceof ReplayExportScreen
+                || mc.screen instanceof ReplayBoardControlsScreen
+                || mc.screen instanceof ReplayBoardSettingsScreen);
+    }
+
+    public void setAuditPlaybackCursor(double tick, double camYaw, double camPitch, double camZoom) {
+        this.cursor = tick;
+        this.yaw = camYaw;
+        this.pitch = camPitch;
+        this.zoom = camZoom;
+        this.playing = false;
+        this.screenSpringInit = true;
+        this.screenSpring.snap(1.0f);
+    }
+
     private static @Nullable UUID parseUuid(@Nullable String raw) {
         if (raw == null || raw.isBlank()) return null;
         try { return UUID.fromString(raw.trim()); }
@@ -159,6 +181,11 @@ public final class ReplayHistoryScreen extends Screen {
     }
 
     @Override protected void init() {
+        if (!screenSpringInit) {
+            screenSpringInit = true;
+            screenSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+            lastEaseMs = Util.getMillis();
+        }
         deckWidgets.clear();
         if (!roundPinned && id != null) {
             ReplayHistoryClient.retryIfFailedOrMissing(id);
@@ -189,8 +216,9 @@ public final class ReplayHistoryScreen extends Screen {
 
         // ---- Row 1: Playback | Speeds | Follow | Toggles ----
         int x = left;
-        int stepW = Math.max(w >= 500 ? 28 : 27, Math.max(font.width(text("step_back")), font.width(text("step_forward"))) + 7);
-        int playW = Math.max(w >= 500 ? 42 : 34, Math.max(font.width(text("play")), font.width(text("pause"))) + 8);
+        boolean compactRow = w < 520;
+        int stepW = compactRow ? 24 : Math.max(28, Math.max(font.width(text("step_back")), font.width(text("step_forward"))) + 7);
+        int playW = compactRow ? 34 : Math.max(42, Math.max(font.width(text("play")), font.width(text("pause"))) + 8);
         stepBackBtn = addDeck(new BrassPill(x, row1Y, stepW, btnH, text("step_back"), b -> stepBy(-STEP_TICKS)));
         x += stepW + gap;
         playBtn = addDeck(new BrassPill(x, row1Y, playW, btnH, text("play"), b -> togglePlayPause()));
@@ -198,22 +226,23 @@ public final class ReplayHistoryScreen extends Screen {
         stepFwdBtn = addDeck(new BrassPill(x, row1Y, stepW, btnH, text("step_forward"), b -> stepBy(STEP_TICKS)));
         x += stepW + gap + groupGap;
 
-        int minSpdW = w >= 520 ? 30 : 20;
+        int minSpdW = w >= 520 ? 30 : 19;
         for (int i = 0; i < SPEEDS.length; i++) {
             final float spd = SPEEDS[i];
             String spdLabel = formatSpeed(spd);
-            int spdW = Math.max(minSpdW, font.width(spdLabel) + 7);
+            int spdW = Math.max(minSpdW, font.width(spdLabel) + (compactRow ? 5 : 7));
             speedBtns[i] = addDeck(new BrassPill(x, row1Y, spdW, btnH, Component.literal(spdLabel), b -> setSpeed(spd)));
             speedBtns[i].setTooltip(Tooltip.create(ReplayBoardTexts.tr("deck.speed_tip", spdLabel)));
-            x += spdW + 2;
+            x += spdW + (compactRow ? 1 : 2);
         }
         x += groupGap;
 
-        // Right-aligned toggles on Row 1 sized dynamically to avoid clipping labels
+        // Right-aligned toggles on Row 1 sized dynamically & clamped for 480x270 safety
         int toggleTextW = Math.max(
                 Math.max(font.width(text("closeup_off")), font.width(text("closeup_on"))),
                 Math.max(font.width(text("roof_cut")), font.width(text("roof_full"))));
-        int toggleW = w >= 560 ? Math.max(50, toggleTextW + 10) : Math.max(36, toggleTextW + 8);
+        int maxToggleW = Math.max(34, (right - x - 92 - gap * 2) / 2);
+        int toggleW = Math.min(maxToggleW, w >= 560 ? Math.max(50, toggleTextW + 10) : Math.max(36, toggleTextW + 6));
         int roofX = right - toggleW;
         int closeupX = roofX - gap - toggleW;
         closeupBtn = addDeck(new BrassPill(closeupX, row1Y, toggleW, btnH, text("closeup_off"), b -> toggleKillCloseup()));
@@ -221,17 +250,16 @@ public final class ReplayHistoryScreen extends Screen {
         roofBtn = addDeck(new BrassPill(roofX, row1Y, toggleW, btnH, text("roof_cut"), b -> toggleRoofCutaway()));
         roofBtn.setTooltip(Tooltip.create(text("roof_tip")));
 
-        // Follow player strip fills remaining space between speeds and toggles
-        int followRight = closeupX - (w >= 500 ? 5 : 3);
-        int availFollow = Math.max(96, followRight - x);
+        // Follow player strip fills remaining space between speeds and toggles without ever overflowing into closeupX
+        int followRight = Math.max(x + 68, closeupX - (w >= 500 ? 5 : 3));
+        int availFollow = Math.max(68, followRight - x);
         Component globalLabel = text("follow_global");
         Component pickLabel = text("follow_pick");
-        int arrowW = w >= 500 ? 14 : 13;
-        int desiredGlobalW = Math.max(42, font.width(globalLabel) + 10);
-        int desiredMidW = Math.max(42, font.width(pickLabel) + 10);
-        int maxGlobalW = Math.max(desiredGlobalW, availFollow - arrowW * 2 - gap * 3 - desiredMidW);
-        int globalW = Math.min(desiredGlobalW, Math.max(38, maxGlobalW));
-        int midW = Math.max(36, availFollow - globalW - arrowW * 2 - gap * 3);
+        int arrowW = w >= 500 ? 14 : 12;
+        int remFollow = Math.max(36, availFollow - arrowW * 2 - gap * 3);
+        int desiredGlobalW = Math.max(30, font.width(globalLabel) + (compactRow ? 6 : 10));
+        int globalW = Math.min(desiredGlobalW, Math.max(26, remFollow * 42 / 100));
+        int midW = Math.max(24, remFollow - globalW);
         globalBtn = addDeck(new BrassPill(x, row1Y, globalW, btnH, globalLabel, b -> setFollowPlayer(null)));
         int fx = x + globalW + gap;
         followPrevBtn = addDeck(new BrassPill(fx, row1Y, arrowW, btnH, Component.literal("‹"), b -> stepFollowPlayer(-1)));
@@ -239,7 +267,10 @@ public final class ReplayHistoryScreen extends Screen {
         followPlayerBtn = addDeck(new BrassPill(fx, row1Y, midW, btnH, pickLabel, b -> {
             if (!participants.isEmpty()) {
                 rosterOpen = !rosterOpen;
-                if (rosterOpen) volumeOverlay.close();
+                if (rosterOpen) {
+                    volumeOverlay.close();
+                    rosterSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+                }
                 rosterScroll = 0;
             }
         }));
@@ -874,11 +905,20 @@ public final class ReplayHistoryScreen extends Screen {
     // ------------------------------------------------------------------ Rendering
 
     @Override public void renderBackground(GuiGraphics g, int mx, int my, float delta) {
-        g.fillGradient(0, 0, width, height, 0xF010192D, 0xFA04070F);
-        g.fill(left, top, right, bottom, 0xFF060B16);
+        com.habitrain.core.client.gui.GuiGeo geo = com.habitrain.core.client.gui.GuiGeo.begin(g);
+        geo.rectV(0, 0, width, height, 0xF60B1224, 0xFC04070F);
+        com.habitrain.core.client.gui.NocturnalMotion.drawDitheredVignette(geo, 0, 0, width, height, 0x16070C18, 0x8A02040A, 1.0f);
+        geo.end();
+        ReplayDraw.guiVelvetWell(g, left, top, right - left, bottom - top, 4.0f, 1.0f);
     }
 
     @Override public void render(GuiGraphics g, int mx, int my, float delta) {
+        long nowMs = Util.getMillis();
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        float dt = lastEaseMs < 0L ? 0.016f : net.minecraft.util.Mth.clamp((nowMs - lastEaseMs) / 1000.0f, 0.0f, 0.1f);
+        lastEaseMs = nowMs;
+        ReplayDraw.stepDrawerSpring(screenSpring, 1.0f, dt, lowMotion);
+        ReplayDraw.stepDrawerSpring(rosterSpring, rosterOpen ? 1.0f : 0.0f, dt, lowMotion);
         boolean modalOpen = rosterOpen || volumeOverlay.isOpen();
         if (modalOpen && getFocused() != null) {
             setFocused(null);
@@ -946,13 +986,16 @@ public final class ReplayHistoryScreen extends Screen {
         }
         if (previewFailed) status = text("preview_failed");
 
-        // Viewport Art Deco frame & overlays
-        g.renderOutline(left, top, right - left, bottom - top, ReplayPalette.BRASS);
-        g.renderOutline(left + 2, top + 2, right - left - 4, bottom - top - 4, 0x558A6A35);
-        drawCornerAccent(g, left + 1, top + 1, 1, 1);
-        drawCornerAccent(g, right - 2, top + 1, -1, 1);
-        drawCornerAccent(g, left + 1, bottom - 2, 1, -1);
-        drawCornerAccent(g, right - 2, bottom - 2, -1, -1);
+        // Viewport Dual Antique Brushed Brass chamfered frame
+        com.habitrain.core.client.gui.GuiGeo vpGeo = com.habitrain.core.client.gui.GuiGeo.begin(g);
+        com.habitrain.core.client.gui.NocturnalMotion.drawMiteredChamferRing(
+                vpGeo, left, top, right - left, bottom - top, 4.0f, 1.05f,
+                ReplayPalette.BRASS_LIGHT, ReplayPalette.BRASS_DIM);
+        com.habitrain.core.client.gui.NocturnalMotion.drawMiteredChamferRing(
+                vpGeo, left + 2.0f, top + 2.0f, right - left - 4.0f, bottom - top - 4.0f,
+                com.habitrain.core.client.gui.NocturnalMotion.innerChamfer(4.0f, 2.0f), 0.55f,
+                0x66D0A658, 0x444A3B22);
+        vpGeo.end();
 
         if (shown && model != null) {
             renderViewportStatusHud(g, renderTick);
@@ -983,8 +1026,8 @@ public final class ReplayHistoryScreen extends Screen {
                         : (followPlayerUuid != null ? text("follow_orbit") : text("orbit_v2")))
                     : Component.empty();
         };
-        int hintColor = sharing == SHARED ? 0xFF6DCEC0 : (sharing == ERROR || sharing == SHARE_ERROR ? ReplayPalette.RUBY : ReplayPalette.TEXT_MUTED);
-        g.drawCenteredString(font, font.plainSubstrByWidth(hint.getString(), right - left), width / 2, height - 10, hintColor);
+        int hintColor = sharing == SHARED ? ReplayDraw.GUI_EMERALD_WAX : (sharing == ERROR || sharing == SHARE_ERROR ? ReplayPalette.RUBY : 0xFFB8B09E);
+        g.drawCenteredString(font, font.plainSubstrByWidth(hint.getString(), right - left), width / 2, height - 13, hintColor);
 
         // Modal overlays (drawn on top of viewport)
         if (volumeOverlay.isOpen()) {
@@ -1027,7 +1070,7 @@ public final class ReplayHistoryScreen extends Screen {
         g.fill(bannerX + 1, bannerY + 1, bannerX + bannerW - 1, bannerY + 2, 0x33F4D894);
 
         double pulse = 0.65 + 0.35 * Math.sin(Util.getMillis() / 300.0);
-        int dotColor = ReplayPalette.alpha(nearbyActiveTable.paused() ? ReplayPalette.LAMP : 0xFF6DCEC0, pulse);
+        int dotColor = ReplayPalette.alpha(nearbyActiveTable.paused() ? ReplayPalette.LAMP : ReplayDraw.GUI_EMERALD_WAX, pulse);
         g.fill(bannerX + 6, bannerY + 7, bannerX + 11, bannerY + 12, dotColor);
 
         int pillsLeft = bannerX + bannerW - 6;
@@ -1085,7 +1128,7 @@ public final class ReplayHistoryScreen extends Screen {
         int audioBorder = ReplayPalette.BRASS_DIM;
         if (isSyncedToNearbySameRound()) {
             audioText = text("audio_table_muted");
-            audioBorder = 0xFF6DCEC0;
+            audioBorder = ReplayDraw.GUI_EMERALD_WAX;
         } else if (followPlayerUuid != null) {
             ReplayBoardModel.Actor actor = model.participant(followPlayerUuid);
             String name = actor == null ? "?" : actor.name.getString();
@@ -1237,8 +1280,7 @@ public final class ReplayHistoryScreen extends Screen {
 
     private @Nullable Component renderTimeline(GuiGraphics g, int mx, int my, double renderTick) {
         int dur = duration();
-        g.fill(timelineX, timelineY, timelineX + timelineW, timelineY + timelineH, 0xD4080E1E);
-        g.renderOutline(timelineX, timelineY, timelineW, timelineH, ReplayPalette.BRASS_DIM);
+        ReplayDraw.guiModalFrame(g, timelineX, timelineY, timelineW, timelineH, 3.0f, 1.0f, true);
 
         String curStr = ReplayStagePlan.clock(renderTick);
         String durStr = ReplayStagePlan.clock(dur);
@@ -1380,9 +1422,12 @@ public final class ReplayHistoryScreen extends Screen {
         try {
             g.fill(left, top, right, bottom, 0x99040710);
             int rx = rosterX(), ry = rosterY(), rw = rosterW(), rh = rosterH();
-            g.fillGradient(rx, ry, rx + rw, ry + rh, 0xFA111A33, 0xFA04060D);
-            g.renderOutline(rx, ry, rw, rh, ReplayPalette.BRASS);
-            g.renderOutline(rx + 2, ry + 2, rw - 4, rh - 4, 0x778A6A35);
+            boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+            int slideY = lowMotion ? 0 : Math.round((1.0f - rosterSpring.pos()) * 6.0f);
+            if (slideY != 0) {
+                g.pose().translate(0.0f, (float) slideY, 0.0f);
+            }
+            ReplayDraw.guiModalFrame(g, rx, ry, rw, rh, 5.0f, Math.max(0.3f, rosterSpring.pos()), lowMotion);
 
             Component titleTxt = text("roster_title", participants.size());
             g.drawCenteredString(font, font.plainSubstrByWidth(titleTxt.getString(), rw - 44),
@@ -1433,7 +1478,7 @@ public final class ReplayHistoryScreen extends Screen {
                         }
                         Component statusTag = ReplayBoardTexts.tr(aliveNow ? "controls.roster_alive" : "controls.roster_dead");
                         int tagW = font.width(statusTag) + 8;
-                        g.drawString(font, statusTag, listRight - tagW, rowTop + 7, aliveNow ? 0xFF6DCEC0 : ReplayPalette.RUBY, false);
+                        g.drawString(font, statusTag, listRight - tagW, rowTop + 7, aliveNow ? ReplayDraw.GUI_EMERALD_WAX : ReplayPalette.RUBY, false);
 
                         String nameStr = ReplayBoardTexts.name(p).getString();
                         String roleStr = ReplayBoardTexts.role(p.endRole()).getString();
@@ -1492,42 +1537,9 @@ public final class ReplayHistoryScreen extends Screen {
         }
 
         @Override protected void renderWidget(GuiGraphics g, int mx, int my, float delta) {
-            boolean hovered = active && isHoveredOrFocused();
-            int border;
-            int topBg;
-            int botBg;
-            if (!active) {
-                border = 0xFF3E4659;
-                topBg = 0xFF101624;
-                botBg = 0xFF0A0F1A;
-            } else if (accent) {
-                border = hovered ? 0xFFFF888E : ReplayPalette.RUBY;
-                topBg = hovered ? 0xFF5A1D26 : 0xFF3E141C;
-                botBg = hovered ? 0xFF3A1018 : 0xFF260B10;
-            } else if (focusTint && selected) {
-                border = hovered ? ReplayPalette.FOCUS_TRAIL_HEAD : ReplayPalette.FOCUS_TRAIL;
-                topBg = hovered ? 0xFF5B2532 : 0xFF461D28;
-                botBg = hovered ? 0xFF36141D : 0xFF281018;
-            } else if (selected) {
-                border = hovered ? ReplayPalette.CHAMPAGNE : ReplayPalette.BRASS_LIGHT;
-                topBg = hovered ? 0xFF4A391C : 0xFF3A2C14;
-                botBg = hovered ? 0xFF2B200F : 0xFF21190B;
-            } else {
-                border = hovered ? ReplayPalette.BRASS_LIGHT : ReplayPalette.BRASS_DIM;
-                topBg = hovered ? 0xFF25355C : 0xFF131D36;
-                botBg = hovered ? 0xFF162140 : 0xFF0A1022;
-            }
-            g.fill(getX(), getY(), getX() + width, getY() + height, border);
-            g.fillGradient(getX() + 1, getY() + 1, getX() + width - 1, getY() + height - 1, topBg, botBg);
-            if (active) {
-                g.fill(getX() + 1, getY() + 1, getX() + width - 1, getY() + 2,
-                        selected ? 0x44FFF4DA : 0x1AFFFFFF);
-            }
-            int textColor = !active ? ReplayPalette.TEXT_FAINT
-                    : (selected || hovered ? ReplayPalette.CHAMPAGNE : ReplayPalette.TEXT);
-            var font = Minecraft.getInstance().font;
-            String clipped = font.plainSubstrByWidth(getMessage().getString(), Math.max(8, width - 6));
-            g.drawCenteredString(font, clipped, getX() + width / 2, getY() + (height - font.lineHeight) / 2, textColor);
+            ReplayDraw.guiBrassPill(g, Minecraft.getInstance().font,
+                    getX(), getY(), width, height, getMessage(),
+                    active, active && isHoveredOrFocused(), selected, accent, focusTint);
         }
     }
 }

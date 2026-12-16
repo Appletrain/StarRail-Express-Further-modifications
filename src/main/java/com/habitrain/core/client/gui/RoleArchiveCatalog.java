@@ -797,14 +797,8 @@ public final class RoleArchiveCatalog {
         if (entry instanceof Item) return 0xFFD08C54;
         int raw = RoleUtils.getRoleOrModifierColor(entry) & 0x00FFFFFF;
         if (raw == 0) return RailArt.BRASS;
-        int r = (raw >>> 16) & 0xFF;
-        int g = (raw >>> 8) & 0xFF;
-        int b = raw & 0xFF;
-        int full = 0xFF000000 | raw;
-        if (r + g + b < 135) {
-            return TransitionFx.mixRgb(full, RailArt.BRASS_LIGHT, 0.38f);
-        }
-        return TransitionFx.mixRgb(full, RailArt.BRASS_LIGHT, 0.14f);
+        int lifted = NocturnalMotion.liftColorHsl(0xFF000000 | raw, 0.52f, 0.64f, 0.88f);
+        return TransitionFx.mixRgb(lifted, RailArt.BRASS_LIGHT, 0.08f);
     }
 
     public static Component factionLabel(@Nullable Object entry) {

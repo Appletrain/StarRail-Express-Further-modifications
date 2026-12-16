@@ -32,13 +32,15 @@ final class ReplayAudioSettingsOverlay {
     private static final int SLIDER_VOICE = 2;
     private static final int SLIDER_SFX = 3;
 
-    private static final int COLOR_VOICE_ACTIVE = 0xFF52C5B9;
-    private static final int COLOR_VOICE_DIM = 0xFF2B4E4B;
+    private static final int COLOR_VOICE_ACTIVE = ReplayDraw.GUI_EMERALD_WAX;
+    private static final int COLOR_VOICE_DIM = 0xFF23473A;
     private static final int COLOR_SFX_DIM = 0xFF5A4C2C;
     private static final int COLOR_MASTER_DIM = 0xFF5E2B34;
 
     private boolean open;
     private int activeSlider = SLIDER_NONE;
+    private final com.habitrain.core.client.gui.NocturnalMotion.Spring1D drawerSpring = new com.habitrain.core.client.gui.NocturnalMotion.Spring1D(0.0f);
+    private long lastEaseMs = -1L;
 
     private int scrimDrawX, scrimDrawY, scrimDrawW, scrimDrawH;
     private int boxX, boxY, boxW, boxH;
@@ -55,6 +57,8 @@ final class ReplayAudioSettingsOverlay {
     void open() {
         open = true;
         activeSlider = SLIDER_NONE;
+        drawerSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+        lastEaseMs = net.minecraft.Util.getMillis();
     }
 
     void toggle() {
@@ -175,14 +179,17 @@ final class ReplayAudioSettingsOverlay {
             // Dimmed scrim over host surface
             g.fill(scrimDrawX, scrimDrawY, scrimDrawX + scrimDrawW, scrimDrawY + scrimDrawH, 0xA8040710);
 
-            // Star-Night Express modal card with double brass frame & corner accents
-            g.fillGradient(boxX, boxY, boxX + boxW, boxY + boxH, 0xFC111A33, 0xFC04060D);
-            g.renderOutline(boxX, boxY, boxW, boxH, ReplayPalette.BRASS);
-            g.renderOutline(boxX + 2, boxY + 2, boxW - 4, boxH - 4, 0x778A6A35);
-            drawCornerAccent(g, boxX + 1, boxY + 1, 1, 1);
-            drawCornerAccent(g, boxX + boxW - 2, boxY + 1, -1, 1);
-            drawCornerAccent(g, boxX + 1, boxY + boxH - 2, 1, -1);
-            drawCornerAccent(g, boxX + boxW - 2, boxY + boxH - 2, -1, -1);
+            long nowMs = net.minecraft.Util.getMillis();
+            boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+            float dt = lastEaseMs < 0L ? 0.016f : net.minecraft.util.Mth.clamp((nowMs - lastEaseMs) / 1000.0f, 0.0f, 0.1f);
+            lastEaseMs = nowMs;
+            float ease = ReplayDraw.stepDrawerSpring(drawerSpring, 1.0f, dt, lowMotion);
+            int slideY = lowMotion ? 0 : Math.round((1.0f - ease) * 6.0f);
+            if (slideY != 0) {
+                g.pose().translate(0.0f, (float) slideY, 0.0f);
+            }
+            // Nocturnal Morocco Leather & Dual Antique Brushed Brass chamfered card
+            ReplayDraw.guiModalFrame(g, boxX, boxY, boxW, boxH, 5.0f, Math.max(0.25f, ease), lowMotion);
 
             // Header title with flanking brass rules & diamonds
             int cx = boxX + boxW / 2;
@@ -305,32 +312,7 @@ final class ReplayAudioSettingsOverlay {
 
     private static void renderActionButton(GuiGraphics g, Font font, int x, int y, int w, int h,
                                            Component label, boolean active, boolean danger, boolean gold, boolean hovered) {
-        int border, topBg, botBg, textCol;
-        if (!active) {
-            border = 0xFF3E3830;
-            topBg = 0xAA0C1120;
-            botBg = 0xAA070A14;
-            textCol = ReplayPalette.TEXT_FAINT;
-        } else if (danger) {
-            border = hovered ? 0xFFFF969D : ReplayPalette.RUBY;
-            topBg = hovered ? 0xEE641F2B : 0xDD42141E;
-            botBg = hovered ? 0xEE3C1018 : 0xDD270B11;
-            textCol = hovered ? 0xFFFFEAEC : 0xFFFFC4C9;
-        } else if (gold) {
-            border = hovered ? ReplayPalette.CHAMPAGNE : ReplayPalette.BRASS_LIGHT;
-            topBg = hovered ? 0xEE46371A : 0xDD332713;
-            botBg = hovered ? 0xEE2B2110 : 0xDD1F180B;
-            textCol = ReplayPalette.CHAMPAGNE;
-        } else {
-            border = hovered ? ReplayPalette.BRASS_LIGHT : ReplayPalette.BRASS_DIM;
-            topBg = hovered ? 0xEE223254 : 0xDD131D36;
-            botBg = hovered ? 0xEE15203A : 0xDD0A1022;
-            textCol = hovered ? ReplayPalette.CHAMPAGNE : ReplayPalette.TEXT;
-        }
-        g.fillGradient(x, y, x + w, y + h, topBg, botBg);
-        g.renderOutline(x, y, w, h, border);
-        String fit = font.plainSubstrByWidth(label.getString(), Math.max(8, w - 6));
-        g.drawCenteredString(font, fit, x + w / 2, y + (h - 8) / 2, textCol);
+        ReplayDraw.guiBrassPill(g, font, x, y, w, h, label, active, hovered, gold, danger, false);
     }
 
     // ------------------------------------------------------------------ Input handling

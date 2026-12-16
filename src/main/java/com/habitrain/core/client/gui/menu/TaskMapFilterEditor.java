@@ -25,11 +25,11 @@ public class TaskMapFilterEditor {
         this.remoteEditable = remoteEditable;
         this.onSave = onSave;
 
-        this.mapFilterBtn = Button.builder(
-                Component.literal(getFilterModeLabel()), b -> cycleFilterMode()
-        ).bounds(-10000, -10000, 90, 20).build();
+        this.mapFilterBtn = MenuTheme.brassButton(
+                Component.literal(getFilterModeLabel()), b -> cycleFilterMode(),
+                -10000, -10000, 90, 20, MenuTheme.ACCENT_BLUE);
 
-        this.mapField = new EditBox(font, -10000, -10000, 180, 14, Component.literal(""));
+        this.mapField = MenuTheme.editBox(font, -10000, -10000, 180, 16, Component.literal(""));
         mapField.setMaxLength(512);
         String initMap = String.join(",", cfg.enabledMaps);
         if (!initMap.isEmpty()) mapField.setValue(initMap);
@@ -73,7 +73,7 @@ public class TaskMapFilterEditor {
         mapField.render(g, mx, my, delta);
 
         if (disabled) {
-            g.fill(mapField.getX(), mapField.getY(), mapField.getX() + mapField.getWidth(), mapField.getY() + 14, 0x22FFFFFF);
+            g.fill(mapField.getX(), mapField.getY(), mapField.getX() + mapField.getWidth(), mapField.getY() + mapField.getHeight(), 0x22FFFFFF);
         }
 
         if (!disabled) {
@@ -115,7 +115,7 @@ public class TaskMapFilterEditor {
             return true;
         }
         if (cfg.enabled && mapField.visible && mapField.active && mx >= mapField.getX() && mx < mapField.getX() + mapField.getWidth()
-                && my >= mapField.getY() && my < mapField.getY() + 14) {
+                && my >= mapField.getY() && my < mapField.getY() + mapField.getHeight()) {
             if (!remoteEditable) {
                 MenuPermissions.showDeniedMessage();
                 return true;

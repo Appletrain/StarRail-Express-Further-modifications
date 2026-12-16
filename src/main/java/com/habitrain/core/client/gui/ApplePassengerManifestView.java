@@ -78,6 +78,70 @@ public final class ApplePassengerManifestView implements AutoCloseable {
     static final long STAMP_SLAM_MS = 220L;
     static final long ROW_CASCADE_STEP_MS = 22L;
     static final long ROW_CASCADE_CAP_MS = 160L;
+    public static final long POPOVER_OPEN_MS = 140L;
+    public static final long POPOVER_CLOSE_MS = 100L;
+    public static final float POPOVER_MIN_SCALE = 0.94f;
+    public static final float TAB_SPRING_OMEGA = 30.0f;
+    public static final float TAB_SPRING_ZETA = 0.88f;
+
+    /**
+     * Round 07 sliding Antique-Brass FilterTab indicator driven by <= 2ms sub-stepped {@link NocturnalMotion.Spring1D}.
+     * Snaps directly on frame 0 / initial open so it NEVER slides in from (0, 0), and settles immediately under F6.
+     */
+    public static final class TabIndicatorState {
+        private final NocturnalMotion.Spring1D xSpring = new NocturnalMotion.Spring1D(0.0f);
+        private final NocturnalMotion.Spring1D wSpring = new NocturnalMotion.Spring1D(0.0f);
+        private boolean initialized;
+
+        public void reset() {
+            initialized = false;
+            xSpring.snap(0.0f);
+            wSpring.snap(0.0f);
+        }
+
+        public void step(float targetX, float targetW, float dtSec, boolean lowMotion) {
+            if (targetW <= 0.0f) {
+                reset();
+                return;
+            }
+            if (!initialized || lowMotion) {
+                xSpring.snap(targetX);
+                wSpring.snap(targetW);
+                initialized = true;
+                return;
+            }
+            xSpring.step(targetX, dtSec, TAB_SPRING_OMEGA, TAB_SPRING_ZETA, false);
+            wSpring.step(targetW, dtSec, TAB_SPRING_OMEGA, TAB_SPRING_ZETA, false);
+        }
+
+        public float x() {
+            return xSpring.value();
+        }
+
+        public float width() {
+            return wSpring.value();
+        }
+
+        public boolean isInitialized() {
+            return initialized;
+        }
+    }
+
+    public static float evaluatePopoverAlpha(float presence01, boolean lowMotion) {
+        float p = Mth.clamp(presence01, 0.0f, 1.0f);
+        if (lowMotion) {
+            return p >= 0.5f ? 1.0f : 0.0f;
+        }
+        return DecoArt.easeOutCubic(p);
+    }
+
+    public static float evaluatePopoverScale(float presence01, boolean lowMotion) {
+        if (lowMotion) {
+            return 1.0f;
+        }
+        float eased = DecoArt.easeOutCubic(Mth.clamp(presence01, 0.0f, 1.0f));
+        return Mth.lerp(eased, POPOVER_MIN_SCALE, 1.0f);
+    }
 
     private static final int SCROLL_W = 4;
     private static final int SCROLL_MIN_THUMB = 16;
@@ -211,6 +275,80 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             String modeAndMapLabel,
             List<PassengerEntry> entries
     ) {
+    }
+
+    public static final int POPOVER_MIN_X = 8;
+    public static final int POPOVER_MIN_Y = 8;
+    public static final int POPOVER_RIGHT_MARGIN = 8;
+    public static final int POPOVER_BOTTOM_RESERVE = 32;
+
+    /** 纯函数求解的 {@code +N} 词条展开浮层边界，严格钳制于 {@code [8, screenW - 8] x [8, screenH - 32]}。 */
+    public record PopoverLayout(
+            int x,
+            int y,
+            int width,
+            int height,
+            int pad,
+            int headerBlockH,
+            int rowH,
+            int rowGap,
+            int visibleRows,
+            boolean placedBelow
+    ) {
+        public int right() {
+            return x + width;
+        }
+
+        public int bottom() {
+            return y + height;
+        }
+    }
+
+    public static PopoverLayout solvePopoverRect(
+            int screenW,
+            int screenH,
+            int cardX,
+            int cardY,
+            int cardW,
+            int cardH,
+            int modCount
+    ) {
+        int safeCount = Math.max(1, modCount);
+        int maxRight = Math.max(POPOVER_MIN_X + 64, screenW - POPOVER_RIGHT_MARGIN);
+        int maxBottom = Math.max(POPOVER_MIN_Y + 48, screenH - POPOVER_BOTTOM_RESERVE);
+        int maxAllowedW = Math.max(64, maxRight - POPOVER_MIN_X);
+        int maxAllowedH = Math.max(48, maxBottom - POPOVER_MIN_Y);
+
+        int width = Math.min(maxAllowedW, Math.min(168, Math.max(118, cardW - 12)));
+        int pad = 7;
+        int headerBlockH = 12;
+        int rowH = 15;
+        int rowGap = 3;
+        int visibleRows = safeCount;
+        int height = pad * 2 + headerBlockH + visibleRows * rowH + Math.max(0, visibleRows - 1) * rowGap;
+
+        if (height > maxAllowedH) {
+            pad = 5;
+            headerBlockH = 11;
+            rowH = 13;
+            rowGap = 2;
+            height = pad * 2 + headerBlockH + visibleRows * rowH + Math.max(0, visibleRows - 1) * rowGap;
+        }
+        if (height > maxAllowedH) {
+            rowH = 11;
+            rowGap = 2;
+            int availForRows = Math.max(rowH, maxAllowedH - pad * 2 - headerBlockH);
+            visibleRows = Math.max(1, Math.min(safeCount, (availForRows + rowGap) / (rowH + rowGap)));
+            height = Math.min(maxAllowedH,
+                    pad * 2 + headerBlockH + visibleRows * rowH + Math.max(0, visibleRows - 1) * rowGap);
+        }
+
+        int x = Mth.clamp(cardX + cardW - width, POPOVER_MIN_X, Math.max(POPOVER_MIN_X, maxRight - width));
+        int preferBelow = cardY + cardH + 3;
+        boolean placedBelow = (preferBelow >= POPOVER_MIN_Y) && (preferBelow + height <= maxBottom);
+        int rawY = placedBelow ? preferBelow : (cardY - height - 3);
+        int y = Mth.clamp(rawY, POPOVER_MIN_Y, Math.max(POPOVER_MIN_Y, maxBottom - height));
+        return new PopoverLayout(x, y, width, height, pad, headerBlockH, rowH, rowGap, visibleRows, placedBelow);
     }
 
     /** 交互命中结果（供 {@link ApplePassengerManifestScreen} 精确分发左键动作）。 */
@@ -474,11 +612,16 @@ public final class ApplePassengerManifestView implements AutoCloseable {
     private final Map<UUID, Boolean> knownEliminatedState = new HashMap<>();
     private final Map<UUID, Long> eliminationStampAtMs = new HashMap<>();
 
-    // +N 词条展开浮层状态
+    // +N 词条展开浮层状态（140ms ease-out 0.94->1.0 + 100ms 退场，F6 瞬时）
     private @Nullable UUID pinnedOverflowPlayerUuid;
     private @Nullable UUID hoveredOverflowPlayerUuid;
+    private @Nullable UUID displayedPopoverUuid;
+    private float popoverPresence;
     private int popoverX, popoverY, popoverW, popoverH;
     private final List<TagBounds> popoverTagBounds = new ArrayList<>();
+
+    // 顶栏筛选耳片 Spring1D 滑动黄铜游标状态
+    private final TabIndicatorState tabIndicator = new TabIndicatorState();
 
     // 顶栏筛选耳片缓存坐标
     private final int[] tabRectX = new int[FilterTab.values().length];
@@ -586,6 +729,8 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         pendingTooltipLines = null;
         pinnedOverflowPlayerUuid = null;
         hoveredOverflowPlayerUuid = null;
+        displayedPopoverUuid = null;
+        popoverPresence = 0.0f;
         keyboardFocusIndex = -1;
         knownEliminatedState.clear();
         eliminationStampAtMs.clear();
@@ -709,12 +854,15 @@ public final class ApplePassengerManifestView implements AutoCloseable {
     /** 首次开启 HUD 速览或直接进入界面时启动开卷时钟（若已在展示或半途反悔松手重按则平滑衔接，绝不闪烁重置）。 */
     public void ensureOpened(boolean playSound) {
         long now = Util.getMillis();
-        lightweight = ClientVisualPreferences.isLightweightInventory();
+        lightweight = ClientVisualPreferences.isLowMotionEnabled();
         boolean anim = !lightweight;
         if (openedAtMs < 0L) {
             openedAtMs = now;
             filterChangedAtMs = now;
             closingAtMs = -1L;
+            tabIndicator.reset();
+            popoverPresence = 0.0f;
+            displayedPopoverUuid = null;
             backdrop.onScreenOpened(anim);
             if (playSound && anim) {
                 ArchiveSounds.open();
@@ -790,6 +938,9 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         highlightedPlayerUuid = null;
         pinnedOverflowPlayerUuid = null;
         hoveredOverflowPlayerUuid = null;
+        displayedPopoverUuid = null;
+        popoverPresence = 0.0f;
+        tabIndicator.reset();
         keyboardFocusIndex = -1;
         geometry = null;
         pendingTooltipLines = null;
@@ -1436,7 +1587,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         perfRenderFrames++;
         Font font = mc.font;
         long now = Util.getMillis();
-        lightweight = ClientVisualPreferences.isLightweightInventory();
+        lightweight = ClientVisualPreferences.isLowMotionEnabled();
         motionScale = lightweight ? 0.0f : mc.options.screenEffectScale().get().floatValue();
         boolean anim = isAnimated();
 
@@ -1745,6 +1896,10 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         List<Integer> renderedWs = new ArrayList<>(tabs.size());
         List<FilterTab> renderedTabs = new ArrayList<>(tabs.size());
 
+        int activeTargetX = -1;
+        int activeTargetW = 0;
+        FilterTab activeTargetTab = activeFilter;
+
         for (FilterTab tab : tabs) {
             int ord = tab.ordinal();
             int cnt = filterCounts.getOrDefault(tab, 0);
@@ -1769,31 +1924,47 @@ public final class ApplePassengerManifestView implements AutoCloseable {
                     : (over ? 1.0f : 0.0f);
             float hv = filterTabHover[ord];
             boolean act = (tab == activeFilter);
+            if (act) {
+                activeTargetX = cursorX;
+                activeTargetW = w;
+                activeTargetTab = tab;
+            }
 
-            int accent = filterAccentColor(tab);
-            int topFill = act
-                    ? DecoArt.mix(0xFF1F3254, accent, 0.34f)
-                    : DecoArt.mix(DecoArt.PAPER_CARD_TOP, 0xFFEAD9B5, hv * 0.65f);
-            int botFill = act
-                    ? DecoArt.mix(0xFF121E36, accent, 0.22f)
-                    : DecoArt.mix(DecoArt.PAPER_CARD_BOT, 0xFFDCC598, hv * 0.65f);
-            int stroke = act ? DecoArt.BRASS_HI : DecoArt.mix(DecoArt.PAPER_RULE, DecoArt.BRASS_MID, hv);
-            float boxAlpha = overlay * (act ? 0.96f : (0.62f + 0.34f * interactiveT));
+            // Recessed paper tab slot (sliding Spring1D Antique-Brass capsule renders smoothly over active slot below)
+            int topFill = DecoArt.mix(DecoArt.PAPER_CARD_TOP, 0xFFEAD9B5, hv * 0.65f);
+            int botFill = DecoArt.mix(DecoArt.PAPER_CARD_BOT, 0xFFDCC598, hv * 0.65f);
+            int stroke = DecoArt.mix(DecoArt.PAPER_RULE, DecoArt.BRASS_MID, hv);
+            float boxAlpha = overlay * (0.62f + 0.34f * interactiveT);
 
             DecoArt.softChamferBox(tg, cursorX, geo.toolbarY(), w, tabH, 2.2f,
                     DecoArt.a(topFill, boxAlpha),
                     DecoArt.a(botFill, boxAlpha),
                     DecoArt.a(stroke, boxAlpha), overlay);
-            if (act) {
-                tg.rect(cursorX + 3.0f, geo.toolbarY() + tabH - 1.5f, cursorX + w - 3.0f, geo.toolbarY() + tabH - 0.5f,
-                        DecoArt.a(DecoArt.BRASS_HI, 0.92f * overlay));
-            }
 
             renderedLabels.add(comp);
             renderedXs.add(cursorX);
             renderedWs.add(w);
             renderedTabs.add(tab);
             cursorX += w + gap;
+        }
+
+        // Smooth <= 2ms sub-stepped Spring1D sliding Antique-Brass capsule & underline (frame-0 snapped, F6 instant)
+        if (activeTargetW > 0) {
+            tabIndicator.step(activeTargetX, activeTargetW, dt, !anim);
+            float indX = tabIndicator.x();
+            float indW = Math.max(16.0f, tabIndicator.width());
+            int accent = filterAccentColor(activeTargetTab);
+            int actTop = DecoArt.mix(0xFF1F3254, accent, 0.34f);
+            int actBot = DecoArt.mix(0xFF121E36, accent, 0.22f);
+            float actAlpha = overlay * 0.96f;
+            DecoArt.softChamferBox(tg, indX, geo.toolbarY(), indW, tabH, 2.2f,
+                    DecoArt.a(actTop, actAlpha),
+                    DecoArt.a(actBot, actAlpha),
+                    DecoArt.a(DecoArt.BRASS_HI, actAlpha), overlay);
+            tg.rect(indX + 3.0f, geo.toolbarY() + tabH - 1.6f, indX + indW - 3.0f, geo.toolbarY() + tabH - 0.5f,
+                    DecoArt.a(DecoArt.BRASS_HI, 0.95f * overlay));
+        } else {
+            tabIndicator.reset();
         }
 
         // 右侧拼音检索框底衬
@@ -2002,19 +2173,21 @@ public final class ApplePassengerManifestView implements AutoCloseable {
                     os, DecoArt.a(0xFFA6F4C5, alpha), false);
         }
 
-        // 乘员姓名（长名字先微缩字号再进入省略号裁切，兼顾完整可读性）
+        // 乘员姓名（长名字先微缩字号再进入 "..." 省略号裁切，严格留出右侧信号柱与撕票线净空）
         MutableComponent rawName = Component.literal(entry.name());
         if (entry.self() || entry.possessedTarget()) {
             rawName = rawName.withStyle(ChatFormatting.BOLD);
         }
         float preferredNameSc = TicketArt.crisp(w < 184 ? 0.76f : 0.86f);
-        float nameSc = (w >= 184 && font.width(rawName) * preferredNameSc > sub.nameMaxW())
-                ? TicketArt.crisp(0.74f)
+        float fallbackCompactSc = TicketArt.crisp(w < 184 ? 0.68f : 0.74f);
+        float safeNameBudget = Math.max(18.0f, sub.nameMaxW() - 1.5f);
+        float nameSc = (font.width(rawName) * preferredNameSc > safeNameBudget)
+                ? fallbackCompactSc
                 : preferredNameSc;
         int effectiveInkMain = !entry.alive() && !burgundy
                 ? DecoArt.mix(inkMain, DecoArt.PAPER_INK_MUTED, 0.35f)
                 : inkMain;
-        DecoArt.scaled(g, font, TicketArt.fit(font, rawName, sub.nameMaxW() / nameSc),
+        DecoArt.scaled(g, font, TicketArt.fitAsciiDots(font, rawName, safeNameBudget / nameSc),
                 sub.nameX(), sub.nameY(), nameSc, DecoArt.a(effectiveInkMain, alpha), false);
 
         // 4 阶复古黄铜电报延迟信号柱（交互态悬停显示精确 ms）
@@ -2177,7 +2350,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         float roleSc = TicketArt.crisp(sub.cardW() < 184 ? 0.74f : 0.82f);
         float availRoleW = Math.max(18.0f, (sub.roleChipX() + sub.roleChipW() - arrowReserve) - iconX);
         int roleInk = burgundy ? DecoArt.BURGUNDY_INK : DecoArt.mix(DecoArt.PAPER_INK_TITLE, wax, 0.28f);
-        DecoArt.scaled(g, font, TicketArt.fit(font, roleName, availRoleW / roleSc),
+        DecoArt.scaled(g, font, TicketArt.fitAsciiDots(font, roleName, availRoleW / roleSc),
                 iconX, midY - 4.0f * roleSc + 0.3f, roleSc,
                 DecoArt.a(roleInk, alpha), false);
 
@@ -2222,7 +2395,8 @@ public final class ApplePassengerManifestView implements AutoCloseable {
     private static void drawSingleBaggageTag(GuiGraphics g, Font font, SREModifier mod,
                                              int x, int y, int w, int h,
                                              float hover, boolean onBurgundy, float alpha, boolean anim) {
-        float tiltDeg = anim ? (-2.2f * (1.0f - hover)) : 0.0f;
+        // Keep baggage tags strictly horizontal (0 deg) so 1px borders never suffer sawtooth pixel aliasing
+        float tiltDeg = 0.0f;
         float liftY = -1.0f * hover;
         float pivotX = x + 4.0f;
         float pivotY = y + h * 0.5f + liftY;
@@ -2268,9 +2442,12 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             Component name = RoleUtils.getModifierName(mod);
             Component clean = Component.literal(name != null ? name.getString() : "?");
             float avail = Math.max(8.0f, (w - 2.5f) - textX);
-            DecoArt.scaled(g, font, TicketArt.fit(font, clean, avail / sc),
-                    textX, (h - 8.0f * sc) * 0.5f + 0.3f, sc,
-                    DecoArt.a(DecoArt.mix(DecoArt.PAPER_INK_TITLE, wax, 0.30f), alpha), false);
+            int tagTextCol = DecoArt.a(DecoArt.mix(DecoArt.PAPER_INK_TITLE, wax, 0.30f), alpha);
+            if (NocturnalMotion.isSafeTextAlpha(tagTextCol)) {
+                DecoArt.scaled(g, font, TicketArt.fitAsciiDots(font, clean, avail / sc),
+                        textX, (h - 8.0f * sc) * 0.5f + 0.3f, sc,
+                        tagTextCol, false);
+            }
         } finally {
             g.pose().popPose();
         }
@@ -2304,14 +2481,53 @@ public final class ApplePassengerManifestView implements AutoCloseable {
     private void renderOverflowModifierPopover(GuiGraphics g, Font font, int screenW, int screenH,
                                                int mx, int my, float dt, float overlay, boolean anim) {
         popoverTagBounds.clear();
-        UUID targetId = activePopoverTargetUuid();
-        if (targetId == null || geometry == null) {
+        if (geometry == null) {
+            displayedPopoverUuid = null;
+            popoverPresence = 0.0f;
             return;
         }
+
+        UUID wantedId = activePopoverTargetUuid();
+        // Keep hover-opened popover alive while cursor moves inside the open popover buffer box
+        if (wantedId == null && displayedPopoverUuid != null && popoverPresence > 0.05f
+                && inRect(mx, my, popoverX - 8, popoverY - 8, popoverW + 16, popoverH + 16)) {
+            wantedId = displayedPopoverUuid;
+            hoveredOverflowPlayerUuid = displayedPopoverUuid;
+        }
+
+        boolean dismissing;
+        UUID renderTargetId;
+        if (wantedId != null) {
+            dismissing = false;
+            if (!Objects.equals(displayedPopoverUuid, wantedId)) {
+                displayedPopoverUuid = wantedId;
+                popoverPresence = anim ? 0.08f : 1.0f;
+            } else {
+                popoverPresence = anim
+                        ? Math.min(1.0f, popoverPresence + dt / (POPOVER_OPEN_MS / 1000.0f))
+                        : 1.0f;
+            }
+            renderTargetId = displayedPopoverUuid;
+        } else {
+            if (displayedPopoverUuid == null || !anim) {
+                displayedPopoverUuid = null;
+                popoverPresence = 0.0f;
+                return;
+            }
+            dismissing = true;
+            popoverPresence = Math.max(0.0f, popoverPresence - dt / (POPOVER_CLOSE_MS / 1000.0f));
+            if (popoverPresence <= 0.004f) {
+                displayedPopoverUuid = null;
+                popoverPresence = 0.0f;
+                return;
+            }
+            renderTargetId = displayedPopoverUuid;
+        }
+
         int cardIdx = -1;
         PassengerEntry targetEntry = null;
         for (int i = 0; i < filteredEntries.size(); i++) {
-            if (filteredEntries.get(i).uuid().equals(targetId)) {
+            if (filteredEntries.get(i).uuid().equals(renderTargetId)) {
                 cardIdx = i;
                 targetEntry = filteredEntries.get(i);
                 break;
@@ -2319,63 +2535,83 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         }
         if (targetEntry == null || targetEntry.visibleModifiers().size() < 3) {
             pinnedOverflowPlayerUuid = null;
+            displayedPopoverUuid = null;
+            popoverPresence = 0.0f;
             return;
         }
 
         int cardX = geometry.cardX(cardIdx);
         int cardY = Math.round(geometry.gridY() + geometry.cardLocalY(cardIdx) - scroll);
         List<SREModifier> mods = targetEntry.visibleModifiers();
-        int rowH = 15;
-        int rowGap = 3;
-        int pad = 7;
-        popoverW = Math.min(168, Math.max(118, geometry.cardW() - 12));
-        popoverH = pad * 2 + 12 + mods.size() * rowH + Math.max(0, mods.size() - 1) * rowGap;
-        popoverX = Mth.clamp(cardX + geometry.cardW() - popoverW, 8, screenW - popoverW - 8);
-        int preferBelow = cardY + geometry.cardH() + 3;
-        popoverY = (preferBelow + popoverH <= screenH - 8)
-                ? preferBelow
-                : Math.max(8, cardY - popoverH - 3);
+        PopoverLayout pop = solvePopoverRect(
+                screenW, screenH, cardX, cardY, geometry.cardW(), geometry.cardH(), mods.size());
+        int pad = pop.pad();
+        int rowH = pop.rowH();
+        int rowGap = pop.rowGap();
+        int visibleRows = Math.min(mods.size(), pop.visibleRows());
+        boolean placedBelow = pop.placedBelow();
+        popoverX = pop.x();
+        popoverY = pop.y();
+        popoverW = pop.width();
+        popoverH = pop.height();
 
-        // 若为仅悬停未固定且鼠标既不在 +N 标签也不在浮层缓冲框内，则收起
-        if (pinnedOverflowPlayerUuid == null
-                && !inRect(mx, my, popoverX - 8, popoverY - 8, popoverW + 16, popoverH + 16)) {
+        float popAlpha = evaluatePopoverAlpha(popoverPresence, !anim);
+        float effOverlay = Mth.clamp(overlay * popAlpha, 0.0f, 1.0f);
+        if (effOverlay <= 0.006f) {
             return;
         }
+        float popScale = evaluatePopoverScale(popoverPresence, !anim);
+        float anchorX = popoverX + popoverW - 14.0f;
+        float anchorY = placedBelow ? popoverY : (popoverY + popoverH);
 
         g.pose().pushPose();
         g.pose().translate(0.0f, 0.0f, 260.0f);
+        if (Math.abs(popScale - 1.0f) > 0.001f) {
+            g.pose().translate(anchorX, anchorY, 0.0f);
+            g.pose().scale(popScale, popScale, 1.0f);
+            g.pose().translate(-anchorX, -anchorY, 0.0f);
+        }
         try {
+            float shadowRight = Math.min(screenW - POPOVER_RIGHT_MARGIN, popoverX + popoverW + 2.5f);
+            float shadowBottom = Math.min(screenH - POPOVER_BOTTOM_RESERVE, popoverY + popoverH + 3.0f);
             GuiGeo bg = GuiGeo.begin(g);
-            bg.rect(popoverX + 2.5f, popoverY + 3.0f, popoverX + popoverW + 3.0f, popoverY + popoverH + 3.5f,
-                    DecoArt.a(0xFF050302, 0.52f * overlay));
+            if (shadowRight > popoverX + 2.5f && shadowBottom > popoverY + 3.0f) {
+                bg.rect(popoverX + 2.5f, popoverY + 3.0f, shadowRight, shadowBottom,
+                        DecoArt.a(0xFF050302, 0.52f * effOverlay));
+            }
             DecoArt.softChamferBox(bg, popoverX, popoverY, popoverW, popoverH, 3.0f,
-                    DecoArt.a(DecoArt.PAPER_TOP, 0.98f * overlay),
-                    DecoArt.a(DecoArt.PAPER_BOT, 0.98f * overlay),
-                    DecoArt.a(DecoArt.BRASS_BRIGHT, 0.95f * overlay), overlay);
+                    DecoArt.a(DecoArt.PAPER_TOP, 0.98f * effOverlay),
+                    DecoArt.a(DecoArt.PAPER_BOT, 0.98f * effOverlay),
+                    DecoArt.a(DecoArt.BRASS_BRIGHT, 0.95f * effOverlay), effOverlay);
             bg.end();
 
             Component hdr = Component.translatable("screen.habitrain_core.passenger_manifest.popover_title",
                     targetEntry.name(), mods.size());
             float hs = TicketArt.crisp(0.70f);
-            DecoArt.scaled(g, font, TicketArt.fit(font, hdr, (popoverW - pad * 2) / hs),
-                    popoverX + pad, popoverY + 5.0f, hs,
-                    DecoArt.a(DecoArt.PAPER_INK_SEPIA, overlay), false);
+            int hdrColor = DecoArt.a(DecoArt.PAPER_INK_SEPIA, effOverlay);
+            if (NocturnalMotion.isSafeTextAlpha(hdrColor)) {
+                DecoArt.scaled(g, font, TicketArt.fitAsciiDots(font, hdr, (popoverW - pad * 2) / hs),
+                        popoverX + pad, popoverY + Math.max(3.5f, pad - 2.0f), hs,
+                        hdrColor, false);
+            }
 
-            int ry = popoverY + pad + 11;
-            for (int i = 0; i < mods.size(); i++) {
+            int ry = popoverY + pad + pop.headerBlockH() - 1;
+            for (int i = 0; i < visibleRows; i++) {
                 SREModifier mod = mods.get(i);
                 int rx = popoverX + pad;
                 int rw = popoverW - pad * 2;
                 TagBounds tb = new TagBounds(rx, ry, rw, rowH, mod, 0);
-                popoverTagBounds.add(tb);
+                if (!dismissing) {
+                    popoverTagBounds.add(tb);
+                }
 
                 String hvKey = "pop#" + targetEntry.uuid() + "#" + i;
-                boolean over = tb.contains(mx, my);
+                boolean over = !dismissing && tb.contains(mx, my);
                 float hv = modifierTagHoverMap.getOrDefault(hvKey, 0.0f);
                 hv = anim ? DecoArt.approach(hv, over ? 1.0f : 0.0f, dt, 22.0f) : (over ? 1.0f : 0.0f);
                 modifierTagHoverMap.put(hvKey, hv);
 
-                drawSingleBaggageTag(g, font, mod, rx, ry, rw, rowH, hv, false, overlay, anim);
+                drawSingleBaggageTag(g, font, mod, rx, ry, rw, rowH, hv, false, effOverlay, anim);
                 if (over) {
                     pendingTooltipLines = buildModifierTooltip(mod);
                     pendingTooltipAccent = RoleArchiveCatalog.waxColorOnPaper(mod);
@@ -2710,6 +2946,19 @@ public final class ApplePassengerManifestView implements AutoCloseable {
 
     public boolean hasPinnedOverflow() {
         return pinnedOverflowPlayerUuid != null;
+    }
+
+    /** 审计与边界压测专用：将 40 人舱单直接滚动至指定归一化位置并立即固定打开指定乘员的 {@code +N} 词条浮层。 */
+    public void setAuditScrollAndPopover(int screenW, int screenH, float normalizedScroll01, @Nullable UUID popoverUuid) {
+        ManifestGeometry geo = solveGeometry(screenW, screenH, filteredEntries.size());
+        this.geometry = geo;
+        this.maxScroll = geo.maxScrollFor(filteredEntries.size());
+        float clampedScroll = Mth.clamp(normalizedScroll01, 0.0f, 1.0f) * this.maxScroll;
+        this.targetScroll = clampedScroll;
+        this.scroll = clampedScroll;
+        this.pinnedOverflowPlayerUuid = popoverUuid;
+        this.displayedPopoverUuid = popoverUuid;
+        this.popoverPresence = popoverUuid != null ? 1.0f : 0.0f;
     }
 
     private @Nullable PassengerEntry findFilteredByUuid(UUID id) {

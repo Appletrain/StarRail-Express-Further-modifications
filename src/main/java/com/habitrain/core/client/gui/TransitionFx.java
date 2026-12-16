@@ -12,8 +12,8 @@ import net.minecraft.util.Mth;
  * 0..1 进度驱动，因此可在车票平移、旋转、缩放等任意 pose 下复用。</p>
  */
 final class TransitionFx {
-    /** 字体在 alpha &lt; 4 时会被强制改成不透明，低于此值直接跳过绘制，避免闪白。 */
-    private static final int MIN_TEXT_ALPHA = 6;
+    /** 字体在极低 alpha 时会被强制改成不透明，低于 8 直接跳过绘制，避免闪白。 */
+    private static final int MIN_TEXT_ALPHA = NocturnalMotion.MIN_SAFE_TEXT_ALPHA;
     /** 同排双语标签的字距与间隔。 */
     private static final float INLINE_TRACKING = 0.8f;
     private static final float INLINE_GAP = 4.0f;
@@ -81,7 +81,7 @@ final class TransitionFx {
     }
 
     /**
-     * 宽字距单行（双语副标题用）：字符等距排开、整体居中，入场方式与 {@link #drawReveal} 相同。
+     * 宽字距单行（双语副标题用）：字符等距排开、整体居中。
      */
     static void drawTracked(GuiGraphics g, Font font, String text, float centerX, float top, float scale,
                             float tracking, int color, float progress, float rise) {
@@ -135,7 +135,7 @@ final class TransitionFx {
         float labelW = font.width(label);
         float total = inlinePairWidth(font, label, secondary, secondaryScale);
         float startX = centerX - total / 2.0f;
-        if (((color >>> 24) & 0xFF) >= MIN_TEXT_ALPHA) {
+        if (NocturnalMotion.isSafeTextAlpha(color)) {
             g.drawString(font, label, Math.round(startX), y, color, shadow);
         }
         if (secondary == null || secondary.isBlank()) {

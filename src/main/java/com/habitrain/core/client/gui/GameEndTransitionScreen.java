@@ -24,6 +24,7 @@ import java.util.UUID;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -188,15 +189,51 @@ public final class GameEndTransitionScreen extends Screen {
                 payload != null && !payload.environmentReady());
     }
 
+    public static boolean isOccupyingScreen() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc != null && mc.screen instanceof GameEndTransitionScreen;
+    }
+
+    static boolean shouldYieldLobbyTopHud(
+            boolean gameEndOverlayActive,
+            boolean screenIsGameEnd,
+            boolean auditEndRosterPreviewActive) {
+        return gameEndOverlayActive || screenIsGameEnd || auditEndRosterPreviewActive;
+    }
+
+    public static boolean shouldYieldLobbyTopHud() {
+        return shouldYieldLobbyTopHud(
+                GameEndOverlayState.isActive(),
+                isOccupyingScreen(),
+                GameEndOverlayState.isAuditEndRosterPreviewActive());
+    }
+
+    static boolean resolveReducedMotion(boolean lowMotionPref, boolean lightweightInventory, double screenEffectScale) {
+        return lowMotionPref || lightweightInventory || screenEffectScale <= 0.01;
+    }
+
+    private boolean currentReducedMotion() {
+        double effectScale = (this.minecraft != null && this.minecraft.options != null)
+                ? this.minecraft.options.screenEffectScale().get()
+                : 1.0;
+        return resolveReducedMotion(
+                ClientVisualPreferences.isLowMotionEnabled(),
+                ClientVisualPreferences.isLightweightInventory(),
+                effectScale);
+    }
+
     @Override
     protected void init() {
         super.init();
-        this.reducedMotion = ClientVisualPreferences.isLightweightInventory()
-                || (this.minecraft != null && this.minecraft.options != null
-                && this.minecraft.options.screenEffectScale().get() <= 0.01);
+        this.reducedMotion = this.currentReducedMotion();
+        if (this.reducedMotion) {
+            this.fire.clear();
+        }
         GameEndOverlayState.setActive(true);
         VoteLaunchOverlayState.scheduleGrace(0L);
-        this.audio.start();
+        if (!this.auditLocked) {
+            this.audio.start();
+        }
     }
 
     private void applyPayload(GameEndTransitionPayload payload) {
@@ -218,11 +255,18 @@ public final class GameEndTransitionScreen extends Screen {
         if (payload.customTitleJson() != null && !payload.customTitleJson().isBlank()) {
             this.customTitleJson = payload.customTitleJson();
         }
-        if (payload.mvpPlayers() != null && !payload.mvpPlayers().isEmpty()) {
-            if (this.mvpPlayers.isEmpty()) {
-                this.mvpAvailableAtMillis = Util.getMillis();
+        if (payload.mvpPlayers() != null) {
+            List<GameEndTransitionPayload.MvpPlayer> nonNullMvps = payload.mvpPlayers().stream()
+                    .filter(java.util.Objects::nonNull)
+                    .toList();
+            if (!nonNullMvps.isEmpty()) {
+                if (this.mvpPlayers.isEmpty()) {
+                    this.mvpAvailableAtMillis = Util.getMillis();
+                }
+                this.mvpPlayers = List.copyOf(nonNullMvps);
+            } else {
+                this.mvpPlayers = List.of();
             }
-            this.mvpPlayers = List.copyOf(payload.mvpPlayers());
         }
         if (payload.environmentReady()) {
             this.environmentReady = true;
@@ -246,6 +290,61 @@ public final class GameEndTransitionScreen extends Screen {
         this.applyPayload(payload);
     }
 
+    private boolean auditLocked;
+    private long auditElapsedMs;
+    private long auditMvpElapsedMs = -1L;
+    private long auditExitElapsedMs = -1L;
+    private boolean auditFirePrewarmPending;
+
+    public static GameEndTransitionScreen createAuditEndScreen(
+            GameEndTransitionPayload payload,
+            long elapsedMs,
+            long mvpElapsedMs,
+            long exitElapsedMs) {
+        GameEndTransitionScreen screen = new GameEndTransitionScreen(payload);
+        screen.lockForAudit(elapsedMs, mvpElapsedMs, exitElapsedMs);
+        return screen;
+    }
+
+    public void lockForAudit(long elapsedMs, long mvpElapsedMs, long exitElapsedMs) {
+        boolean changedExit = !this.auditLocked || this.auditExitElapsedMs != exitElapsedMs;
+        this.auditLocked = true;
+        this.auditElapsedMs = elapsedMs;
+        this.auditMvpElapsedMs = mvpElapsedMs;
+        this.auditExitElapsedMs = exitElapsedMs;
+        if (changedExit) {
+            this.fire.clear();
+            this.auditFirePrewarmPending = exitElapsedMs > BURN_AT;
+        }
+        this.stopSettlementAudio();
+        this.applyAuditSeekTimestamps(Util.getMillis());
+    }
+
+    public void clearAuditLock() {
+        this.auditLocked = false;
+        this.auditFirePrewarmPending = false;
+    }
+
+    public boolean isAuditLocked() {
+        return this.auditLocked;
+    }
+
+    int liveFireParticleCountForTest() {
+        return this.fire.liveParticleCount();
+    }
+
+    private void applyAuditSeekTimestamps(long now) {
+        this.startedAtMillis = now - this.auditElapsedMs;
+        if (this.auditMvpElapsedMs >= 0L) {
+            // Ensure mvpStageStartMillis() == max(startedAt + MVP_DATA_AT, mvpAvailableAt) == now - auditMvpElapsedMs
+            this.mvpAvailableAtMillis = now - this.auditMvpElapsedMs;
+        } else {
+            this.mvpAvailableAtMillis = 0L;
+        }
+        this.exitStarted = this.auditExitElapsedMs >= 0L;
+        this.exitStartAtMillis = this.auditExitElapsedMs >= 0L ? now - this.auditExitElapsedMs : 0L;
+    }
+
     /** 仅供离线视觉自测定位精确结算帧与预热火线粒子（生产运行期不调用）。 */
     void seekForSelfTest(long elapsedMs, long mvpElapsedMs, long exitElapsedMs) {
         long now = Util.getMillis();
@@ -259,6 +358,10 @@ public final class GameEndTransitionScreen extends Screen {
 
     @Override
     public void tick() {
+        if (this.auditLocked) {
+            this.applyAuditSeekTimestamps(Util.getMillis());
+            return;
+        }
         long now = Util.getMillis();
         if (!this.exitStarted) {
             long minExitAt = this.mvpPlayers.isEmpty()
@@ -291,15 +394,24 @@ public final class GameEndTransitionScreen extends Screen {
         if (this.width <= 0 || this.height <= 0) {
             return;
         }
+        this.reducedMotion = this.currentReducedMotion();
+        if (this.reducedMotion) {
+            this.fire.clear();
+        }
         long now = Util.getMillis();
+        if (this.auditLocked) {
+            this.applyAuditSeekTimestamps(now);
+        }
         long elapsed = now - this.startedAtMillis;
         long mvpElapsed = this.mvpPlayers.isEmpty() ? NO_MVP : now - this.mvpStageStartMillis();
-        float dt = this.lastFrameMillis == 0L ? 0.0f : Mth.clamp((now - this.lastFrameMillis) / 1000.0f, 0.0f, 0.05f);
+        float dt = this.lastFrameMillis == 0L ? 0.016f : Mth.clamp((now - this.lastFrameMillis) / 1000.0f, 0.0f, 0.05f);
         this.lastFrameMillis = now;
         long exitElapsed = this.exitStarted ? now - this.exitStartAtMillis : 0L;
         float age = this.exitStarted ? TransitionFx.easeInOutCubic(exitElapsed / (float) AGE_MILLIS) : 0.0f;
         float burn = this.exitStarted ? burnProgress(exitElapsed) : 0.0f;
-        this.playSounds(now, elapsed, mvpElapsed, exitElapsed);
+        if (!this.auditLocked) {
+            this.playSounds(now, elapsed, mvpElapsed, exitElapsed);
+        }
         float exposure = this.reducedMotion ? 1.0f : this.exposure(elapsed, mvpElapsed);
 
         // 电影呼吸留白：将票面占比从 ~93% 收敛至约 85%x84%（紧凑档保留安全下限），为车票外置交互提示与光影留足画框
@@ -340,11 +452,18 @@ public final class GameEndTransitionScreen extends Screen {
         g.pose().translate(0.0f, 0.0f, LAYER_Z);
         if (cover > 0.005f) {
             GuiGeo veil = GuiGeo.begin(g);
-            veil.rect(0, 0, this.width, this.height, RailArt.a(VOID, cover * (0.94f + 0.06f * (1.0f - exposure))));
-            // 四周零重叠斜接暗角：在燃烧中段压住画框边缘亮度，烘托中央碳化火线
+            float baseVeilAlpha = cover * (0.94f + 0.06f * (1.0f - exposure));
+            // 烧穿开窗期（burn > 0.06）温和打开画面中央暗幕孔径，让底层 3D 车厢/车站实景从烧穿破洞中清晰透出，外框暗角继续托住火线反差
+            float centerOpen = this.exitStarted ? 0.36f * smoothstep(0.06f, 0.56f, burn) : 0.0f;
+            int centerVeil = RailArt.a(VOID, baseVeilAlpha * (1.0f - centerOpen));
+            int edgeVeil = RailArt.a(VOID, baseVeilAlpha);
+            float ew = this.width * 0.18f;
+            float eh = this.height * 0.22f;
+            veil.rect(ew, eh, this.width - ew, this.height - eh, centerVeil);
+            drawMiteredRing(veil, this.width, this.height, ew, eh, edgeVeil, centerVeil);
             int rimDark = RailArt.a(0xFF03050C, Math.min(0.55f, cover * 0.42f));
             int rimClear = RailArt.a(0xFF03050C, 0.0f);
-            drawMiteredRing(veil, this.width, this.height, this.width * 0.18f, this.height * 0.22f, rimDark, rimClear);
+            drawMiteredRing(veil, this.width, this.height, ew, eh, rimDark, rimClear);
             veil.end();
             if (!this.reducedMotion) {
                 GuiGeo glow = GuiGeo.glow(g);
@@ -389,7 +508,8 @@ public final class GameEndTransitionScreen extends Screen {
             shader.safeGetUniform("Seed").set(this.fireSeed);
             // 纪念车票不撕角、火势全亮（残票会改这两项，这里每帧复位）
             shader.safeGetUniform("Tear").set(1.0f, 0.0f, 0.0f, 0.0f);
-            shader.safeGetUniform("Smolder").set(1.0f);
+            // F6 低动效模式下关闭火线闪烁与炽白火核（Smolder=0），仅以沉稳哑光碳化边缘溶出底层实景
+            shader.safeGetUniform("Smolder").set(this.reducedMotion ? 0.0f : 1.0f);
             // 一盏吊灯挂在票面上方，随车厢缓缓晃动
             shader.safeGetUniform("Lamp").set(0.42f + 0.05f * Mth.sin(seconds * 0.8f), -0.15f, 1.05f, 0.64f * lampIn);
             shader.safeGetUniform("Exposure").set(exposure);
@@ -407,11 +527,20 @@ public final class GameEndTransitionScreen extends Screen {
             this.renderPulse(g, this.pulse(elapsed, mvpElapsed) * (1.0f - age));
         }
 
-        // 5) 火光、微卷炭灰与火星（传入 cover 使火光随背景变亮自动收敛）
-        if (!this.reducedMotion) {
-            this.fire.update(dt, burn, this.exitStarted && shader != null, this.sheet, aspect, th / 400.0f);
+        // 5) 火光、微卷炭灰与火星（严格受 !reducedMotion 与 !ClientVisualPreferences.isLowMotionEnabled() 双重门控）
+        if (!this.reducedMotion && !ClientVisualPreferences.isLowMotionEnabled()) {
+            if (this.auditFirePrewarmPending && this.exitStarted && burn > 0.0f) {
+                this.auditFirePrewarmPending = false;
+                for (int step = 0; step < 16; step++) {
+                    this.fire.update(0.028f, burn, shader != null, false, this.sheet, aspect, th / 400.0f);
+                }
+            }
+            this.fire.update(dt, burn, this.exitStarted && shader != null, false, this.sheet, aspect, th / 400.0f);
             float embers = 1.0f - TransitionFx.clamp01((exitElapsed - (EXIT_MILLIS - EMBER_FADE_MILLIS)) / (float) EMBER_FADE_MILLIS);
             this.fire.render(g, Mth.sin(Mth.clamp(burn, 0.0f, 1.0f) * Mth.PI) * 0.6f + 0.4f, embers, cover);
+        } else {
+            this.auditFirePrewarmPending = false;
+            this.fire.clear();
         }
 
         // 6) Diegetic 外置跳过提示：置于车票外部屏幕右下角暗幕中，保持实物车票纯粹感
@@ -447,7 +576,7 @@ public final class GameEndTransitionScreen extends Screen {
         float appearFrom = this.reducedMotion ? 120.0f : (float) FLIGHT_MILLIS;
         float hintIn = TransitionFx.clamp01((elapsed - appearFrom) / 420.0f);
         if (this.exitStarted) {
-            hintIn *= 1.0f - TransitionFx.clamp01(exitElapsed / 180.0f);
+            hintIn *= 1.0f - TransitionFx.clamp01((exitElapsed - (EXIT_MILLIS - 480L)) / 360.0f);
         }
         if (hintIn <= 0.02f) {
             return;
@@ -472,7 +601,7 @@ public final class GameEndTransitionScreen extends Screen {
         float crumple = 0.0045f * age;
         if (elapsed >= FLIGHT_MILLIS + SETTLE_MILLIS) {
             PaperSheet.Pose rest = PaperSheet.Pose.rest(restX, restY).withCrumple(crumple);
-            float shake = Math.max(shake(elapsed - STAMP_AT), shake(mvpElapsed - REVEALED_AT));
+            float shake = evaluateHeartbeatShake(elapsed, mvpElapsed, this.reducedMotion);
             if (shake <= 0.0f) {
                 return rest;
             }
@@ -517,7 +646,14 @@ public final class GameEndTransitionScreen extends Screen {
                 elapsed * 0.011f, twist, hinge, hingeAt, crumple);
     }
 
-    /** 心跳的一震：瞬间顶到 3.5 像素，随即衰减。 */
+    /** 心跳的一震：瞬间顶到 3.5 像素，随即衰减；F6 低动效下严格归零。 */
+    static float evaluateHeartbeatShake(long elapsed, long mvpElapsed, boolean reducedMotion) {
+        if (reducedMotion) {
+            return 0.0f;
+        }
+        return Math.max(shake(elapsed - STAMP_AT), shake(mvpElapsed - REVEALED_AT));
+    }
+
     private static float shake(long since) {
         if (since < 0L || since > 320L) {
             return 0.0f;
@@ -536,7 +672,7 @@ public final class GameEndTransitionScreen extends Screen {
     }
 
     /** 起火后火势略微加快，整体接近匀速地烧过票面。 */
-    private static float burnProgress(long exitElapsed) {
+    static float burnProgress(long exitElapsed) {
         float t = TransitionFx.clamp01((exitElapsed - BURN_AT) / (float) BURN_MILLIS);
         return t <= 0.0f ? 0.0f : (float) Math.pow(t, 1.15f);
     }
@@ -626,21 +762,24 @@ public final class GameEndTransitionScreen extends Screen {
             return;
         }
         if (!this.exitStarted) {
-            float[] flutterAt = {0.04f, 0.3f, 0.62f};
-            for (int i = 0; i < flutterAt.length; i++) {
-                if (this.cue("flutter" + i, elapsed >= FLIGHT_MILLIS * flutterAt[i])) {
-                    this.audio.effect(GameEndAudio.Effect.PAPER, 0.88f + 0.07f * i, 0.43f);
-                }
+            if (this.cue("flutter0", elapsed >= FLIGHT_MILLIS * 0.04f)) {
+                this.audio.effect(GameEndAudio.Effect.PAPER, 0.88f, 0.204f);
+            }
+            if (this.cue("flutter1", elapsed >= FLIGHT_MILLIS * 0.30f)) {
+                this.audio.effect(GameEndAudio.Effect.PAPER, 0.95f, 0.180f);
+            }
+            if (this.cue("flutter2", elapsed >= FLIGHT_MILLIS * 0.62f)) {
+                this.audio.effect(GameEndAudio.Effect.PAPER, 1.0f, 0.190f);
             }
             if (this.cue("scrap", elapsed >= 650L)) {
-                this.audio.effect(GameEndAudio.Effect.PAPER, 0.72f, 0.30f);
+                this.audio.effect(GameEndAudio.Effect.PAPER, 0.72f, 0.132f);
             }
             if (this.cue("land", elapsed >= FLIGHT_MILLIS - 40L)) {
-                this.audio.effect(GameEndAudio.Effect.LAND, 1.0f, 0.57f);
+                this.audio.effect(GameEndAudio.Effect.LAND, 1.0f, 0.316f);
             }
             if (this.cue("stamp", elapsed >= STAMP_AT)) {
-                this.audio.reveal();
-                this.audio.effect(GameEndAudio.Effect.STAMP, 1.0f, 0.82f);
+                this.audio.reveal(!this.mvpPlayers.isEmpty());
+                this.audio.effect(GameEndAudio.Effect.STAMP, 1.0f, 0.316f);
             }
             if (usesBloodDrips(this.winStatusName, this.customWinnerId, this.customWinnerColor)) {
                 if (this.cue("drip0", elapsed >= DRIP_AT + 700L)) {
@@ -650,21 +789,21 @@ public final class GameEndTransitionScreen extends Screen {
                     this.audio.effect(SoundEvents.POINTED_DRIPSTONE_DRIP_WATER, 0.45f, 0.29f);
                 }
             }
-            if (this.cue("figure", mvpElapsed >= FIGURE_AT)) {
-                this.audio.beginFigure(now);
+            if (this.cue("mvpPiano", mvpElapsed >= 0L)) {
+                this.audio.beginMvp(now);
             }
             long sinceReveal = mvpElapsed - REVEALED_AT;
             if (this.cue("revealed", sinceReveal >= 0L && sinceReveal < REVEAL_SECOND_BEAT_MILLIS)) {
-                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.70f);
+                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.402f);
             }
             if (this.cue("revealed2", sinceReveal >= REVEAL_SECOND_BEAT_MILLIS
                     && sinceReveal < 2L * REVEAL_SECOND_BEAT_MILLIS)) {
-                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.46f);
+                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.278f);
             }
             return;
         }
         if (this.cue("crumple", exitElapsed < BURN_AT)) {
-            this.audio.effect(GameEndAudio.Effect.PAPER, 0.67f, 0.57f);
+            this.audio.effect(GameEndAudio.Effect.PAPER, 0.67f, 0.278f);
         }
         if (this.cue("ignite", exitElapsed >= BURN_AT && exitElapsed < BURN_AT + BURN_MILLIS)) {
             this.audio.ignite();
@@ -828,14 +967,28 @@ public final class GameEndTransitionScreen extends Screen {
             this.renderFigureLayer(g, s, mvpElapsed);
             this.renderMvpLayout(g, s, p, left, right, unit, elapsed, mvpElapsed);
         } else {
-            float area = s.h() - in - b;
-            this.renderWinBlock(g, p, b, left + span / 2.0f, b + area * 0.43f, span, unit, elapsed, true);
-            float thanksIn = TransitionFx.clamp01((elapsed - DETAILS_AT - 600L) / 700.0f);
+            NoMvpVerdictLayout verdictLayout = solveNoMvpVerdictLayoutForBody(
+                    b, in, s.bodyRight(), s.h(), this.winLine().getString());
+            Component headlineOverride = verdictLayout.hasDetailClause()
+                    ? Component.literal(verdictLayout.stampHeadline()).withStyle(this.winLine().getStyle())
+                    : null;
+            this.renderWinBlockWithOverride(
+                    g, p, b,
+                    verdictLayout.centerX(),
+                    verdictLayout.stampCenterY(),
+                    verdictLayout.maxStampWidth(),
+                    unit, elapsed, true,
+                    headlineOverride,
+                    true);
+            this.renderNoMvpChamberFiligreeAndDetail(g, verdictLayout, win, unit, elapsed);
+            float thanksIn = TransitionFx.clamp01((elapsed - DETAILS_AT - 260L) / 520.0f);
             Component thanks = Component.translatable("gameend.habitrain_core.ticket.thanks");
             float thanksScale = TicketArt.crisp(Math.max(0.58f, 0.56f * unit));
             // 暖香槟象牙色提亮感谢语（深午夜蓝底对比度 > 10:1，远高于 >= 4.5:1 无障碍标准）
-            TicketArt.drawCentered(g, this.font, TicketArt.fit(this.font, thanks, span / thanksScale), left + span / 2.0f,
-                    TicketArt.snap(b + area * 0.80f), thanksScale, TicketArt.fade(0xFFEBE0C8, thanksIn * 0.94f));
+            TicketArt.drawCentered(g, this.font, TicketArt.fit(this.font, thanks, verdictLayout.maxContentWidth() / thanksScale),
+                    verdictLayout.centerX(),
+                    TicketArt.snap(verdictLayout.thanksY()),
+                    thanksScale, TicketArt.fade(0xFFEBE0C8, thanksIn * 0.94f));
         }
 
         this.renderStub(g, s, p, unit, elapsed, mvpElapsed);
@@ -847,18 +1000,279 @@ public final class GameEndTransitionScreen extends Screen {
      * 胜方印章：胜方色双线章框 + 粗体胜方文字 + 另一种语言的副标题；盖下时弹簧过冲回弹并沿外框放射溅墨。
      * 次级特效按阵营分流：暗黑/击杀系阵营触发有机曲折渗墨，乘客/中立非血腥阵营改为斜向烫金箔微光扫过 + 烫金微尘飘散。
      */
+    public static final float NO_MVP_STAMP_SIDE_MARGIN_TOTAL = 28.0f;
+
+    public record NoMvpVerdictLayout(
+            String stampHeadline,
+            String customDetailClause,
+            float centerX,
+            float stampCenterY,
+            float detailPlaqueTopY,
+            float thanksY,
+            float maxContentWidth,
+            float maxStampWidth
+    ) {
+        public boolean hasDetailClause() {
+            return customDetailClause != null && !customDetailClause.isBlank();
+        }
+    }
+
+    public static float computeNoMvpMaxStampWidth(float mainBodyWidth) {
+        return Math.max(96.0f, mainBodyWidth - NO_MVP_STAMP_SIDE_MARGIN_TOTAL);
+    }
+
+    /**
+     * Splits an optional multi-line custom verdict string into a centered stamp headline
+     * and an optional centered lower detail clause so {@code No-MVP} tickets remain balanced and legible
+     * even on compact {@code 480x270} viewports.
+     */
+    public static String[] splitCustomVerdictText(@org.jetbrains.annotations.Nullable String rawTitle) {
+        if (rawTitle == null) {
+            return new String[]{"", ""};
+        }
+        String normalized = rawTitle.replace("\\r\\n", "\n").replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (normalized.isEmpty()) {
+            return new String[]{"", ""};
+        }
+        int nl = normalized.indexOf('\n');
+        if (nl >= 0) {
+            String head = normalized.substring(0, nl).trim();
+            String tail = normalized.substring(nl + 1).replace('\n', ' ').trim();
+            if (!head.isEmpty() && !tail.isEmpty()) {
+                return new String[]{head, tail};
+            }
+            return new String[]{!head.isEmpty() ? head : tail, ""};
+        }
+        return new String[]{normalized, ""};
+    }
+
+    public static NoMvpVerdictLayout solveNoMvpVerdictLayoutForBody(
+            float bandBottom,
+            float inset,
+            float bodyRight,
+            float ticketHeight,
+            @org.jetbrains.annotations.Nullable String rawWinLine
+    ) {
+        float mainBodyW = Math.max(124.0f, bodyRight - inset);
+        float maxStampW = computeNoMvpMaxStampWidth(mainBodyW);
+        float area = Math.max(80.0f, ticketHeight - inset - bandBottom);
+        float cx = inset + mainBodyW * 0.5f;
+        String[] parts = splitCustomVerdictText(rawWinLine);
+        boolean hasDetail = !parts[1].isBlank();
+        float stampCy = bandBottom + area * (hasDetail ? 0.39f : 0.43f);
+        float detailTopY = hasDetail ? (bandBottom + area * 0.61f) : -1.0f;
+        float thanksY = bandBottom + area * (hasDetail ? 0.855f : 0.80f);
+        return new NoMvpVerdictLayout(parts[0], parts[1], cx, stampCy, detailTopY, thanksY, maxStampW, maxStampW);
+    }
+
+    public static NoMvpVerdictLayout solveNoMvpVerdictLayout(
+            float bandBottom,
+            float left,
+            float right,
+            float ticketHeight,
+            float inset,
+            @org.jetbrains.annotations.Nullable String rawWinLine
+    ) {
+        float span = Math.max(96.0f, right - left);
+        float inferredMainBodyW = Math.max(span, (right + 8.0f) - inset);
+        float maxStampW = Math.max(span, computeNoMvpMaxStampWidth(inferredMainBodyW));
+        float area = Math.max(80.0f, ticketHeight - inset - bandBottom);
+        float cx = left + span * 0.5f;
+        String[] parts = splitCustomVerdictText(rawWinLine);
+        boolean hasDetail = !parts[1].isBlank();
+        float stampCy = bandBottom + area * (hasDetail ? 0.39f : 0.43f);
+        float detailTopY = hasDetail ? (bandBottom + area * 0.61f) : -1.0f;
+        float thanksY = bandBottom + area * (hasDetail ? 0.855f : 0.80f);
+        return new NoMvpVerdictLayout(parts[0], parts[1], cx, stampCy, detailTopY, thanksY, span, maxStampW);
+    }
+
+    private void renderNoMvpChamberFiligreeAndDetail(
+            GuiGraphics g, NoMvpVerdictLayout layout, int winArgb, float unit, long elapsed) {
+        float detailIn = TransitionFx.clamp01((elapsed - DETAILS_AT - 140L) / 460.0f);
+        if (detailIn <= 0.02f) {
+            return;
+        }
+        float cx = layout.centerX();
+        float maxW = layout.maxContentWidth();
+        if (layout.hasDetailClause()) {
+            float detailScale = TicketArt.crisp(Math.max(0.75f, 0.78f * unit));
+            float plaqueMaxW = Math.max(92.0f, maxW - 18.0f);
+            int wrapLogicalW = Math.max(64, (int) Math.floor((plaqueMaxW - 16.0f) / detailScale));
+            List<net.minecraft.util.FormattedCharSequence> wrapped =
+                    this.font.split(Component.literal(layout.customDetailClause()), wrapLogicalW);
+            int lineCount = Math.min(2, wrapped.size());
+            float lineH = 9.5f * detailScale;
+            float contentW = 0.0f;
+            for (int i = 0; i < lineCount; i++) {
+                contentW = Math.max(contentW, this.font.width(wrapped.get(i)) * detailScale);
+            }
+            float boxW = Math.min(plaqueMaxW, Math.max(120.0f, contentW + 20.0f));
+            float boxH = lineCount * lineH + 7.0f;
+            float boxX = cx - boxW * 0.5f;
+            float boxY = TicketArt.snap(layout.detailPlaqueTopY());
+
+            GuiGeo geo = GuiGeo.begin(g);
+            int fillTop = RailArt.a(0xFF0E1629, 0.72f * detailIn);
+            int fillBot = RailArt.a(0xFF090E1C, 0.80f * detailIn);
+            int rimCol = RailArt.a(TransitionFx.mixRgb(RailArt.BRASS, winArgb, 0.36f), 0.78f * detailIn);
+            NocturnalMotion.drawMiteredChamferFill(geo, boxX, boxY, boxW, boxH, 2.2f, fillTop, fillBot);
+            NocturnalMotion.drawMiteredChamferRing(geo, boxX, boxY, boxW, boxH, 2.2f, 0.65f, rimCol, rimCol);
+            float wingSpan = Math.min(22.0f, Math.max(0.0f, (maxW - boxW) * 0.5f - 8.0f));
+            if (wingSpan >= 6.0f) {
+                float midY = boxY + boxH * 0.5f;
+                geo.line(boxX - 4.0f - wingSpan, midY, boxX - 4.0f, midY, 0.55f, RailArt.a(RailArt.BRASS_DIM, 0.55f * detailIn));
+                geo.line(boxX + boxW + 4.0f, midY, boxX + boxW + 4.0f + wingSpan, midY, 0.55f, RailArt.a(RailArt.BRASS_DIM, 0.55f * detailIn));
+                geo.diamond(boxX - 4.0f, midY, 1.5f, 1.5f, RailArt.a(RailArt.BRASS_LIGHT, 0.80f * detailIn));
+                geo.diamond(boxX + boxW + 4.0f, midY, 1.5f, 1.5f, RailArt.a(RailArt.BRASS_LIGHT, 0.80f * detailIn));
+            }
+            geo.end();
+
+            int detailInk = TicketArt.fade(0xFFF3E7CE, detailIn * 0.95f);
+            for (int i = 0; i < lineCount; i++) {
+                net.minecraft.util.FormattedCharSequence seq = wrapped.get(i);
+                float lw = this.font.width(seq) * detailScale;
+                float lx = TicketArt.snap(cx - lw * 0.5f);
+                float ly = TicketArt.snap(boxY + 4.0f + i * lineH);
+                g.pose().pushPose();
+                g.pose().translate(lx, ly, 0.0f);
+                g.pose().scale(detailScale, detailScale, 1.0f);
+                g.drawString(this.font, seq, 0, 0, detailInk, false);
+                g.pose().popPose();
+            }
+        } else {
+            // Symmetrical antique-brass divider rule between centered victory stamp and thanks footer
+            float ruleY = TicketArt.snap(layout.thanksY() - 9.0f * unit);
+            float halfSpan = Math.min(72.0f * unit, maxW * 0.30f);
+            GuiGeo geo = GuiGeo.begin(g);
+            int lineCol = RailArt.a(RailArt.BRASS_DIM, 0.48f * detailIn);
+            int gemCol = RailArt.a(RailArt.BRASS_LIGHT, 0.78f * detailIn);
+            geo.line(cx - halfSpan, ruleY, cx - 5.0f, ruleY, 0.55f, lineCol);
+            geo.line(cx + 5.0f, ruleY, cx + halfSpan, ruleY, 0.55f, lineCol);
+            geo.diamond(cx, ruleY, 2.0f, 1.4f, gemCol);
+            geo.end();
+        }
+    }
+
+    static String clampStampSubtitle(
+            net.minecraft.client.gui.Font font, String sub, float textScale, float maxBoxWidth) {
+        if (sub == null || sub.isBlank()) {
+            return "";
+        }
+        float subScale = TicketArt.crispFor(sub, textScale * 0.42f);
+        if (subScale <= 0.0f) {
+            return "";
+        }
+        float availSubW = Math.max(24.0f, maxBoxWidth - TicketArt.STAMP_SUBTITLE_PAD);
+        if (TransitionFx.trackedWidth(font, sub, 1.4f) * subScale <= availSubW) {
+            return sub;
+        }
+        String trimmed = sub.trim();
+        while (trimmed.length() > 1) {
+            trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+            String candidate = trimmed + "...";
+            if (TransitionFx.trackedWidth(font, candidate, 1.4f) * subScale <= availSubW) {
+                return candidate;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Pure-JVM testable stamp width &amp; subtitle solver for No-MVP custom verdicts:
+     * evaluates the exact {@code maxStampW = mainBodyW - 28} budget across {@code 640x360} ({@code guiScale=3})
+     * and {@code 480x270} ({@code guiScale=4}) so custom subtitles like {@code "本局胜方 · DAWN SPECIAL OPERATIONS"}
+     * fit 100% untruncated alongside the bold headline.
+     */
+    public static boolean fitsFullNoMvpStampBudget(
+            int screenW,
+            int screenH,
+            double guiScale,
+            int boldHeadlineLogicalPx,
+            float trackedSubtitleLogicalPx
+    ) {
+        boolean compact = screenW <= 500 || screenH <= 285;
+        float marginX = Mth.clamp(screenW * (compact ? 0.072f : 0.075f), 18.0f, 72.0f);
+        float marginY = Mth.clamp(screenH * (compact ? 0.078f : 0.080f), 16.0f, 52.0f);
+        float tw = Math.max(1.0f, screenW - marginX * 2.0f);
+        float th = Math.max(1.0f, screenH - marginY * 2.0f);
+        TicketArt.Shape shape = TicketArt.Shape.of(tw, th, 0.8f);
+        float unit = Mth.clamp(shape.h() / 228.0f, 1.0f, 2.2f);
+        float mainBodyW = shape.bodyRight() - shape.inset();
+        float maxStampW = computeNoMvpMaxStampWidth(mainBodyW);
+
+        float textScale = quantizeCrispForScale(3.0f * unit, guiScale);
+        float minHeadlineScale = quantizeCrispForScale(0.75f, guiScale);
+        float minSubAssistScale = quantizeCrispForScale(1.5f, guiScale);
+        float step = (float) Math.max(0.5, 1.0 / Math.max(1.0, guiScale));
+
+        while (textScale > minHeadlineScale + 1.0e-4f) {
+            float mainBoxW = boldHeadlineLogicalPx * textScale + TicketArt.stampMainPad(textScale);
+            float subScale = quantizeCrispForScale(textScale * 0.42f, guiScale);
+            float subBoxW = trackedSubtitleLogicalPx * subScale + TicketArt.STAMP_SUBTITLE_PAD;
+            boolean mainOver = mainBoxW > maxStampW;
+            boolean subOver = subBoxW > maxStampW && textScale > minSubAssistScale + 1.0e-4f;
+            if (!mainOver && !subOver) {
+                break;
+            }
+            float next = quantizeCrispForScale(textScale - step, guiScale);
+            if (next >= textScale - 1.0e-4f) {
+                break;
+            }
+            textScale = Math.max(minHeadlineScale, next);
+        }
+        float finalSubScale = quantizeCrispForScale(textScale * 0.42f, guiScale);
+        float finalMainBoxW = boldHeadlineLogicalPx * textScale + TicketArt.stampMainPad(textScale);
+        float finalSubBoxW = trackedSubtitleLogicalPx * finalSubScale + TicketArt.STAMP_SUBTITLE_PAD;
+        return finalMainBoxW <= maxStampW + 1.0e-3f && finalSubBoxW <= maxStampW + 1.0e-3f;
+    }
+
+    private static float quantizeCrispForScale(float desiredScale, double guiScale) {
+        if (guiScale <= 0.0) {
+            return desiredScale;
+        }
+        double minimum = Math.min(1.0, 2.0 / guiScale);
+        return (float) Math.max(minimum, Math.max(1L, Math.round(desiredScale * guiScale)) / guiScale);
+    }
+
     private void renderWinBlock(GuiGraphics g, TicketArt.Palette p, float bandBottom, float cx, float cy,
                                 float maxWidth, float unit, long elapsed, boolean large) {
-        Component winText = this.winLine();
+        this.renderWinBlockWithOverride(g, p, bandBottom, cx, cy, maxWidth, unit, elapsed, large, null, false);
+    }
+
+    private void renderWinBlockWithOverride(GuiGraphics g, TicketArt.Palette p, float bandBottom, float cx, float cy,
+                                            float maxWidth, float unit, long elapsed, boolean large,
+                                            @org.jetbrains.annotations.Nullable Component headlineOverride,
+                                            boolean fullNoMvpStampBudget) {
+        Component winText = headlineOverride != null ? headlineOverride : this.winLine();
+        String rawSub = this.winSubtitle();
         float textScale = TicketArt.crisp((large ? 3.0f : 2.0f) * unit);
-        float limit = maxWidth - 30.0f;
-        while (textScale > TicketArt.crisp(1.0f) && this.font.width(winText) * textScale > limit) {
-            textScale = TicketArt.smallerCrisp(textScale);
+        float minStampTextScale = TicketArt.crisp(0.75f);
+        float minSubAssistScale = TicketArt.crisp(1.5f);
+        float maxStampBoxW = fullNoMvpStampBudget ? Math.max(96.0f, maxWidth) : Math.max(64.0f, maxWidth - 4.0f);
+        while (textScale > minStampTextScale + 1.0e-4f) {
+            float mainBoxW = this.font.width(winText.copy().withStyle(ChatFormatting.BOLD)) * textScale
+                    + TicketArt.stampMainPad(textScale);
+            boolean mainOver = mainBoxW > maxStampBoxW;
+            boolean subOver = fullNoMvpStampBudget
+                    && rawSub != null
+                    && !rawSub.isBlank()
+                    && rawSub.length() <= 48
+                    && textScale > minSubAssistScale + 1.0e-4f
+                    && TicketArt.stampBox(this.font, winText, rawSub, textScale)[0] > maxStampBoxW;
+            if (!mainOver && !subOver) {
+                break;
+            }
+            float next = TicketArt.smallerCrisp(textScale);
+            if (next >= textScale - 1.0e-4f) {
+                break;
+            }
+            textScale = Math.max(minStampTextScale, next);
         }
-        if (this.font.width(winText) * textScale > limit) {
-            winText = TicketArt.fit(this.font, winText, limit / textScale);
+        float headlineInnerLimit = Math.max(48.0f, maxStampBoxW - TicketArt.stampMainPad(textScale));
+        if (this.font.width(winText.copy().withStyle(ChatFormatting.BOLD)) * textScale > headlineInnerLimit) {
+            winText = TicketArt.fitAsciiDots(this.font, winText, headlineInnerLimit / textScale);
         }
-        String sub = this.winSubtitle();
+        String sub = clampStampSubtitle(this.font, rawSub, textScale, maxStampBoxW);
         float[] box = TicketArt.stampBox(this.font, winText, sub, textScale);
         float modeIn = TransitionFx.clamp01((elapsed - DETAILS_AT) / 420.0f);
         Component mode = this.modeLine();
@@ -880,8 +1294,13 @@ public final class GameEndTransitionScreen extends Screen {
         }
         float sc = this.reducedMotion ? 1.0f : TicketArt.stampSpringScale(slam, 2.05f);
         int ink = TransitionFx.mixRgb(this.winColor(), IVORY, 0.08f);
+        float stampAlpha = Math.min(1.0f, slam * 1.55f);
+        boolean bloodyVerdict = usesBloodDrips(this.winStatusName, this.customWinnerId, this.customWinnerColor);
+        int underGilt = bloodyVerdict ? 0xFFD49B42 : 0xFF8C621E;
+        TicketArt.stamp(g, this.font, cx + 0.85f, cy + 0.95f, winText, sub, textScale, sc, -4.0f, underGilt,
+                stampAlpha * 0.44f, p.paperTop(), 31);
         TicketArt.stamp(g, this.font, cx, cy, winText, sub, textScale, sc, -4.0f, ink,
-                Math.min(1.0f, slam * 1.55f), p.paperTop(), 31);
+                stampAlpha, p.paperTop(), 31);
         if (!this.reducedMotion) {
             long impactAt = STAMP_AT + (long) (STAMP_SLAM_MILLIS * 0.58f);
             TicketArt.inkSplash(g, cx, cy, box[0], box[1], -4.0f, ink, (elapsed - impactAt) / 460.0f, 57);
@@ -963,29 +1382,35 @@ public final class GameEndTransitionScreen extends Screen {
         String name = entry.playerName().isBlank() ? "Player" : entry.playerName();
         Component nameText = TicketArt.fit(this.font, Component.literal(name).withStyle(ChatFormatting.BOLD), colW / nameScale);
         Component stats = TicketArt.fit(this.font, Component.translatable("gameend.habitrain_core.mvp.stats",
-                entry.kills(), entry.survivalSeconds(), entry.itemUses()), colW / statScale);
-        Component score = Component.translatable("gameend.habitrain_core.mvp.score", entry.score()).withStyle(ChatFormatting.BOLD);
+                entry.kills(), entry.survivalSeconds(), entry.itemUses()), (colW - 4.0f) / statScale);
+        Component score = TicketArt.fit(this.font,
+                Component.translatable("gameend.habitrain_core.mvp.score", entry.score()).withStyle(ChatFormatting.BOLD),
+                (colW - 4.0f) / scoreScale);
 
         float y = TicketArt.snap(b + area * 0.56f);
         float nameY = TicketArt.snap(y + 8.0f * labelScale + 5.0f);
         float statsY = TicketArt.snap(nameY + 8.0f * nameScale + 6.0f);
         float scoreY = TicketArt.snap(statsY + 8.0f * statScale + 7.0f);
-        long labelDone = this.typeLine(g, label, x, y, labelScale, GOLD_BRIGHT, mvpElapsed, 0L, 45L, 260L);
+        long labelDone = this.typeLine(g, label, x, y, labelScale, GOLD_BRIGHT, mvpElapsed, 0L, 45L, 260L, false);
         float subIn = TransitionFx.clamp01((mvpElapsed - labelDone) / 300.0f);
-        if (subIn > 0.0f) {
-            TicketArt.drawSub(g, this.font, OptionVoteTexts.subtitle(key), x + this.font.width(label) * labelScale + 5.0f,
+        String mvpSub = OptionVoteTexts.subtitle(key);
+        float mvpSubX = x + this.font.width(label) * labelScale + 5.0f;
+        if (subIn > 0.0f && !mvpSub.isBlank()
+                && mvpSubX + TicketArt.subWidth(this.font, mvpSub, 0.5f * unit) <= right) {
+            TicketArt.drawSub(g, this.font, mvpSub, mvpSubX,
                     y, labelScale, 0.5f * unit, TicketArt.fade(GOLD, subIn * 0.8f));
         }
-        long nameDone = this.typeLine(g, nameText, x, nameY, nameScale, IVORY, mvpElapsed, labelDone + 140L, 60L, 720L);
-        long statsDone = this.typeLine(g, stats, x, statsY, statScale, p.inkSoft(), mvpElapsed, nameDone + 140L, 22L, 700L);
-        this.typeLine(g, score, x, scoreY, scoreScale, GOLD, mvpElapsed, statsDone + 140L, 45L, 420L);
+        long nameDone = this.typeLine(g, nameText, x, nameY, nameScale, IVORY, mvpElapsed, labelDone + 140L, 60L, 720L, false);
+        long statsDone = this.typeLine(g, stats, x, statsY, statScale, p.inkSoft(), mvpElapsed, nameDone + 140L, 22L, 700L, true);
+        this.typeLine(g, score, x, scoreY, scoreScale, GOLD, mvpElapsed, statsDone + 140L, 45L, 420L, true);
     }
 
     /**
      * 打字机：从 start 起逐字打出，返回这一行打完的时刻；正在打的行尾跟着光标，打完后再闪两下熄掉。
+     * {@code tabularDigits == true} 时对 ASCII 数字使用等宽字格对齐，确保 MVP 战绩与总分数字严整列对齐。
      */
     private long typeLine(GuiGraphics g, Component text, float x, float y, float scale, int color, long now,
-                          long start, long perChar, long maxMillis) {
+                          long start, long perChar, long maxMillis, boolean tabularDigits) {
         String plain = text.getString();
         int total = plain.codePointCount(0, plain.length());
         long duration = Math.min(maxMillis, perChar * total);
@@ -993,18 +1418,70 @@ public final class GameEndTransitionScreen extends Screen {
         if (now < start || total == 0) {
             return end;
         }
-        int shown = now >= end ? total : (int) Math.min(total, total * (now - start) / Math.max(1L, duration) + 1);
+        int shown = (this.reducedMotion || now >= end)
+                ? total
+                : (int) Math.min(total, total * (now - start) / Math.max(1L, duration) + 1);
         this.typedChars += shown;
-        Component part = Component.literal(plain.substring(0, plain.offsetByCodePoints(0, shown))).withStyle(text.getStyle());
-        TicketArt.drawScaled(g, this.font, part, x, y, scale, color);
-        boolean cursor = now < end || (now < end + 520L && ((now - end) / 130L & 1L) == 1L);
+        String shownStr = plain.substring(0, plain.offsetByCodePoints(0, shown));
+        float renderedW;
+        if (tabularDigits) {
+            renderedW = drawTabularScaledText(g, this.font, shownStr, text.getStyle(), x, y, scale, color);
+        } else {
+            Component part = Component.literal(shownStr).withStyle(text.getStyle());
+            TicketArt.drawScaled(g, this.font, part, x, y, scale, color);
+            renderedW = this.font.width(part) * scale;
+        }
+        boolean cursor = !this.reducedMotion
+                && (now < end || (now < end + 520L && ((now - end) / 130L & 1L) == 1L));
         if (cursor) {
-            float cx = x + this.font.width(part) * scale + scale;
+            float cx = x + renderedW + scale;
             GuiGeo caret = GuiGeo.begin(g);
             caret.rect(cx, y, cx + Math.max(1.0f, 0.9f * scale), y + 8.0f * scale, RailArt.a(color, 0.85f));
             caret.end();
         }
         return end;
+    }
+
+    static float drawTabularScaledText(GuiGraphics g, Font font, String plain, net.minecraft.network.chat.Style style,
+                                       float x, float y, float scale, int color) {
+        if (plain == null || plain.isEmpty() || !NocturnalMotion.isSafeTextAlpha(color)) {
+            return 0.0f;
+        }
+        int digitCell = Math.max(6, font.width(Component.literal("8").withStyle(style)));
+        g.pose().pushPose();
+        try {
+            g.pose().translate(x, y, 0.0f);
+            g.pose().scale(scale, scale, 1.0f);
+            float cursorX = 0.0f;
+            int idx = 0;
+            int len = plain.length();
+            while (idx < len) {
+                char ch = plain.charAt(idx);
+                if (ch >= '0' && ch <= '9') {
+                    Component digitComp = Component.literal(String.valueOf(ch)).withStyle(style);
+                    int dw = font.width(digitComp);
+                    int dx = Math.round(cursorX + (digitCell - dw) * 0.5f);
+                    g.drawString(font, digitComp, dx, 0, color, false);
+                    cursorX += digitCell;
+                    idx++;
+                } else {
+                    int runStart = idx;
+                    while (idx < len) {
+                        char c2 = plain.charAt(idx);
+                        if (c2 >= '0' && c2 <= '9') {
+                            break;
+                        }
+                        idx++;
+                    }
+                    Component chunk = Component.literal(plain.substring(runStart, idx)).withStyle(style);
+                    g.drawString(font, chunk, Math.round(cursorX), 0, color, false);
+                    cursorX += font.width(chunk);
+                }
+            }
+            return cursorX * scale;
+        } finally {
+            g.pose().popPose();
+        }
     }
 
     /**
@@ -1049,9 +1526,10 @@ public final class GameEndTransitionScreen extends Screen {
             shader.safeGetUniform("GhostRect").set(u0, v0, u1, v1);
             shader.safeGetUniform("TexelSize").set(1.0f / Math.max(1, window.getWidth()), 1.0f / Math.max(1, window.getHeight()));
             shader.safeGetUniform("Reveal").set(reveal);
-            shader.safeGetUniform("Develop").set(Mth.lerp(settle, 0.1f + 0.12f * rise, 1.0f));
+            float baseDevelop = this.reducedMotion ? (0.30f + 0.50f * rise) : (0.1f + 0.12f * rise);
+            shader.safeGetUniform("Develop").set(Mth.lerp(settle, baseDevelop, 1.0f));
             shader.safeGetUniform("Glitch").set(this.glitch(mvpElapsed));
-            shader.safeGetUniform("Time").set(mvpElapsed / 1000.0f);
+            shader.safeGetUniform("Time").set(this.reducedMotion ? 0.0f : (mvpElapsed / 1000.0f));
             shader.safeGetUniform("Tint").set(0.8f, 0.86f, 1.0f, 0.7f);
             shader.safeGetUniform("Rim").set(((rim >> 16) & 0xFF) / 255.0f, ((rim >> 8) & 0xFF) / 255.0f,
                     (rim & 0xFF) / 255.0f, Mth.lerp(settle, 1.4f, 0.7f));
@@ -1063,7 +1541,11 @@ public final class GameEndTransitionScreen extends Screen {
 
     /** 人影的横向撕裂：REVEALED_AT 后 0..220ms 爆发满幅错切、色散与亮闪，第二声心跳（300ms）二次余震。 */
     private float glitch(long mvpElapsed) {
-        if (this.reducedMotion) {
+        return evaluateGlitch(mvpElapsed, this.reducedMotion);
+    }
+
+    static float evaluateGlitch(long mvpElapsed, boolean reducedMotion) {
+        if (reducedMotion) {
             return 0.0f;
         }
         long since = mvpElapsed - REVEALED_AT;
@@ -1450,8 +1932,9 @@ public final class GameEndTransitionScreen extends Screen {
         boolean customWin = "CUSTOM".equals(this.winStatusName) || customComponentWin;
         if (customComponentWin && !this.customTitleJson.isBlank()) {
             try {
-                RegistryAccess access = Minecraft.getInstance().level != null
-                        ? Minecraft.getInstance().level.registryAccess()
+                Minecraft client = Minecraft.getInstance();
+                RegistryAccess access = (client != null && client.level != null)
+                        ? client.level.registryAccess()
                         : RegistryAccess.EMPTY;
                 if (!this.customTitleJson.equals(parsedTitleJson) || parsedTitleRegistry != access) {
                     parsedTitleJson = this.customTitleJson;

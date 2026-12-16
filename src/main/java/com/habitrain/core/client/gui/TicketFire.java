@@ -3,6 +3,7 @@ package com.habitrain.core.client.gui;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import com.habitrain.core.client.config.ClientVisualPreferences;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
@@ -106,7 +107,30 @@ final class TicketFire {
      *
      * @param scale 速度与尺寸的基准（车票高度 / 400）
      */
+    void clear() {
+        this.sparks.clear();
+        this.ash.clear();
+        this.smoke.clear();
+        this.lights = 0;
+    }
+
+    int liveParticleCount() {
+        return this.sparks.size() + this.ash.size() + this.smoke.size();
+    }
+
+    int activeLightCount() {
+        return this.lights;
+    }
+
     void update(float dt, float burn, boolean spawning, PaperSheet sheet, float aspect, float scale) {
+        this.update(dt, burn, spawning, ClientVisualPreferences.isLowMotionEnabled(), sheet, aspect, scale);
+    }
+
+    void update(float dt, float burn, boolean spawning, boolean lowMotion, PaperSheet sheet, float aspect, float scale) {
+        if (lowMotion) {
+            this.clear();
+            return;
+        }
         for (Iterator<Mote> it = this.sparks.iterator(); it.hasNext(); ) {
             Mote m = it.next();
             m.age += dt;
@@ -233,7 +257,11 @@ final class TicketFire {
      * @param cover     当前背景暗幕覆盖度（随背景变亮自动收敛加法火光，杜绝白天浅蓝天空水蜜桃粉光团）
      */
     void render(GuiGraphics g, float intensity, float fade, float cover) {
-        if (fade <= 0.01f) {
+        if (ClientVisualPreferences.isLowMotionEnabled()) {
+            this.clear();
+            return;
+        }
+        if (fade <= 0.01f || (this.liveParticleCount() == 0 && this.lights <= 0)) {
             return;
         }
         if (!this.smoke.isEmpty()) {

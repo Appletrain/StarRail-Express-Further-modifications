@@ -56,6 +56,11 @@ final class TicketScraps {
             // 左缘：纪念车票变大后仍从左边掠过
             new Scrap(900L, 2_000L, 0.08f, 0.048f, 1.0f, 5.2f, 3.4f, 3.0f, -0.28f,
                     0.48f, 0.36f, -0.58f, 0.36f, 0.0f, 0.0032f),
+            // 远景外缘余票（Act II 盖章时段仍在左右画框暗幕缓缓飘落，depth > 5 严格位于主票后方不遮字）
+            new Scrap(2_350L, 3_100L, 0.045f, 0.024f, 1.1f, 1.6f, 5.5f, 5.0f, -0.32f,
+                    0.52f, 0.38f, 0.26f, 0.35f, 0.22f, 0.0030f),
+            new Scrap(2_650L, 3_050L, 0.955f, 0.024f, 1.05f, 4.4f, 5.7f, 5.2f, 0.30f,
+                    0.46f, NO_BURN, -0.38f, 0.34f, 0.0f, 0.0028f),
     };
 
     private final PaperSheet[] sheets = new PaperSheet[SCRAPS.length];

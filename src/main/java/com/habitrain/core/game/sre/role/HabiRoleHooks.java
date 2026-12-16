@@ -1,5 +1,6 @@
 package com.habitrain.core.game.sre.role;
 
+import io.wifi.starrailexpress.game.GameConstants;
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.api.role.v2.RoleChangeApi;
 import com.habitrain.core.api.role.v2.RoleChangeCause;
@@ -190,6 +191,11 @@ public final class HabiRoleHooks {
                             FlowerGirlComponent.KEY.get(player).init();
                         }
                     }
+
+                    @Override
+                    public void onLost(ServerPlayer player, RoleHookContext ctx) {
+                        FlowerGirlComponent.revokeGifts(player);
+                    }
                 })
                 .combat(new RoleCombatHooks() {
                     @Override
@@ -223,7 +229,7 @@ public final class HabiRoleHooks {
                     @Override
                     public void onKill(ServerPlayer victim, ServerPlayer killer,
                                        ResourceLocation deathReason, RoleHookContext ctx) {
-                        handleSwiftWindKill(killer, deathReason);
+                        if (victim != killer) handleSwiftWindKill(killer, deathReason);
                     }
                 })
                 .build();
@@ -298,16 +304,9 @@ public final class HabiRoleHooks {
         }
         SwiftWindComponent c = SwiftWindComponent.KEY.get(killer);
         c.onAnyKill();
-        boolean throwing = false;
-        if (deathReason != null) {
-            String full = deathReason.toString();
-            String path = deathReason.getPath();
-            throwing = full.contains("throwing_knife")
-                    || path.contains("throwing_knife")
-                    || path.contains("thrown_knife")
-                    || path.contains("throwing");
-        }
-        if (throwing) {
+        // The projectile reports either its item ID or the fallback hit reason.
+        if (HabiRoleItems.THROWING_KNIFE_ID.equals(deathReason)
+                || GameConstants.DeathReasons.THROWING_KNIFE_HIT.equals(deathReason)) {
             c.onThrowingKnifeKill(killer);
         }
     }

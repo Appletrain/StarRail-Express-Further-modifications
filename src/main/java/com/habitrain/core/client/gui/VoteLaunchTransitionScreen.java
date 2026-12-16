@@ -211,6 +211,14 @@ public final class VoteLaunchTransitionScreen extends Screen {
         }
     }
 
+    private boolean auditLocked;
+    private long auditElapsedMs;
+    private boolean auditConfirmed;
+    private long auditConfirmedElapsedMs;
+    private boolean auditActive;
+    private long auditExitElapsedMs;
+    private float auditDispProg;
+
     /** 仅供离线视觉自测定位精确动画时刻（生产运行期不调用）。 */
     void seekForSelfTest(long elapsedMs, boolean confirmed, long confirmedElapsedMs,
                          boolean active, long exitElapsedMs, float dispProg) {
@@ -222,6 +230,22 @@ public final class VoteLaunchTransitionScreen extends Screen {
         this.gameActive = active;
         this.exitStarted = exitElapsedMs >= 0L;
         this.exitStartAtMillis = exitElapsedMs >= 0L ? now - exitElapsedMs : 0L;
+    }
+
+    public void lockForAudit(long elapsedMs, boolean confirmed, long confirmedElapsedMs,
+                             boolean active, long exitElapsedMs, float dispProg) {
+        this.auditLocked = true;
+        this.auditElapsedMs = elapsedMs;
+        this.auditConfirmed = confirmed;
+        this.auditConfirmedElapsedMs = confirmedElapsedMs;
+        this.auditActive = active;
+        this.auditExitElapsedMs = exitElapsedMs;
+        this.auditDispProg = dispProg;
+        seekForSelfTest(elapsedMs, confirmed, confirmedElapsedMs, active, exitElapsedMs, dispProg);
+    }
+
+    public void clearAuditLock() {
+        this.auditLocked = false;
     }
 
     /** 服务端确认 SRE 与 API 的对局环境均已应用（判定点 B）。 */
@@ -252,6 +276,11 @@ public final class VoteLaunchTransitionScreen extends Screen {
 
     @Override
     public void tick() {
+        if (auditLocked) {
+            seekForSelfTest(auditElapsedMs, auditConfirmed, auditConfirmedElapsedMs,
+                    auditActive, auditExitElapsedMs, auditDispProg);
+            return;
+        }
         pullFromSession();
         long now = Util.getMillis();
 
@@ -320,7 +349,8 @@ public final class VoteLaunchTransitionScreen extends Screen {
     private void layoutTickets() {
         releasePile();
         pile.clear();
-        reducedMotion = ClientVisualPreferences.isLightweightInventory()
+        reducedMotion = ClientVisualPreferences.isLowMotionEnabled()
+                || ClientVisualPreferences.isLightweightInventory()
                 || minecraft.options.screenEffectScale().get() <= 0.01;
         int safeW = Math.max(1, width);
         int safeH = Math.max(1, height);
@@ -363,7 +393,8 @@ public final class VoteLaunchTransitionScreen extends Screen {
             pileMeshes.add(new GuiGeo.CachedMesh());
             delay += TICKET_STAGGER;
         }
-        // 退场：整体推迟至撕票触发时刻（TEAR_AT_MILLIS）之后，保证预备期背景稳定不提前漏出世界；撕开后离中心越远越早被吹走
+        // 退场：整体推迟至撕票触发时刻（TEAR_AT_MILLIS）之后，保证预备期背景稳定不提前漏出世界；
+        // 320ms 撕裂瞬间由中心向外径向吹开，第一时间在画面中央让出车厢视野与登车报幕横幅
         float cx = safeW / 2.0f;
         float cy = safeH / 2.0f;
         float maxDist = Math.max(1.0f, Mth.sqrt(cx * cx + cy * cy));
@@ -371,7 +402,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
             FlyTicket t = pile.get(i);
             float dist = Mth.sqrt((t.tx - cx) * (t.tx - cx) + (t.ty - cy) * (t.ty - cy));
             long exitDelay = Math.round(TEAR_AT_MILLIS
-                    + (1.0f - Math.min(1.0f, dist / maxDist)) * 210.0f + rng.range(0.0f, 50.0f));
+                    + Math.min(1.0f, dist / maxDist) * 105.0f + rng.range(0.0f, 28.0f));
             pile.set(i, t.withExitDelay(exitDelay));
         }
 
@@ -446,16 +477,25 @@ public final class VoteLaunchTransitionScreen extends Screen {
         if (hero == null) {
             layoutTickets();
         }
-        advanceDisplayedProgress();
+        reducedMotion = ClientVisualPreferences.isLowMotionEnabled()
+                || ClientVisualPreferences.isLightweightInventory()
+                || (minecraft != null && minecraft.options.screenEffectScale().get() <= 0.01);
+        if (auditLocked) {
+            seekForSelfTest(auditElapsedMs, auditConfirmed, auditConfirmedElapsedMs,
+                    auditActive, auditExitElapsedMs, auditDispProg);
+        } else {
+            advanceDisplayedProgress();
+        }
         long now = Util.getMillis();
         float clock = reducedMotion ? ENTER_MILLIS + 10_000 : enterClock(now);
         float exitClock = exitStarted ? now - exitStartAtMillis : -1.0f;
+        var relaySnap = RoundWelcomeHudRenderer.syncWithLaunchTransition(exitStarted, exitClock, reducedMotion, now);
         playSounds(clock, now, exitClock);
 
-        // 背景压暗：随车票铺开由透明变为不透明；退场时待 320ms 撕票触发后再随车票散去同步消退
+        // 背景压暗：随车票铺开由透明变为不透明；320ms 撕裂瞬间迅速退散露出实机车厢与登车报幕横幅
         float cover = TransitionFx.easeInOutCubic(clock / 1300.0f);
-        if (exitClock >= 0.0f) {
-            cover *= 1.0f - TransitionFx.easeInOutCubic((exitClock - (TEAR_AT_MILLIS + 30.0f)) / 720.0f);
+        if (exitClock >= TEAR_AT_MILLIS) {
+            cover *= 1.0f - TransitionFx.easeOutCubic((exitClock - TEAR_AT_MILLIS) / 520.0f);
         }
 
         if (coveredScreen != null && !closeRequested && !exitStarted && cover < 0.999f) {
@@ -470,31 +510,53 @@ public final class VoteLaunchTransitionScreen extends Screen {
         try {
             g.pose().translate(0, 0, LAYER_Z);
             if (reducedMotion) {
-                renderBackdrop(g, 1 - TransitionFx.easeInOutCubic((exitClock - 400) / 650));
-                if (exitClock < 400) {
+                float veil = 1.0f - TransitionFx.easeInOutCubic((exitClock - 400.0f) / 650.0f);
+                renderBackdrop(g, veil);
+                if (relaySnap.renderThroughTearNow()) {
+                    g.pose().pushPose();
+                    try {
+                        g.pose().translate(0.0f, 0.0f, 0.5f);
+                        RoundWelcomeHudRenderer.renderThroughTearOverlay(g);
+                    } finally {
+                        g.pose().popPose();
+                    }
+                }
+                if (exitClock < 400.0f) {
                     renderHero(g, clock, -1, now, 1.0f);
-                    if (exitClock >= 0) {
+                    if (exitClock >= 0.0f) {
                         renderBackdrop(g, TransitionFx.easeInOutCubic(exitClock / 400.0f));
                     }
                 }
                 return;
             }
             renderBackdrop(g, cover);
+
+            // 撕票裂口光学接力层：位于背景暗幕之上、散开票堆与撕裂登车凭证之下，透出第 0 帧展开的黄铜羽翼报幕横幅
+            if (relaySnap.renderThroughTearNow()) {
+                g.pose().pushPose();
+                try {
+                    g.pose().translate(0.0f, 0.0f, 0.5f);
+                    RoundWelcomeHudRenderer.renderThroughTearOverlay(g);
+                } finally {
+                    g.pose().popPose();
+                }
+            }
+
             g.pose().translate(shake * Mth.sin(landAge * 0.11f), shake * Mth.cos(landAge * 0.13f) * 0.6f, 0);
             for (int i = 0; i < pile.size(); i++) {
                 g.pose().pushPose();
                 try {
-                    g.pose().translate(0.0f, 0.0f, i * 2.0f);
+                    g.pose().translate(0.0f, 0.0f, 2.0f + i * 2.0f);
                     renderPileTicket(g, pile.get(i), pileMeshes.get(i), clock, exitClock, cover);
                 } finally {
                     g.pose().popPose();
                 }
             }
 
-            // 车票铺满后压暗四周，把视线收向登车凭证
+            // 车票铺满后压暗四周，把视线收向登车凭证；撕票触发后迅速消退以突出中央报幕
             float focus = TransitionFx.easeOutCubic((clock - HERO_DELAY - HERO_FLIGHT * 0.6f) / 600.0f);
             if (exitClock >= 0.0f) {
-                focus *= 1.0f - TransitionFx.clamp01((exitClock - TEAR_AT_MILLIS * 0.5f) / 420.0f);
+                focus *= 1.0f - TransitionFx.clamp01((exitClock - TEAR_AT_MILLIS * 0.45f) / 280.0f);
             }
             if (focus > 0.01f) {
                 GuiGeo dim = GuiGeo.begin(g);
@@ -510,7 +572,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
 
             g.pose().pushPose();
             try {
-                g.pose().translate(0.0f, 0.0f, pile.size() * 2.0f + 6.0f);
+                g.pose().translate(0.0f, 0.0f, pile.size() * 2.0f + 8.0f);
                 renderHero(g, clock, exitClock, now, cover);
             } finally {
                 g.pose().popPose();
@@ -518,7 +580,6 @@ public final class VoteLaunchTransitionScreen extends Screen {
         } finally {
             g.pose().popPose();
         }
-
     }
 
     /** 每三张飘落的车票响一声纸声；登车凭证落定、盖章与撕票各一声。 */
@@ -583,12 +644,12 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float y = bezier(t.sy, t.ctrlY, t.ty, e);
         float rot = Mth.lerp(e, t.startRot, t.rot) + Mth.sin(p * 9.0f * t.flutter + t.phase) * 14.0f * air * air;
         float lift = air;
-        float departure = exitClock >= 0.0f ? TransitionFx.clamp01((exitClock - t.exitDelay) / 530.0f) : 0.0f;
+        float departure = exitClock >= 0.0f ? TransitionFx.clamp01((exitClock - t.exitDelay) / 470.0f) : 0.0f;
         if (exitClock >= 0.0f) {
             if (departure >= 1.0f) {
                 return;
             }
-            float qe = TransitionFx.easeInCubic(departure);
+            float qe = 0.38f * TransitionFx.easeOutCubic(departure) + 0.62f * departure * departure;
             float reach = Mth.sqrt(width * width + height * height) * 0.98f + t.w;
             x += t.exDirX * reach * qe;
             y += t.exDirY * reach * qe - 28.0f * Mth.sin(departure * Mth.PI);
@@ -743,24 +804,26 @@ public final class VoteLaunchTransitionScreen extends Screen {
         if (exitClock >= 0.0f) {
             if (exitClock < TEAR_AT_MILLIS) {
                 tension = TransitionFx.easeInOutCubic(exitClock / TEAR_AT_MILLIS);
-                float quiver = 0.18f * tension * tension * Mth.sin(exitClock * 0.095f);
-                bodyRot = -1.8f * tension + quiver;
-                bodyDx = -1.7f * tension;
-                bodyDy = -1.0f * tension;
-                stubRot = 5.5f * tension - quiver * 1.3f;
-                stubDx = 2.7f * tension;
-                stubDy = 3.7f * tension;
+                float quiver = 0.24f * tension * tension * Mth.sin(exitClock * 0.115f);
+                bodyRot = -2.2f * tension + quiver;
+                bodyDx = -2.2f * tension;
+                bodyDy = -1.2f * tension;
+                stubRot = 6.2f * tension - quiver * 1.35f;
+                stubDx = 3.2f * tension;
+                stubDy = 4.0f * tension;
             } else {
                 torn = true;
-                fall = TransitionFx.clamp01((exitClock - TEAR_AT_MILLIS) / 680.0f);
-                stubDx = 2.7f + 56.0f * fall;
-                stubDy = 3.7f + (height * 0.88f + s.h()) * fall * fall;
-                stubRot = 5.5f + 32.0f * TransitionFx.easeInCubic(fall);
-                fly = TransitionFx.clamp01((exitClock - (TEAR_AT_MILLIS + 18.0f)) / 710.0f);
-                float fe = TransitionFx.easeInCubic(fly);
-                bodyDx = -1.7f - width * 0.45f * fe;
-                bodyDy = -1.0f - (height * 0.86f + s.h()) * fe;
-                bodyRot = -1.8f - 13.5f * fe;
+                float tearAge = exitClock - TEAR_AT_MILLIS;
+                fall = TransitionFx.clamp01(tearAge / 620.0f);
+                float se = 0.40f * TransitionFx.easeOutCubic(fall) + 0.60f * fall * fall;
+                stubDx = 3.2f + (width * 0.24f + 38.0f) * se;
+                stubDy = 4.0f + (height * 0.64f + s.h() * 0.42f) * se * se;
+                stubRot = 6.2f + 34.0f * se;
+                fly = TransitionFx.clamp01(tearAge / 640.0f);
+                float fe = 0.42f * TransitionFx.easeOutCubic(fly) + 0.58f * fly * fly;
+                bodyDx = -2.2f - (width * 0.48f + s.w() * 0.26f) * fe;
+                bodyDy = -1.2f - (height * 0.46f + s.h() * 0.24f) * fe;
+                bodyRot = -2.2f - 17.5f * fe;
                 bodyLift = fe;
             }
         }
@@ -790,13 +853,17 @@ public final class VoteLaunchTransitionScreen extends Screen {
                     } finally {
                         g.pose().popPose();
                     }
-                    // 蓄力绷紧的虚线高光
-                    GuiGeo seamGlow = GuiGeo.glow(g);
+                    // 蓄力绷紧的撕票线纤维折痕暗影与暖象牙应力高光
                     float r = s.notch();
-                    int hot = RailArt.a(0xFFFFF4D0, 0.68f * tension);
-                    for (float sy = r + 2.0f; sy < s.h() - r - 2.0f; sy += 4.0f) {
-                        float mx = s.stubX() + (bodyDx + stubDx) * 0.5f;
-                        seamGlow.rect(mx - 0.8f, sy, mx + 0.8f, Math.min(s.h() - r - 2.0f, sy + 2.4f), hot);
+                    float mx = s.stubX() + (bodyDx + stubDx) * 0.5f;
+                    GuiGeo crease = GuiGeo.begin(g);
+                    crease.rect(mx - 1.3f, r + 1.5f, mx + 1.3f, s.h() - r - 1.5f,
+                            RailArt.a(0xFF3A2B16, 0.28f * tension));
+                    crease.end();
+                    GuiGeo seamGlow = GuiGeo.glow(g);
+                    int hot = RailArt.a(0xFFFFF4D0, 0.78f * tension);
+                    for (float sy = r + 2.0f; sy < s.h() - r - 2.0f; sy += 3.8f) {
+                        seamGlow.rect(mx - 0.9f, sy, mx + 0.9f, Math.min(s.h() - r - 2.0f, sy + 2.4f), hot);
                     }
                     seamGlow.end();
                 } else {
@@ -1100,9 +1167,14 @@ public final class VoteLaunchTransitionScreen extends Screen {
                             RailArt.BRASS_LIGHT, Math.round(92.0f * flash * flash));
                     impactGlow.end();
                 }
+                float stampAlpha = Math.min(1.0f, slam * 1.62f);
+                // 暖金火漆压痕底衬 + 高对比深朱砂湿印油墨双层套印
+                TicketArt.stamp(g, font, stamp.centerX() + 0.75f, stamp.centerY() + 0.85f, stampTitle, stampSub,
+                        stampText, stamp.scale() * impact, stampAngle, 0xFFC89844,
+                        stampAlpha * 0.38f, p.paperTop(), 77);
                 TicketArt.stamp(g, font, stamp.centerX(), stamp.centerY(), stampTitle, stampSub,
-                        stampText, stamp.scale() * impact, stampAngle, p.serial(),
-                        Math.min(1.0f, slam * 1.55f), p.paperTop(), 77);
+                        stampText, stamp.scale() * impact, stampAngle, 0xFFA5241C,
+                        stampAlpha, p.paperTop(), 77);
                 float splash = (stampElapsed - STAMP_SLAM_MILLIS * 0.58f) / 420.0f;
                 if (!reducedMotion) {
                     TicketArt.inkSplash(g, stamp.centerX(), stamp.centerY(),

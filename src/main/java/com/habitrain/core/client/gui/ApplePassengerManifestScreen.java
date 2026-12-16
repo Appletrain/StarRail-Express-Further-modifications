@@ -450,8 +450,7 @@ public final class ApplePassengerManifestScreen extends Screen {
     }
 
     private void toggleLightweightMode() {
-        boolean next = !ClientVisualPreferences.isLightweightInventory();
-        ClientVisualPreferences.setLightweightInventory(next);
+        ClientVisualPreferences.toggleLowMotion();
         ArchiveSounds.toggle();
     }
 

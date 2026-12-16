@@ -39,7 +39,9 @@ public record GameEndTransitionPayload(String winStatusName, String modeId, Stri
         modeId = GameEndTransitionPayload.bounded(modeId, 64);
         customWinnerId = GameEndTransitionPayload.bounded(customWinnerId, 128);
         customTitleJson = GameEndTransitionPayload.bounded(customTitleJson, 4096);
-        mvpPlayers = mvpPlayers == null || mvpPlayers.isEmpty() ? List.of() : List.copyOf(mvpPlayers.subList(0, Math.min(4, mvpPlayers.size())));
+        mvpPlayers = mvpPlayers == null || mvpPlayers.isEmpty()
+                ? List.of()
+                : mvpPlayers.stream().filter(java.util.Objects::nonNull).limit(MAX_MVP_PLAYERS).toList();
     }
 
     private GameEndTransitionPayload(FriendlyByteBuf buf) {

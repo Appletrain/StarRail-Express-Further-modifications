@@ -493,7 +493,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     @Override
     protected void init() {
         super.init();
-        lightweight = ClientVisualPreferences.isLightweightRoleArchive();
+        lightweight = ClientVisualPreferences.isLowMotionEnabled();
         catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
 
         catalog.reloadAvailableRoles();
@@ -1205,9 +1205,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     }
 
     private void toggleLightweightMode() {
-        boolean next = !ClientVisualPreferences.isLightweightRoleArchive();
-        ClientVisualPreferences.setLightweightRoleArchive(next);
-        lightweight = next;
+        lightweight = ClientVisualPreferences.toggleLowMotion();
         refreshHeaderButtonWidths();
         ArchiveSounds.toggle();
     }
@@ -1221,7 +1219,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
         long now = Util.getMillis();
-        lightweight = ClientVisualPreferences.isLightweightRoleArchive();
+        lightweight = ClientVisualPreferences.isLowMotionEnabled();
         motionScale = lightweight ? 0.0f : (this.minecraft != null
                 ? this.minecraft.options.screenEffectScale().get().floatValue() : 1.0f);
         boolean anim = animated();

@@ -46,7 +46,6 @@ public final class SwiftWindComponent implements RoleComponent {
 
     private final Player player;
     private int killCount;
-    private int knifeKills;
 
     public SwiftWindComponent(Player player) {
         this.player = player;
@@ -86,7 +85,11 @@ public final class SwiftWindComponent implements RoleComponent {
                 }
             }
         }
-        if (remaining > 0) return false;
+        if (remaining > 0) {
+            player.displayClientMessage(net.minecraft.network.chat.Component.translatable(
+                    "message.habitrain_core.swift_wind.hotbar_full"), true);
+            return false;
+        }
         for (int slot = 0; slot < planned.length; slot++) player.getInventory().setItem(slot, planned[slot]);
         org.agmas.noellesroles.utils.MCItemsUtils.clearItem(player, io.wifi.starrailexpress.index.TMMItems.BAT);
         player.getInventory().setChanged();
@@ -172,12 +175,14 @@ public final class SwiftWindComponent implements RoleComponent {
     }
 
     public void onAnyKill() {
-        killCount++;
+        if (++killCount >= 2 && player instanceof ServerPlayer self) {
+            killCount = 0;
+            refreshDashCooldown(self);
+        }
         sync();
     }
 
     public void onThrowingKnifeKill(ServerPlayer self) {
-        knifeKills++;
         // 立刻获得飞刀
         ItemStack knife = HabiRoleItems.lookupItem(HabiRoleItems.THROWING_KNIFE_ID, 1);
         if (!knife.isEmpty()) {
@@ -192,13 +197,6 @@ public final class SwiftWindComponent implements RoleComponent {
                 self.getCooldowns().addCooldown(item, THROWING_KNIFE_CD_SECONDS * 20);
             }
         }
-        // 累计 2 杀刷新逐风，刷新后重置计数避免后续每杀必刷（ROLE-SRE-13）
-        if (knifeKills >= 2 || killCount >= 2) {
-            knifeKills = 0;
-            killCount = 0;
-            refreshDashCooldown(self);
-        }
-        sync();
     }
 
     private void refreshDashCooldown(ServerPlayer self) {
@@ -300,11 +298,10 @@ public final class SwiftWindComponent implements RoleComponent {
 
     @Override
     public void clear() {
-        if (killCount == 0 && knifeKills == 0) {
+        if (killCount == 0) {
             return;
         }
         killCount = 0;
-        knifeKills = 0;
         sync();
     }
 
@@ -315,13 +312,11 @@ public final class SwiftWindComponent implements RoleComponent {
     @Override
     public void writeToSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
         tag.putInt("KillCount", killCount);
-        tag.putInt("KnifeKills", knifeKills);
     }
 
     @Override
     public void readFromSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
         killCount = tag.getInt("KillCount");
-        knifeKills = tag.getInt("KnifeKills");
     }
 
     @Override

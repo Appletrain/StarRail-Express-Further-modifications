@@ -39,7 +39,7 @@ public final class LustComponent implements RoleComponent, ServerTickingComponen
             ComponentRegistry.getOrCreate(HabiTrainCore.id("sin_lust"), LustComponent.class);
     public record CharmEntry(UUID id, String name, boolean alive, boolean online) {}
 
-    /** Server-private charmed player registry per level; never broadcast via WorldModifierComponent. */
+    /** Authoritative per-level roster. Only the recipient-filtered marker is mirrored. */
     private static final Map<ServerLevel, Set<UUID>> CHARMED_BY_LEVEL = Collections.synchronizedMap(new WeakHashMap<>());
     private static final Set<UUID> SACRIFICING_LUST = ConcurrentHashMap.newKeySet();
 
@@ -90,7 +90,12 @@ public final class LustComponent implements RoleComponent, ServerTickingComponen
 
     public static void resetRound(ServerLevel level) {
         if (level != null) {
-            CHARMED_BY_LEVEL.remove(level);
+            Set<UUID> tracked = CHARMED_BY_LEVEL.remove(level);
+            if (tracked != null && HabiModifiers.CHARMED != null) {
+                var modifiers = WorldModifierComponent.getInstance(level);
+                for (UUID id : tracked) modifiers.removeModifier(id, HabiModifiers.CHARMED, false);
+                modifiers.sync();
+            }
             for (ServerPlayer player : level.players()) {
                 KEY.get(player).clear();
             }
@@ -99,7 +104,11 @@ public final class LustComponent implements RoleComponent, ServerTickingComponen
 
     public static void addCharmed(ServerLevel level, UUID playerId) {
         if (level == null || playerId == null) return;
-        CHARMED_BY_LEVEL.computeIfAbsent(level, k -> ConcurrentHashMap.newKeySet()).add(playerId);
+        if (CHARMED_BY_LEVEL.computeIfAbsent(level, k -> ConcurrentHashMap.newKeySet()).add(playerId)
+                && HabiModifiers.CHARMED != null) {
+            // WorldModifierPrivacyMixin filters this private marker for each recipient.
+            WorldModifierComponent.getInstance(level).addModifier(playerId, HabiModifiers.CHARMED);
+        }
     }
 
     public static Set<UUID> getCharmed(ServerLevel level) {

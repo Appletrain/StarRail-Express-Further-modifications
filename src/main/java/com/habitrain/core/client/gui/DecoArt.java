@@ -125,7 +125,7 @@ final class DecoArt {
     static final float TICKET_STUB_FRACTION = 0.78f;
     static final float MIN_OSWALD_READABLE_SCALE = 0.65f;
 
-    private static final int MIN_TEXT_ALPHA = 6;
+    private static final int MIN_TEXT_ALPHA = NocturnalMotion.MIN_SAFE_TEXT_ALPHA;
 
     static final float FACTION_NATIVE_W = 14.0f;
     static final float FACTION_NATIVE_H = 17.0f;
@@ -214,6 +214,10 @@ final class DecoArt {
 
     static int mix(int from, int to, float t) {
         return TransitionFx.mixRgb(from, to, t);
+    }
+
+    static int liftFactionAccentHsl(int rawRgb) {
+        return NocturnalMotion.liftColorHsl(rawRgb, 0.50f, 0.65f, 0.90f);
     }
 
     static float clamp01(float v) {
@@ -1297,21 +1301,24 @@ final class DecoArt {
         float boxW = Math.max(font.width(mainLabel) * mainSc, showSub ? font.width(subComp) * subSc : 0.0f) + 12.0f * k + 3.0f;
         float boxH = showSub ? (19.0f * k) : Math.max(12.2f, 15.2f * k);
 
+        int resolvedInk = ArchiveMaterial.lampDarkness() > 0.15f
+                ? NocturnalMotion.liftColorHsl(inkColor, 0.44f, 0.64f, 0.90f)
+                : inkColor;
         g.pose().pushPose();
         try {
             g.pose().translate(cx, cy, 0.0f);
             g.pose().mulPose(Axis.ZP.rotationDegrees(rotDeg));
             g.pose().scale(impact, impact, 1.0f);
             ArchiveMaterial.tinted(g, ArchiveMaterial.RUBBER_STAMP_FRAME,
-                    -boxW * 0.5f, -boxH * 0.5f, boxW, boxH, inkColor, visA * 0.88f);
+                    -boxW * 0.5f, -boxH * 0.5f, boxW, boxH, resolvedInk, visA * 0.88f);
             if (showSub) {
                 scaled(g, font, mainLabel, -font.width(mainLabel) * mainSc * 0.5f, -boxH * 0.5f + 2.8f * k,
-                        mainSc, a(inkColor, visA * 0.92f), false);
+                        mainSc, a(resolvedInk, visA * 0.92f), false);
                 scaled(g, font, subComp, -font.width(subComp) * subSc * 0.5f, boxH * 0.5f - 7.0f * k,
-                        subSc, a(inkColor, visA * 0.80f), false);
+                        subSc, a(resolvedInk, visA * 0.80f), false);
             } else {
                 scaled(g, font, mainLabel, -font.width(mainLabel) * mainSc * 0.5f, -4.0f * mainSc,
-                        mainSc, a(inkColor, visA * 0.94f), false);
+                        mainSc, a(resolvedInk, visA * 0.94f), false);
             }
         } finally {
             g.pose().popPose();
@@ -1331,6 +1338,16 @@ final class DecoArt {
 
         ArchiveMaterial.lit(g, ArchiveMaterial.ITEM_CARD_DECO, x - 1.6f, cy - 1.4f, w + 3.8f, h + 3.8f,
                 0.72f, hover * 0.32f, alpha);
+        if (!lightweight) {
+            GuiGeo cardTrim = GuiGeo.begin(g);
+            float cardInset = 1.4f;
+            NocturnalMotion.drawMiteredChamferRing(cardTrim,
+                    x + cardInset, cy + cardInset, w - cardInset * 2.0f, h - cardInset * 2.0f,
+                    NocturnalMotion.innerChamfer(2.8f, cardInset), 0.62f,
+                    a(mix(BRASS_MID, BRASS_HI, hover * 0.75f), (0.28f + 0.38f * hover) * alpha),
+                    a(mix(BRASS_DARK, BRASS_BRIGHT, hover * 0.65f), (0.22f + 0.30f * hover) * alpha));
+            cardTrim.end();
+        }
 
         boolean specimen = h >= 50.0f;
         float nameY = specimen
@@ -1543,6 +1560,19 @@ final class DecoArt {
                                      float alpha, boolean primary) {
         if (alpha <= 0.01f || w <= 2 || h <= 2) return;
         ArchiveHardware3D.drawBrassButton3D(g, x, y, w, h, primary, hover, alpha);
+        if (w > 8 && h > 8) {
+            GuiGeo trim = GuiGeo.begin(g);
+            float outerCut = Math.min(2.4f, Math.min(w, h) * 0.22f);
+            float inset = primary ? 1.5f : 1.9f;
+            int hiCol = primary ? a(BRASS_DARK, (0.34f + 0.22f * hover) * alpha)
+                    : a(mix(BRASS_MID, liftFactionAccentHsl(accent), 0.28f * hover), (0.48f + 0.38f * hover) * alpha);
+            int loCol = primary ? a(BRASS_SHADOW, 0.28f * alpha)
+                    : a(BRASS_DARK, (0.36f + 0.28f * hover) * alpha);
+            NocturnalMotion.drawMiteredChamferRing(trim,
+                    x + inset, y + inset - hover * 0.4f, w - inset * 2.0f, h - inset * 2.0f,
+                    NocturnalMotion.innerChamfer(outerCut, inset), 0.58f, hiCol, loCol);
+            trim.end();
+        }
         if (label != null) {
             int col = primary ? PAPER_INK_TITLE : mix(INK_BRIGHT, BRASS_HI, hover * 0.85f);
             centered(g, font, TicketArt.fit(font, label, w - 10),
@@ -1615,12 +1645,11 @@ final class DecoArt {
                                int fillTop, int fillBot, int strokeCol, float alpha) {
         if (w <= 2.0f || h <= 2.0f || alpha <= 0.01f) return;
         float c = Mth.clamp(cut, 0.8f, Math.min(w, h) * 0.38f);
-        float[] poly = RailArt.chamfer(x, y, w, h, c);
         if (((fillTop | fillBot) >>> 24) > 0) {
-            geo.convexV(poly, y, y + h, fillTop, fillBot);
+            NocturnalMotion.drawMiteredChamferFill(geo, x, y, w, h, c, fillTop, fillBot);
         }
         if (((strokeCol >>> 24) & 0xFF) > 0) {
-            geo.outline(poly, 0.62f, strokeCol);
+            NocturnalMotion.drawMiteredChamferRing(geo, x, y, w, h, c, 0.72f, strokeCol, strokeCol);
         }
     }
 
@@ -1799,7 +1828,7 @@ final class DecoArt {
     // ==================== 10. 文字辅助 ====================
 
     static boolean textVisible(int color) {
-        return ((color >>> 24) & 0xFF) >= MIN_TEXT_ALPHA;
+        return NocturnalMotion.isSafeTextAlpha(color);
     }
 
     static void text(GuiGraphics g, Font font, Component text, float x, float y, int color, boolean shadow) {

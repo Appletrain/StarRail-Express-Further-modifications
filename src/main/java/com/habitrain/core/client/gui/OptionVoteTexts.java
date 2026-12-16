@@ -92,6 +92,11 @@ public final class OptionVoteTexts {
                 com.habitrain.core.client.VoteKeyHandler.getBoundKeyDisplay());
     }
 
+    /** 紧凑分辨率（如 480x270）顶部投票面板无截断精简操作提示。 */
+    public static Component compactPanelHint() {
+        return Component.translatable("habitrain_core.vote.hint.compact");
+    }
+
     public static Component noCandidates() {
         return Component.translatable("vote.habitrain_core.ui.no_candidates");
     }

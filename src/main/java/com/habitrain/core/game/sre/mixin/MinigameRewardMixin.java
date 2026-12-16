@@ -1,5 +1,6 @@
 package com.habitrain.core.game.sre.mixin;
 
+import com.habitrain.core.game.sre.role.HabiRoles;
 import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.config.MinigameConfigEntry;
 import com.habitrain.core.game.sre.role.HabiRoundSession;
@@ -49,7 +50,7 @@ public class MinigameRewardMixin {
             MinigameConfigEntry entry = ConfigManager.getInstance().getMinigameConfig(minigameId);
             if (entry == null) return;
 
-            if (entry.hasGoldReward) {
+            if (entry.hasGoldReward && !HabiRoles.isHabiRole(player, HabiRoles.MIME_KILLER)) {
                 SREPlayerShopComponent.KEY.maybeGet(player).ifPresent(shop -> {
                     shop.addToBalance(entry.goldReward);
                     LOGGER.info("[MinigameReward] 自定义金币奖励: {} 给 {} (小游戏={})",

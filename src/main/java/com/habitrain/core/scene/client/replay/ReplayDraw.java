@@ -4,7 +4,12 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.habitrain.core.client.gui.GuiGeo;
+import com.habitrain.core.client.gui.NocturnalMotion;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.RenderStateShard;
+import net.minecraft.network.chat.Component;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -641,5 +646,114 @@ final class ReplayDraw {
 
     private static int scaleTint(int tint, float k) {
         return ReplayPalette.scale(tint, k);
+    }
+
+    // ------------------------------------------------------------------ 2D GUI Nocturnal Brass & Drawer Easing
+
+    static final int GUI_LEATHER_TOP = 0xF6121C32;
+    static final int GUI_LEATHER_BOT = 0xFA090F1D;
+    static final int GUI_VELVET_TOP = 0xEE070C16;
+    static final int GUI_VELVET_BOT = 0xF4050911;
+    static final int GUI_EMERALD_WAX = 0xFF63C795;
+    static final int GUI_CORAL_WAX = 0xFFE86A64;
+    static final int GUI_TUNGSTEN = 0xFFE6A945;
+
+    static float stepDrawerSpring(NocturnalMotion.Spring1D spring, float target, float dtSec, boolean lowMotion) {
+        return Mth.clamp(spring.step(target, dtSec, 28.0f, 0.88f, lowMotion), 0.0f, 1.0f);
+    }
+
+    static void guiModalFrame(GuiGraphics g, int x, int y, int w, int h, float cut, float alpha, boolean lowMotion) {
+        if (w <= 4 || h <= 4 || alpha <= 0.01f) return;
+        GuiGeo geo = GuiGeo.begin(g);
+        NocturnalMotion.drawDualBrassLeatherBox(
+                geo, x, y, w, h, cut,
+                GUI_LEATHER_TOP, GUI_LEATHER_BOT,
+                ReplayPalette.BRASS_LIGHT, ReplayPalette.BRASS_DIM,
+                0x7AD0A658, alpha, lowMotion
+        );
+        NocturnalMotion.drawChamferTopCrown(
+                geo, x, y, w, cut, 1.0f, 2.2f,
+                NocturnalMotion.withScaledAlpha(GUI_TUNGSTEN, 0.82f * alpha),
+                NocturnalMotion.withScaledAlpha(0xFF4A3B22, 0.32f * alpha)
+        );
+        geo.end();
+    }
+
+    static void guiVelvetWell(GuiGraphics g, int x, int y, int w, int h, float cut, float alpha) {
+        if (w <= 2 || h <= 2 || alpha <= 0.01f) return;
+        GuiGeo geo = GuiGeo.begin(g);
+        NocturnalMotion.drawMiteredChamferFill(geo, x, y, w, h, cut,
+                NocturnalMotion.withScaledAlpha(GUI_VELVET_TOP, alpha),
+                NocturnalMotion.withScaledAlpha(GUI_VELVET_BOT, alpha));
+        NocturnalMotion.drawMiteredChamferRing(geo, x, y, w, h, cut, 0.8f,
+                NocturnalMotion.withScaledAlpha(0xFF4A3B22, alpha),
+                NocturnalMotion.withScaledAlpha(ReplayPalette.BRASS_DIM, 0.78f * alpha));
+        geo.end();
+    }
+
+    static void guiBrassPill(GuiGraphics g, Font font, int x, int y, int w, int h,
+                             Component message, boolean active, boolean hovered,
+                             boolean selected, boolean danger, boolean focusTint) {
+        if (w <= 2 || h <= 2) return;
+        float cut = Math.min(2.8f, Math.min(w, h) * 0.24f);
+        int topBg;
+        int botBg;
+        int bdrTop;
+        int bdrBot;
+        int textColor;
+
+        if (!active) {
+            topBg = 0xCC0D1322;
+            botBg = 0xD8070B14;
+            bdrTop = 0xFF3E3524;
+            bdrBot = 0xFF282217;
+            textColor = ReplayPalette.TEXT_FAINT;
+        } else if (danger) {
+            topBg = hovered ? 0xF45B1B26 : 0xEA3D121B;
+            botBg = hovered ? 0xF8380E16 : 0xF0240A10;
+            bdrTop = hovered ? 0xFFFF9CA2 : GUI_CORAL_WAX;
+            bdrBot = hovered ? GUI_CORAL_WAX : 0xFF9C2C38;
+            textColor = hovered ? 0xFFFFECEE : 0xFFF7C6CB;
+        } else if (focusTint && selected) {
+            topBg = hovered ? 0xF4582431 : 0xEC441B26;
+            botBg = hovered ? 0xF834131C : 0xF2260F16;
+            bdrTop = hovered ? ReplayPalette.FOCUS_TRAIL_HEAD : ReplayPalette.BRASS_LIGHT;
+            bdrBot = ReplayPalette.FOCUS_TRAIL;
+            textColor = ReplayPalette.CHAMPAGNE;
+        } else if (selected) {
+            topBg = hovered ? 0xF448371B : 0xEE372A13;
+            botBg = hovered ? 0xF82B200E : 0xF420180A;
+            bdrTop = hovered ? ReplayPalette.CHAMPAGNE : ReplayPalette.BRASS_LIGHT;
+            bdrBot = GUI_TUNGSTEN;
+            textColor = ReplayPalette.CHAMPAGNE;
+        } else {
+            topBg = hovered ? 0xF2213054 : 0xEA121C32;
+            botBg = hovered ? 0xF6131E38 : 0xF2090F1D;
+            bdrTop = hovered ? ReplayPalette.BRASS_LIGHT : ReplayPalette.BRASS_DIM;
+            bdrBot = hovered ? ReplayPalette.BRASS : 0xFF4A3B22;
+            textColor = hovered ? ReplayPalette.CHAMPAGNE : ReplayPalette.TEXT;
+        }
+
+        GuiGeo geo = GuiGeo.begin(g);
+        NocturnalMotion.drawMiteredChamferFill(geo, x, y, w, h, cut, topBg, botBg);
+        NocturnalMotion.drawMiteredChamferRing(geo, x, y, w, h, cut,
+                (selected || hovered) ? 0.95f : 0.8f, bdrTop, bdrBot);
+        if (active && (selected || hovered) && w > 14 && h > 10) {
+            float inset = 1.7f;
+            NocturnalMotion.drawMiteredChamferRing(geo,
+                    x + inset, y + inset, w - inset * 2.0f, h - inset * 2.0f,
+                    NocturnalMotion.innerChamfer(cut, inset), 0.5f,
+                    selected ? 0x55FFF4DA : 0x38D0A658);
+        }
+        geo.end();
+
+        if (font != null && message != null) {
+            String raw = message.getString();
+            String clipped = font.plainSubstrByWidth(raw, Math.max(6, w - 6));
+            if (NocturnalMotion.isSafeTextAlpha(textColor)) {
+                g.drawString(font, clipped, x + (w - font.width(clipped)) / 2,
+                        y + (h - font.lineHeight) / 2, textColor, false);
+            }
+        }
     }
 }

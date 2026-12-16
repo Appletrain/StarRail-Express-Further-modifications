@@ -1,6 +1,6 @@
 package com.habitrain.core.client.mixin;
 
-import com.habitrain.core.client.drone.DroneOperatorClient;
+import com.habitrain.core.client.gui.PassengerManifestController;
 import io.wifi.starrailexpress.client.gui.MiniGameHudRenderer;
 import io.wifi.utils.client.betterrender.FakeGuiGraphics;
 import net.minecraft.client.DeltaTracker;
@@ -12,8 +12,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Closes the repair-mode minigame task bar ({@link MiniGameHudRenderer}) while
- * operating the drone in FPV.
+ * Yields the top-left repair-mode minigame task bar ({@link MiniGameHudRenderer}) in lockstep with
+ * {@link DroneMoodHudSuppressMixin}.
  */
 @Mixin(value = MiniGameHudRenderer.class, remap = false)
 public abstract class DroneMiniGameHudSuppressMixin {
@@ -26,7 +26,7 @@ public abstract class DroneMiniGameHudSuppressMixin {
             DeltaTracker tickCounter,
             CallbackInfo ci
     ) {
-        if (DroneOperatorClient.isCameraControlledByDrone()) {
+        if (PassengerManifestController.shouldYieldTopLeftMoodHud()) {
             ci.cancel();
         }
     }

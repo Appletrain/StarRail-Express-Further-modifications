@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.role.sins.item;
 
+import com.habitrain.core.game.sre.role.HabiRoleItems;
+import com.habitrain.core.game.sre.role.sins.shop.SevenSinShops;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.core.component.DataComponents;
@@ -16,6 +18,36 @@ class GreedPouchItemTest {
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+    }
+
+    @Test
+    void pepperSprayIsAToolEvenForSavedStacksWithLegacyFoodData() {
+        var honey = new ItemStack(Items.HONEY_BOTTLE);
+        var spray = HabiRoleItems.createPepperSpray();
+        assertFalse(spray.has(DataComponents.FOOD));
+        assertFalse(HabiRoleItems.isFoodOrDrink(spray));
+        assertTrue(GreedPouchItem.canStore(spray));
+        spray.set(DataComponents.FOOD, honey.get(DataComponents.FOOD));
+        assertFalse(HabiRoleItems.isFoodOrDrink(spray));
+        var pouch = GreedPouchItem.createBoundPouch(null);
+        assertEquals(1, GreedPouchItem.insert(pouch, spray));
+        assertTrue(HabiRoleItems.isPepperSpray(GreedPouchItem.removeFirst(pouch)));
+        assertTrue(HabiRoleItems.isFoodOrDrink(honey));
+        assertFalse(GreedPouchItem.canStore(honey));
+    }
+
+    @Test
+    void gluttonyShopPricesNutritionAndExcludesSpecialFood() {
+        var prices = SevenSinShops.gluttonyShop().stream().collect(java.util.stream.Collectors.toMap(
+                entry -> entry.stack().getItem(), entry -> entry.price()));
+        assertEquals(5, prices.get(Items.DRIED_KELP));
+        assertEquals(8, prices.get(Items.APPLE));
+        assertEquals(16, prices.get(Items.COOKED_BEEF));
+        assertEquals(75, prices.get(Items.GOLDEN_APPLE));
+        assertEquals(100, prices.get(Items.HONEY_BOTTLE));
+        assertEquals(300, prices.get(Items.MILK_BUCKET));
+        assertFalse(prices.containsKey(Items.CHORUS_FRUIT));
+        assertFalse(prices.containsKey(Items.ENCHANTED_GOLDEN_APPLE));
     }
 
     @Test

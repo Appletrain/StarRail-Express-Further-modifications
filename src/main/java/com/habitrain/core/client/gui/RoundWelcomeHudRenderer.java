@@ -1,11 +1,14 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.client.config.ClientVisualPreferences;
+import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.client.gui.RoleAnnouncementTexts;
 import io.wifi.starrailexpress.client.gui.RoleAnnouncementTexts.RoleAnnouncementText;
 import io.wifi.starrailexpress.client.gui.RoundTextRenderer;
 import io.wifi.starrailexpress.client.gui.TrainHudChrome;
+import net.minecraft.Util;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.StringSplitter;
@@ -27,15 +30,22 @@ import static io.wifi.starrailexpress.client.gui.TrainHudChrome.TEXT_PRIMARY;
 
 public final class RoundWelcomeHudRenderer {
     private static final int RISER_WELCOME_TIME = 200;
-    static final int DURATION = 7 * 20;
-    private static final int MAP_CUE = 98;
+    // 钢琴在第 4 秒自然结束，报幕继续停留，给双行职责和底栏留出阅读时间。
+    static final int DURATION = 6 * 20;
+    // 以 UI_RISER 的播放帧为零点，保留落键的亚 tick 偏移。
+    private static final float CLASP_AT = 0.052f * 20;
+    private static final float TITLE_AT = 0.700f * 20;
+    private static final float GOAL_AT = 1.050f * 20;
+    private static final float CHORD_AT = 1.818f * 20;
+    private static final float RELEASE_AT = 2.720f * 20;
     private static final String PREFIX = "hud.habitrain_core.boarding.";
     private static final Component WELCOME = Component.translatable(PREFIX + "welcome");
     private static final Component JUMP = Component.translatable(PREFIX + "jump");
     private static final Component NO_JUMP = Component.translatable(PREFIX + "no_jump");
+    private static final Component SPRINT = Component.translatable(PREFIX + "sprint");
+    private static final Component NO_SPRINT = Component.translatable(PREFIX + "no_sprint");
     private static final int SHADE_CORE_MID = 0xD8070F20;
     private static final int SHADE_CORE_EDGE = 0xBE091328;
-    private static final int SHADE_CLEAR = 0x00081022;
     private static final int JUMP_ALLOW_TEXT = 0xFF6EE3A2;
     private static final int JUMP_ALLOW_BG = 0xC80C241E;
     private static final int JUMP_ALLOW_TRIM = 0xFF47A877;
@@ -43,13 +53,171 @@ public final class RoundWelcomeHudRenderer {
     private static final int JUMP_DENY_BG = 0xC82A1514;
     private static final int JUMP_DENY_TRIM = 0xFFC86D4B;
 
+    static final int NOCTURNAL_CHAMPAGNE_EMERALD_RGB = 0x63C795;
+
     private static @Nullable RoleAnnouncementText announcedRole;
+    private static @Nullable RoleAnnouncementText auditPinnedRole;
     private static @Nullable Layout cached;
+    private static float lastThroughTearElapsed = -1.0f;
+    private static @Nullable Float auditPinnedElapsedTicks;
+    private static @Nullable Boolean auditSprintOverride;
 
     private RoundWelcomeHudRenderer() {}
 
+    public record WelcomeVerticalBounds(
+            float scale,
+            float originY,
+            float headerLocalY,
+            float titleLocalY,
+            float goalStartLocalY,
+            float premiseLocalY,
+            float bottomRuleLocalY,
+            float topCrownScreenY,
+            float bottomRuleScreenY
+    ) {
+        public boolean clearsClockAndCrosshair(int screenH) {
+            return topCrownScreenY >= 24.0f && bottomRuleScreenY <= (screenH * 0.5f - 8.0f);
+        }
+    }
+
+    public static WelcomeVerticalBounds solveVerticalBounds(int screenW, int screenH, int goalLineCount) {
+        int safeH = Math.max(180, screenH);
+        int lines = Math.max(1, Math.min(2, goalLineCount));
+        int extra = (lines - 1) * 12;
+        float scale = Math.clamp(safeH / 320.0f, 0.82f, 1.10f);
+
+        float headerLocal = -33.0f * scale;
+        float titleLocal = -11.5f * scale;
+        float goalStartLocal = 11.0f * scale;
+        float premiseLocal = 26.5f * scale + extra;
+        float bottomRuleLocal = premiseLocal + 9.0f * scale;
+
+        float baseCenterY = Math.max(72.0f, safeH * 0.372f);
+        float rawOriginY = baseCenterY - extra * 0.5f;
+        float maxOriginForCrosshair = (safeH * 0.5f - 8.5f) - bottomRuleLocal;
+        float minOriginForClock = 26.0f - headerLocal;
+        float clampedOrigin = Math.max(minOriginForClock, Math.min(rawOriginY, maxOriginForCrosshair));
+        float originY = (float) Math.floor(clampedOrigin);
+
+        return new WelcomeVerticalBounds(
+                scale,
+                originY,
+                headerLocal,
+                titleLocal,
+                goalStartLocal,
+                premiseLocal,
+                bottomRuleLocal,
+                originY + headerLocal,
+                originY + bottomRuleLocal
+        );
+    }
+
+    static boolean isFallbackBlankAnnouncement(@Nullable RoleAnnouncementText role) {
+        if (role == null || role == RoleAnnouncementTexts.DEFAULT) {
+            return true;
+        }
+        String path = role.getId().getPath();
+        return path.isEmpty() || "inner_blank".equals(path) || "blank".equals(path);
+    }
+
+    static @Nullable RoleAnnouncementText resolveEffectiveRole(
+            @Nullable Minecraft client, @Nullable RoleAnnouncementText candidate) {
+        if (auditPinnedRole != null) {
+            return auditPinnedRole;
+        }
+        if (candidate != null && !isFallbackBlankAnnouncement(candidate)) {
+            return candidate;
+        }
+        if (client != null && client.player != null && SREClient.gameComponent != null) {
+            SRERole assigned = SREClient.gameComponent.getRole(client.player);
+            if (assigned != null && assigned.identifier() != null) {
+                String path = assigned.identifier().getPath();
+                if (!path.isEmpty() && !"inner_blank".equals(path) && !"blank".equals(path)) {
+                    RoleAnnouncementText upgraded = RoleAnnouncementTexts.getOrCreate(assigned.identifier());
+                    if (upgraded != null && !isFallbackBlankAnnouncement(upgraded)) {
+                        announcedRole = upgraded;
+                        return upgraded;
+                    }
+                }
+            }
+        }
+        return candidate;
+    }
+
     public static void setAnnouncedRole(@Nullable RoleAnnouncementText role) {
+        if (auditPinnedRole != null) {
+            announcedRole = auditPinnedRole;
+            return;
+        }
+        if (announcedRole != null && !isFallbackBlankAnnouncement(announcedRole) && isFallbackBlankAnnouncement(role)) {
+            return;
+        }
         announcedRole = role;
+    }
+
+    public static @Nullable RoleAnnouncementText getAnnouncedRole() {
+        return auditPinnedRole != null ? auditPinnedRole : announcedRole;
+    }
+
+    public static void onUpstreamStartWelcome(@Nullable RoleAnnouncementText role) {
+        if (auditPinnedRole != null) {
+            announcedRole = auditPinnedRole;
+        } else {
+            announcedRole = role;
+        }
+        lastThroughTearElapsed = -1.0f;
+        RoundStartRelayController.onStartWelcome(Util.getMillis());
+    }
+
+    public static void afterUpstreamTick() {
+        if (auditPinnedElapsedTicks != null) {
+            return;
+        }
+        RoundTextRenderer.welcomeTime = RoundStartRelayController.reconcileWelcomeTimeAfterTick(
+                RoundTextRenderer.welcomeTime, Util.getMillis());
+    }
+
+    public static RoundStartRelayController.RelaySyncSnapshot syncWithLaunchTransition(
+            boolean exitStarted,
+            float exitElapsedMs,
+            boolean reducedMotion,
+            long nowMs
+    ) {
+        RoundStartRelayController.RelaySyncSnapshot snap = RoundStartRelayController.syncWithLaunchTransition(
+                exitStarted, exitElapsedMs, reducedMotion, nowMs, RoundTextRenderer.welcomeTime);
+        if (auditPinnedElapsedTicks == null) {
+            RoundTextRenderer.welcomeTime = snap.adjustedWelcomeTime();
+        }
+        if (snap.triggerAudioNow()) {
+            RoundWelcomeAudio.playDeferredAtTear(announcedRole);
+        }
+        lastThroughTearElapsed = snap.renderThroughTearNow() ? snap.effectiveElapsedTicks() : -1.0f;
+        return snap;
+    }
+
+    public static void setAuditPinnedBanner(
+            @Nullable RoleAnnouncementText role,
+            @Nullable Float pinnedElapsedTicks,
+            int killers,
+            int targets,
+            @Nullable Boolean sprintAvailable
+    ) {
+        auditPinnedRole = role;
+        announcedRole = role;
+        auditPinnedElapsedTicks = pinnedElapsedTicks;
+        auditSprintOverride = sprintAvailable;
+        RoundTextRenderer.killers = killers;
+        RoundTextRenderer.targets = targets;
+        if (pinnedElapsedTicks != null) {
+            RoundTextRenderer.welcomeTime = Math.max(1, (RISER_WELCOME_TIME - 1) - Math.round(pinnedElapsedTicks));
+        }
+    }
+
+    public static void clearAuditPinnedBanner() {
+        auditPinnedRole = null;
+        auditPinnedElapsedTicks = null;
+        auditSprintOverride = null;
+        lastThroughTearElapsed = -1.0f;
     }
 
     static int withAlpha(int rgb, float alpha) {
@@ -60,10 +228,18 @@ public final class RoundWelcomeHudRenderer {
     /**
      * HSL 空间提亮阵营强调色：保持原有色相与高饱和度，避免对 R/G/B 等量加常数导致深红杀手色发粉发白。
      */
+    static int resolveBannerAccentRgb(boolean looseEnds, @Nullable RoleAnnouncementText role) {
+        if (!looseEnds && (role == null || isFallbackBlankAnnouncement(role))) {
+            return NOCTURNAL_CHAMPAGNE_EMERALD_RGB;
+        }
+        return resolveAccentRgb(looseEnds, role != null ? role.colour : 0);
+    }
+
     static int resolveAccentRgb(boolean looseEnds, int roleColour) {
         if (looseEnds) return 0xE84A52;
         int rgb = roleColour & 0xFFFFFF;
         if (rgb == 0) return TEXT_PRIMARY & 0xFFFFFF;
+        if (rgb == 0x55FF55 || rgb == 0x00FF00) return NOCTURNAL_CHAMPAGNE_EMERALD_RGB;
         int red = (rgb >> 16) & 0xFF;
         int green = (rgb >> 8) & 0xFF;
         int blue = rgb & 0xFF;
@@ -127,7 +303,7 @@ public final class RoundWelcomeHudRenderer {
     }
 
     record Animation(float shade, float metal, float spread, float lift, float header, float title,
-                     float titleScale, float goal, float premise, float jump, float shine, float pulse) {}
+                     float titleScale, float goal, float footer, float shine, float pulse) {}
 
     static int elapsedTicks(int welcomeTime) {
         return RISER_WELCOME_TIME - welcomeTime;
@@ -141,21 +317,24 @@ public final class RoundWelcomeHudRenderer {
     }
 
     static Animation computeState(float elapsed, boolean reduced) {
-        float arrive = ease(elapsed, 0, 5);
-        float spread = ease(elapsed, 10, 8) * (1 - ease(elapsed, DURATION - 10, 6));
-        float lift = 1 - ease(elapsed, 9, 5) + ease(elapsed, DURATION - 7, 4);
-        float reveal = Math.clamp((elapsed - 14) / 6f, 0f, 1f);
+        float arrive = ease(elapsed, 0, 3);
+        float spread = ease(elapsed, 3, 10) * (1 - ease(elapsed, DURATION - 9, 7));
+        float lift = 1 - ease(elapsed, 5, 8) + ease(elapsed, DURATION - 6, 4);
+        float reveal = Math.clamp((elapsed - TITLE_AT) / 6f, 0f, 1f);
         float zoom = (1 - reveal) * (1 - reveal) * (1 - reveal);
-        int retract = DURATION - 13;
+        int retract = DURATION - 12;
         float exit = 1 - ease(elapsed, retract, 6);
-        float shine = (elapsed - (elapsed < MAP_CUE ? 17 : MAP_CUE)) / 9f;
+        float shine = elapsed < GOAL_AT ? (elapsed - CLASP_AT) / 7f : (elapsed - GOAL_AT) / 10f;
+
+        // 末次和弦一起点亮底栏，端钉的光晕随延音衰减，文字留到收扣前。
+        float chord = ease(elapsed, CHORD_AT, 3);
+        float pulse = chord * (1 - ease(elapsed, CHORD_AT + 3, RELEASE_AT - CHORD_AT - 3));
         return new Animation(arrive * (1 - ease(elapsed, retract, 12)),
-                arrive * (1 - ease(elapsed, DURATION - 6, 5)), reduced ? 1 : spread, reduced ? 0 : lift,
-                ease(elapsed, 16, 4) * (1 - ease(elapsed, retract, 3)),
+                arrive * (1 - ease(elapsed, DURATION - 6, 6)), reduced ? 1 : spread, reduced ? 0 : lift,
+                ease(elapsed, 13, 4) * (1 - ease(elapsed, retract, 3)),
                 (1 - zoom) * exit, reduced ? 1 : 1 + zoom * .14f,
-                ease(elapsed, 21, 6) * exit, ease(elapsed, 56, 3) * exit,
-                ease(elapsed, MAP_CUE, 4) * (1 - ease(elapsed, DURATION - 10, 8)),
-                reduced ? -1 : shine, reduced ? 0 : Math.max(0, 1 - Math.abs(elapsed - 57) / 4f));
+                ease(elapsed, GOAL_AT, 5) * exit, chord * exit,
+                reduced ? -1 : shine, reduced ? 0 : pulse);
     }
 
     private record Layout(RoleAnnouncementText role, boolean looseEnds, int killers, int targets, int width,
@@ -165,6 +344,8 @@ public final class RoundWelcomeHudRenderer {
     public static void clear() {
         cached = null;
         announcedRole = null;
+        lastThroughTearElapsed = -1.0f;
+        RoundStartRelayController.onWelcomeCleared();
     }
 
     private static String plain(Component text, String fallback) {
@@ -218,7 +399,6 @@ public final class RoundWelcomeHudRenderer {
         int measured = (int) Math.ceil(splitter.stringWidth(text));
         if (measured <= width) return List.of(Component.literal(text));
 
-        // 优先在中文标点或语义分隔符处寻找最接近视觉中点的断点，避免将「黑票」等双字词生硬劈开
         int semanticBreak = findSemanticBreak(splitter, text, width, measured);
         if (semanticBreak > 0) {
             String firstPart = text.substring(0, semanticBreak).strip();
@@ -300,7 +480,30 @@ public final class RoundWelcomeHudRenderer {
     }
 
     /**
+     * Optical Through-Tear Render Entry: called directly inside {@link VoteLaunchTransitionScreen#render}
+     * right after the background veil and BEFORE the parting boarding-pass halves &amp; confetti, so the
+     * player watches the Winged Antique-Brass Boarding Banner unfurl from frame 0 through the tear rift
+     * with zero double-render.
+     */
+    public static void renderThroughTearOverlay(GuiGraphics graphics) {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || client.player == null || client.level == null || client.options.hideGui) {
+            return;
+        }
+        RoleAnnouncementText role = resolveEffectiveRole(client, announcedRole);
+        if (role == null) {
+            return;
+        }
+        float elapsed = auditPinnedElapsedTicks != null ? auditPinnedElapsedTicks : lastThroughTearElapsed;
+        if (elapsed <= 0.0f || elapsed >= DURATION) {
+            return;
+        }
+        renderActiveClientBanner(client, graphics, role, elapsed);
+    }
+
+    /**
      * 独立高帧率 HUD 渲染入口（由 {@code HudRegistrar} 挂在原生 {@code HudRenderCallback}）。
+     * 当 {@code VoteLaunchTransitionScreen} 在场时由 {@link #renderThroughTearOverlay} 负责分层绘制，此处自动让位避免双绘。
      */
     public static void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
         Minecraft client = Minecraft.getInstance();
@@ -308,55 +511,83 @@ public final class RoundWelcomeHudRenderer {
                 || client.screen != null || client.options.hideGui) {
             return;
         }
-        int welcomeTime = RoundTextRenderer.welcomeTime;
-        RoleAnnouncementText role = announcedRole;
-        if (welcomeTime <= 0 || role == null) {
+        RoleAnnouncementText role = resolveEffectiveRole(client, announcedRole);
+        if (role == null) {
             return;
         }
-        float partialTick = deltaTracker == null ? 0.0f : deltaTracker.getGameTimeDeltaPartialTick(true);
-        float elapsed = continuousElapsedTicks(welcomeTime, partialTick);
+        float elapsed;
+        if (auditPinnedElapsedTicks != null) {
+            elapsed = auditPinnedElapsedTicks;
+        } else {
+            int welcomeTime = RoundTextRenderer.welcomeTime;
+            if (welcomeTime <= 0) {
+                return;
+            }
+            float partialTick = deltaTracker == null ? 0.0f : deltaTracker.getGameTimeDeltaPartialTick(true);
+            elapsed = RoundStartRelayController.resolveLiveHudElapsedTicks(welcomeTime, partialTick, Util.getMillis());
+        }
         if (elapsed <= 0.0f || elapsed >= DURATION) {
             return;
         }
+        renderActiveClientBanner(client, graphics, role, elapsed);
+    }
+
+    private static void renderActiveClientBanner(
+            Minecraft client, GuiGraphics graphics, RoleAnnouncementText role, float elapsed) {
         boolean looseEnds = SREGameWorldComponent.KEY.get(client.player.level()).getGameMode().isLooseEndMode();
-        boolean reduced = ClientVisualPreferences.isLightweightInventory()
+        boolean reduced = ClientVisualPreferences.isLowMotionEnabled()
+                || ClientVisualPreferences.isLightweightInventory()
                 || client.options.screenEffectScale().get() <= 0.01;
         boolean jumpAvailable = SREClient.gameComponent != null && SREClient.gameComponent.isJumpAvailable();
+        boolean sprintAvailable;
+        if (auditSprintOverride != null) {
+            sprintAvailable = auditSprintOverride;
+        } else {
+            SRERole assigned = SREClient.gameComponent != null ? SREClient.gameComponent.getRole(client.player) : null;
+            sprintAvailable = assigned == null || assigned.getMaxSprintTime(client.player) != 0;
+        }
         renderWelcomeHud(client.font, graphics, elapsed, role, looseEnds,
-                RoundTextRenderer.killers, RoundTextRenderer.targets, jumpAvailable, reduced);
+                RoundTextRenderer.killers, RoundTextRenderer.targets, jumpAvailable, sprintAvailable, reduced);
     }
 
     public static void renderWelcomeHud(Font font, GuiGraphics graphics, float elapsed, RoleAnnouncementText role,
                                         boolean looseEnds, int killers, int targets, boolean jumpAvailable,
                                         boolean reduced) {
+        renderWelcomeHud(font, graphics, elapsed, role, looseEnds, killers, targets, jumpAvailable, true, reduced);
+    }
+
+    public static void renderWelcomeHud(Font font, GuiGraphics graphics, float elapsed, RoleAnnouncementText role,
+                                        boolean looseEnds, int killers, int targets, boolean jumpAvailable,
+                                        boolean sprintAvailable, boolean reduced) {
         if (elapsed <= 0.0f || elapsed >= DURATION || role == null) return;
         int width = graphics.guiWidth();
         int height = graphics.guiHeight();
         Layout layout = layout(font, role, looseEnds, killers, targets, goalWidth(width));
         Animation anim = computeState(elapsed, reduced);
-        int accent = resolveAccentRgb(looseEnds, role.colour);
-        int extra = (layout.lines.size() - 1) * (font.lineHeight + 3);
-        float scale = Math.clamp(height / 320f, 0.84f, 1.10f);
-        float titleScale = Math.min(2.95f * scale, (width - 36f) / (1.14f * Math.max(1, font.width(layout.title))));
+        int accent = resolveBannerAccentRgb(looseEnds, role);
+        WelcomeVerticalBounds vb = solveVerticalBounds(width, height, layout.lines.size());
+        float scale = vb.scale();
 
-        // 整体纵向锚点微上移至约 height * 0.375f（480×270 紧凑档同样确保双行职责 + 底栏不碰 50% 屏幕准星）
-        float baseCenterY = Math.max(76.0f, height * 0.375f);
-        float originY = baseCenterY - extra * 0.5f;
-        float headerY = -34.0f * scale;
-        float titleY = -11.5f * scale;
-        float goalStartY = 11.5f * scale;
-        float premiseY = 27.5f * scale + extra;
-        float bottomRuleY = premiseY + 10.0f * scale;
+        float rawTitleScale = Math.min(2.85f * scale, (width - 36f) / (1.14f * Math.max(1, font.width(layout.title))));
+        float titleScale = TicketArt.crisp(Math.max(1.0f, rawTitleScale));
+        float headerScale = TicketArt.crisp(Math.max(0.75f, 0.96f * scale));
 
-        float headerScale = 0.92f * scale;
+        float retractGlideY = reduced ? 0.0f : -10.0f * scale * ease(elapsed, DURATION - 13, 12);
+        float originY = vb.originY() + retractGlideY;
+        float headerY = vb.headerLocalY();
+        float titleY = vb.titleLocalY();
+        float goalStartY = vb.goalStartLocalY();
+        float premiseY = vb.premiseLocalY();
+        float bottomRuleY = vb.bottomRuleLocalY();
+
         float headerHalf = font.width(WELCOME) * headerScale * 0.5f;
         float titleVisualHalf = font.width(layout.title) * titleScale * 0.5f;
         float contentHalfW = Math.max(Math.max(layout.maxGoalLineWidth * 0.5f, titleVisualHalf + 14.0f), 112.0f * scale);
-        contentHalfW = Math.min(contentHalfW, width * 0.43f);
+        contentHalfW = Math.min(contentHalfW, width * 0.44f);
 
         graphics.pose().pushPose();
         try {
-            graphics.pose().translate(width / 2f, originY, 0);
+            graphics.pose().translate(Math.round(width / 2f), originY, 0);
             drawCinemaShade(graphics, width, contentHalfW, headerY - 10.0f * scale, bottomRuleY + 5.0f * scale,
                     scale, accent, anim);
             drawTopBrass(graphics, headerY + (titleY - headerY) * anim.lift, headerHalf, contentHalfW, accent, anim);
@@ -369,16 +600,15 @@ public final class RoundWelcomeHudRenderer {
                 goalY += font.lineHeight + 3;
             }
 
-            drawBottomPremiseAndJump(graphics, font, width, layout.premise, jumpAvailable, premiseY, bottomRuleY,
-                    contentHalfW, scale, anim);
+            drawBottomPremiseAndRules(graphics, font, width, layout.premise, jumpAvailable, sprintAvailable,
+                    premiseY, bottomRuleY, contentHalfW, scale, anim);
         } finally {
             graphics.pose().popPose();
         }
     }
 
     /**
-     * Art Deco 水平电影暗带：使用 {@link GuiGeo}（{@code position_color.fsh} 无 0.1 alpha 丢弃阈值）绘制，
-     * 纵向由上下全透明平滑过渡至中部深午夜蓝，横向两侧丝滑渐隐，高度随单/双行职责自适应且退场同步收拢。
+     * Art Deco 水平电影暗带：使用 {@link GuiGeo} 绘制，纵向由上下全透明平滑过渡至中部深午夜蓝，横向两侧丝滑渐隐。
      */
     private static void drawCinemaShade(GuiGraphics graphics, int screenWidth, float contentHalfW,
                                         float coreTop, float coreBottom, float scale, int accent, Animation anim) {
@@ -389,7 +619,7 @@ public final class RoundWelcomeHudRenderer {
         float verticalBreath = 0.78f + 0.22f * anim.shade;
         float midY = (coreTop + coreBottom) * 0.5f;
         float halfCoreH = (coreBottom - coreTop) * 0.5f * verticalBreath;
-        float featherH = 20.0f * scale * verticalBreath;
+        float featherH = 19.0f * scale * verticalBreath;
         float totalHalfH = Math.max(1.0f, halfCoreH + featherH);
 
         float plateauHalf = Math.min(screenWidth * 0.36f, Math.max(96.0f * scale, (contentHalfW + 18.0f) * breath));
@@ -444,8 +674,7 @@ public final class RoundWelcomeHudRenderer {
     }
 
     /**
-     * 顶部 Art Deco 黄铜冠饰：平滑抗锯齿切角菱形（内嵌阵营宝石芯）、与正文宽度匹配的连续顶点色渐隐双轨、
-     * 阶梯翼肋与连续渐变扫光（无任何像素阶梯块）。
+     * 顶部 Art Deco 黄铜冠饰：平滑抗锯齿切角菱形（内嵌阵营宝石芯）、连续顶点色渐隐双轨、阶梯翼肋与连续渐变扫光。
      */
     private static void drawTopBrass(GuiGraphics graphics, float centerY, float headerHalf, float contentHalfW,
                                      int accent, Animation anim) {
@@ -473,13 +702,11 @@ public final class RoundWelcomeHudRenderer {
             float sxMid = side * (railStart + railLen * 0.58f);
             float sx1 = side * railEnd;
 
-            // 连续顶点色渐隐双轨（主亮铜轨 + 下缘暗铜细伴线）
             geo.line(sx0, centerY - 0.85f, sxMid, centerY - 0.85f, 1.05f, brassHi, brassMid);
             geo.line(sxMid, centerY - 0.85f, sx1, centerY - 0.85f, 0.95f, brassMid, brassClearHi);
             geo.line(sx0, centerY + 1.15f, sxMid, centerY + 1.15f, 0.70f, brassMid, brassDim);
             geo.line(sxMid, centerY + 1.15f, sx1 * 0.92f, centerY + 1.15f, 0.60f, brassDim, brassClearDim);
 
-            // Art Deco 阶梯短翼肋
             for (int k = 0; k < 3; k++) {
                 float offset = 3.2f + k * 3.8f;
                 if (offset >= railLen * 0.65f) break;
@@ -489,7 +716,6 @@ public final class RoundWelcomeHudRenderer {
                         RailArt.a(k == 0 ? BRASS_HI : BRASS, anim.metal * (0.92f - k * 0.22f)));
             }
 
-            // 抗锯齿切角立面菱形扣 + 阵营宝石高光芯
             float cx = side * claspX;
             float rx = 4.4f;
             float ry = 4.2f;
@@ -504,7 +730,6 @@ public final class RoundWelcomeHudRenderer {
         }
         geo.end();
 
-        // 连续平滑高斯渐变光带扫光（替代旧版二值白色方块）
         if (anim.shine > -0.18f && anim.shine < 1.22f) {
             float sweepCenter = Mth.clamp(anim.shine, -0.18f, 1.22f);
             float bandHalf = 0.22f;
@@ -539,81 +764,79 @@ public final class RoundWelcomeHudRenderer {
     }
 
     /**
-     * 底部态势与地图跳跃规则整合行 + 细黄铜收口线：
-     * 将原本在顶栏撞车的「本图可以跳跃 / 本图无法跳跃」收编至此，以黄铜菱形分隔并以鲜明状态微胶囊呈现。
+     * 底部态势 + 地图跳跃与职业疾跑双权限微胶囊 + 细黄铜收口线。
      */
-    private static void drawBottomPremiseAndJump(GuiGraphics graphics, Font font, int screenWidth,
-                                                 Component premise, boolean jumpAvailable, float premiseY,
-                                                 float bottomRuleY, float contentHalfW, float scale, Animation anim) {
+    private static void drawBottomPremiseAndRules(GuiGraphics graphics, Font font, int screenWidth,
+                                                  Component premise, boolean jumpAvailable, boolean sprintAvailable,
+                                                  float premiseY, float bottomRuleY, float contentHalfW,
+                                                  float scale, Animation anim) {
         Component jumpText = jumpAvailable ? JUMP : NO_JUMP;
-        float textScale = Math.min(0.92f * scale,
-                (screenWidth - 64.0f) / Math.max(1.0f, font.width(premise) + font.width(jumpText) + 34.0f));
-        textScale = Math.max(0.68f, textScale);
+        Component sprintText = sprintAvailable ? SPRINT : NO_SPRINT;
+
+        float rawTextScale = Math.min(1.0f * scale,
+                (screenWidth - 52.0f) / Math.max(1.0f,
+                        font.width(premise) + font.width(jumpText) + font.width(sprintText) + 56.0f));
+        float textScale = TicketArt.crisp(Math.max(0.66f, Math.min(1.0f, rawTextScale)));
 
         float premiseW = font.width(premise) * textScale;
-        float jumpTextW = font.width(jumpText) * textScale;
-        float pillPadX = 5.5f * scale;
-        float pillW = jumpTextW + pillPadX * 2.0f;
+        float pillPadX = 5.0f * scale;
+        float jumpPillW = font.width(jumpText) * textScale + pillPadX * 2.0f;
+        float sprintPillW = font.width(sprintText) * textScale + pillPadX * 2.0f;
         float pillH = Math.max(10.5f, (font.lineHeight + 3.0f) * textScale);
-        float sepSpan = 13.0f * scale;
+        float sepSpan = 11.0f * scale;
+        float pillGap = 4.5f * scale;
 
-        float jumpBlend = anim.jump;
-        float extraRight = (sepSpan + pillW) * jumpBlend;
+        float rulesBlend = anim.footer;
+        float extraRight = sepSpan + jumpPillW + pillGap + sprintPillW;
         float totalW = premiseW + extraRight;
         float premiseCenterX = -extraRight * 0.5f;
         float sepX = premiseCenterX + premiseW * 0.5f + sepSpan * 0.5f;
-        float pillCenterX = premiseCenterX + premiseW * 0.5f + sepSpan + pillW * 0.5f;
+        float jumpCenterX = premiseCenterX + premiseW * 0.5f + sepSpan + jumpPillW * 0.5f;
+        float sprintCenterX = jumpCenterX + jumpPillW * 0.5f + pillGap + sprintPillW * 0.5f;
 
         // 1) 杀手人数 / 亡命徒前提文本
-        drawCenteredText(graphics, font, premise, premiseCenterX, premiseY, textScale, 0xFFD4DFF4, anim.premise);
+        drawCenteredText(graphics, font, premise, premiseCenterX, premiseY, textScale, 0xFFD4DFF4, anim.footer);
 
-        // 2) 地图跳跃规则微胶囊与中间分隔黄铜菱形（第 98 tick 平滑展开，同步退场）
-        if (jumpBlend > 0.02f) {
-            int pillBg = jumpAvailable ? JUMP_ALLOW_BG : JUMP_DENY_BG;
-            int pillTrim = jumpAvailable ? JUMP_ALLOW_TRIM : JUMP_DENY_TRIM;
-            int pillInk = jumpAvailable ? JUMP_ALLOW_TEXT : JUMP_DENY_TEXT;
-
-            float px = pillCenterX - pillW * 0.5f;
-            float py = premiseY - pillH * 0.5f;
-            float[] pillPoly = RailArt.chamfer(px, py, pillW, pillH, 2.4f);
-
+        // 2) 地图跳跃与职业疾跑双权限微胶囊 + 分隔黄铜菱形（与人数同拍显现，预留全宽零横移）
+        if (rulesBlend > 0.02f) {
             GuiGeo badge = GuiGeo.begin(graphics);
-            badge.diamond(sepX, premiseY, 1.9f * scale, 1.9f * scale, RailArt.a(BRASS_HI, jumpBlend * 0.92f));
-            badge.convexV(pillPoly, py, py + pillH,
-                     scaleArgbAlpha(pillBg, jumpBlend),
-                     scaleArgbAlpha(GuiGeo.lerpColor(pillBg, 0xFF050A14, 0.35f), jumpBlend));
-            badge.outline(pillPoly, 0.7f, RailArt.a(pillTrim, jumpBlend * 0.9f));
+            badge.diamond(sepX, premiseY, 1.8f * scale, 1.8f * scale, RailArt.a(BRASS_HI, rulesBlend * 0.92f));
+            drawPermissionMicroPillGeo(badge, jumpCenterX, premiseY, jumpPillW, pillH, jumpAvailable, rulesBlend);
+            drawPermissionMicroPillGeo(badge, sprintCenterX, premiseY, sprintPillW, pillH, sprintAvailable, rulesBlend);
             badge.end();
 
-            drawCenteredText(graphics, font, jumpText, pillCenterX, premiseY, textScale, pillInk, jumpBlend);
+            drawCenteredText(graphics, font, jumpText, jumpCenterX, premiseY, textScale,
+                    jumpAvailable ? JUMP_ALLOW_TEXT : JUMP_DENY_TEXT, rulesBlend);
+            drawCenteredText(graphics, font, sprintText, sprintCenterX, premiseY, textScale,
+                    sprintAvailable ? JUMP_ALLOW_TEXT : JUMP_DENY_TEXT, rulesBlend);
         }
 
-        // 3) 两侧对称黄铜端钉（随跳跃胶囊展开平滑外移，并在第 57 tick 柔和脉冲）
-        if (anim.premise > 0.01f) {
+        // 3) 两侧对称黄铜端钉（随最后一记和弦柔和发光）
+        if (anim.footer > 0.01f) {
             float studX = totalW * 0.5f + 8.5f * scale;
             GuiGeo studs = GuiGeo.begin(graphics);
             for (int side = -1; side <= 1; side += 2) {
                 float sx = side * studX;
-                studs.diamond(sx, premiseY, 2.3f * scale, 2.3f * scale, RailArt.a(BRASS_DIM, anim.premise * 0.9f));
-                studs.diamond(sx, premiseY, 1.35f * scale, 1.35f * scale, RailArt.a(BRASS_HI, anim.premise));
+                studs.diamond(sx, premiseY, 2.3f * scale, 2.3f * scale, RailArt.a(BRASS_DIM, anim.footer * 0.9f));
+                studs.diamond(sx, premiseY, 1.35f * scale, 1.35f * scale, RailArt.a(BRASS_HI, anim.footer));
             }
             studs.end();
             if (anim.pulse > 0.01f) {
                 GuiGeo pulse = GuiGeo.glow(graphics);
                 for (int side = -1; side <= 1; side += 2) {
                     pulse.softGlow(side * studX, premiseY, 7.5f * scale, 6.0f * scale, BRASS_HI,
-                            Math.round(105.0f * anim.pulse * anim.premise));
+                            Math.round(105.0f * anim.pulse * anim.footer));
                 }
                 pulse.end();
             }
         }
 
         // 4) 暗带底部细黄铜收口线与对称小菱形端饰
-        float ruleAlpha = anim.metal * 0.82f;
+        float ruleAlpha = anim.metal * (0.82f + 0.18f * anim.pulse);
         if (ruleAlpha > 0.01f) {
             float ruleHalf = Math.max(totalW * 0.5f + 14.0f * scale, contentHalfW * 0.86f) * (0.45f + 0.55f * anim.spread);
             float finialX = ruleHalf * 0.80f;
-            int centerCol = RailArt.a(BRASS, ruleAlpha);
+            int centerCol = RailArt.a(GuiGeo.lerpColor(BRASS, BRASS_HI, anim.pulse), ruleAlpha);
             int midCol = RailArt.a(BRASS_DIM, ruleAlpha * 0.78f);
             int edgeCol = RailArt.a(BRASS_DIM, 0.0f);
 
@@ -631,10 +854,23 @@ public final class RoundWelcomeHudRenderer {
         }
     }
 
+    private static void drawPermissionMicroPillGeo(
+            GuiGeo geo, float centerX, float centerY, float pillW, float pillH, boolean allowed, float blend) {
+        int pillBg = allowed ? JUMP_ALLOW_BG : JUMP_DENY_BG;
+        int pillTrim = allowed ? JUMP_ALLOW_TRIM : JUMP_DENY_TRIM;
+        float px = centerX - pillW * 0.5f;
+        float py = centerY - pillH * 0.5f;
+        float[] pillPoly = RailArt.chamfer(px, py, pillW, pillH, 2.4f);
+        geo.convexV(pillPoly, py, py + pillH,
+                scaleArgbAlpha(pillBg, blend),
+                scaleArgbAlpha(GuiGeo.lerpColor(pillBg, 0xFF050A14, 0.35f), blend));
+        geo.outline(pillPoly, 0.75f, RailArt.a(pillTrim, blend * 0.92f));
+    }
+
     private static void drawCenteredText(GuiGraphics graphics, Font font, Component line, float centerX, float centerY,
                                          float scale, int rgb, float alpha) {
         int color = withAlpha(rgb, alpha);
-        if (color == 0) return;
+        if ((color >>> 24) < NocturnalMotion.MIN_SAFE_TEXT_ALPHA) return;
         graphics.pose().pushPose();
         try {
             graphics.pose().translate(centerX, centerY, 0);

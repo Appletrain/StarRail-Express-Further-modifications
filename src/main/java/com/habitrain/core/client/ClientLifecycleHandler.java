@@ -39,6 +39,10 @@ public class ClientLifecycleHandler {
 
     public ClientLifecycleHandler(ShaderMonitor shaderMonitor) {
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            com.habitrain.core.client.render.BlackoutChoreographyController.resetSessionState();
+            com.habitrain.core.client.role.sre.WrathBoilerHudRenderer.clearAuditState();
+            SpectatorRoleFactionHud.reset();
+            com.habitrain.core.client.drone.DroneFpvHudRenderer.clearAuditState();
             com.habitrain.core.client.config.ClientVisualPreferences.flushAndShutdown();
             com.habitrain.core.client.title.HabiWorldEntrySession.getInstance().abort(client, false);
             com.habitrain.core.client.title.HabiBootAudioEngine.getInstance().shutdown();
@@ -83,7 +87,7 @@ public class ClientLifecycleHandler {
                 // INIT 已清理上一连接；JOIN 保留刚到达的服务端 snapshot、握手与场景状态。
                 // 结束转场覆盖层独立于 resetState()（后者在 OnGameFinishedClient 当帧被调用），
                 // 换世界/断线时在此显式释放，避免黑场屏蔽残留。
-                com.habitrain.core.client.gui.GameEndOverlayState.scheduleGrace(0L);
+                com.habitrain.core.client.gui.GameEndOverlayState.clear();
                 shaderMonitor.start();
             });
         });
@@ -113,9 +117,10 @@ public class ClientLifecycleHandler {
             else client.execute(this::drainDisconnectCleanup);
         });
 
-        // 客户端 tick：场景视距提示（独立于光影监测）
+        // 客户端 tick：场景视距提示与 3 幕停电状态机采样（独立于光影监测）
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             drainDisconnectCleanup();
+            com.habitrain.core.client.render.BlackoutChoreographyController.onClientTick(client);
             com.habitrain.core.client.config.ClientPreviewUploadCoordinator.getInstance().tickTimeout();
             MapVotePreviewCache.tick();
             com.habitrain.core.client.gui.scene.SceneOriginPlacementController.getInstance().tick(client);
@@ -151,6 +156,9 @@ public class ClientLifecycleHandler {
                     transition.stopSettlementAudio();
                 }
                 PassengerManifestController.closeIfActive(Minecraft.getInstance());
+                com.habitrain.core.client.render.BlackoutChoreographyController.resetSessionState();
+                com.habitrain.core.client.role.sre.WrathBoilerHudRenderer.reset();
+                SpectatorRoleFactionHud.reset();
                 // 正式状态必须接管渲染，不能继续被设置页 preview 覆盖。
                 com.habitrain.core.scene.client.SceneRenderRuntime.getInstance().stopPreview();
                 com.habitrain.core.scene.client.SceneViewDistanceWarningController.getInstance().onRoundStarted();
@@ -180,8 +188,8 @@ public class ClientLifecycleHandler {
         if (!matchFinished && Minecraft.getInstance().screen instanceof GameEndTransitionScreen transition) {
             transition.stopSettlementAudio();
         }
+        ClientSessionResetPolicy.resetRoundControllers(matchFinished);
         RoundWelcomeAudio.stop();
-        RoundWelcomeHudRenderer.clear();
         RoundTextRenderer.welcomeTime = 0;
         GameRunningCache.invalidate();
         ConfigUpdateContext.reset();

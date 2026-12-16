@@ -15,7 +15,7 @@ import net.minecraft.util.Mth;
  * pose 就能让整张票飞行、飘动或撕开。票面右侧为票根，二者之间是上下带半圆缺口的虚线撕票线；
  * {@link Part} 允许把票身与票根分开绘制，用于撕票动画。</p>
  */
-final class TicketArt {
+public final class TicketArt {
     private TicketArt() {
     }
 
@@ -267,18 +267,22 @@ final class TicketArt {
                 rosette(geo, rosetteX, rosetteY, (h - b) * 0.36f,
                         fade(p.guilloche, alpha * 1.4f));
             }
-            // 内框：外细线 + 内更细线
+            // 内框：精确 CHAMFER_INSET_K 斜接外细线 + 内更细线
             int trim = fade(p.trim, alpha);
-            geo.outline(RailArt.chamfer(in, in, px - r - in * 2.0f, h - in * 2.0f, s.corner * 0.7f), 0.8f, trim);
+            NocturnalMotion.drawMiteredChamferRing(geo, in, in, px - r - in * 2.0f, h - in * 2.0f,
+                    NocturnalMotion.innerChamfer(s.corner, in), 0.8f, trim);
             if (rich) {
-                geo.outline(RailArt.chamfer(in + 2.0f, b + 2.0f, px - r - in * 2.0f - 4.0f, h - b - in - 4.0f, 1.5f), 0.5f,
+                NocturnalMotion.drawMiteredChamferRing(geo, in + 2.0f, b + 2.0f,
+                        px - r - in * 2.0f - 4.0f, h - b - in - 4.0f,
+                        NocturnalMotion.innerChamfer(s.corner, in + 2.0f), 0.5f,
                         fade(p.trim, alpha * 0.55f));
             }
         }
         if (part != Part.BODY) {
             int trim = fade(p.trim, alpha);
             float sx = px + r + in;
-            geo.outline(RailArt.chamfer(sx, in, w - sx - in, h - in * 2.0f, s.corner * 0.7f), 0.8f, trim);
+            NocturnalMotion.drawMiteredChamferRing(geo, sx, in, w - sx - in, h - in * 2.0f,
+                    NocturnalMotion.innerChamfer(s.corner, in), 0.8f, trim);
         }
         if (part == Part.WHOLE) {
             int dash = fade(p.inkSoft, alpha * 0.85f);
@@ -390,9 +394,9 @@ final class TicketArt {
         GuiGeo geo = GuiGeo.begin(g);
         for (int i = 3; i >= 1; i--) {
             float e = spread * i / 3.0f;
-            float[] shape = RailArt.chamfer(left - e, -e, right - left + e * 2.0f, s.h + e * 2.0f, s.corner + e);
             int color = RailArt.a(0xFF000000, alpha * 0.24f);
-            geo.convexV(shape, -e, s.h + e, color, color);
+            NocturnalMotion.drawMiteredChamferFill(geo, left - e, -e, right - left + e * 2.0f, s.h + e * 2.0f,
+                    NocturnalMotion.outerChamfer(s.corner, e), color, color);
         }
         geo.end();
     }
@@ -463,8 +467,9 @@ final class TicketArt {
         g.pose().scale(scale, scale, 1.0f);
         int ink = RailArt.a(color, alpha * 0.92f);
         GuiGeo geo = GuiGeo.begin(g);
-        geo.outline(RailArt.chamfer(-boxW / 2.0f, -boxH / 2.0f, boxW, boxH, 4.0f), 1.6f, ink);
-        geo.outline(RailArt.chamfer(-boxW / 2.0f + 2.6f, -boxH / 2.0f + 2.6f, boxW - 5.2f, boxH - 5.2f, 2.5f), 0.7f, ink);
+        NocturnalMotion.drawMiteredChamferRing(geo, -boxW / 2.0f, -boxH / 2.0f, boxW, boxH, 4.0f, 1.6f, ink);
+        NocturnalMotion.drawMiteredChamferRing(geo, -boxW / 2.0f + 2.6f, -boxH / 2.0f + 2.6f,
+                boxW - 5.2f, boxH - 5.2f, NocturnalMotion.innerChamfer(4.0f, 2.6f), 0.7f, ink);
         float pad = 6.0f * Math.max(1.0f, textScale * 0.6f);
         geo.diamond(-boxW / 2.0f + pad, 0.0f, 1.6f, 1.6f, ink);
         geo.diamond(boxW / 2.0f - pad, 0.0f, 1.6f, 1.6f, ink);
@@ -515,13 +520,21 @@ final class TicketArt {
         return 0.96f + 0.04f * (1.0f - (1.0f - u) * (1.0f - u));
     }
 
-    /** 印章外框的宽高（未缩放、未旋转），与 {@link #stamp} 的排版一致。 */
+    static final float STAMP_SUBTITLE_PAD = 32.0f;
+
+    static float stampMainPad(float textScale) {
+        return 26.0f * Math.max(1.0f, textScale * 0.6f);
+    }
+
+    /** 印章外框的宽高（未缩放、未旋转），主标题保留两侧菱形锚点留白，底部副标题行按 {@code subW + 32} 独立定宽。 */
     static float[] stampBox(Font font, Component main, String sub, float textScale) {
         float mainW = font.width(main.copy().withStyle(ChatFormatting.BOLD)) * textScale;
         boolean hasSub = sub != null && !sub.isBlank();
         float subScale = hasSub ? crispFor(sub, textScale * 0.42f) : 0.0f;
         float subW = hasSub ? TransitionFx.trackedWidth(font, sub, 1.4f) * subScale : 0.0f;
-        float boxW = Math.max(mainW, subW) + 26.0f * Math.max(1.0f, textScale * 0.6f);
+        float mainBoxW = mainW + stampMainPad(textScale);
+        float subBoxW = hasSub ? (subW + STAMP_SUBTITLE_PAD) : 0.0f;
+        float boxW = Math.max(mainBoxW, subBoxW);
         float boxH = 8.0f * textScale + (hasSub ? 8.0f * subScale + 4.0f : 0.0f) + 10.0f;
         return new float[] {boxW, boxH};
     }
@@ -814,7 +827,7 @@ final class TicketArt {
 
     /** 左对齐缩放文字。 */
     static void drawScaled(GuiGraphics g, Font font, Component text, float x, float y, float scale, int color) {
-        if (((color >>> 24) & 0xFF) < 6) {
+        if (!NocturnalMotion.isSafeTextAlpha(color)) {
             return;
         }
         g.pose().pushPose();
@@ -877,6 +890,24 @@ final class TicketArt {
         return Component.literal(plain + "…").withStyle(text.getStyle());
     }
 
+    /** 按宽度截断并补 ASCII 三点省略号 ("...")，避免超长中英文乘员名挤压右侧延迟柱或状态签。 */
+    public static Component fitAsciiDots(Font font, Component text, float maxWidth) {
+        if (text == null || maxWidth <= 0.0f) {
+            return Component.empty();
+        }
+        if (font.width(text) <= maxWidth) {
+            return text;
+        }
+        Component dotsComp = Component.literal("...").withStyle(text.getStyle());
+        int ellipsisW = font.width(dotsComp);
+        if (maxWidth < ellipsisW) {
+            return maxWidth >= font.width(".") ? Component.literal(".").withStyle(text.getStyle()) : Component.empty();
+        }
+        int headBudget = Math.max(0, (int) Math.floor(maxWidth) - ellipsisW);
+        String plain = font.getSplitter().plainHeadByWidth(text.getString(), headBudget, text.getStyle());
+        return Component.literal(plain + "...").withStyle(text.getStyle());
+    }
+
     // ==================== 工具 ====================
 
     /**
@@ -887,7 +918,7 @@ final class TicketArt {
         return (mc == null || mc.getWindow() == null) ? 0.0 : mc.getWindow().getGuiScale();
     }
 
-    static float crisp(float scale) {
+    public static float crisp(float scale) {
         double guiScale = safeGuiScale();
         if (guiScale <= 0.0) {
             return scale;

@@ -16,6 +16,8 @@ import org.jetbrains.annotations.Nullable;
 
 public final class RoundWelcomeAudio {
     private static @Nullable SimpleSoundInstance active;
+    private static @Nullable RoleAnnouncementText deferredAnnouncement;
+    private static boolean hasDeferredBoardingCue;
 
     private RoundWelcomeAudio() {}
 
@@ -36,17 +38,54 @@ public final class RoundWelcomeAudio {
 
     public static boolean allowOriginal(SoundEvent sound, Level level, @Nullable RoleAnnouncementText announcement) {
         if (sound == TMMSounds.UI_RISER) {
-            boolean looseEnds = SREGameWorldComponent.KEY.get(level).getGameMode().isLooseEndMode();
-            String track = trackFor(announcement == null ? null : announcement.getId(), looseEnds, TmmRoleLookup.INSTANCE);
-            var event = SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath("habitrain_core", track));
-            active = SimpleSoundInstance.forUI(event, 1f, 0.85f);
-            Minecraft.getInstance().getSoundManager().play(active);
+            if (RoundStartRelayController.shouldDeferWelcomeAudio()) {
+                deferredAnnouncement = announcement;
+                hasDeferredBoardingCue = true;
+                return false;
+            }
+            if (RoundStartRelayController.tryConsumeAudioTrigger()) {
+                playBoardingTrack(level, announcement);
+            }
             return false;
         }
         return sound != TMMSounds.UI_PIANO && sound != TMMSounds.UI_PIANO_STINGER;
     }
 
+    /**
+     * Plays the deferred faction boarding cue once in tight phase-lock with {@link VoteLaunchTransitionScreen}'s
+     * {@code 320ms} perforation rip.
+     */
+    public static void playDeferredAtTear(@Nullable RoleAnnouncementText fallbackAnnouncement) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null) {
+            hasDeferredBoardingCue = false;
+            deferredAnnouncement = null;
+            return;
+        }
+        RoleAnnouncementText chosen = deferredAnnouncement != null ? deferredAnnouncement : fallbackAnnouncement;
+        hasDeferredBoardingCue = false;
+        deferredAnnouncement = null;
+        playBoardingTrack(mc.level, chosen);
+    }
+
+    private static void playBoardingTrack(Level level, @Nullable RoleAnnouncementText announcement) {
+        if (level == null) {
+            return;
+        }
+        boolean looseEnds = SREGameWorldComponent.KEY.get(level).getGameMode().isLooseEndMode();
+        String track = trackFor(announcement == null ? null : announcement.getId(), looseEnds, TmmRoleLookup.INSTANCE);
+        var event = SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath("habitrain_core", track));
+        active = SimpleSoundInstance.forUI(event, 1f, 0.85f);
+        Minecraft.getInstance().getSoundManager().play(active);
+    }
+
+    public static boolean hasDeferredBoardingCue() {
+        return hasDeferredBoardingCue;
+    }
+
     public static void stop() {
+        hasDeferredBoardingCue = false;
+        deferredAnnouncement = null;
         if (active != null) {
             Minecraft.getInstance().getSoundManager().stop(active);
             active = null;

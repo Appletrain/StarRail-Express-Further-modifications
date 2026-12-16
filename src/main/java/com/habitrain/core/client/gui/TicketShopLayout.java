@@ -1,5 +1,7 @@
 package com.habitrain.core.client.gui;
 
+import net.minecraft.util.Mth;
+
 import java.util.Optional;
 
 /**
@@ -7,9 +9,10 @@ import java.util.Optional;
  * {@code TopMargin (20) -> ShopBox -> Gap (8) -> HotbarStrip (32) -> Gap (8) -> PlayerStrip (50) -> BottomMargin (8)}.
  *
  * <p>Uses balanced column convergence ({@code columns = (count + totalRows - 1) / totalRows}) so last rows
- * never leave huge asymmetric dead zones, and clamps {@code visibleRows} to {@code 1..3} with internal
+ * never leave huge asymmetric dead zones, clamps {@code visibleRows} to {@code 1..3} with internal
  * vertical scrolling whenever a role's shop exceeds available vertical height instead of falling back
- * to raw borderless icons.</p>
+ * to raw borderless icons, and shifts cleanly into the right corridor {@code [reservedLeftPx, screenWidth - 6]}
+ * whenever the left-edge {@link AppleInventoryCrewDocket} is pinned or expanded on compact viewports.</p>
  */
 public record TicketShopLayout(
         int left,
@@ -39,10 +42,10 @@ public record TicketShopLayout(
     public static final int CARD_GAP = 6;
     public static final int PADDING_X = 8;
     public static final int HEADER_HEIGHT = 22;
-    public static final int TRAY_INSET = 5;
-    public static final int TRAY_TOP_OFFSET = 24;
-    public static final int CARD_TOP_OFFSET = 27;
-    public static final int CARD_BOTTOM_PAD = 6;
+    public static final int TRAY_INSET = 4;
+    public static final int TRAY_TOP_OFFSET = 23;
+    public static final int CARD_TOP_OFFSET = 26;
+    public static final int CARD_BOTTOM_PAD = 5;
     public static final int SCROLLBAR_GUTTER = 6;
 
     public static final int HOTBAR_HEIGHT = 32;
@@ -52,7 +55,8 @@ public record TicketShopLayout(
     /** Lower stack height beneath the shop when a role player-selection strip is present (32 + 8 + 50 = 90). */
     public static final int ROLE_SELECTION_BOTTOM = HOTBAR_HEIGHT + HOTBAR_PLAYER_GAP + PLAYER_STRIP_HEIGHT;
 
-    public static final int TOP_MARGIN = 20;
+    /** Preserves >= 2px vertical clearance below the top-right 99,999 coin balance plaque (y = 6..21). */
+    public static final int TOP_MARGIN = 23;
     public static final int BOTTOM_MARGIN = 8;
     public static final int RIGHT_EDGE_MARGIN = 8;
     private static final int MAX_REASONABLE_SHOP_COUNT = 512;
@@ -64,6 +68,16 @@ public record TicketShopLayout(
      */
     public static Optional<TicketShopLayout> fit(int screenWidth, int screenHeight, int count,
                                                  boolean roleSelection) {
+        return fitWithLeftReserve(screenWidth, screenHeight, count, roleSelection, 0);
+    }
+
+    /**
+     * Solves the shop + hotbar + player-strip layout while respecting {@code reservedLeftPx} occupied by
+     * an expanded/pinned left-edge {@link AppleInventoryCrewDocket}, shifting the shop cabinet cleanly into
+     * {@code [reservedLeftPx, screenWidth - rightMargin]} with 100% synced {@link #cardX(int)} coordinates.
+     */
+    public static Optional<TicketShopLayout> fitWithLeftReserve(int screenWidth, int screenHeight, int count,
+                                                                boolean roleSelection, int reservedLeftPx) {
         if (count <= 0 || count > MAX_REASONABLE_SHOP_COUNT) {
             return Optional.empty();
         }
@@ -87,10 +101,21 @@ public record TicketShopLayout(
             return Optional.empty();
         }
 
+        int cleanLeftReserve = Math.max(0, reservedLeftPx);
+        int rightMargin = cleanLeftReserve > 0 ? (screenWidth < 560 ? 6 : 8) : 8;
+        int corridorLeft = cleanLeftReserve > 0 ? cleanLeftReserve : 8;
+        int corridorRight = screenWidth - rightMargin;
+        int corridorWidth = corridorRight - corridorLeft;
+        if (corridorWidth < 2 * PADDING_X + CARD_WIDTH) {
+            return Optional.empty();
+        }
+
         int sideClearance = screenWidth >= 420 ? 52 : 24;
-        int availableWidth = Math.min(screenWidth - sideClearance,
+        int defaultAvailWidth = Math.min(screenWidth - sideClearance,
                 Math.max(256, Math.round(screenWidth * 0.68f)));
-        availableWidth = Math.min(availableWidth, screenWidth - 16);
+        int availableWidth = cleanLeftReserve > 0
+                ? Math.min(corridorWidth, defaultAvailWidth)
+                : Math.min(defaultAvailWidth, screenWidth - 16);
 
         int rawMaxCols = (availableWidth - 2 * PADDING_X + CARD_GAP) / (CARD_WIDTH + CARD_GAP);
         int colCap = count > MAX_BALANCED_COLUMNS * MAX_ROWS ? MAX_OVERFLOW_COLUMNS : MAX_BALANCED_COLUMNS;
@@ -121,7 +146,7 @@ public record TicketShopLayout(
 
         int gridWidth = columns * (CARD_WIDTH + CARD_GAP) - CARD_GAP;
         int width = 2 * PADDING_X + gridWidth + gutter;
-        if (width > screenWidth - 16) {
+        if (width > corridorWidth) {
             return Optional.empty();
         }
 
@@ -133,7 +158,17 @@ public record TicketShopLayout(
         }
 
         int top = TOP_MARGIN + (availableHeight - groupHeight) / 2;
-        int left = (screenWidth - width) / 2;
+        int idealCenterLeft = (screenWidth - width) / 2;
+        int left;
+        if (cleanLeftReserve <= 0) {
+            left = idealCenterLeft;
+        } else if (screenWidth < 560) {
+            int corridorCenterLeft = corridorLeft + (corridorWidth - width) / 2;
+            int blended = Math.round(Mth.lerp(0.32f, idealCenterLeft, corridorCenterLeft));
+            left = Mth.clamp(Math.max(corridorLeft, blended), corridorLeft, corridorRight - width);
+        } else {
+            left = Mth.clamp(idealCenterLeft, corridorLeft, corridorRight - width);
+        }
         int hotbarY = top + height + SHOP_HOTBAR_GAP;
 
         return Optional.of(new TicketShopLayout(
@@ -462,6 +497,10 @@ public record TicketShopLayout(
     public int pages() { return 1; }
     public int start() { return 0; }
     public int end() { return count; }
+
+    public int right() {
+        return left + width;
+    }
 
     public int shopBottom() {
         return top + height;

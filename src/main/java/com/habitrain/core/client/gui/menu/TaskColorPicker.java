@@ -28,26 +28,25 @@ public class TaskColorPicker {
         this.remoteEditable = remoteEditable;
         this.onSave = onSave;
 
-        this.colorBtn = Button.builder(Component.literal(colorBtnLabel()), b -> cycleColor())
-                .bounds(-10000, -10000, 88, 20).build();
+        this.colorBtn = MenuTheme.brassButton(Component.literal(colorBtnLabel()), b -> cycleColor(), -10000, -10000, 88, 20, MenuTheme.BRASS_MID);
 
-        this.outlineMinusBtn = Button.builder(Component.literal("§c−"), b -> {
+        this.outlineMinusBtn = MenuTheme.brassButton(Component.literal("−"), b -> {
             if (!remoteEditable) {
                 MenuPermissions.showDeniedMessage();
                 return;
             }
             cfg.outlineWidth = Math.max(1.0f, cfg.outlineWidth - 0.5f);
             onSave.run();
-        }).bounds(-10000, -10000, 20, 20).build();
+        }, -10000, -10000, 20, 20, MenuTheme.CORAL_WAX);
 
-        this.outlinePlusBtn = Button.builder(Component.literal("§a+"), b -> {
+        this.outlinePlusBtn = MenuTheme.brassButton(Component.literal("+"), b -> {
             if (!remoteEditable) {
                 MenuPermissions.showDeniedMessage();
                 return;
             }
             cfg.outlineWidth = Math.min(10.0f, cfg.outlineWidth + 0.5f);
             onSave.run();
-        }).bounds(-10000, -10000, 20, 20).build();
+        }, -10000, -10000, 20, 20, MenuTheme.EMERALD_WAX);
     }
 
     public int render(GuiGraphics g, Font f, int labelX, int rowX, int y, int mx, int my, float delta) {
@@ -58,7 +57,7 @@ public class TaskColorPicker {
         colorBtn.render(g, mx, my, delta);
         int swatchX = colorBtn.getX() + colorBtn.getWidth() + 4;
         int idx = getColorIndex();
-        String cName = idx >= 0 ? MenuTheme.COLOR_NAMES[idx] : "自定义";
+        String cName = idx >= 0 ? MenuTheme.localizedColorName(idx) : "Custom";
         renderColorSwatch(g, f, swatchX, r1 + 3, cfg.getColor(), cName);
 
         int r2 = r1 + 22;
@@ -116,7 +115,7 @@ public class TaskColorPicker {
     /** 当前颜色对应的按钮标签文字 (S10-019) */
     private String colorBtnLabel() {
         int idx = getColorIndex();
-        if (idx >= 0) return "§l● " + MenuTheme.COLOR_NAMES[idx];
+        if (idx >= 0) return "● " + MenuTheme.localizedColorName(idx);
         return "点击切换";
     }
 

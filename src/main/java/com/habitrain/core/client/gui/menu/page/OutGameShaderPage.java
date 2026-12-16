@@ -6,6 +6,7 @@ import com.habitrain.core.config.ConfigManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import com.habitrain.core.client.gui.menu.MenuTheme;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
@@ -38,7 +39,7 @@ public class OutGameShaderPage implements ConfigPage {
         ConfigManager c = ConfigManager.getInstance();
         this.whitelistEnabled = c.isShaderWhitelistEnabled();
         this.whitelist.addAll(c.getShaderWhitelist());
-        this.addBox = new EditBox(font, 0, 0, 130, 16, Component.literal(""));
+        this.addBox = MenuTheme.editBox(font, 0, 0, 130, 16, Component.literal(""));
         this.addBox.setMaxLength(128);
         this.addBox.setHint(Component.literal("输入光影包名称..."));
         this.addBox.setResponder(t -> addText = t == null ? "" : t.trim());

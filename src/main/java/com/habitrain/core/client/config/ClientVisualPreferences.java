@@ -613,7 +613,7 @@ public final class ClientVisualPreferences {
     }
 
     /** Test-only hook to redirect persistence to an isolated temp file and reset in-memory state. */
-    static void resetForTest(@Nullable Path overrideFile) {
+    public static void resetForTest(@Nullable Path overrideFile) {
         ScheduledExecutorService exec;
         synchronized (WRITE_LOCK) {
             if (pendingSave != null) {
@@ -636,7 +636,7 @@ public final class ClientVisualPreferences {
     }
 
     /** Test-only helper simulating a client restart by flushing pending writes and dropping memory state. */
-    static void flushAndReloadForTest() {
+    public static void flushAndReloadForTest() {
         flushAndShutdown();
         synchronized (WRITE_LOCK) {
             snapshot = null;
@@ -769,7 +769,7 @@ public final class ClientVisualPreferences {
         return ensureLoaded().lightweightInventory();
     }
 
-    /** Local only. */
+    /** Local only (kept backward-compatible with legacy callers/tests). */
     public static boolean setLightweightInventory(boolean enabled) {
         return update(s -> s.withLightweightInventory(enabled));
     }
@@ -778,9 +778,39 @@ public final class ClientVisualPreferences {
         return ensureLoaded().lightweightRoleArchive();
     }
 
-    /** Role archive F6 grain/static toggle (independent of in-game inventory lightweight switch). */
+    /** Local only (kept backward-compatible with legacy callers/tests). */
     public static boolean setLightweightRoleArchive(boolean enabled) {
         return update(s -> s.withLightweightRoleArchive(enabled));
+    }
+
+    /**
+     * Unified {@code F6} low-motion / lightweight preference shared across inventory, ticket shop,
+     * passenger manifest, role archive, L2 role screens, and L1 {@code SleeperModalChrome} modals.
+     */
+    public static boolean isLowMotionEnabled() {
+        Snapshot current = ensureLoaded();
+        return current.lightweightInventory() || current.lightweightRoleArchive();
+    }
+
+    /**
+     * Synchronizes both {@code lightweightInventory} and {@code lightweightRoleArchive} atomically.
+     */
+    public static boolean setLowMotionEnabled(boolean enabled) {
+        return update(s -> s.withLightweightInventory(enabled).withLightweightRoleArchive(enabled));
+    }
+
+    /**
+     * Atomically toggles the unified {@code F6} low-motion preference across all L1/L2 screens and returns the new state.
+     */
+    public static boolean toggleLowMotion() {
+        synchronized (WRITE_LOCK) {
+            Snapshot current = ensureLoaded();
+            boolean next = !(current.lightweightInventory() || current.lightweightRoleArchive());
+            snapshot = current.withLightweightInventory(next).withLightweightRoleArchive(next);
+            dirty = true;
+            scheduleSaveLocked();
+            return next;
+        }
     }
 
     public static boolean isDecoratedShopEnabled() {

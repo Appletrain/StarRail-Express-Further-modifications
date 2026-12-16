@@ -1,5 +1,8 @@
 package com.habitrain.core.client.gui.menu;
 
+import com.habitrain.core.client.config.ClientVisualPreferences;
+import com.habitrain.core.client.gui.GuiGeo;
+import com.habitrain.core.client.gui.NocturnalMotion;
 import com.habitrain.core.game.sre.replay.ReplayColdPolicy;
 import com.habitrain.core.network.replay.ReplayArchivePackets;
 import com.habitrain.core.network.replay.ReplayArchivePackets.ColdArchiveConfigUpdateC2S;
@@ -7,6 +10,7 @@ import com.habitrain.core.network.replay.ReplayArchivePackets.ColdArchiveStatusS
 import com.habitrain.core.network.replay.ReplayArchivePackets.Settings;
 import com.habitrain.core.network.replay.ReplayArchivePackets.VoiceRecordingSettings;
 import com.habitrain.core.scene.client.ReplayHistoryClient;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -17,6 +21,7 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.Mth;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -25,12 +30,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Star-Night Express Art Deco two-tab settings screen for server replay storage:
+ * Eternal Rift · Nocturnal Sleeper Express two-tab settings console for server replay storage:
  * <ul>
  *   <li>Tab 0: Hot/Cold storage quotas, live dual usage bars, quarantine health, multi-track voice
  *       recording policy, and local client cache cleanup.</li>
  *   <li>Tab 1: Remote cold archive transfer configuration (enable switch, MC port multiplexing vs
- *       dedicated port, schedule window & timezone, online player / active match checks, compression,
+ *       dedicated port, schedule window &amp; timezone, online player / active match checks, compression,
  *       batch size, bandwidth throttling, auto-cleanup, masked SCRAM password setter, and one-shot
  *       10-minute test pass).</li>
  * </ul>
@@ -42,22 +47,20 @@ final class ReplayArchiveSettingsScreen extends Screen {
     private static final int TAB_STORAGE = 0;
     private static final int TAB_TRANSFER = 1;
     private static final int PANEL_H = 228;
+    private static final float OUTER_CHAMFER = 6.0f;
     private static final int[] COMP_LEVELS = {0, 1, 6, 9};
 
-    // Star-Night Express palette (mirrors ReplayPalette / RailArt)
-    private static final int NIGHT_0 = 0xF504060D;
-    private static final int NIGHT_2 = 0xF2111A33;
-    private static final int CARD_BG = 0xAA070B18;
-    private static final int BRASS_DIM = 0xFF8A6A35;
-    private static final int BRASS = 0xFFD0A658;
-    private static final int BRASS_LIGHT = 0xFFF4D894;
+    // Canonical Nocturnal Sleeper Express palette (aligned 1:1 with MenuTheme)
+    private static final int BRASS_DIM = MenuTheme.BRASS_DIM;
+    private static final int BRASS = MenuTheme.BRASS_MID;
+    private static final int BRASS_LIGHT = MenuTheme.BRASS_HI;
     private static final int CHAMPAGNE = 0xFFFFF4DA;
-    private static final int TEXT = 0xFFEEE8DA;
-    private static final int TEXT_MUTED = 0xFF9EA7BE;
-    private static final int TEAL = 0xFF6DCEC0;
-    private static final int COLD_BLUE = 0xFF6BB7FF;
-    private static final int WARN = 0xFFFFB55E;
-    private static final int RUBY = 0xFFFF5A64;
+    private static final int TEXT = MenuTheme.TEXT_PRIMARY;
+    private static final int TEXT_MUTED = MenuTheme.TEXT_SECONDARY;
+    private static final int EMERALD = MenuTheme.EMERALD_WAX;
+    private static final int COLD_BLUE = MenuTheme.ACCENT_BLUE;
+    private static final int WARN = MenuTheme.TUNGSTEN_GOLD;
+    private static final int RUBY = MenuTheme.CORAL_WAX;
 
     private final Screen parent;
     private int activeTab = TAB_STORAGE;
@@ -86,6 +89,12 @@ final class ReplayArchiveSettingsScreen extends Screen {
     private boolean clearedLocalHint;
     private boolean coldSavedHint;
     private boolean coldDraftInitialized;
+
+    // Spring1D modal entrance & sub-stepped sliding tab indicator (F6 instant)
+    private final NocturnalMotion.Spring1D drawerSpring = new NocturnalMotion.Spring1D(0.0f);
+    private final NocturnalMotion.Spring1D tabIndicatorX = new NocturnalMotion.Spring1D(0.0f);
+    private boolean springsInitialized;
+    private long lastFrameMs = -1L;
 
     // Drafts
     private String hotDraft = "";
@@ -162,7 +171,7 @@ final class ReplayArchiveSettingsScreen extends Screen {
         storageWidgets.clear();
         transferWidgets.clear();
 
-        panelWidth = Math.max(300, Math.min(width - 16, 496));
+        panelWidth = Math.max(300, Math.min(width - 16, 464));
         panelHeight = Math.min(height - 8, PANEL_H);
         left = (width - panelWidth) / 2;
         top = Math.max(4, (height - panelHeight) / 2);
@@ -171,16 +180,21 @@ final class ReplayArchiveSettingsScreen extends Screen {
         int innerW = panelWidth - 24;
         int gap = 6;
 
-        // Top tab bar
+        // Top tab bar (chamfered Nocturnal Brass buttons)
         int tabY = top + 23;
         int tabW = (innerW - gap) / 2;
-        tabStorageBtn = addRenderableWidget(Button.builder(tr("tab_storage"), b -> switchTab(TAB_STORAGE))
-                .bounds(innerX, tabY, tabW, 18).build());
-        tabTransferBtn = addRenderableWidget(Button.builder(tr("tab_transfer"), b -> switchTab(TAB_TRANSFER))
-                .bounds(innerX + tabW + gap, tabY, innerW - tabW - gap, 18).build());
+        tabStorageBtn = addRenderableWidget(MenuTheme.brassButton(
+                tr("tab_storage"), b -> switchTab(TAB_STORAGE),
+                innerX, tabY, tabW, 18, WARN));
+        tabTransferBtn = addRenderableWidget(MenuTheme.brassButton(
+                tr("tab_transfer"), b -> switchTab(TAB_TRANSFER),
+                innerX + tabW + gap, tabY, innerW - tabW - gap, 18, COLD_BLUE));
 
         initStorageTab(innerX, innerW, gap);
         initTransferTab(innerX, innerW, gap);
+
+        float activeX = activeTab == TAB_STORAGE ? tabStorageBtn.getX() : tabTransferBtn.getX();
+        tabIndicatorX.snap(activeX);
 
         applyTabVisibility();
         tick();
@@ -192,52 +206,62 @@ final class ReplayArchiveSettingsScreen extends Screen {
         int saveW = Math.min(84, Math.max(66, colW - 12));
         int boxW = (innerW - saveW - gap * 2) / 2;
 
-        hotLimitBox = addStorage(new EditBox(font, innerX, limitY, boxW, 18, tr("hot_limit_label")));
+        hotLimitBox = addStorage(MenuTheme.editBox(font, innerX, limitY, boxW, 18, tr("hot_limit_label")));
         hotLimitBox.setMaxLength(15);
         hotLimitBox.setFilter(s -> s.matches("[0-9]{0,4}([.,][0-9]{0,6})?"));
         hotLimitBox.setValue(hotDraft);
         hotLimitBox.setResponder(s -> hotDraft = s);
 
-        coldLimitBox = addStorage(new EditBox(font, innerX + boxW + gap, limitY, boxW, 18, tr("cold_limit_label")));
+        coldLimitBox = addStorage(MenuTheme.editBox(font, innerX + boxW + gap, limitY, boxW, 18, tr("cold_limit_label")));
         coldLimitBox.setMaxLength(15);
         coldLimitBox.setFilter(s -> s.matches("[0-9]{0,4}([.,][0-9]{0,6})?"));
         coldLimitBox.setValue(coldLimitDraft);
         coldLimitBox.setResponder(s -> coldLimitDraft = s);
 
-        saveLimitsBtn = addStorage(Button.builder(tr("save_limits"), b -> submitStorageLimits())
-                .bounds(innerX + (boxW + gap) * 2, limitY, innerW - (boxW + gap) * 2, 18).build());
+        saveLimitsBtn = addStorage(MenuTheme.brassButton(
+                tr("save_limits"), b -> submitStorageLimits(),
+                innerX + (boxW + gap) * 2, limitY, innerW - (boxW + gap) * 2, 18, EMERALD));
 
         int audioY = top + 178;
-        voiceRecordingBtn = addStorage(Button.builder(tr("voice_loading"), b -> {
-            if (voiceShown == null || !ReplayHistoryClient.setVoiceRecording(!voiceShown.enabled())) return;
-            voiceSentAgainst = voiceShown;
-            voiceSentAt = System.nanoTime();
-            tick();
-        }).bounds(innerX, audioY, innerW - colW - gap, 18).build());
+        voiceRecordingBtn = addStorage(MenuTheme.brassButton(
+                tr("voice_loading"), b -> {
+                    if (voiceShown == null || !ReplayHistoryClient.setVoiceRecording(!voiceShown.enabled())) return;
+                    voiceSentAgainst = voiceShown;
+                    voiceSentAt = System.nanoTime();
+                    tick();
+                },
+                innerX, audioY, innerW - colW - gap, 18, WARN));
         voiceRecordingBtn.setTooltip(Tooltip.create(tr("voice_tip_v2")));
 
-        clearCacheBtn = addStorage(Button.builder(tr("clear_local"), b -> {
-            ReplayHistoryClient.clearDiskCache();
-            clearedLocalHint = true;
-        }).bounds(innerX + innerW - colW, audioY, colW, 18).build());
+        clearCacheBtn = addStorage(MenuTheme.brassButton(
+                tr("clear_local"), b -> {
+                    ReplayHistoryClient.clearDiskCache();
+                    clearedLocalHint = true;
+                },
+                innerX + innerW - colW, audioY, colW, 18, RUBY));
         clearCacheBtn.setTooltip(Tooltip.create(tr("local_policy_v2")));
 
         int bottomY = top + 202;
-        refreshBtn = addStorage(Button.builder(tr("refresh"), b -> {
-            clearedLocalHint = false;
-            coldSavedHint = false;
-            submitHotLimit(0);
-        }).bounds(innerX, bottomY, colW, 18).build());
+        refreshBtn = addStorage(MenuTheme.brassButton(
+                tr("refresh"), b -> {
+                    clearedLocalHint = false;
+                    coldSavedHint = false;
+                    submitHotLimit(0);
+                },
+                innerX, bottomY, colW, 18, BRASS));
 
-        copyBtn = addStorage(Button.builder(tr("copy"), b -> {
-            if (shown != null && !shown.path().isEmpty()) {
-                minecraft.keyboardHandler.setClipboard(shown.path());
-            }
-        }).bounds(innerX + colW + gap, bottomY, colW, 18).build());
+        copyBtn = addStorage(MenuTheme.brassButton(
+                tr("copy"), b -> {
+                    if (shown != null && !shown.path().isEmpty()) {
+                        minecraft.keyboardHandler.setClipboard(shown.path());
+                    }
+                },
+                innerX + colW + gap, bottomY, colW, 18, BRASS));
         copyBtn.setTooltip(Tooltip.create(tr("copy_tip")));
 
-        backStorageBtn = addStorage(Button.builder(CommonComponents.GUI_BACK, b -> onClose())
-                .bounds(innerX + (colW + gap) * 2, bottomY, innerW - (colW + gap) * 2, 18).build());
+        backStorageBtn = addStorage(MenuTheme.brassButton(
+                CommonComponents.GUI_BACK, b -> onClose(),
+                innerX + (colW + gap) * 2, bottomY, innerW - (colW + gap) * 2, 18, BRASS_DIM));
     }
 
     private void initTransferTab(int innerX, int innerW, int gap) {
@@ -245,21 +269,25 @@ final class ReplayArchiveSettingsScreen extends Screen {
         int r1Y = top + 46;
         int portBoxW = 58;
         int toggleW = (innerW - portBoxW - gap * 2) / 2;
-        coldEnableBtn = addTransfer(Button.builder(tr("cold_enable_off"), b -> {
-            draftTransferEnabled = !draftTransferEnabled;
-            coldSavedHint = false;
-            tick();
-        }).bounds(innerX, r1Y, toggleW, 18).build());
+        coldEnableBtn = addTransfer(MenuTheme.brassButton(
+                tr("cold_enable_off"), b -> {
+                    draftTransferEnabled = !draftTransferEnabled;
+                    coldSavedHint = false;
+                    tick();
+                },
+                innerX, r1Y, toggleW, 18, EMERALD));
         coldEnableBtn.setTooltip(Tooltip.create(tr("cold_enable_tip")));
 
-        portModeBtn = addTransfer(Button.builder(tr("port_multiplex"), b -> {
-            draftMultiplexPort = !draftMultiplexPort;
-            coldSavedHint = false;
-            tick();
-        }).bounds(innerX + toggleW + gap, r1Y, toggleW, 18).build());
+        portModeBtn = addTransfer(MenuTheme.brassButton(
+                tr("port_multiplex"), b -> {
+                    draftMultiplexPort = !draftMultiplexPort;
+                    coldSavedHint = false;
+                    tick();
+                },
+                innerX + toggleW + gap, r1Y, toggleW, 18, COLD_BLUE));
         portModeBtn.setTooltip(Tooltip.create(tr("port_tip")));
 
-        standalonePortBox = addTransfer(new EditBox(font, innerX + (toggleW + gap) * 2, r1Y, innerW - (toggleW + gap) * 2, 18, tr("port_input")));
+        standalonePortBox = addTransfer(MenuTheme.editBox(font, innerX + (toggleW + gap) * 2, r1Y, innerW - (toggleW + gap) * 2, 18, tr("port_input")));
         standalonePortBox.setMaxLength(5);
         standalonePortBox.setFilter(s -> s.matches("[0-9]{0,5}"));
         standalonePortBox.setValue(draftPort);
@@ -270,26 +298,28 @@ final class ReplayArchiveSettingsScreen extends Screen {
         int schedBtnW = (int) (innerW * 0.34f);
         int timeW = 56;
         int zoneW = innerW - schedBtnW - timeW * 2 - gap * 3;
-        scheduleBtn = addTransfer(Button.builder(tr("schedule_on"), b -> {
-            draftScheduleEnabled = !draftScheduleEnabled;
-            coldSavedHint = false;
-            tick();
-        }).bounds(innerX, r2Y, schedBtnW, 18).build());
+        scheduleBtn = addTransfer(MenuTheme.brassButton(
+                tr("schedule_on"), b -> {
+                    draftScheduleEnabled = !draftScheduleEnabled;
+                    coldSavedHint = false;
+                    tick();
+                },
+                innerX, r2Y, schedBtnW, 18, WARN));
         scheduleBtn.setTooltip(Tooltip.create(tr("schedule_tip")));
 
-        winStartBox = addTransfer(new EditBox(font, innerX + schedBtnW + gap, r2Y, timeW, 18, tr("window_start")));
+        winStartBox = addTransfer(MenuTheme.editBox(font, innerX + schedBtnW + gap, r2Y, timeW, 18, tr("window_start")));
         winStartBox.setMaxLength(5);
         winStartBox.setFilter(s -> s.matches("[0-9:]{0,5}"));
         winStartBox.setValue(draftWinStart);
         winStartBox.setResponder(s -> { draftWinStart = s; coldSavedHint = false; });
 
-        winEndBox = addTransfer(new EditBox(font, innerX + schedBtnW + gap * 2 + timeW, r2Y, timeW, 18, tr("window_end")));
+        winEndBox = addTransfer(MenuTheme.editBox(font, innerX + schedBtnW + gap * 2 + timeW, r2Y, timeW, 18, tr("window_end")));
         winEndBox.setMaxLength(5);
         winEndBox.setFilter(s -> s.matches("[0-9:]{0,5}"));
         winEndBox.setValue(draftWinEnd);
         winEndBox.setResponder(s -> { draftWinEnd = s; coldSavedHint = false; });
 
-        zoneBox = addTransfer(new EditBox(font, innerX + schedBtnW + gap * 3 + timeW * 2, r2Y, Math.max(48, zoneW), 18, tr("zone_label")));
+        zoneBox = addTransfer(MenuTheme.editBox(font, innerX + schedBtnW + gap * 3 + timeW * 2, r2Y, Math.max(48, zoneW), 18, tr("zone_label")));
         zoneBox.setMaxLength(64);
         zoneBox.setValue(draftZone);
         zoneBox.setResponder(s -> { draftZone = s; coldSavedHint = false; });
@@ -298,23 +328,27 @@ final class ReplayArchiveSettingsScreen extends Screen {
         int r3Y = top + 108;
         int onlineW = (int) (innerW * 0.28f);
         int boolW = (innerW - onlineW - gap * 2) / 2;
-        maxOnlineBox = addTransfer(new EditBox(font, innerX, r3Y, onlineW, 18, tr("max_online_label")));
+        maxOnlineBox = addTransfer(MenuTheme.editBox(font, innerX, r3Y, onlineW, 18, tr("max_online_label")));
         maxOnlineBox.setMaxLength(3);
         maxOnlineBox.setFilter(s -> s.matches("[0-9]{0,3}"));
         maxOnlineBox.setValue(draftMaxOnline);
         maxOnlineBox.setResponder(s -> { draftMaxOnline = s; coldSavedHint = false; });
 
-        matchPauseBtn = addTransfer(Button.builder(tr("match_pause_on"), b -> {
-            draftPauseMatch = !draftPauseMatch;
-            coldSavedHint = false;
-            tick();
-        }).bounds(innerX + onlineW + gap, r3Y, boolW, 18).build());
+        matchPauseBtn = addTransfer(MenuTheme.brassButton(
+                tr("match_pause_on"), b -> {
+                    draftPauseMatch = !draftPauseMatch;
+                    coldSavedHint = false;
+                    tick();
+                },
+                innerX + onlineW + gap, r3Y, boolW, 18, BRASS));
 
-        abortJoinBtn = addTransfer(Button.builder(tr("abort_join_on"), b -> {
-            draftAbortJoin = !draftAbortJoin;
-            coldSavedHint = false;
-            tick();
-        }).bounds(innerX + onlineW + gap * 2 + boolW, r3Y, innerW - onlineW - gap * 2 - boolW, 18).build());
+        abortJoinBtn = addTransfer(MenuTheme.brassButton(
+                tr("abort_join_on"), b -> {
+                    draftAbortJoin = !draftAbortJoin;
+                    coldSavedHint = false;
+                    tick();
+                },
+                innerX + onlineW + gap * 2 + boolW, r3Y, innerW - onlineW - gap * 2 - boolW, 18, BRASS));
 
         // Row 4: Compression level | Max batch MiB | Bandwidth limit MiB/s | Auto-delete
         int r4Y = top + 139;
@@ -322,36 +356,40 @@ final class ReplayArchiveSettingsScreen extends Screen {
         int batchW = (int) (innerW * 0.21f);
         int bwW = (int) (innerW * 0.22f);
         int autoDelW = innerW - compW - batchW - bwW - gap * 3;
-        compLevelBtn = addTransfer(Button.builder(tr("comp_level", draftCompLevel), b -> {
-            draftCompLevel = nextCompLevel(draftCompLevel);
-            coldSavedHint = false;
-            tick();
-        }).bounds(innerX, r4Y, compW, 18).build());
+        compLevelBtn = addTransfer(MenuTheme.brassButton(
+                tr("comp_level", draftCompLevel), b -> {
+                    draftCompLevel = nextCompLevel(draftCompLevel);
+                    coldSavedHint = false;
+                    tick();
+                },
+                innerX, r4Y, compW, 18, BRASS));
         compLevelBtn.setTooltip(Tooltip.create(tr("comp_tip")));
 
-        batchMiBBox = addTransfer(new EditBox(font, innerX + compW + gap, r4Y, batchW, 18, tr("batch_mib_label")));
+        batchMiBBox = addTransfer(MenuTheme.editBox(font, innerX + compW + gap, r4Y, batchW, 18, tr("batch_mib_label")));
         batchMiBBox.setMaxLength(4);
         batchMiBBox.setFilter(s -> s.matches("[0-9]{0,4}"));
         batchMiBBox.setValue(draftBatchMiB);
         batchMiBBox.setResponder(s -> { draftBatchMiB = s; coldSavedHint = false; });
 
-        bwLimitBox = addTransfer(new EditBox(font, innerX + compW + batchW + gap * 2, r4Y, bwW, 18, tr("bw_label")));
+        bwLimitBox = addTransfer(MenuTheme.editBox(font, innerX + compW + batchW + gap * 2, r4Y, bwW, 18, tr("bw_label")));
         bwLimitBox.setMaxLength(4);
         bwLimitBox.setFilter(s -> s.matches("[0-9]{0,4}"));
         bwLimitBox.setValue(draftBwLimit);
         bwLimitBox.setResponder(s -> { draftBwLimit = s; coldSavedHint = false; });
 
-        autoDeleteBtn = addTransfer(Button.builder(tr("autodel_on"), b -> {
-            draftAutoDelete = !draftAutoDelete;
-            coldSavedHint = false;
-            tick();
-        }).bounds(innerX + compW + batchW + bwW + gap * 3, r4Y, Math.max(64, autoDelW), 18).build());
+        autoDeleteBtn = addTransfer(MenuTheme.brassButton(
+                tr("autodel_on"), b -> {
+                    draftAutoDelete = !draftAutoDelete;
+                    coldSavedHint = false;
+                    tick();
+                },
+                innerX + compW + batchW + bwW + gap * 3, r4Y, Math.max(64, autoDelW), 18, BRASS));
         autoDeleteBtn.setTooltip(Tooltip.create(tr("autodel_tip")));
 
         // Row 5: New masked password | Clear password toggle
         int r5Y = top + 170;
         int clearPwdW = Math.min(116, Math.max(82, innerW / 3));
-        newPasswordBox = addTransfer(new EditBox(font, innerX, r5Y, innerW - clearPwdW - gap, 18, tr("pwd_label")));
+        newPasswordBox = addTransfer(MenuTheme.editBox(font, innerX, r5Y, innerW - clearPwdW - gap, 18, tr("pwd_label")));
         newPasswordBox.setMaxLength(ReplayColdPolicy.MAX_PASSWORD_LENGTH);
         newPasswordBox.setFormatter((text, idx) -> FormattedCharSequence.forward("•".repeat(text.length()), Style.EMPTY));
         newPasswordBox.setValue(draftNewPassword);
@@ -361,15 +399,17 @@ final class ReplayArchiveSettingsScreen extends Screen {
             coldSavedHint = false;
         });
 
-        pwdClearBtn = addTransfer(Button.builder(tr("pwd_clear"), b -> {
-            draftClearPassword = !draftClearPassword;
-            if (draftClearPassword) {
-                draftNewPassword = "";
-                newPasswordBox.setValue("");
-            }
-            coldSavedHint = false;
-            tick();
-        }).bounds(innerX + innerW - clearPwdW, r5Y, clearPwdW, 18).build());
+        pwdClearBtn = addTransfer(MenuTheme.brassButton(
+                tr("pwd_clear"), b -> {
+                    draftClearPassword = !draftClearPassword;
+                    if (draftClearPassword) {
+                        draftNewPassword = "";
+                        newPasswordBox.setValue("");
+                    }
+                    coldSavedHint = false;
+                    tick();
+                },
+                innerX + innerW - clearPwdW, r5Y, clearPwdW, 18, RUBY));
         pwdClearBtn.setTooltip(Tooltip.create(tr("pwd_tip")));
 
         // Row 6: Allow Once (10m) | Save Cold Config | Back
@@ -377,24 +417,28 @@ final class ReplayArchiveSettingsScreen extends Screen {
         int passW = (int) (innerW * 0.35f);
         int saveW = (int) (innerW * 0.38f);
         int backW = innerW - passW - saveW - gap * 2;
-        manualPassBtn = addTransfer(Button.builder(tr("manual_pass_grant"), b -> {
-            if (coldShown == null) return;
-            int action = coldShown.manualPassRemainingSec() > 0
-                    ? ReplayArchivePackets.ACTION_COLD_REVOKE_MANUAL_PASS
-                    : ReplayArchivePackets.ACTION_COLD_GRANT_MANUAL_PASS;
-            if (ReplayHistoryClient.sendColdAction(action)) {
-                coldSentAgainst = coldShown;
-                coldSentAt = System.nanoTime();
-                tick();
-            }
-        }).bounds(innerX, r6Y, passW, 18).build());
+        manualPassBtn = addTransfer(MenuTheme.brassButton(
+                tr("manual_pass_grant"), b -> {
+                    if (coldShown == null) return;
+                    int action = coldShown.manualPassRemainingSec() > 0
+                            ? ReplayArchivePackets.ACTION_COLD_REVOKE_MANUAL_PASS
+                            : ReplayArchivePackets.ACTION_COLD_GRANT_MANUAL_PASS;
+                    if (ReplayHistoryClient.sendColdAction(action)) {
+                        coldSentAgainst = coldShown;
+                        coldSentAt = System.nanoTime();
+                        tick();
+                    }
+                },
+                innerX, r6Y, passW, 18, COLD_BLUE));
         manualPassBtn.setTooltip(Tooltip.create(tr("manual_pass_tip")));
 
-        saveColdBtn = addTransfer(Button.builder(tr("save_cold"), b -> submitColdConfig())
-                .bounds(innerX + passW + gap, r6Y, saveW, 18).build());
+        saveColdBtn = addTransfer(MenuTheme.brassButton(
+                tr("save_cold"), b -> submitColdConfig(),
+                innerX + passW + gap, r6Y, saveW, 18, EMERALD));
 
-        backTransferBtn = addTransfer(Button.builder(CommonComponents.GUI_BACK, b -> onClose())
-                .bounds(innerX + passW + saveW + gap * 2, r6Y, backW, 18).build());
+        backTransferBtn = addTransfer(MenuTheme.brassButton(
+                CommonComponents.GUI_BACK, b -> onClose(),
+                innerX + passW + saveW + gap * 2, r6Y, backW, 18, BRASS_DIM));
     }
 
     private <T extends AbstractWidget> T addStorage(T w) {
@@ -684,20 +728,7 @@ final class ReplayArchiveSettingsScreen extends Screen {
     }
 
     @Override public void renderBackground(GuiGraphics g, int mx, int my, float delta) {
-        g.fillGradient(0, 0, width, height, 0x90040810, 0xCC040810);
-        g.fillGradient(left, top, left + panelWidth, top + panelHeight, NIGHT_2, NIGHT_0);
-        g.renderOutline(left, top, panelWidth, panelHeight, BRASS);
-        g.renderOutline(left + 3, top + 3, panelWidth - 6, panelHeight - 6, 0x888A6A35);
-        drawCornerAccent(g, left + 1, top + 1, 1, 1);
-        drawCornerAccent(g, left + panelWidth - 2, top + 1, -1, 1);
-        drawCornerAccent(g, left + 1, top + panelHeight - 2, 1, -1);
-        drawCornerAccent(g, left + panelWidth - 2, top + panelHeight - 2, -1, -1);
-    }
-
-    private static void drawCornerAccent(GuiGraphics g, int x, int y, int dx, int dy) {
-        for (int i = 0; i < 5; i++) {
-            g.fill(x + dx * i, y + dy * (4 - i), x + dx * i + 1, y + dy * (4 - i) + 1, BRASS_LIGHT);
-        }
+        // Rendered inside render() under drawerSpring envelope.
     }
 
     private static void drawDiamond(GuiGraphics g, int cx, int cy, int color) {
@@ -707,7 +738,60 @@ final class ReplayArchiveSettingsScreen extends Screen {
     }
 
     @Override public void render(GuiGraphics g, int mx, int my, float delta) {
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        long nowMs = Util.getMillis();
+        float dtSec = (lastFrameMs < 0L)
+                ? (1.0f / 60.0f)
+                : Math.min(0.05f, Math.max(0.0f, (nowMs - lastFrameMs) / 1000.0f));
+        lastFrameMs = nowMs;
+
+        Button activeTabBtn = activeTab == TAB_STORAGE ? tabStorageBtn : tabTransferBtn;
+        float targetTabX = activeTabBtn != null ? activeTabBtn.getX() : (left + 12);
+        if (!springsInitialized) {
+            springsInitialized = true;
+            drawerSpring.snap(lowMotion ? 1.0f : 0.0f);
+            tabIndicatorX.snap(targetTabX);
+        }
+        float env = Mth.clamp(drawerSpring.step(1.0f, dtSec, 28.0f, 0.88f, lowMotion), 0.0f, 1.0f);
+        float indX = tabIndicatorX.step(targetTabX, dtSec, 32.0f, 0.88f, lowMotion);
+
+        NocturnalMotion.drawDitheredVignette(g, width, height, 0.94f * env);
+
+        float scale = lowMotion ? 1.0f : Mth.lerp(env, 0.965f, 1.0f);
+        float slideY = lowMotion ? 0.0f : (1.0f - env) * 5.0f;
+        float pivotX = left + panelWidth * 0.5f;
+        float pivotY = top + panelHeight * 0.5f;
+
+        g.pose().pushPose();
+        if (!lowMotion && Math.abs(1.0f - env) > 0.001f) {
+            g.pose().translate(pivotX, pivotY + slideY, 0.0f);
+            g.pose().scale(scale, scale, 1.0f);
+            g.pose().translate(-pivotX, -pivotY, 0.0f);
+        }
+
+        GuiGeo geo = GuiGeo.begin(g);
+        NocturnalMotion.drawDualBrassLeatherBox(
+                geo, left, top, panelWidth, panelHeight, OUTER_CHAMFER,
+                MenuTheme.LEATHER_TOP, MenuTheme.LEATHER_BOT,
+                BRASS_LIGHT, BRASS_DIM, 0x7AD0A658, env, lowMotion
+        );
+        NocturnalMotion.drawChamferTopCrown(
+                geo, left, top, panelWidth, OUTER_CHAMFER, 1.0f, 2.2f,
+                NocturnalMotion.withScaledAlpha(WARN, 0.82f * env),
+                NocturnalMotion.withScaledAlpha(MenuTheme.BRASS_DARK, 0.34f * env)
+        );
+        geo.end();
+
         super.render(g, mx, my, delta);
+
+        // Sliding Antique-Brass active tab underline
+        if (activeTabBtn != null) {
+            int indW = activeTabBtn.getWidth();
+            int indY = activeTabBtn.getY() + activeTabBtn.getHeight() - 2;
+            int tabAccent = activeTab == TAB_STORAGE ? WARN : COLD_BLUE;
+            g.fill(Math.round(indX) + 3, indY, Math.round(indX) + indW - 3, indY + 2, tabAccent);
+        }
+
         int innerX = left + 12;
         int innerW = panelWidth - 24;
         int cx = left + panelWidth / 2;
@@ -730,13 +814,13 @@ final class ReplayArchiveSettingsScreen extends Screen {
         } else {
             renderTransferTab(g, mx, my, innerX, innerW);
         }
+        g.pose().popPose();
     }
 
     private void renderStorageTab(GuiGraphics g, int mx, int my, int innerX, int innerW, int cx) {
         int cardTop = top + 45;
         int cardH = 74;
-        g.fill(innerX, cardTop, innerX + innerW, cardTop + cardH, CARD_BG);
-        g.renderOutline(innerX, cardTop, innerW, cardH, 0x778A6A35);
+        MenuTheme.recessedWell(g, innerX, cardTop, innerW, cardH);
 
         int padX = innerX + 8;
         int contentW = innerW - 16;
@@ -753,7 +837,7 @@ final class ReplayArchiveSettingsScreen extends Screen {
             long qBytes = Math.max(0L, Math.min(shown.used(), shown.quarantinedBytes()));
             long healthyBytes = Math.max(0L, shown.used() - qBytes);
             double healthyRatio = Math.clamp(healthyBytes / (double) hotLim, 0.0, 1.0);
-            drawSegmentedBar(g, padX, hotBarY, contentW, 5, healthyRatio, hotRatio, hotRatio >= 0.90 ? WARN : TEAL, RUBY);
+            drawSegmentedBar(g, padX, hotBarY, contentW, 5, healthyRatio, hotRatio, hotRatio >= 0.90 ? WARN : EMERALD, RUBY);
 
             // Cold tier usage
             int coldRowY = cardTop + 24;
@@ -778,7 +862,7 @@ final class ReplayArchiveSettingsScreen extends Screen {
             Component qText = shown.quarantinedCount() > 0
                     ? tr("quarantined_warn", shown.quarantinedCount(), formatHumanBytes(shown.quarantinedBytes()))
                     : tr("quarantined_clean");
-            int qColor = shown.quarantinedCount() > 0 ? RUBY : TEAL;
+            int qColor = shown.quarantinedCount() > 0 ? RUBY : EMERALD;
             g.drawString(font, font.plainSubstrByWidth(qText.getString(), contentW), padX, qY, qColor, false);
             if (shown.quarantinedCount() > 0 && mx >= padX && mx < padX + contentW && my >= qY - 1 && my < qY + 11) {
                 g.renderTooltip(font, tr("quarantined_tip"), mx, my);
@@ -818,7 +902,7 @@ final class ReplayArchiveSettingsScreen extends Screen {
         else if (!shown.editable()) status = tr("admin");
         else if (hotBytes(hotDraft) < 0 || (coldShown != null && coldBytes(coldLimitDraft) < 0)) {
             status = tr("cold_range"); statusColor = WARN;
-        } else if (clearedLocalHint) { status = tr("local_cleared"); statusColor = TEAL; }
+        } else if (clearedLocalHint) { status = tr("local_cleared"); statusColor = EMERALD; }
         else status = tr("tiered_policy");
         g.drawString(font, font.plainSubstrByWidth(status.getString(), innerW), innerX, top + 156, statusColor, false);
 
@@ -843,7 +927,7 @@ final class ReplayArchiveSettingsScreen extends Screen {
         g.drawString(font, tr("pwd_label"), newPasswordBox.getX(), newPasswordBox.getY() - 10, BRASS_LIGHT, false);
         if (coldShown != null) {
             Component badge = tr(coldShown.passwordConfigured() ? "pwd_set_badge" : "pwd_unset_badge");
-            int badgeColor = coldShown.passwordConfigured() ? TEAL : WARN;
+            int badgeColor = coldShown.passwordConfigured() ? EMERALD : WARN;
             g.drawString(font, badge, pwdClearBtn.getX(), pwdClearBtn.getY() - 10, badgeColor, false);
         }
 
@@ -864,7 +948,7 @@ final class ReplayArchiveSettingsScreen extends Screen {
             color = WARN;
         } else if (coldSavedHint) {
             line = tr("cold_saved");
-            color = TEAL;
+            color = EMERALD;
         } else if (!coldShown.lastError().isEmpty()) {
             line = Component.literal("⚠ " + coldShown.lastError());
             color = RUBY;
@@ -875,7 +959,7 @@ final class ReplayArchiveSettingsScreen extends Screen {
                     coldShown.totalTransferredRounds(),
                     formatHumanBytes(coldShown.totalTransferredBytes()));
             line = tr("gate_prefix").copy().append(gateDesc).append(" · ").append(summary);
-            color = coldShown.gateStateCode() == 0 ? TEAL : (coldShown.gateStateCode() == 7 ? COLD_BLUE : CHAMPAGNE);
+            color = coldShown.gateStateCode() == 0 ? EMERALD : (coldShown.gateStateCode() == 7 ? COLD_BLUE : CHAMPAGNE);
         }
         String text = font.plainSubstrByWidth(line.getString(), innerW);
         g.drawString(font, text, innerX, statusY, color, false);
@@ -890,8 +974,8 @@ final class ReplayArchiveSettingsScreen extends Screen {
 
     private static void drawSegmentedBar(GuiGraphics g, int x, int y, int w, int h,
                                          double primaryRatio, double totalRatio, int primaryColor, int secondaryColor) {
-        g.fill(x, y, x + w, y + h, 0xFF1A2748);
-        g.renderOutline(x - 1, y - 1, w + 2, h + 2, 0x708A6A35);
+        g.fill(x, y, x + w, y + h, MenuTheme.VELVET_WELL_BOT);
+        g.renderOutline(x - 1, y - 1, w + 2, h + 2, 0x788A6A35);
         int primaryW = (int) Math.round(w * Math.clamp(primaryRatio, 0.0, 1.0));
         int totalW = (int) Math.round(w * Math.clamp(totalRatio, 0.0, 1.0));
         if (primaryW > 0) {

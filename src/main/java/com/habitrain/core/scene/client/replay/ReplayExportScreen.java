@@ -2,6 +2,8 @@ package com.habitrain.core.scene.client.replay;
 
 import com.habitrain.core.api.match.replay.LastMatchReplay;
 import com.habitrain.core.client.config.ClientVisualPreferences;
+import com.habitrain.core.client.gui.GuiGeo;
+import com.habitrain.core.client.gui.NocturnalMotion;
 import com.habitrain.core.scene.block.SettlementSummaryBoard;
 import com.habitrain.core.scene.client.ClientReplayBoard;
 import com.habitrain.core.scene.client.ReplayHistoryClient;
@@ -14,6 +16,7 @@ import com.habitrain.core.scene.replay.ReplayExportContentOptions.PersonalPacing
 import com.habitrain.core.scene.replay.ReplayExportContentOptions.PersonalView;
 import com.habitrain.core.scene.replay.ReplayExportContentOptions.PromoScope;
 import com.habitrain.core.scene.replay.ReplayMusicPlan;
+import net.minecraft.Util;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
@@ -22,6 +25,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Mth;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
@@ -32,7 +36,7 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-/** Export settings opened from a replay table or replay history. */
+/** Export settings opened from a replay table or replay history, unified to Nocturnal Sleeper Express Dual Brass. */
 final class ReplayExportScreen extends Screen {
     static final int PANEL_HEIGHT_MAIN = 206;
     static final int PANEL_HEIGHT_SETTINGS = 268;
@@ -41,6 +45,7 @@ final class ReplayExportScreen extends Screen {
     static final int SETTINGS_SECTION_COUNT = 6;
     private static final int GAP = 4;
     private static final int PICKER_ROW_HEIGHT = 22;
+    private static final float OUTER_CHAMFER = 6.0f;
 
     private static final int SLIDER_NONE = 0;
     private static final int SLIDER_VOICE = 1;
@@ -125,6 +130,11 @@ final class ReplayExportScreen extends Screen {
     private int pickerScroll;
     private int pickerCursor;
 
+    // Nocturnal drawer/modal spring easing (F6 instant)
+    private final NocturnalMotion.Spring1D drawerSpring = new NocturnalMotion.Spring1D(0.0f);
+    private boolean drawerSpringInit;
+    private long lastEaseMs = -1L;
+
     ReplayExportScreen(ClientLevel level, BlockPos pos) {
         this(level, pos, null);
     }
@@ -195,6 +205,28 @@ final class ReplayExportScreen extends Screen {
         return ReplayBoardTexts.tr(key, args);
     }
 
+    private void pulseDrawerTransition() {
+        if (ClientVisualPreferences.isLowMotionEnabled()) {
+            drawerSpring.snap(1.0f);
+        } else {
+            drawerSpring.snap(0.76f);
+        }
+    }
+
+    private float stepDrawerEnvelope() {
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        long nowMs = Util.getMillis();
+        float dtSec = (lastEaseMs < 0L)
+                ? (1.0f / 60.0f)
+                : Math.min(0.05f, Math.max(0.0f, (nowMs - lastEaseMs) / 1000.0f));
+        lastEaseMs = nowMs;
+        if (!drawerSpringInit) {
+            drawerSpringInit = true;
+            drawerSpring.snap(lowMotion ? 1.0f : 0.0f);
+        }
+        return ReplayDraw.stepDrawerSpring(drawerSpring, 1.0f, dtSec, lowMotion);
+    }
+
     // ------------------------------------------------------------------ layout & view switching
 
     private <T extends Button> T addMainWidget(T widget) {
@@ -241,6 +273,7 @@ final class ReplayExportScreen extends Screen {
             customizerOpen = false;
             activeSlider = SLIDER_NONE;
         }
+        pulseDrawerTransition();
         setFocused(null);
         syncWidgetsVisible();
     }
@@ -258,6 +291,7 @@ final class ReplayExportScreen extends Screen {
         } else {
             activeSlider = SLIDER_NONE;
         }
+        pulseDrawerTransition();
         setFocused(null);
         syncWidgetsVisible();
     }
@@ -276,6 +310,7 @@ final class ReplayExportScreen extends Screen {
             pickerScroll = 0;
             movePickerCursor(Math.max(0, participantIndex(focusPlayer)));
         }
+        pulseDrawerTransition();
         syncWidgetsVisible();
         setFocused(pickerOpen || exporting() ? null : perspectivePlayer);
     }
@@ -454,10 +489,10 @@ final class ReplayExportScreen extends Screen {
         startButton.primary = true;
         start = startButton;
 
-        // ---- Folded Content Customizer Sub-View (3 Star-Night Tabs) ----
+        // ---- Folded Content Customizer Sub-View (3 Nocturnal Brass Tabs) ----
         initCustomizerWidgets(x, inner, half, otherHalf);
 
-        // ---- Folded Video & Quality Settings Sub-View (5 sections, test-verified layout) ----
+        // ---- Folded Video & Quality Settings Sub-View (6 sections, test-verified layout) ----
         initSettingsWidgets(x, inner, half, otherHalf);
 
         refresh();
@@ -480,8 +515,9 @@ final class ReplayExportScreen extends Screen {
             }));
         }
 
-        int bodyTop = tabY + tabH + 10;
-        int closeBtnY = customizerTop + customizerPanelHeight - 26;
+        boolean compactCustomizer = customizerPanelHeight < 285;
+        int bodyTop = tabY + tabH + (compactCustomizer ? 8 : 10);
+        int closeBtnY = customizerTop + customizerPanelHeight - (compactCustomizer ? 24 : 26);
         int bodyH = Math.max(120, closeBtnY - bodyTop - 6);
         int rowStep = Math.min(28, bodyH / 5);
         int btnH = Math.clamp(rowStep - 6, 16, 20);
@@ -529,10 +565,10 @@ final class ReplayExportScreen extends Screen {
         // Tab 2: Multi-Track Audio Sliders + Dynamic Music + Auto-Ducking + Dual-Handle Clip Trimmer
         sliderTrackX = x + 4;
         sliderTrackW = inner - 8;
-        voiceSliderY = bodyTop + 14;
-        sfxSliderY = voiceSliderY + 34;
+        voiceSliderY = bodyTop + (compactCustomizer ? 12 : 14);
+        sfxSliderY = voiceSliderY + (compactCustomizer ? 30 : 34);
 
-        int musicRowY = sfxSliderY + 26;
+        int musicRowY = sfxSliderY + (compactCustomizer ? 24 : 26);
         ReplayMusicPlan.Level[] levels = ReplayMusicPlan.Level.values();
         int duckW = Math.min(118, inner * 36 / 100);
         int musicSpanW = inner - duckW - GAP;
@@ -551,7 +587,7 @@ final class ReplayExportScreen extends Screen {
         optAutoDucking = addCustomizerTabWidget(2, new BrassButton(x + musicSpanW + GAP, musicRowY, duckW, 18, Component.empty(),
                 b -> updateOptions(contentOptions.toBuilder().autoDucking(!contentOptions.autoDucking()).build())));
 
-        trimSliderY = Math.min(closeBtnY - 34, musicRowY + 42);
+        trimSliderY = Math.min(closeBtnY - (compactCustomizer ? 26 : 34), musicRowY + (compactCustomizer ? 38 : 42));
         optTrimFull = addCustomizerTabWidget(2, new BrassButton(x + inner - 48, trimSliderY - 17, 48, 14,
                 tr("export.trim_full"), b -> updateOptions(contentOptions.toBuilder().trimRange(0, -1).build())));
 
@@ -839,7 +875,7 @@ final class ReplayExportScreen extends Screen {
         double ratio = Math.clamp((mouseX - sliderTrackX) / (double) Math.max(1, sliderTrackW), 0.0, 1.0);
         switch (activeSlider) {
             case SLIDER_VOICE -> {
-                float vol = Math.round(ratio * 40.0) * 0.05f; // 5% steps in [0.0, 2.0]
+                float vol = Math.round(ratio * 40.0) * 0.05f;
                 contentOptions = contentOptions.toBuilder().voiceVolume(vol).build();
             }
             case SLIDER_SFX -> {
@@ -968,7 +1004,7 @@ final class ReplayExportScreen extends Screen {
         if (current != null && current.running()) {
             current.cancel();
         } else if (probingFfmpeg()) {
-            // Wait for the initial asynchronous FFmpeg detection pass instead of triggering a duplicate download.
+            // Wait for initial asynchronous FFmpeg detection pass.
         } else if (compress && !ffmpegReady()) {
             if (ReplayFfmpegManager.isInstalling()) {
                 ReplayFfmpegManager.cancelInstall();
@@ -1289,12 +1325,13 @@ final class ReplayExportScreen extends Screen {
     // ------------------------------------------------------------------ rendering
 
     @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        // Rendered inside render() under drawerSpring envelope so widgets and frame ease in unison.
+    }
+
+    private void renderPanelChrome(GuiGraphics g, float env, boolean lowMotion) {
         int top = activeTop();
         int panelHeight = activePanelHeight();
-        g.fillGradient(0, 0, width, height, 0x70040810, 0xB0040810);
-        g.fillGradient(left, top, left + panelWidth, top + panelHeight, 0xF2111A33, 0xF204060D);
-        g.renderOutline(left, top, panelWidth, panelHeight, ReplayPalette.BRASS);
-        g.renderOutline(left + 3, top + 3, panelWidth - 6, panelHeight - 6, 0x998A6A35);
+        ReplayDraw.guiModalFrame(g, left, top, panelWidth, panelHeight, OUTER_CHAMFER, env, lowMotion);
         if (pickerOpen) return;
         if (customizerOpen) {
             renderCustomizerBackground(g);
@@ -1404,43 +1441,76 @@ final class ReplayExportScreen extends Screen {
         g.fill(x - 2, y, x + 3, y + 1, color);
     }
 
+    private void drawCloseChip(GuiGraphics g, int x, int y, int mouseX, int mouseY) {
+        boolean hover = mouseX >= x && mouseX < x + 18 && mouseY >= y && mouseY < y + 16;
+        ReplayDraw.guiBrassPill(g, font, x, y, 18, 16, Component.literal("×"),
+                true, hover, false, hover, false);
+    }
+
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        float env = stepDrawerEnvelope();
+        NocturnalMotion.drawDitheredVignette(graphics, width, height, 0.92f * env);
+
         syncWidgetsVisible();
+
+        int top = activeTop();
+        int panelHeight = activePanelHeight();
+        float scale = lowMotion ? 1.0f : Mth.lerp(env, 0.965f, 1.0f);
+        float slideY = lowMotion ? 0.0f : (1.0f - env) * 5.0f;
+        float pivotX = left + panelWidth * 0.5f;
+        float pivotY = top + panelHeight * 0.5f;
+
+        graphics.pose().pushPose();
+        if (!lowMotion && Math.abs(1.0f - env) > 0.001f) {
+            graphics.pose().translate(pivotX, pivotY + slideY, 0.0f);
+            graphics.pose().scale(scale, scale, 1.0f);
+            graphics.pose().translate(-pivotX, -pivotY, 0.0f);
+        }
+
+        renderPanelChrome(graphics, env, lowMotion);
         super.render(graphics, pickerOpen ? -1 : mouseX, pickerOpen ? -1 : mouseY, delta);
         if (pickerOpen) {
             renderPicker(graphics, mouseX, mouseY);
+            graphics.pose().popPose();
             return;
         }
         if (customizerOpen) {
             renderCustomizerForeground(graphics, mouseX, mouseY);
+            graphics.pose().popPose();
             return;
         }
         if (settingsOpen) {
             renderSettingsForeground(graphics, mouseX, mouseY);
+            graphics.pose().popPose();
             return;
         }
 
-        int top = mainTop;
         int cx = width / 2;
         int textW = panelWidth - 24;
-        graphics.drawCenteredString(font, title, cx, top + 10, ReplayPalette.BRASS_LIGHT);
-        graphics.drawCenteredString(font, font.plainSubstrByWidth(matchStatus().getString(), textW), cx, top + 22, ReplayPalette.TEXT);
+        graphics.drawCenteredString(font, title, cx, mainTop + 10, ReplayPalette.BRASS_LIGHT);
+        graphics.drawCenteredString(font, font.plainSubstrByWidth(matchStatus().getString(), textW),
+                cx, mainTop + 22, ReplayPalette.TEXT);
 
         boolean exporting = exporting();
         boolean installing = needsFfmpegAction() && ReplayFfmpegManager.isInstalling();
         if (exporting || installing) {
             int x = left + 12, y = mainProgressY;
             double progress = exporting ? video.displayProgress() : ReplayFfmpegManager.progress();
-            graphics.fill(x, y, x + textW, y + 6, 0xFF1A2236);
-            graphics.fill(x, y, x + (int) (textW * progress), y + 6,
-                    exporting ? 0xFF52C5B9 : ReplayPalette.BRASS_LIGHT);
+            ReplayDraw.guiVelvetWell(graphics, x, y, textW, 6, 1.8f, 1.0f);
+            int fillW = (int) Math.round((textW - 2) * Mth.clamp((float) progress, 0.0f, 1.0f));
+            if (fillW > 0) {
+                graphics.fill(x + 1, y + 1, x + 1 + fillW, y + 5,
+                        exporting ? ReplayDraw.GUI_EMERALD_WAX : ReplayDraw.GUI_TUNGSTEN);
+            }
         }
         var statusLines = font.split(exportStatus(), textW);
         int maxLines = exporting || installing ? 1 : 2;
         int statusY = mainProgressY + (maxLines == 1 ? 9 : statusLines.size() > 1 ? 2 : 5);
         for (int i = 0; i < Math.min(maxLines, statusLines.size()); i++) {
-            graphics.drawCenteredString(font, statusLines.get(i), cx, statusY + i * 9, 0xFFC5D3E2);
+            graphics.drawCenteredString(font, statusLines.get(i), cx, statusY + i * 9, ReplayPalette.TEXT_MUTED);
         }
+        graphics.pose().popPose();
     }
 
     private void renderCustomizerForeground(GuiGraphics g, int mouseX, int mouseY) {
@@ -1448,12 +1518,7 @@ final class ReplayExportScreen extends Screen {
                 tr("export.customizer_title").getString(), Math.max(40, panelWidth - 64));
         int cx = left + panelWidth / 2;
         g.drawCenteredString(font, header, cx, customizerTop + 10, ReplayPalette.BRASS_LIGHT);
-
-        int closeX0 = customizerCloseX(), closeY0 = customizerCloseY();
-        boolean closeHover = mouseX >= closeX0 && mouseX < closeX0 + 18 && mouseY >= closeY0 && mouseY < closeY0 + 16;
-        g.fill(closeX0, closeY0, closeX0 + 18, closeY0 + 16, closeHover ? 0xFF4E1E24 : 0xFF18233F);
-        g.renderOutline(closeX0, closeY0, 18, 16, closeHover ? ReplayPalette.RUBY : ReplayPalette.BRASS_DIM);
-        g.drawCenteredString(font, "×", closeX0 + 9, closeY0 + 4, closeHover ? 0xFFFFFFFF : ReplayPalette.TEXT);
+        drawCloseChip(g, customizerCloseX(), customizerCloseY(), mouseX, mouseY);
 
         if (customizerTab == 2) {
             renderAudioAndTrimSliders(g);
@@ -1462,21 +1527,21 @@ final class ReplayExportScreen extends Screen {
 
     private void renderAudioAndTrimSliders(GuiGraphics g) {
         int voicePct = Math.round(contentOptions.voiceVolume() * 100f);
-        g.drawString(font, tr("export.audio_voice", voicePct), sliderTrackX, voiceSliderY - 12, ReplayPalette.TEXT, false);
+        g.drawString(font, tr("export.audio_voice", voicePct), sliderTrackX, voiceSliderY - 11, ReplayPalette.TEXT, false);
         drawSingleSlider(g, sliderTrackX, voiceSliderY, sliderTrackW, contentOptions.voiceVolume() / 2.0,
-                activeSlider == SLIDER_VOICE, 0xFF52C5B9);
+                activeSlider == SLIDER_VOICE, ReplayDraw.GUI_EMERALD_WAX);
 
         int sfxPct = Math.round(contentOptions.sfxVolume() * 100f);
-        g.drawString(font, tr("export.audio_sfx", sfxPct), sliderTrackX, sfxSliderY - 12, ReplayPalette.TEXT, false);
+        g.drawString(font, tr("export.audio_sfx", sfxPct), sliderTrackX, sfxSliderY - 11, ReplayPalette.TEXT, false);
         drawSingleSlider(g, sliderTrackX, sfxSliderY, sliderTrackW, contentOptions.sfxVolume() / 2.0,
-                activeSlider == SLIDER_SFX, ReplayPalette.BRASS_LIGHT);
+                activeSlider == SLIDER_SFX, ReplayDraw.GUI_TUNGSTEN);
 
-        g.drawString(font, tr("export.audio_music"), sliderTrackX, sfxSliderY + 15, ReplayPalette.TEXT_MUTED, false);
+        g.drawString(font, tr("export.audio_music"), sliderTrackX, sfxSliderY + 13, ReplayPalette.TEXT_MUTED, false);
 
         int durationTicks = matchDurationTicks();
         var trim = contentOptions.resolveTrimRange(durationTicks);
         g.drawString(font, tr("export.trim_range", ReplayBoardTexts.clock(trim.startTick()), ReplayBoardTexts.clock(trim.endTick())),
-                sliderTrackX, trimSliderY - 14, ReplayPalette.CHAMPAGNE, false);
+                sliderTrackX, trimSliderY - 13, ReplayPalette.CHAMPAGNE, false);
         drawDualRangeSlider(g, sliderTrackX, trimSliderY, sliderTrackW,
                 trim.startTick() / (double) durationTicks, trim.endTick() / (double) durationTicks,
                 activeSlider == SLIDER_TRIM_START, activeSlider == SLIDER_TRIM_END);
@@ -1485,23 +1550,22 @@ final class ReplayExportScreen extends Screen {
     private static void drawSingleSlider(GuiGraphics g, int x, int y, int w, double ratio, boolean dragging, int fillColor) {
         double r = Math.clamp(ratio, 0.0, 1.0);
         int thumbX = x + (int) Math.round(r * w);
-        g.fill(x, y + 2, x + w, y + 6, 0xFF1A2236);
-        g.renderOutline(x - 1, y + 1, w + 2, 6, 0x808A6A35);
-        g.fill(x, y + 2, thumbX, y + 6, fillColor);
-        // 100% midpoint tick
+        ReplayDraw.guiVelvetWell(g, x - 1, y + 1, w + 2, 6, 1.8f, 1.0f);
+        if (thumbX > x) {
+            g.fill(x, y + 2, thumbX, y + 6, fillColor);
+        }
         g.fill(x + w / 2, y, x + w / 2 + 1, y + 8, 0x88E5CA8A);
-        diamond(g, thumbX, y + 4, dragging ? 0xFFFFFFFF : ReplayPalette.CHAMPAGNE);
+        diamond(g, thumbX, y + 4, dragging ? ReplayPalette.CHAMPAGNE : ReplayPalette.BRASS_LIGHT);
     }
 
     private static void drawDualRangeSlider(GuiGraphics g, int x, int y, int w, double startR, double endR,
                                             boolean dragStart, boolean dragEnd) {
         int x0 = x + (int) Math.round(Math.clamp(startR, 0.0, 1.0) * w);
         int x1 = x + (int) Math.round(Math.clamp(endR, 0.0, 1.0) * w);
-        g.fill(x, y + 2, x + w, y + 6, 0xFF141B2E);
-        g.renderOutline(x - 1, y + 1, w + 2, 6, 0x808A6A35);
-        g.fill(x0, y + 2, Math.max(x0 + 2, x1), y + 6, ReplayPalette.BRASS);
-        diamond(g, x0, y + 4, dragStart ? 0xFFFFFFFF : ReplayPalette.BRASS_LIGHT);
-        diamond(g, x1, y + 4, dragEnd ? 0xFFFFFFFF : ReplayPalette.BRASS_LIGHT);
+        ReplayDraw.guiVelvetWell(g, x - 1, y + 1, w + 2, 6, 1.8f, 1.0f);
+        g.fill(x0, y + 2, Math.max(x0 + 2, x1), y + 6, ReplayDraw.GUI_TUNGSTEN);
+        diamond(g, x0, y + 4, dragStart ? ReplayPalette.CHAMPAGNE : ReplayPalette.BRASS_LIGHT);
+        diamond(g, x1, y + 4, dragEnd ? ReplayPalette.CHAMPAGNE : ReplayPalette.BRASS_LIGHT);
     }
 
     private void renderSettingsForeground(GuiGraphics g, int mouseX, int mouseY) {
@@ -1515,18 +1579,14 @@ final class ReplayExportScreen extends Screen {
                     cx, settingsTop + 24, ReplayPalette.CHAMPAGNE);
         }
 
-        int closeX0 = settingsCloseX(), closeY0 = settingsCloseY();
-        boolean closeHover = mouseX >= closeX0 && mouseX < closeX0 + 18 && mouseY >= closeY0 && mouseY < closeY0 + 16;
-        g.fill(closeX0, closeY0, closeX0 + 18, closeY0 + 16, closeHover ? 0xFF4E1E24 : 0xFF18233F);
-        g.renderOutline(closeX0, closeY0, 18, 16, closeHover ? ReplayPalette.RUBY : ReplayPalette.BRASS_DIM);
-        g.drawCenteredString(font, "×", closeX0 + 9, closeY0 + 4, closeHover ? 0xFFFFFFFF : ReplayPalette.TEXT);
+        drawCloseChip(g, settingsCloseX(), settingsCloseY(), mouseX, mouseY);
 
         int lastRowBottom = settingsSectionY(SETTINGS_SECTION_COUNT - 1) + settingsLayout.optionHeight();
         int collapseTop = settingsTop + settingsLayout.buttonsY();
         if (resolution.highLoad() && lastRowBottom + 14 <= collapseTop) {
             int textW = panelWidth - 24;
             g.drawCenteredString(font, font.plainSubstrByWidth(tr("export.warn_high").getString(), textW),
-                    cx, (lastRowBottom + collapseTop - 8) / 2, ReplayPalette.LAMP);
+                    cx, (lastRowBottom + collapseTop - 8) / 2, ReplayDraw.GUI_TUNGSTEN);
         }
     }
 
@@ -1605,19 +1665,15 @@ final class ReplayExportScreen extends Screen {
             diamond(g, rx0 - 5, ruleY, ReplayPalette.BRASS_LIGHT);
         }
         g.drawCenteredString(font, pickerTitle, cx, pickerTop + 10, ReplayPalette.BRASS_LIGHT);
-
-        boolean closeHover = mouseX >= closeX0 && mouseX < closeX0 + 18 && mouseY >= closeY0 && mouseY < closeY0 + 16;
-        g.fill(closeX0, closeY0, closeX0 + 18, closeY0 + 16, closeHover ? 0xFF4E1E24 : 0xFF18233F);
-        g.renderOutline(closeX0, closeY0, 18, 16, closeHover ? ReplayPalette.RUBY : ReplayPalette.BRASS_DIM);
-        g.drawCenteredString(font, "×", closeX0 + 9, closeY0 + 4, closeHover ? 0xFFFFFFFF : ReplayPalette.TEXT);
+        drawCloseChip(g, closeX0, closeY0, mouseX, mouseY);
 
         int listLeft = pickerListLeft(), listRight = pickerListRight();
         int listTop = pickerListTop(), listBottom = pickerListBottom();
         int maxScroll = maxPickerScroll();
         pickerScroll = Math.clamp(pickerScroll, 0, maxScroll);
-        g.fill(listLeft, listTop, listRight, listBottom, 0xFF070C1A);
+        ReplayDraw.guiVelvetWell(g, listLeft, listTop, listRight - listLeft, listBottom - listTop, 3.0f, 1.0f);
         g.flush();
-        g.enableScissor(listLeft, listTop, listRight, listBottom);
+        g.enableScissor(listLeft + 1, listTop + 1, listRight - 1, listBottom - 1);
         int totalRows = participants.size();
         for (int i = 0; i < totalRows; i++) {
             int rowTop = listTop + i * PICKER_ROW_HEIGHT - pickerScroll;
@@ -1633,24 +1689,24 @@ final class ReplayExportScreen extends Screen {
                 bgBot = 0xFF21190B;
                 accent = ReplayPalette.BRASS_LIGHT;
             } else if (hovered) {
-                bgTop = 0xFF233256;
-                bgBot = 0xFF151F3B;
+                bgTop = 0xFF213054;
+                bgBot = 0xFF131E38;
                 accent = ReplayPalette.BRASS;
             } else {
-                bgTop = i % 2 == 0 ? 0xFF10182D : 0xFF0C1324;
+                bgTop = i % 2 == 0 ? 0xCC0D1426 : 0xCC090F1D;
                 bgBot = bgTop;
                 accent = 0;
             }
-            g.fillGradient(listLeft + 1, rowTop + 1, listRight - 1, rowBottom - 1, bgTop, bgBot);
+            g.fillGradient(listLeft + 2, rowTop + 1, listRight - 2, rowBottom - 1, bgTop, bgBot);
             if (accent != 0) {
-                g.fill(listLeft + 1, rowTop + 1, listLeft + 4, rowBottom - 1, accent);
+                g.fill(listLeft + 2, rowTop + 1, listLeft + 4, rowBottom - 1, accent);
             } else {
                 int roleColor = ReplayPalette.opaque(participant.endColor(), ReplayPalette.PASSENGER);
-                g.fill(listLeft + 1, rowTop + 3, listLeft + 3, rowBottom - 3, roleColor);
+                g.fill(listLeft + 2, rowTop + 3, listLeft + 4, rowBottom - 3, roleColor);
             }
             if (i == pickerCursor) {
-                g.renderOutline(listLeft + 1, rowTop + 1, listRight - listLeft - 2, PICKER_ROW_HEIGHT - 2,
-                        ReplayPalette.TEXT_MUTED);
+                g.renderOutline(listLeft + 2, rowTop + 1, listRight - listLeft - 4, PICKER_ROW_HEIGHT - 2,
+                        ReplayPalette.BRASS_DIM);
             }
         }
         g.flush();
@@ -1678,26 +1734,25 @@ final class ReplayExportScreen extends Screen {
                 g.drawString(font, font.plainSubstrByWidth(roleStr, roleAvail), roleX, rowTop + 7, roleColor, false);
             }
             if (killsW > 0) {
-                g.drawString(font, kills, listRight - killsW, rowTop + 7, ReplayPalette.RUBY, false);
+                g.drawString(font, kills, listRight - killsW, rowTop + 7, ReplayDraw.GUI_CORAL_WAX, false);
             }
         }
         g.flush();
         g.disableScissor();
-        g.renderOutline(listLeft, listTop, listRight - listLeft, listBottom - listTop, 0x808A6A35);
 
         if (maxScroll > 0) {
             int trackX = listRight + 2;
             int viewH = listBottom - listTop;
             int thumbH = Math.max(16, viewH * viewH / (totalRows * PICKER_ROW_HEIGHT));
             int thumbY = listTop + (int) ((viewH - thumbH) * (pickerScroll / (double) maxScroll));
-            g.fill(trackX, listTop, trackX + 3, listBottom, 0xFF18223A);
+            g.fill(trackX, listTop, trackX + 3, listBottom, 0xFF0A1020);
             g.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, ReplayPalette.BRASS);
         }
     }
 
     // ------------------------------------------------------------------ widget
 
-    /** Flat night-blue / brass button matching the table's plaques. */
+    /** Chamfered Midnight Morocco Leather & Dual Antique Brushed Brass button. */
     private static final class BrassButton extends Button {
         boolean selected;
         boolean accent;
@@ -1709,36 +1764,40 @@ final class ReplayExportScreen extends Screen {
 
         @Override public void renderWidget(GuiGraphics g, int mouseX, int mouseY, float delta) {
             boolean hover = active && isHoveredOrFocused();
-            int x0 = getX(), y0 = getY(), x1 = x0 + getWidth(), y1 = y0 + getHeight();
-            int top, bottom, border, text;
-            if (!active && !selected) {
-                top = 0xFF0E1426; bottom = 0xFF080C18; border = 0xFF3B3322; text = ReplayPalette.TEXT_FAINT;
-            } else if (accent) {
-                top = hover ? 0xFF6A2A30 : 0xFF4E1E24; bottom = 0xFF2A1015; border = ReplayPalette.RUBY; text = 0xFFFFE0E0;
-            } else if (primary) {
-                top = hover ? 0xFF27565B : 0xFF1D4147; bottom = 0xFF12282E;
-                border = hover ? 0xFF91D6D0 : 0xFF61A39F; text = 0xFFF0FAF8;
-            } else if (selected) {
-                top = hover ? 0xFF4A3A1A : 0xFF3A2D14; bottom = 0xFF1E170A;
-                border = active ? ReplayPalette.BRASS_LIGHT : ReplayPalette.BRASS_DIM;
-                text = active ? ReplayPalette.CHAMPAGNE : ReplayPalette.BRASS;
-            } else if (hover) {
-                top = 0xFF26365C; bottom = 0xFF131D38; border = ReplayPalette.BRASS; text = 0xFFFFFFFF;
-            } else {
-                top = 0xFF18233F; bottom = 0xFF0C1326; border = ReplayPalette.BRASS_DIM; text = ReplayPalette.TEXT;
-            }
-            g.fillGradient(x0, y0, x1, y1, top, bottom);
-            g.renderOutline(x0, y0, getWidth(), getHeight(), isFocused() && active ? 0xFFE3E9EF : border);
-            if (selected) {
-                g.fill(x0 + 1, y1 - 2, x1 - 1, y1 - 1, border);
-            }
             var font = net.minecraft.client.Minecraft.getInstance().font;
-            String label = getMessage().getString();
-            int available = getWidth() - 6;
-            if (font.width(label) > available) {
-                label = font.plainSubstrByWidth(label, Math.max(0, available - font.width("…"))) + "…";
+            if (primary && !accent) {
+                int x0 = getX(), y0 = getY(), w = getWidth(), h = getHeight();
+                float cut = Math.min(2.8f, Math.min(w, h) * 0.24f);
+                int topBg = !active ? 0xCC0D1322 : (hover ? 0xF41E4638 : 0xEC143329);
+                int botBg = !active ? 0xD8070B14 : (hover ? 0xF8112920 : 0xF20B1B15);
+                int bdrTop = !active ? 0xFF3E3524 : (hover ? ReplayPalette.BRASS_LIGHT : ReplayDraw.GUI_EMERALD_WAX);
+                int bdrBot = !active ? 0xFF282217 : (hover ? ReplayDraw.GUI_EMERALD_WAX : ReplayPalette.BRASS_DIM);
+                int textColor = !active ? ReplayPalette.TEXT_FAINT : (hover ? ReplayPalette.CHAMPAGNE : 0xFFEAFBF3);
+
+                GuiGeo geo = GuiGeo.begin(g);
+                NocturnalMotion.drawMiteredChamferFill(geo, x0, y0, w, h, cut, topBg, botBg);
+                NocturnalMotion.drawMiteredChamferRing(geo, x0, y0, w, h, cut, hover ? 0.95f : 0.85f, bdrTop, bdrBot);
+                if (active && w > 14 && h > 10) {
+                    float inset = 1.7f;
+                    NocturnalMotion.drawMiteredChamferRing(geo,
+                            x0 + inset, y0 + inset, w - inset * 2.0f, h - inset * 2.0f,
+                            NocturnalMotion.innerChamfer(cut, inset), 0.5f,
+                            hover ? 0x55FFF4DA : 0x3863C795);
+                }
+                geo.end();
+
+                String label = getMessage().getString();
+                int available = Math.max(6, w - 6);
+                if (font.width(label) > available) {
+                    label = font.plainSubstrByWidth(label, Math.max(0, available - font.width("…"))) + "…";
+                }
+                g.drawString(font, label, x0 + (w - font.width(label)) / 2, y0 + (h - font.lineHeight) / 2, textColor, false);
+                return;
             }
-            g.drawCenteredString(font, label, x0 + getWidth() / 2, y0 + (getHeight() - 8) / 2, text);
+            ReplayDraw.guiBrassPill(
+                    g, font, getX(), getY(), getWidth(), getHeight(),
+                    getMessage(), active, hover, selected, accent, false
+            );
         }
     }
 }

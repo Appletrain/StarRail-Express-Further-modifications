@@ -93,7 +93,7 @@ final class RailArt {
         float cabL = noseX - 19.5f * s;
         geo.rectV(cabL, y - 9.0f * s, cabL + 6.5f * s, y - 1.6f * s, bodyTop, body);
         geo.rect(cabL - 0.8f * s, y - 10.0f * s, cabL + 7.3f * s, y - 9.0f * s, trim);
-        geo.rect(cabL + 1.5f * s, y - 7.6f * s, cabL + 4.8f * s, y - 5.4f * s, window);
+        geo.rect(cabL + 1.5f, y - 7.6f * s, cabL + 4.8f * s, y - 5.4f * s, window);
         geo.rectV(cabL + 6.5f * s, y - 6.8f * s, noseX - 3.0f * s, y - 1.6f * s, bodyTop, body);
         geo.rect(cabL + 6.5f * s, y - 4.6f * s, noseX - 3.0f * s, y - 4.0f * s, trim);
         geo.rect(noseX - 7.0f * s, y - 9.6f * s, noseX - 5.0f * s, y - 6.8f * s, body);
@@ -152,48 +152,81 @@ final class RailArt {
         geo.end();
     }
 
-    /** 挂在屏幕上缘的发车牌本体：切角深蓝底 + 下缘黄铜双线 + 两枚顶部吊扣 + 投影。 */
+    /** 挂在屏幕上缘的发车牌本体：切角深蓝底 + CHAMFER_INSET_K 斜接下缘双层拉丝黄铜框 + 两枚顶部吊扣 + 投影。 */
     static void drawHangingPanel(GuiGraphics g, float x, float w, float top, float h) {
         float bottom = top + h;
-        if (bottom <= 0.0f) {
+        if (bottom <= 0.0f || w <= 4.0f) {
             return;
         }
-        float c = 8.0f;
-        float[] shape = {x, top - 2.0f, x + w, top - 2.0f, x + w, bottom - c, x + w - c, bottom, x + c, bottom, x, bottom - c};
+        float c = Math.min(8.0f, Math.min(w, h) * 0.42f);
+        float topY = top - 2.0f;
+        float[] shape = {x, topY, x + w, topY, x + w, bottom - c, x + w - c, bottom, x + c, bottom, x, bottom - c};
         GuiGeo geo = GuiGeo.begin(g);
-        // 投影：匹配左右 45° 切角向内收缩的多边形柔影，避免切角外侧漏出直角尖影
+        // 投影：匹配左右 45° 切角外扩 CHAMFER_INSET_K 的多边形柔影
         int shStrong = a(0xFF000000, 0.30f);
         int shClear = a(0xFF000000, 0);
         float shDrop = 8.5f;
-        geo.quad(x + 1.0f, bottom - c + 1.0f, shStrong,
-                x + 2.5f, bottom - c + 1.0f + shDrop * 0.72f, shClear,
-                x + c + 1.5f, bottom + shDrop, shClear,
+        float shSpread = 2.0f;
+        float oc = NocturnalMotion.outerChamfer(c, shSpread);
+        geo.quad(x, bottom - c, shStrong,
+                x - shSpread, bottom - oc + shDrop * 0.65f, shClear,
+                x - shSpread + oc, bottom + shDrop, shClear,
                 x + c, bottom, shStrong);
         geo.rectV(x + c, bottom, x + w - c, bottom + shDrop, shStrong, shClear);
         geo.quad(x + w - c, bottom, shStrong,
-                x + w - c - 1.5f, bottom + shDrop, shClear,
-                x + w - 2.5f, bottom - c + 1.0f + shDrop * 0.72f, shClear,
-                x + w - 1.0f, bottom - c + 1.0f, shStrong);
+                x + w + shSpread - oc, bottom + shDrop, shClear,
+                x + w + shSpread, bottom - oc + shDrop * 0.65f, shClear,
+                x + w, bottom - c, shStrong);
+
         geo.convexV(shape, top, bottom, a(PANEL_TOP, 0.95f), a(PANEL_BOTTOM, 0.97f));
         // 标题行底纹
-        geo.rectV(x + 1.0f, top, x + w - 1.0f, top + 22.0f, a(0xFF1C2A55, 0.55f), a(0xFF1C2A55, 0));
-        // 外框 + 内细线
-        geo.line(x, top - 2.0f, x, bottom - c, 1.0f, a(BRASS_DIM, 0.9f));
-        geo.line(x + w, top - 2.0f, x + w, bottom - c, 1.0f, a(BRASS_DIM, 0.9f));
-        geo.line(x, bottom - c, x + c, bottom, 1.0f, a(BRASS, 0.95f));
-        geo.line(x + w, bottom - c, x + w - c, bottom, 1.0f, a(BRASS, 0.95f));
-        geo.line(x + c, bottom, x + w - c, bottom, 1.2f, a(BRASS, 0.95f));
-        geo.line(x + c + 1.5f, bottom - 3.0f, x + w - c - 1.5f, bottom - 3.0f, 0.6f, a(BRASS_DIM, 0.7f));
-        // 底边中央的装饰：阶梯短线 + 菱形
+        geo.rectV(x + 1.0f, top, x + w - 1.0f, Math.min(bottom - c, top + 22.0f),
+                a(0xFF1C2A55, 0.55f), a(0xFF1C2A55, 0));
+
+        // 精确 CHAMFER_INSET_K 斜接双层古董黄铜 U 型框（消除 45° 转角线宽膨胀与缝隙）
+        drawMiteredHangingUFrame(geo, x, topY, w, bottom, c, 1.1f, a(BRASS_DIM, 0.90f), a(BRASS, 0.96f));
+        float innerInset = 2.6f;
+        if (w > (innerInset + c) * 2.0f && bottom - topY > innerInset + c + 4.0f) {
+            float innerC = NocturnalMotion.innerChamfer(c, innerInset);
+            drawMiteredHangingUFrame(geo, x + innerInset, topY, w - innerInset * 2.0f, bottom - innerInset,
+                    innerC, 0.62f, a(BRASS_DIM, 0.38f), a(BRASS_LIGHT, 0.62f));
+        }
+
+        // 底边中央的装饰：菱形徽章
         float cx = x + w / 2.0f;
-        geo.diamond(cx, bottom, 3.4f, 3.4f, a(BRASS_LIGHT, 1.0f));
-        geo.diamondOutline(cx, bottom, 6.0f, 5.0f, 0.8f, a(BRASS, 0.9f));
+        geo.diamond(cx, bottom - 0.4f, 3.4f, 3.4f, a(BRASS_LIGHT, 1.0f));
+        geo.diamondOutline(cx, bottom - 0.4f, 6.0f, 5.0f, 0.8f, a(BRASS, 0.9f));
         // 顶部吊扣
         for (int side = -1; side <= 1; side += 2) {
             float bx = side < 0 ? x + 14.0f : x + w - 14.0f;
-            geo.rect(bx - 1.0f, top - 2.0f, bx + 1.0f, top + 2.0f, a(BRASS_DIM, 0.9f));
+            geo.rect(bx - 1.1f, top - 2.0f, bx + 1.1f, top + 2.2f, a(BRASS, 0.92f));
         }
         geo.end();
+    }
+
+    private static void drawMiteredHangingUFrame(GuiGeo geo, float x, float topY, float w, float bottomY,
+                                                 float outerC, float thickness, int sideCol, int bottomCol) {
+        float t = Math.min(thickness, w * 0.25f);
+        if (t <= 1.0e-4f || bottomY <= topY) {
+            return;
+        }
+        float c = Math.max(0.0f, Math.min(outerC, Math.min(w * 0.45f, bottomY - topY)));
+        float ic = NocturnalMotion.innerChamfer(c, t);
+        float x1 = x + w;
+        float ix0 = x + t;
+        float ix1 = x1 - t;
+        float iyBot = bottomY - t;
+
+        // Left vertical rail
+        geo.quad(x, topY, sideCol, x, bottomY - c, bottomCol, ix0, iyBot - ic, bottomCol, ix0, topY, sideCol);
+        // Bottom-left 45-degree mitered bevel
+        geo.quad(x, bottomY - c, bottomCol, x + c, bottomY, bottomCol, ix0 + ic, iyBot, bottomCol, ix0, iyBot - ic, bottomCol);
+        // Bottom horizontal rail
+        geo.quad(x + c, bottomY, bottomCol, x1 - c, bottomY, bottomCol, ix1 - ic, iyBot, bottomCol, ix0 + ic, iyBot, bottomCol);
+        // Bottom-right 45-degree mitered bevel
+        geo.quad(x1 - c, bottomY, bottomCol, x1, bottomY - c, bottomCol, ix1, iyBot - ic, bottomCol, ix1 - ic, iyBot, bottomCol);
+        // Right vertical rail
+        geo.quad(x1, bottomY - c, bottomCol, x1, topY, sideCol, ix1, topY, sideCol, ix1, iyBot - ic, bottomCol);
     }
 
     /**
@@ -339,11 +372,19 @@ final class RailArt {
 
     /** 切角矩形的 8 个顶点（顺时针）。 */
     static float[] chamfer(float x, float y, float w, float h, float c) {
-        float k = Math.min(c, Math.min(w, h) * 0.5f);
-        return new float[] {
-                x + k, y, x + w - k, y, x + w, y + k, x + w, y + h - k,
-                x + w - k, y + h, x + k, y + h, x, y + h - k, x, y + k
-        };
+        return NocturnalMotion.miteredOctagonVertices(x, y, w, h, c);
+    }
+
+    /** 按 CHAMFER_INSET_K 向内等距收缩 inset 后的斜接八边形顶点（45° 斜边垂直厚度 100% 一致）。 */
+    static float[] chamferInset(float x, float y, float w, float h, float outerC, float inset) {
+        float safeInset = Math.max(0.0f, Math.min(inset, Math.min(w, h) * 0.5f));
+        return NocturnalMotion.miteredOctagonVertices(
+                x + safeInset,
+                y + safeInset,
+                Math.max(0.0f, w - safeInset * 2.0f),
+                Math.max(0.0f, h - safeInset * 2.0f),
+                NocturnalMotion.innerChamfer(outerC, safeInset)
+        );
     }
 
     /** 标题两侧的 Art Deco 饰翼：渐隐长线 + 三道阶梯短线 + 菱形端点。 */
@@ -476,15 +517,18 @@ final class RailArt {
                 tiles.rectV(tx, y + seam, tx + tileW, y + tileH, a(tileBottom, alpha), a(tileTop, alpha * 0.9f));
             }
             tiles.end();
-            for (int i = 0; i < shown.length(); i++) {
-                String glyph = glyphs[i];
-                float scale = glyphScale(font, glyph, tileW, tileH);
-                g.pose().pushPose();
-                g.pose().translate(x + i * (tileW + gap) + tileW / 2.0f, y + tileH / 2.0f, 0);
-                g.pose().scale(scale, scale, 1);
-                g.pose().translate(-font.width(glyph) / 2.0f + 0.45f, -3.65f, 0);
-                g.drawString(font, glyph, 0, 0, a(textColor, alpha), false);
-                g.pose().popPose();
+            int glyphColor = a(textColor, alpha);
+            if (NocturnalMotion.isSafeTextAlpha(glyphColor)) {
+                for (int i = 0; i < shown.length(); i++) {
+                    String glyph = glyphs[i];
+                    float scale = glyphScale(font, glyph, tileW, tileH);
+                    g.pose().pushPose();
+                    g.pose().translate(x + i * (tileW + gap) + tileW / 2.0f, y + tileH / 2.0f, 0);
+                    g.pose().scale(scale, scale, 1);
+                    g.pose().translate(-font.width(glyph) / 2.0f + 0.45f, -3.65f, 0);
+                    g.drawString(font, glyph, 0, 0, glyphColor, false);
+                    g.pose().popPose();
+                }
             }
             GuiGeo seams = GuiGeo.begin(g);
             for (int i = 0; i < shown.length(); i++) {
@@ -531,7 +575,8 @@ final class RailArt {
                 return;
             }
             int textAlpha = Math.round(255 * alpha);
-            if (textAlpha < 8) {
+            int glyphColor = a(color, textAlpha);
+            if (!NocturnalMotion.isSafeTextAlpha(glyphColor)) {
                 return;
             }
             String s = String.valueOf(ch);
@@ -543,7 +588,7 @@ final class RailArt {
             g.pose().translate(tx + tileW / 2.0f, seamY, 0.0f);
             g.pose().scale(scale, scale * squash, 1.0f);
             g.pose().translate(-font.width(s) / 2.0f + 0.45f, -3.65f, 0.0f);
-            g.drawString(font, s, 0, 0, a(color, textAlpha), false);
+            g.drawString(font, s, 0, 0, glyphColor, false);
             g.pose().popPose();
             g.flush();
             g.disableScissor();

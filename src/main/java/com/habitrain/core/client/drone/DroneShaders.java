@@ -1,6 +1,7 @@
 package com.habitrain.core.client.drone;
 
 import com.habitrain.core.HabiTrainCore;
+import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.BufferUploader;
@@ -15,8 +16,9 @@ import net.minecraft.client.renderer.ShaderInstance;
 import org.joml.Matrix4f;
 
 /**
- * Core shader for the Drone FPV tactical lens (vignette, scanlines, signal glitch,
- * boot aperture, and danger pulse), with automatic {@link GuiGraphics} fallback.
+ * Core shader for the Nocturnal Sleeper Optical Brass Drone FPV lens (vignette, fine tungsten
+ * scanlines, RF signal grain, mechanical boot iris, and danger rim), with {@code F6} low-motion
+ * photosensitive clamping and automatic {@link GuiGraphics} fallback.
  */
 @Environment(EnvType.CLIENT)
 public final class DroneShaders {
@@ -41,6 +43,12 @@ public final class DroneShaders {
             float dangerPulse,
             float bootProgress
     ) {
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        float safeTime = lowMotion ? 0.0F : timeSeconds;
+        float safeNoise = DroneFpvHudRenderer.sanitizeLowMotionSignalNoise(signalNoise, lowMotion);
+        float safeDanger = DroneFpvHudRenderer.sanitizeLowMotionDangerPulse(dangerPulse, lowMotion);
+        float safeBoot = lowMotion ? 1.0F : bootProgress;
+
         int w = g.guiWidth();
         int h = g.guiHeight();
         ShaderInstance shader = fpvShader;
@@ -50,10 +58,10 @@ public final class DroneShaders {
             RenderSystem.defaultBlendFunc();
             RenderSystem.disableDepthTest();
             try {
-                shader.safeGetUniform("Time").set(timeSeconds);
-                shader.safeGetUniform("SignalNoise").set(signalNoise);
-                shader.safeGetUniform("DangerPulse").set(dangerPulse);
-                shader.safeGetUniform("BootProgress").set(bootProgress);
+                shader.safeGetUniform("Time").set(safeTime);
+                shader.safeGetUniform("SignalNoise").set(safeNoise);
+                shader.safeGetUniform("DangerPulse").set(safeDanger);
+                shader.safeGetUniform("BootProgress").set(safeBoot);
                 RenderSystem.setShader(() -> shader);
 
                 Matrix4f mat = g.pose().last().pose();
@@ -74,18 +82,20 @@ public final class DroneShaders {
             }
         }
 
-        // Safe GuiGraphics fallback
+        // Safe GuiGraphics fallback in nocturnal obsidian & antique brass palette
         int edge = Math.max(24, h / 6);
-        int topCol = ((int) (95 + dangerPulse * 70) << 24) | (dangerPulse > 0.2F ? 0x551018 : 0x061622);
-        g.fillGradient(0, 0, w, edge, topCol, 0x00061622);
-        g.fillGradient(0, h - edge, w, h, 0x00061622, topCol);
-        for (int y = 0; y < h; y += 4) {
-            g.fill(0, y, w, y + 1, 0x1438BDF8);
+        int topCol = ((int) (92 + safeDanger * 64) << 24) | (safeDanger > 0.2F ? 0x481014 : 0x060A14);
+        g.fillGradient(0, 0, w, edge, topCol, 0x00060A14);
+        g.fillGradient(0, h - edge, w, h, 0x00060A14, topCol);
+        if (!lowMotion) {
+            for (int y = 0; y < h; y += 4) {
+                g.fill(0, y, w, y + 1, 0x10D0A658);
+            }
         }
-        if (signalNoise > 0.05F) {
-            int staticOverlay = ((int) Math.min(210, signalNoise * 185) << 24) | 0x99D6EC;
-            int bandY = (int) ((timeSeconds * 190.0F) % Math.max(1, h));
-            g.fill(0, bandY, w, Math.min(h, bandY + 12), staticOverlay);
+        if (safeNoise > 0.05F) {
+            int staticOverlay = ((int) Math.min(185, safeNoise * 165) << 24) | 0xE6C88C;
+            int bandY = (int) ((safeTime * 160.0F) % Math.max(1, h));
+            g.fill(0, bandY, w, Math.min(h, bandY + 10), staticOverlay);
         }
     }
 }

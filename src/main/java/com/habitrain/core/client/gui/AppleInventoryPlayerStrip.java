@@ -53,7 +53,6 @@ import org.agmas.noellesroles.component.ModComponents;
 import org.agmas.noellesroles.config.NoellesRolesConfig;
 import org.agmas.noellesroles.game.roles.innocence.voodoo.VoodooPlayerComponent;
 import org.agmas.noellesroles.game.roles.killer.executioner.ExecutionerPlayerComponent;
-import org.agmas.noellesroles.game.roles.killer.manipulator.ManipulatorPlayerComponent;
 import org.agmas.noellesroles.game.roles.killer.morphling.MorphlingPlayerComponent;
 import org.agmas.noellesroles.game.roles.killer.silencer.SilencerPlayerComponent;
 import org.agmas.noellesroles.game.roles.killer.warlock.WarlockPlayerComponent;
@@ -1672,10 +1671,9 @@ public final class AppleInventoryPlayerStrip {
                     false, false, cdSec, deficit, dimmed, null);
         }
         if (widget instanceof ManipulatorPlayerWidget mpw && self != null) {
-            ManipulatorPlayerComponent mcComp = ManipulatorPlayerComponent.KEY.getNullable(self);
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.get(self);
             int cdSec = ab.cooldown > 0 ? ab.cooldown / 20 : 0;
-            boolean dimmed = cdSec > 0 || (mcComp != null && mcComp.isControlling) || self.hasEffect(ModEffects.SAFE_TIME);
+            boolean dimmed = cdSec > 0 || self.hasEffect(ModEffects.SAFE_TIME);
             return buildPlayerInfoSeat(mpw.targetPlayer, readDisplayText(mpw),
                     false, false, cdSec, 0, dimmed, null);
         }

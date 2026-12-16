@@ -27,6 +27,31 @@ import org.joml.Matrix4f;
  */
 public final class GuiGeo {
     private static ByteBufferBuilder sharedBuilder;
+    private static final float[] ALPHA_STACK = new float[16];
+    private static int alphaStackDepth = 0;
+
+    /**
+     * Pushes a scoped alpha multiplier in {@code [0, 1]} applied to all immediate-mode {@link GuiGeo#end()}
+     * batches inside the matching {@code try / finally { GuiGeo.popAlpha(); }} block.
+     */
+    public static void pushAlpha(float alphaMultiplier) {
+        float clamped = Mth.clamp(alphaMultiplier, 0.0f, 1.0f);
+        float parent = currentAlpha();
+        if (alphaStackDepth < ALPHA_STACK.length) {
+            ALPHA_STACK[alphaStackDepth++] = parent * clamped;
+        }
+    }
+
+    public static void popAlpha() {
+        if (alphaStackDepth > 0) {
+            alphaStackDepth--;
+        }
+    }
+
+    public static float currentAlpha() {
+        return alphaStackDepth > 0 ? ALPHA_STACK[alphaStackDepth - 1] : 1.0f;
+    }
+
     private final Matrix4f pose;
     private float[] positions = new float[128];
     private int[] colors = new int[64];
@@ -98,6 +123,7 @@ public final class GuiGeo {
         }
 
         void draw(GuiGraphics g, float alpha, boolean additive) {
+            alpha *= currentAlpha();
             if (vertices == null || alpha <= 0.01f) return;
             g.flush();
             try {
@@ -133,19 +159,24 @@ public final class GuiGeo {
     }
 
     /** 普通 alpha 混合批次。 */
-    static GuiGeo begin(GuiGraphics g) {
+    public static GuiGeo begin(GuiGraphics g) {
         g.flush();
         return new GuiGeo(g, false);
     }
 
     /** 叠加混合批次：颜色相加，适合光晕、射线和火花。 */
-    static GuiGeo glow(GuiGraphics g) {
+    public static GuiGeo glow(GuiGraphics g) {
         g.flush();
         return new GuiGeo(g, true);
     }
 
-    void end() {
+    public void end() {
         if (vertexCount == 0) return;
+        float batchAlpha = currentAlpha();
+        if (batchAlpha <= 0.004f) {
+            vertexCount = 0;
+            return;
+        }
         ByteBufferBuilder bytes = acquireSharedBuilder();
         try {
             MeshData mesh = build(bytes);
@@ -158,7 +189,7 @@ public final class GuiGeo {
             }
             RenderSystem.disableCull();
             RenderSystem.disableDepthTest();
-            RenderSystem.setShaderColor(1, 1, 1, 1);
+            RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, batchAlpha);
             RenderSystem.setShader(GameRenderer::getPositionColorShader);
             try {
                 BufferUploader.drawWithShader(mesh);
@@ -196,7 +227,7 @@ public final class GuiGeo {
     }
 
     /** 凸四边形，顶点按周长顺序给出（顺/逆时针均可）。 */
-    GuiGeo quad(float x0, float y0, int c0, float x1, float y1, int c1,
+    public GuiGeo quad(float x0, float y0, int c0, float x1, float y1, int c1,
                 float x2, float y2, int c2, float x3, float y3, int c3) {
         if (((c0 | c1 | c2 | c3) >>> 24) == 0) {
             return this;
@@ -208,31 +239,31 @@ public final class GuiGeo {
         return this;
     }
 
-    GuiGeo tri(float x0, float y0, int c0, float x1, float y1, int c1, float x2, float y2, int c2) {
+    public GuiGeo tri(float x0, float y0, int c0, float x1, float y1, int c1, float x2, float y2, int c2) {
         return quad(x0, y0, c0, x1, y1, c1, x2, y2, c2, x2, y2, c2);
     }
 
-    GuiGeo rect(float x0, float y0, float x1, float y1, int color) {
+    public GuiGeo rect(float x0, float y0, float x1, float y1, int color) {
         return quad(x0, y0, color, x0, y1, color, x1, y1, color, x1, y0, color);
     }
 
-    GuiGeo rectOutline(float x0, float y0, float x1, float y1, float thickness, int color) {
+    public GuiGeo rectOutline(float x0, float y0, float x1, float y1, float thickness, int color) {
         return line(x0, y0, x1, y0, thickness, color).line(x1, y0, x1, y1, thickness, color)
                 .line(x1, y1, x0, y1, thickness, color).line(x0, y1, x0, y0, thickness, color);
     }
 
     /** 竖向渐变矩形。 */
-    GuiGeo rectV(float x0, float y0, float x1, float y1, int top, int bottom) {
+    public GuiGeo rectV(float x0, float y0, float x1, float y1, int top, int bottom) {
         return quad(x0, y0, top, x0, y1, bottom, x1, y1, bottom, x1, y0, top);
     }
 
     /** 横向渐变矩形。 */
-    GuiGeo rectH(float x0, float y0, float x1, float y1, int left, int right) {
+    public GuiGeo rectH(float x0, float y0, float x1, float y1, int left, int right) {
         return quad(x0, y0, left, x0, y1, left, x1, y1, right, x1, y0, right);
     }
 
     /** 两端可不同色的粗线段。 */
-    GuiGeo line(float x0, float y0, float x1, float y1, float thickness, int c0, int c1) {
+    public GuiGeo line(float x0, float y0, float x1, float y1, float thickness, int c0, int c1) {
         float dx = x1 - x0;
         float dy = y1 - y0;
         float len = Mth.sqrt(dx * dx + dy * dy);
@@ -244,7 +275,7 @@ public final class GuiGeo {
         return quad(x0 + nx, y0 + ny, c0, x1 + nx, y1 + ny, c1, x1 - nx, y1 - ny, c1, x0 - nx, y0 - ny, c0);
     }
 
-    GuiGeo line(float x0, float y0, float x1, float y1, float thickness, int color) {
+    public GuiGeo line(float x0, float y0, float x1, float y1, float thickness, int color) {
         return line(x0, y0, x1, y1, thickness, color, color);
     }
 
@@ -336,8 +367,12 @@ public final class GuiGeo {
     }
 
     /** 菱形。 */
-    GuiGeo diamond(float cx, float cy, float rx, float ry, int color) {
+    public GuiGeo diamond(float cx, float cy, float rx, float ry, int color) {
         return quad(cx, cy - ry, color, cx - rx, cy, color, cx, cy + ry, color, cx + rx, cy, color);
+    }
+
+    public GuiGeo diamond(float cx, float cy, float r, int color) {
+        return diamond(cx, cy, r, r, color);
     }
 
     /** 菱形描边。 */
@@ -394,7 +429,7 @@ public final class GuiGeo {
     }
 
     /** ARGB 四通道线性插值。 */
-    static int lerpColor(int from, int to, float t) {
+    public static int lerpColor(int from, int to, float t) {
         float k = Mth.clamp(t, 0.0f, 1.0f);
         int a = Math.round(Mth.lerp(k, (from >>> 24) & 0xFF, (to >>> 24) & 0xFF));
         int r = Math.round(Mth.lerp(k, (from >>> 16) & 0xFF, (to >>> 16) & 0xFF));

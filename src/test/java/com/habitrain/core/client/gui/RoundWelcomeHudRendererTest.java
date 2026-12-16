@@ -11,10 +11,10 @@ import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStreamReader;
+import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.zip.CRC32;
 
 import static com.habitrain.core.client.gui.RoundWelcomeHudRenderer.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -51,7 +51,7 @@ class RoundWelcomeHudRendererTest {
         assertEquals(0.75f, continuousElapsedTicks(199, 0.75f), 1.0e-5f);
         assertEquals(59.5f, continuousElapsedTicks(140, 0.5f), 1.0e-5f);
         float prev = 0.0f;
-        for (int wt = 199; wt >= 61; wt--) {
+        for (int wt = 199; wt >= 199 - DURATION; wt--) {
             for (float pt : new float[]{0.0f, 0.25f, 0.5f, 0.75f}) {
                 float cur = continuousElapsedTicks(wt, pt);
                 assertTrue(cur >= prev, "Continuous elapsed ticks must be monotonic");
@@ -62,12 +62,13 @@ class RoundWelcomeHudRendererTest {
 
     @Test
     void revealsEachLineOnItsAudioCue() {
-        assertEquals(140, DURATION);
+        assertEquals(120, DURATION);
         assertEquals(0, elapsedTicks(200));
-        assertEquals(DURATION, elapsedTicks(60));
+        assertEquals(DURATION, continuousElapsedTicks(79, 0));
         assertEquals(0, computeState(elapsedTicks(240), false).metal());
         assertEquals(0, computeState(0, false).metal());
-        assertTrue(computeState(elapsedTicks(199), false).metal() > 0);
+        assertTrue(computeState(1.04f, false).metal() > 0);
+        assertEquals(0, computeState(1.04f, false).shine(), 0.001f);
         assertEquals(0, computeState(14, false).title());
         assertTrue(computeState(15, false).title() > 0);
         assertTrue(computeState(15, false).titleScale() > 1);
@@ -76,22 +77,33 @@ class RoundWelcomeHudRendererTest {
         assertEquals(1, settled.spread());
         assertEquals(1, settled.header());
         assertEquals(0, settled.goal());
+        assertEquals(0, settled.shine(), 0.001f);
         assertTrue(computeState(22, false).goal() > 0);
-        assertEquals(1, computeState(27, false).goal());
-        assertEquals(0, computeState(56, false).premise());
-        assertTrue(computeState(57, false).premise() > 0);
-        assertEquals(1, computeState(57, false).pulse());
-        assertEquals(0, computeState(98, false).jump());
-        assertTrue(computeState(99, false).jump() > 0);
-        assertEquals(1, computeState(127, false).jump());
+        assertEquals(1, computeState(26, false).goal());
+        assertEquals(0, computeState(36.3f, false).footer());
+        assertTrue(computeState(36.6f, false).footer() > 0);
+        assertEquals(1, computeState(39.36f, false).pulse(), 0.001f);
+        assertTrue(computeState(47, false).pulse() > 0);
+        assertEquals(0, computeState(54.5f, false).pulse());
+    }
+
+    @Test
+    void keepsAllTextFullyVisiblePastThePianoRelease() {
+        for (int tick = 40; tick <= 108; tick++) {
+            var state = computeState(tick, false);
+            assertEquals(1, state.shade());
+            assertEquals(1, state.header());
+            assertEquals(1, state.title());
+            assertEquals(1, state.goal());
+            assertEquals(1, state.footer());
+        }
     }
 
     @Test
     void retractsOnlyAfterTheTitleHasClearedAndRespectsReducedMotion() {
-        assertEquals(1, computeState(127, false).title());
-        assertTrue(computeState(128, false).title() < 1);
-        assertEquals(0, computeState(133, false).title());
-        assertTrue(computeState(133, false).metal() > 0);
+        assertTrue(computeState(109, false).title() < 1);
+        assertEquals(0, computeState(114, false).title());
+        assertTrue(computeState(114, false).metal() > 0);
         for (int welcomeTime = 200; welcomeTime >= 0; welcomeTime--) {
             int elapsed = elapsedTicks(welcomeTime);
             var state = computeState(elapsed, false);
@@ -103,19 +115,17 @@ class RoundWelcomeHudRendererTest {
             assertEquals(-1, reduced.shine());
             assertEquals(state.title(), reduced.title());
             assertEquals(state.goal(), reduced.goal());
-            assertEquals(state.premise(), reduced.premise());
-            assertEquals(state.jump(), reduced.jump());
+            assertEquals(state.footer(), reduced.footer());
             if (elapsed >= DURATION) {
                 assertEquals(0, state.metal());
                 assertEquals(0, state.shade());
                 assertEquals(0, state.header());
                 assertEquals(0, state.title());
                 assertEquals(0, state.goal());
-                assertEquals(0, state.premise());
-                assertEquals(0, state.jump());
+                assertEquals(0, state.footer());
             }
         }
-        assertEquals(0, computeState(DURATION - 1, false).metal());
+        assertTrue(computeState(DURATION - 1, false).metal() > 0);
     }
 
     @Test
@@ -158,15 +168,14 @@ class RoundWelcomeHudRendererTest {
                 "neutral_innocent", role("amnesiac", false, false).setNeutralForInnocent(true),
                 "neutral_killer", role("drone_operator", false, false).setNeutralForKiller(true));
         var sounds = json("sounds.json");
-        var recordings = new HashSet<Long>();
-        recordings.add(checkRecording(sounds, "round_boarding"));
+        checkRecording(sounds, "round_boarding");
         for (var entry : roles.entrySet()) {
             var id = entry.getValue().identifier();
             var lookup = new MapRoleLookup(Map.of(id, entry.getValue()));
             String track = RoundWelcomeAudio.trackFor(id, false, lookup);
             assertEquals("round_boarding_" + entry.getKey(), track);
             assertEquals("round_boarding", RoundWelcomeAudio.trackFor(id, true, lookup));
-            assertTrue(recordings.add(checkRecording(sounds, track)), track);
+            checkRecording(sounds, track);
         }
         var empty = new MapRoleLookup(Map.of());
         assertEquals("round_boarding", RoundWelcomeAudio.trackFor(null, false, empty));
@@ -189,26 +198,43 @@ class RoundWelcomeHudRendererTest {
         }
     }
 
-    private long checkRecording(JsonObject sounds, String track) throws Exception {
+    private static void checkRecording(JsonObject sounds, String track) {
         var sound = sounds.getAsJsonObject(track);
         assertEquals("subtitles.habitrain_core.round_boarding", sound.get("subtitle").getAsString());
         var choices = sound.getAsJsonArray("sounds");
         assertEquals(1, choices.size());
         var entry = choices.get(0).getAsJsonObject();
         assertTrue(entry.get("preload").getAsBoolean());
-        assertEquals("habitrain_core:" + track, entry.get("name").getAsString());
-        try (var raw = getClass().getResourceAsStream("/assets/habitrain_core/sounds/" + track + ".ogg");
+        assertEquals("habitrain_core:round_boarding", entry.get("name").getAsString());
+    }
+
+    @Test
+    void pianoPlaysThroughTheFinalChordAndReleasesWithinFourSeconds() throws Exception {
+        try (var raw = getClass().getResourceAsStream("/assets/habitrain_core/sounds/round_boarding.ogg");
              var vorbis = new JOrbisAudioStream(raw)) {
             var format = vorbis.getFormat();
             assertEquals(2, format.getChannels());
-            assertEquals(48000, format.getSampleRate());
-            var samples = vorbis.readAll();
-            double duration = samples.remaining() / format.getFrameSize() / (double) format.getSampleRate();
-            assertEquals(DURATION / 20.0, duration, 0.05);
-            var checksum = new CRC32();
-            checksum.update(samples);
-            return checksum.getValue();
+            assertEquals(48_000, format.getSampleRate());
+            var samples = vorbis.readAll().order(ByteOrder.nativeOrder()).asShortBuffer();
+            assertEquals(4.0, samples.remaining() / 96_000.0, 0.03);
+            for (int onset : new int[]{52, 700, 1050, 1818}) {
+                assertTrue(rms(samples, onset) > 0.06, "Missing piano attack at " + onset);
+            }
+            assertTrue(rms(samples, 3060) > 0.01);
+            assertTrue(rms(samples, 3500) > 0.001);
+            assertTrue(rms(samples, 3900) < 0.001);
         }
+    }
+
+    private static double rms(ShortBuffer samples, int startMillis) {
+        int start = startMillis * 96;
+        int count = 80 * 96;
+        double sum = 0;
+        for (int i = start; i < start + count; i++) {
+            double sample = samples.get(i) / 32768.0;
+            sum += sample * sample;
+        }
+        return Math.sqrt(sum / count);
     }
 
     private JsonObject json(String path) throws Exception {

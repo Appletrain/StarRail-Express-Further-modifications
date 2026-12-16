@@ -49,6 +49,7 @@ public final class HabiRoleItems {
 
     public static ItemStack createPepperSpray() {
         ItemStack stack = new ItemStack(Items.HONEY_BOTTLE, 1);
+        stack.remove(DataComponents.FOOD);
         stack.set(DataComponents.CUSTOM_NAME, Component.translatable("item.habitrain_core.pepper_spray"));
         stack.set(DataComponents.LORE, new ItemLore(List.of(
                 Component.translatable("item.habitrain_core.pepper_spray.desc"),
@@ -269,6 +270,14 @@ public final class HabiRoleItems {
 
     public static boolean isBouquet(ItemStack stack) {
         return stack != null && stack.is(Items.POPPY) && hasFlag(stack, TAG_BOUQUET);
+    }
+
+    public static boolean isFoodOrDrink(ItemStack stack) {
+        // Includes legacy spray stacks with the original honey bottle FOOD component.
+        if (isPepperSpray(stack)) return false;
+        var animation = stack.getUseAnimation();
+        return stack.has(DataComponents.FOOD) || animation == net.minecraft.world.item.UseAnim.EAT
+                || animation == net.minecraft.world.item.UseAnim.DRINK;
     }
 
     public static boolean isPepperSpray(ItemStack stack) {

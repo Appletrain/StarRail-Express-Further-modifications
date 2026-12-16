@@ -185,16 +185,59 @@ public final class PassengerManifestController {
         return stageState.stage() == Stage.HUD_PEEK;
     }
 
-    /** 舱单覆盖层当前是否在屏幕上可见（供底层计时 HUD 等主动让位，避免文字重影）。 */
+    /** 舱单覆盖层当前是否在屏幕上可见（供底层计时 HUD 与左上角心神/任务 HUD 主动让位，杜绝背景透字）。 */
     public static boolean isManifestOverlayVisible() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.screen instanceof ApplePassengerManifestScreen) {
+        if (mc != null && (mc.screen instanceof ApplePassengerManifestScreen
+                || isChildArchiveOfManifest(mc.screen))) {
             return true;
         }
-        return (stageState.stage() == Stage.HUD_PEEK || stageState.stage() == Stage.HUD_CLOSING)
+        if ((stageState.stage() == Stage.HUD_PEEK || stageState.stage() == Stage.HUD_CLOSING)
                 && sharedView != null
                 && sharedView.isOpened()
-                && sharedView.lastOverlayAlpha() > 0.04f;
+                && sharedView.lastOverlayAlpha() > 0.04f) {
+            return true;
+        }
+        return mc != null
+                && mc.screen == null
+                && isTabKeyPhysicallyOrLogicallyDown(mc)
+                && shouldTakeOverTab(mc);
+    }
+
+    /**
+     * 纯函数判定：当处于无人机 FPV、全屏 {@code Tab} 乘员点名舱单可见（{@code r11_01}/{@code r11_02}），
+     * 或对局内四段式 {@code LimitedInventoryScreen} 列车商店/乘务摘要页打开（{@code r11_03}/{@code r11_04}）时，
+     * 左上角 {@code HudMoodRenderer} 与 {@code MiniGameHudRenderer} 必须让位隐藏，避免背景心神条与假任务签穿帮。
+     */
+    public static boolean shouldYieldTopLeftMoodHud(
+            boolean droneCameraControlled,
+            boolean manifestOverlayVisible,
+            boolean inGameLimitedInventoryOpen
+    ) {
+        return droneCameraControlled || manifestOverlayVisible || inGameLimitedInventoryOpen;
+    }
+
+    public static boolean shouldYieldTopLeftMoodHud() {
+        Minecraft mc = Minecraft.getInstance();
+        boolean inGameLimitedInv = false;
+        if (mc != null && mc.screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen) {
+            SREGameWorldComponent game = SREClient.gameComponent;
+            inGameLimitedInv = !EliminatedRestPromptState.isResting()
+                    && game != null
+                    && game.isRunning();
+        }
+        return shouldYieldTopLeftMoodHud(
+                DroneOperatorClient.isCameraControlledByDrone(),
+                isManifestOverlayVisible(),
+                inGameLimitedInv
+        );
+    }
+
+    private static void markHudTextCacheDirtySafely() {
+        try {
+            io.wifi.utils.client.betterrender.OptimizedTextRenderer.INSTANCE.markTickDirty();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 检测玩家物理或逻辑 {@code Tab}（{@code options.keyPlayerList}）当前是否按住。 */
@@ -274,6 +317,9 @@ public final class PassengerManifestController {
         Stage prevStage = stageState.stage();
         stageState = PassengerRoleVisibilityPolicy.stepHudPeekGate(
                 stageState, takeoverAllowed, noBlockingScreen, tabDown, closeDone);
+        if (stageState.stage() != prevStage) {
+            markHudTextCacheDirtySafely();
+        }
 
         if (!takeoverAllowed || !noBlockingScreen) {
             if (sharedView != null && (sharedView.isOpened() || sharedView.hasCachedData())) {
@@ -386,10 +432,12 @@ public final class PassengerManifestController {
     /** 由 {@link ApplePassengerManifestScreen} 同步 {@code tabHeldOnEnter} 与关闭状态。 */
     static void notifyInteractiveScreenActive(boolean tabHeldOnEnter) {
         stageState = new StageMachineState(Stage.INTERACTIVE_SCREEN, tabHeldOnEnter);
+        markHudTextCacheDirtySafely();
     }
 
     static void notifyScreenClosingStarted() {
         stageState = new StageMachineState(Stage.SCREEN_CLOSING, false);
+        markHudTextCacheDirtySafely();
     }
 
     static void notifyInteractiveScreenClosedToGame() {
@@ -397,6 +445,7 @@ public final class PassengerManifestController {
         if (sharedView != null) {
             sharedView.resetSessionState();
         }
+        markHudTextCacheDirtySafely();
     }
 
     public static void tick(Minecraft mc) {

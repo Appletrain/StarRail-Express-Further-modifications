@@ -68,6 +68,7 @@
         "MinigameRewardMixin",
         "MinigameTaskAssignmentMixin",
         "GluttonyEatMixin",
+        "GluttonyMilkMixin",
         "ExtraEffectRoleMixin",
         "OutsideTaskInstantCompleteMixin",
         "ExerciseDeadCoralMixin",

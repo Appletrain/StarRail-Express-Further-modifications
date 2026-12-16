@@ -9,8 +9,6 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.NotNull;
 import org.ladysnake.cca.api.v3.component.ComponentKey;
@@ -106,7 +104,7 @@ public final class PrideComponent implements RoleComponent, ServerTickingCompone
         }
 
         // 每 5 tick 重算一次光环（距离扫描是 O(维度玩家数)），期间沿用上次结果
-        // （review L3）。40 tick 的发光缓冲天然容忍 5 tick 的判定粒度。
+        // 。
         long now = level.getGameTime();
         if (!auraThrottle.acquire(now)) {
             return;
@@ -121,10 +119,15 @@ public final class PrideComponent implements RoleComponent, ServerTickingCompone
             KEY.sync(self);
         }
 
-        if (aura) {
-            // Refresh short glowing so it does not linger after leaving the crowd.
-            self.addEffect(new MobEffectInstance(MobEffects.GLOWING, 40, 0, false, false, true));
-        }
+    }
+
+    // Aura is public, but the break timer is private to its owner.
+    @Override public boolean shouldSyncWith(ServerPlayer recipient) { return true; }
+
+    @Override
+    public void writeToSyncNbtWithPlayer(CompoundTag tag, HolderLookup.Provider registry, ServerPlayer recipient) {
+        if (recipient == player) writeToSyncNbt(tag, registry);
+        else tag.putBoolean("WeaponImmune", weaponImmune);
     }
 
     private static int countOtherAliveNearby(ServerPlayer self, ServerLevel level, SREGameWorldComponent game) {

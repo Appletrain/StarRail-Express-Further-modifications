@@ -48,7 +48,7 @@ public final class SceneMapDropdown {
         this.font = font;
         this.selectionListener = selectionListener;
         this.kind = kind == null || kind.isBlank() ? "map" : kind;
-        this.searchBox = new EditBox(font, 0, 0, 100, SEARCH_HEIGHT,
+        this.searchBox = MenuTheme.editBox(font, 0, 0, 100, SEARCH_HEIGHT,
                 Component.translatable("screen.habitrain_core.scene_motion." + this.kind + "_search"));
         this.searchBox.setMaxLength(64);
         this.searchBox.setHint(Component.translatable("screen.habitrain_core.scene_motion." + this.kind + "_search_hint"));

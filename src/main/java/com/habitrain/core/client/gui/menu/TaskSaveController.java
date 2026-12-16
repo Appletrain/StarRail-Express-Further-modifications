@@ -4,6 +4,7 @@ import com.habitrain.core.api.TaskDefinition;
 import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.config.ConfigSaveResult;
 import com.habitrain.core.config.TaskConfigEntry;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
@@ -29,7 +30,8 @@ public class TaskSaveController {
 
     public boolean syncFields(EditBox goldField, EditBox emotionField, EditBox weightField, EditBox mapField) {
         try {
-            var candidate = com.habitrain.core.config.TaskNumericDraft.parse(goldField.getValue(), emotionField.getValue(), weightField.getValue());
+            var candidate = com.habitrain.core.config.TaskNumericDraft.parse(
+                    goldField.getValue(), emotionField.getValue(), weightField.getValue());
             var maps = TaskMapFilterEditor.parseMapList(mapField != null ? mapField.getValue() : "");
             candidate.apply(cfg);
             cfg.enabledMaps = maps;
@@ -37,15 +39,21 @@ public class TaskSaveController {
             return true;
         } catch (IllegalArgumentException error) {
             validationError = error.getMessage();
-            showMessage("§c" + validationError + "，未保存");
+            showComponentMessage(Component.translatable("gui.habitrain_core.menu.unsaved_error_fmt", validationError)
+                    .withStyle(ChatFormatting.RED));
             return false;
         }
     }
 
     public ConfigSaveResult syncAndSaveResult(EditBox goldField, EditBox emotionField, EditBox weightField, EditBox mapField) {
-        if (!canEditNow()) return ConfigSaveResult.failed("无权限修改配置");
+        if (!canEditNow()) {
+            return ConfigSaveResult.failed(
+                    Component.translatable("gui.habitrain_core.menu.no_edit_permission").getString());
+        }
         if (!syncFields(goldField, emotionField, weightField, mapField)) {
-            return ConfigSaveResult.failed(validationError != null ? validationError : "输入无效");
+            return ConfigSaveResult.failed(validationError != null
+                    ? validationError
+                    : Component.translatable("gui.habitrain_core.menu.invalid_input").getString());
         }
         return saveCurrentResult();
     }
@@ -74,7 +82,10 @@ public class TaskSaveController {
     }
 
     public ConfigSaveResult saveCurrentResult() {
-        if (!canEditNow()) return ConfigSaveResult.failed("无权限修改配置");
+        if (!canEditNow()) {
+            return ConfigSaveResult.failed(
+                    Component.translatable("gui.habitrain_core.menu.no_edit_permission").getString());
+        }
         ConfigUpdateContext.activate(updateSession);
         ConfigManager.getInstance().setTaskConfig(def.getFullId(), cfg);
         com.habitrain.core.client.InstinctColorHelper.markDirty();
@@ -91,6 +102,11 @@ public class TaskSaveController {
         if (remoteEditable && MenuPermissions.canEditRemoteConfigs(updateSession.scope())) return true;
         MenuPermissions.showDeniedMessage();
         return false;
+    }
+
+    public static void showComponentMessage(Component msg) {
+        var p = Minecraft.getInstance().player;
+        if (p != null && msg != null) p.displayClientMessage(msg, true);
     }
 
     public static void showMessage(String msg) {

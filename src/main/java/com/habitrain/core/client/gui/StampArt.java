@@ -32,18 +32,34 @@ final class StampArt {
     record Ink(int top, int bottom) {
     }
 
-    static final Ink BURGUNDY = new Ink(0xFF83283C, 0xFF4A1322);
+    static final Ink BURGUNDY = new Ink(0xFF8C1E30, 0xFF4C0D1A);
     static final Ink SAPPHIRE = new Ink(0xFF2F5394, 0xFF16294F);
     static final Ink TEAL = new Ink(0xFF237473, 0xFF0F3D3E);
     static final Ink OCHRE = new Ink(0xFFA3712A, 0xFF5E3F10);
     static final Ink PLUM = new Ink(0xFF74408A, 0xFF3D1F48);
     static final Ink CHESTNUT = new Ink(0xFF86522F, 0xFF472812);
     static final Ink SLATE = new Ink(0xFF465672, 0xFF222A38);
-    static final Ink VERMILION = new Ink(0xFFB0412F, 0xFF651D14);
+    static final Ink VERMILION = new Ink(0xFFB33827, 0xFF651910);
     static final Ink EMERALD = new Ink(0xFF2A7650, 0xFF113D29);
     static final Ink INDIGO = new Ink(0xFF424A98, 0xFF1E2152);
     static final Ink VOID = new Ink(0xFF56565E, 0xFF2C2C33);
     static final Ink[] ROTATION = {BURGUNDY, SAPPHIRE, TEAL, OCHRE, PLUM, CHESTNUT, SLATE, VERMILION, EMERALD, INDIGO};
+
+    /**
+     * Synthesizes a chroma-preserving wet-ink {@link Ink} block in HSL space from an arbitrary role/faction RGB
+     * so deep red killer inks stay saturated crimson/garnet instead of washing out into chalky pink.
+     */
+    static Ink wetInkFromColor(int baseRgb) {
+        NocturnalMotion.WetInkShades shades = NocturnalMotion.synthesizeWetInkShades(baseRgb);
+        return new Ink(shades.highlightArgb(), shades.deepPoolArgb());
+    }
+
+    /**
+     * Lifts a dark stamp/overprint ink color in HSL space without losing crimson saturation.
+     */
+    static int liftStampInkHsl(int rawRgb) {
+        return NocturnalMotion.liftColorHsl(rawRgb, 0.46f, 0.68f, 0.90f);
+    }
 
     private static final Wire3D.View ICON_VIEW = new Wire3D.View();
     private static final Wire3D.Style ICON_STYLE = new Wire3D.Style(RailArt.BRASS_LIGHT, 0.55f, 1.8f, 0.16f, 0.45f);
@@ -132,11 +148,11 @@ final class StampArt {
             GuiGeo geo = GuiGeo.record();
             // 落在票面/背景上的投影（F6 简洁模式保留 1px 清晰轻薄硬投影，维持邮票层次感）
             if (lightweight) {
-                geo.convexV(RailArt.chamfer(1.0f, 1.0f, w, h, 2.0f), 0, h,
+                NocturnalMotion.drawMiteredChamferFill(geo, 1.0f, 1.0f, w, h, 2.0f,
                         RailArt.a(0xFF000000, 0.28f * alpha), RailArt.a(0xFF000000, 0.34f * alpha));
             } else {
-                geo.convexV(RailArt.chamfer(1.2f, 1.8f, w, h, 1.5f), 0, h, RailArt.a(0xFF000000, 0.3f * alpha),
-                        RailArt.a(0xFF000000, 0.42f * alpha));
+                NocturnalMotion.drawMiteredChamferFill(geo, 1.2f, 1.8f, w, h, 1.5f,
+                        RailArt.a(0xFF000000, 0.3f * alpha), RailArt.a(0xFF000000, 0.42f * alpha));
             }
             perforated(geo, w, h, tooth, PAPER_TOP, PAPER_BOTTOM, lightweight);
             // 色块 + 凹版细线
@@ -146,9 +162,13 @@ final class StampArt {
             }
             // 标签条
             geo.rect(px0, bandTop, px1, bandTop + bandH, RailArt.a(0xFF000000, 0.32f * alpha));
-            // 画框：内细线 + 椭圆
+            // 画框：CHAMFER_INSET_K 斜接内细线 + 椭圆
             int frame = TicketArt.fade(INK_LIGHT, alpha * 0.75f);
-            geo.outline(RailArt.chamfer(px0 + 1.3f, py0 + 1.3f, px1 - px0 - 2.6f, py1 - py0 - 2.6f, 1.0f), 0.45f, frame);
+            float innerIn = 1.1f;
+            NocturnalMotion.drawMiteredChamferRing(geo,
+                    px0 + innerIn, py0 + innerIn,
+                    (px1 - px0) - innerIn * 2.0f, (py1 - py0) - innerIn * 2.0f,
+                    NocturnalMotion.innerChamfer(1.8f, innerIn), 0.50f, frame);
             geo.disc(iconCx, iconCy, ovalRx, ovalRy, RailArt.a(0xFF000000, 0.22f * alpha), RailArt.a(0xFF000000, 0.05f * alpha));
             geo.ring(iconCx, iconCy, ovalRx - 0.25f, ovalRx + 0.25f, ovalRy / ovalRx, frame, frame);
             // 四角小菱形
@@ -181,17 +201,19 @@ final class StampArt {
 
         // 文字：标签 + 面值 + 微缩字
         int labelColor = TicketArt.fade(face.locked ? 0xFFC8C8CC : INK_LIGHT, alpha);
-        float lineH = 8.0f * face.labelScale + 1.0f;
-        float textTop = bandTop + (bandH - lineH * face.label.size() + 1.0f) / 2.0f;
-        float labelCenterX = face.restricted ? (w / 2.0f - 2.4f) : (w / 2.0f);
-        for (FormattedCharSequence line : face.label) {
-            float lw = font.width(line) * face.labelScale;
-            g.pose().pushPose();
-            g.pose().translate(labelCenterX - lw / 2.0f, textTop, 0.0f);
-            g.pose().scale(face.labelScale, face.labelScale, 1.0f);
-            g.drawString(font, line, 0, 0, labelColor, false);
-            g.pose().popPose();
-            textTop += lineH;
+        if (NocturnalMotion.isSafeTextAlpha(labelColor)) {
+            float lineH = 8.0f * face.labelScale + 1.0f;
+            float textTop = bandTop + (bandH - lineH * face.label.size() + 1.0f) / 2.0f;
+            float labelCenterX = face.restricted ? (w / 2.0f - 2.4f) : (w / 2.0f);
+            for (FormattedCharSequence line : face.label) {
+                float lw = font.width(line) * face.labelScale;
+                g.pose().pushPose();
+                g.pose().translate(labelCenterX - lw / 2.0f, textTop, 0.0f);
+                g.pose().scale(face.labelScale, face.labelScale, 1.0f);
+                g.drawString(font, line, 0, 0, labelColor, false);
+                g.pose().popPose();
+                textTop += lineH;
+            }
         }
         float tiny = crispDu("00", 0.5f, k);
         float numberY = labelBottom ? py0 + 1.8f : py1 - 1.8f - 8.0f * tiny;
@@ -235,11 +257,11 @@ final class StampArt {
             alpha = 1.0f;
             GuiGeo geo = GuiGeo.record();
             if (lightweight) {
-                geo.convexV(RailArt.chamfer(1.0f, 1.0f, w, h, 2.0f), 0, h,
+                NocturnalMotion.drawMiteredChamferFill(geo, 1.0f, 1.0f, w, h, 2.0f,
                         RailArt.a(0xFF000000, 0.28f * alpha), RailArt.a(0xFF000000, 0.34f * alpha));
             } else {
-                geo.convexV(RailArt.chamfer(1.2f, 1.6f, w, h, 1.5f), 0, h, RailArt.a(0xFF000000, 0.3f * alpha),
-                        RailArt.a(0xFF000000, 0.42f * alpha));
+                NocturnalMotion.drawMiteredChamferFill(geo, 1.2f, 1.6f, w, h, 1.5f,
+                        RailArt.a(0xFF000000, 0.3f * alpha), RailArt.a(0xFF000000, 0.42f * alpha));
             }
             perforated(geo, w, h, tooth, LANDSCAPE_PAPER_TOP, LANDSCAPE_PAPER_BOTTOM, lightweight);
             geo.rectV(px0, py0, px1, py1, TicketArt.fade(ink.top, alpha), TicketArt.fade(ink.bottom, alpha));
@@ -248,7 +270,11 @@ final class StampArt {
             }
             geo.rect(textLeft - 1.5f, py0, px1, py1, RailArt.a(0xFF000000, 0.26f * alpha));
             int frame = TicketArt.fade(INK_LIGHT, alpha * 0.75f);
-            geo.outline(RailArt.chamfer(px0 + 1.2f, py0 + 1.2f, px1 - px0 - 2.4f, py1 - py0 - 2.4f, 1.0f), 0.45f, frame);
+            float innerIn = 1.0f;
+            NocturnalMotion.drawMiteredChamferRing(geo,
+                    px0 + innerIn, py0 + innerIn,
+                    (px1 - px0) - innerIn * 2.0f, (py1 - py0) - innerIn * 2.0f,
+                    NocturnalMotion.innerChamfer(1.6f, innerIn), 0.50f, frame);
             geo.disc(iconCx, iconCy, ovalR, ovalR, RailArt.a(0xFF000000, 0.22f * alpha), RailArt.a(0xFF000000, 0.05f * alpha));
             geo.ring(iconCx, iconCy, ovalR - 0.25f, ovalR + 0.25f, frame);
             cache.paper.upload(geo);
@@ -271,15 +297,17 @@ final class StampArt {
         }
 
         int labelColor = TicketArt.fade(face.locked ? 0xFFC8C8CC : INK_LIGHT, alpha);
-        float lineH = 8.0f * face.labelScale + 1.0f;
-        float textTop = (h - lineH * face.label.size() + 1.0f) / 2.0f;
-        for (FormattedCharSequence line : face.label) {
-            g.pose().pushPose();
-            g.pose().translate(textLeft + 1.0f, textTop, 0.0f);
-            g.pose().scale(face.labelScale, face.labelScale, 1.0f);
-            g.drawString(font, line, 0, 0, labelColor, false);
-            g.pose().popPose();
-            textTop += lineH;
+        if (NocturnalMotion.isSafeTextAlpha(labelColor)) {
+            float lineH = 8.0f * face.labelScale + 1.0f;
+            float textTop = (h - lineH * face.label.size() + 1.0f) / 2.0f;
+            for (FormattedCharSequence line : face.label) {
+                g.pose().pushPose();
+                g.pose().translate(textLeft + 1.0f, textTop, 0.0f);
+                g.pose().scale(face.labelScale, face.labelScale, 1.0f);
+                g.drawString(font, line, 0, 0, labelColor, false);
+                g.pose().popPose();
+                textTop += lineH;
+            }
         }
         if (face.restricted) {
             opBadge(g, font, w - 8.4f, 8.2f, alpha, k);
@@ -303,7 +331,8 @@ final class StampArt {
     private static void drawLightSelection(GuiGraphics g, float w, float h, float hover, float alpha) {
         if (hover <= 0.01f) return;
         GuiGeo outline = GuiGeo.begin(g);
-        outline.rectOutline(1, 1, w - 1, h - 1, 1.2f, RailArt.a(RailArt.BRASS_LIGHT, hover * alpha));
+        NocturnalMotion.drawMiteredChamferRing(outline, 0.6f, 0.6f, w - 1.2f, h - 1.2f,
+                NocturnalMotion.innerChamfer(2.0f, 0.6f), 1.15f, RailArt.a(RailArt.BRASS_LIGHT, hover * alpha));
         outline.end();
     }
 
@@ -338,7 +367,7 @@ final class StampArt {
     /** 齿孔纸边：内缩矩形 + 沿四边排开的小圆齿（齿间即撕开处的孔）。 */
     private static void perforated(GuiGeo geo, float w, float h, float r, int top, int bottom, boolean lightweight) {
         if (lightweight) {
-            geo.convexV(RailArt.chamfer(0, 0, w, h, 2), 0, h, top, bottom);
+            NocturnalMotion.drawMiteredChamferFill(geo, 0, 0, w, h, 2.0f, top, bottom);
             return;
         }
         geo.rectV(r, r, w - r, h - r, top, bottom);
@@ -374,7 +403,7 @@ final class StampArt {
 
     /** 无权限：整枚邮票加盖两道红杠与「作废」字样。 */
     private static void voidOverprint(GuiGraphics g, Font font, float w, float h, float alpha, float k) {
-        int red = RailArt.a(0xFFD8423A, 0.85f * alpha);
+        int red = RailArt.a(liftStampInkHsl(0xFFB82420), 0.85f * alpha);
         g.pose().pushPose();
         g.pose().translate(w / 2.0f, h / 2.0f, 0.0f);
         g.pose().mulPose(Axis.ZP.rotationDegrees(-32.0f));

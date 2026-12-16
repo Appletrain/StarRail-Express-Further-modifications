@@ -490,7 +490,7 @@ public final class MatchAnimationScreenshotSelfTest {
                 g.fill(cx - 4, cy, cx + 5, cy + 1, 0x88FFFFFF);
                 g.fill(cx, cy - 4, cx + 1, cy + 5, 0x88FFFFFF);
                 RoundWelcomeHudRenderer.renderWelcomeHud(
-                        mc.font, g, 103.5f, killerRole, false, 2, 10, jumpAllowed, false);
+                        mc.font, g, 56.5f, killerRole, false, 2, 10, jumpAllowed, false);
             } else {
                 MapResetProgressHud.render(g);
             }

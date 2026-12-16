@@ -1,9 +1,11 @@
 package com.habitrain.core.game.sre.role.sins;
 
+import io.wifi.starrailexpress.content.item.api.SREItemProperties;
 import io.wifi.starrailexpress.index.TMMItems;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.agmas.noellesroles.init.ModItems;
 import org.jetbrains.annotations.Nullable;
 
@@ -17,7 +19,21 @@ public final class EnvyDeathLoot {
     private EnvyDeathLoot() {}
 
     public static boolean preservesDrop(ItemStack stack) {
-        return stack.is(TMMItems.REVOLVER) || stack.is(ModItems.SCARLET_PERCEPTION_SWORD);
+        if (stack == null || stack.isEmpty()) {
+            return false;
+        }
+        return stack.is(TMMItems.REVOLVER)
+                || stack.is(ModItems.SCARLET_PERCEPTION_SWORD)
+                || stack.is(TMMItems.NUNCHUCK)
+                || stack.is(ModItems.BATON)
+                || stack.is(TMMItems.SNIPER_RIFLE)
+                || stack.is(Items.TRIDENT)
+                || stack.is(Items.BOW)
+                || stack.is(Items.CROSSBOW)
+                || stack.is(TMMItems.DERRINGER)
+                || stack.is(ModItems.BANDIT_REVOLVER)
+                || stack.getItem() instanceof SREItemProperties.DropRevolverWhenDead
+                || stack.getItem() instanceof SREItemProperties.DropWhenDead;
     }
 
     /** No reward is granted here: only the confirmed-kill hook may consume this snapshot. */

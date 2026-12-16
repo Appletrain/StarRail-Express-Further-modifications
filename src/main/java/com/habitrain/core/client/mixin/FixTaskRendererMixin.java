@@ -32,8 +32,6 @@ public class FixTaskRendererMixin {
         }
 
         // 专属任务（电话/恢复供电）已插入 SRE map 以显示左上角，走正常归一化，不再清空。
-
-        Component taskNameComponent = TaskTextNormalizer.normalizeTaskTitle(task);
         // 杀手任务显示"你可以假装去..."（SRE 原生语义）；本 mod 不再区分"真/假任务"——
         // 杀手双任务机制已删除，所有模组任务都是真实任务。
         boolean killer = SREClient.isKiller();
@@ -50,7 +48,6 @@ public class FixTaskRendererMixin {
             }
         }
 
-        this.text = Component.translatable("task." + (killer ? "fake" : "feel"))
-                .append(taskNameComponent);
+        this.text = TaskTextNormalizer.composeHudTaskLine(killer, task);
     }
 }

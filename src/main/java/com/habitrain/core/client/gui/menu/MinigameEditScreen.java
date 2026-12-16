@@ -69,17 +69,17 @@ public class MinigameEditScreen extends Screen {
         }
 
         // 优先注册顶栏与底栏按钮，避免滚动到顶/底部的表单控件抢夺点击
-        topBackBtn = Button.builder(Component.literal("§7← 返回"), b -> {
+        topBackBtn = MenuTheme.brassButton(Component.literal("← 返回"), b -> {
             onClose();
-        }).bounds(PAD, 4, 70, 18).build();
+        }, PAD, 11, 68, 18, MenuTheme.BRASS_DIM);
         addRenderableWidget(topBackBtn);
 
-        saveBtn = Button.builder(Component.literal("§a保存并返回"), b -> {
+        saveBtn = MenuTheme.brassButton(Component.literal("保存并返回"), b -> {
             saveAndReturn();
-        }).bounds(-10000, -10000, 100, 20).build();
+        }, -10000, -10000, 104, 20, MenuTheme.EMERALD_WAX);
         addRenderableWidget(saveBtn);
 
-        resetBtn = Button.builder(Component.literal("§7重置"), b -> {
+        resetBtn = MenuTheme.brassButton(Component.literal("重置"), b -> {
             if (!remoteEditable) { MenuPermissions.showDeniedMessage(); return; }
             cfg.enabled = true;
             cfg.hasInstinctColor = false;
@@ -105,42 +105,42 @@ public class MinigameEditScreen extends Screen {
             weightField.setValue("");
             mapField.setValue("");
             ConfigManager.getInstance().setMinigameConfig(minigame.id(), cfg);
-        }).bounds(-10000, -10000, 60, 20).build();
+        }, -10000, -10000, 64, 20, MenuTheme.CORAL_WAX);
         addRenderableWidget(resetBtn);
 
-        enableBtn = Button.builder(makeEnableText(), b -> {
+        enableBtn = MenuTheme.brassButton(makeEnableText(), b -> {
             if (!remoteEditable) { MenuPermissions.showDeniedMessage(); return; }
             cfg.enabled = !cfg.enabled;
             enableBtn.setMessage(makeEnableText());
             saveCurrent();
-        }).bounds(-10000, -10000, 80, 18).build();
+        }, -10000, -10000, 84, 18, MenuTheme.EMERALD_WAX);
         addRenderableWidget(enableBtn);
 
-        colorBtn = Button.builder(colorLabel(), b -> {
+        colorBtn = MenuTheme.brassButton(colorLabel(), b -> {
             if (!remoteEditable) { MenuPermissions.showDeniedMessage(); return; }
             colorIndex = (colorIndex + 1) % MenuTheme.getColorCount();
             cfg.instinctColor = MenuTheme.getColor(colorIndex, ALPHA);
             cfg.hasInstinctColor = true;
             colorBtn.setMessage(colorLabel());
             saveCurrent();
-        }).bounds(-10000, -10000, 100, 18).build();
+        }, -10000, -10000, 104, 18, MenuTheme.TUNGSTEN_GOLD);
         addRenderableWidget(colorBtn);
 
-        outlineMinusBtn = Button.builder(Component.literal("§c◀"), b -> {
+        outlineMinusBtn = MenuTheme.brassButton(Component.literal("◀"), b -> {
             if (!remoteEditable) { MenuPermissions.showDeniedMessage(); return; }
             cfg.outlineWidth = (float) Math.max(1.0, cfg.outlineWidth - 0.5);
             saveCurrent();
-        }).bounds(-10000, -10000, 22, 18).build();
+        }, -10000, -10000, 22, 18, MenuTheme.CORAL_WAX);
         addRenderableWidget(outlineMinusBtn);
 
-        outlinePlusBtn = Button.builder(Component.literal("▶"), b -> {
+        outlinePlusBtn = MenuTheme.brassButton(Component.literal("▶"), b -> {
             if (!remoteEditable) { MenuPermissions.showDeniedMessage(); return; }
             cfg.outlineWidth = (float) Math.min(10.0, cfg.outlineWidth + 0.5);
             saveCurrent();
-        }).bounds(-10000, -10000, 22, 18).build();
+        }, -10000, -10000, 22, 18, MenuTheme.EMERALD_WAX);
         addRenderableWidget(outlinePlusBtn);
 
-        goldField = new EditBox(font, -10000, -10000, 60, 14, Component.literal(""));
+        goldField = MenuTheme.editBox(font, -10000, -10000, 60, 16, Component.literal(""));
         goldField.setMaxLength(8);
         goldField.setValue(cfg.hasGoldReward ? String.valueOf(cfg.goldReward) : "");
         goldField.setHint(Component.literal("默认"));
@@ -148,7 +148,7 @@ public class MinigameEditScreen extends Screen {
         goldField.setEditable(remoteEditable);
         addRenderableWidget(goldField);
 
-        emotionField = new EditBox(font, -10000, -10000, 60, 14, Component.literal(""));
+        emotionField = MenuTheme.editBox(font, -10000, -10000, 60, 16, Component.literal(""));
         emotionField.setMaxLength(8);
         emotionField.setValue(cfg.hasEmotionReward ? String.format(Locale.ROOT, "%.2f", cfg.emotionReward) : "");
         emotionField.setHint(Component.literal("默认"));
@@ -156,7 +156,7 @@ public class MinigameEditScreen extends Screen {
         emotionField.setEditable(remoteEditable);
         addRenderableWidget(emotionField);
 
-        weightField = new EditBox(font, -10000, -10000, 60, 14, Component.literal(""));
+        weightField = MenuTheme.editBox(font, -10000, -10000, 60, 16, Component.literal(""));
         weightField.setMaxLength(8);
         weightField.setValue(cfg.hasRefreshWeight ? String.format(Locale.ROOT, "%.2f", cfg.refreshWeight) : "");
         weightField.setHint(Component.literal("默认"));
@@ -164,15 +164,15 @@ public class MinigameEditScreen extends Screen {
         weightField.setEditable(remoteEditable);
         addRenderableWidget(weightField);
 
-        mapFilterBtn = Button.builder(mapFilterLabel(), b -> {
+        mapFilterBtn = MenuTheme.brassButton(mapFilterLabel(), b -> {
             if (!remoteEditable) { MenuPermissions.showDeniedMessage(); return; }
             cfg.mapFilterMode = (cfg.mapFilterMode + 1) % 3;
             mapFilterBtn.setMessage(mapFilterLabel());
             saveCurrent();
-        }).bounds(-10000, -10000, 80, 18).build();
+        }, -10000, -10000, 84, 18, MenuTheme.ACCENT_BLUE);
         addRenderableWidget(mapFilterBtn);
 
-        mapField = new EditBox(font, -10000, -10000, 160, 14, Component.literal(""));
+        mapField = MenuTheme.editBox(font, -10000, -10000, 160, 16, Component.literal(""));
         mapField.setMaxLength(256);
         mapField.setValue(String.join(",", cfg.enabledMaps));
         mapField.setHint(Component.literal("用逗号分隔地图名"));
@@ -208,7 +208,7 @@ public class MinigameEditScreen extends Screen {
     }
 
     private Component colorLabel() {
-        return Component.literal("§l● " + MenuTheme.COLOR_NAMES[colorIndex]);
+        return Component.literal("● " + MenuTheme.localizedColorName(colorIndex));
     }
 
     private Component mapFilterLabel() {
@@ -236,7 +236,7 @@ public class MinigameEditScreen extends Screen {
             cfg.enabledMaps = maps;
             return true;
         } catch (IllegalArgumentException error) {
-            TaskSaveController.showMessage("§c" + error.getMessage() + "，未保存");
+            TaskSaveController.showComponentMessage(Component.translatable("gui.habitrain_core.menu.unsaved_error_fmt", error.getMessage()).withStyle(net.minecraft.ChatFormatting.RED));
             return false;
         }
     }
@@ -264,9 +264,8 @@ public class MinigameEditScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float delta) {
-        renderBackground(g, mx, my, delta);
-        MenuTheme.drawBackdrop(g, width, height, MenuTheme.ACCENT_MINT);
-        MenuTheme.editorHeader(g, font, width, displayName, minigame.id(), MenuTheme.ACCENT_MINT);
+        MenuTheme.drawBackdrop(g, width, height, MenuTheme.TUNGSTEN_GOLD);
+        MenuTheme.editorHeader(g, font, width, displayName, minigame.id(), MenuTheme.TUNGSTEN_GOLD);
         MenuTheme.editorFooter(g, width, height, FOOTER_H);
 
         int contentTop = HEADER_H;
@@ -280,7 +279,7 @@ public class MinigameEditScreen extends Screen {
 
         g.enableScissor(PAD, contentTop, PAD + scrollW, contentBot);
         try {
-            int y = contentTop - (int) scrollOffset;
+            int y = contentTop + 8 - (int) scrollOffset;
 
             // ===== 基础设置 =====
             g.drawString(font, "基础设置", PAD, y + 2, MenuTheme.TEXT_PRIMARY, false);
@@ -381,11 +380,12 @@ public class MinigameEditScreen extends Screen {
         // 滚动条
         int maxScroll = Math.max(0, contentHeight - contentH);
         scrollOffset = Mth.clamp(scrollOffset, 0, maxScroll);
+        MenuTheme.drawScrollFeather(g, PAD, contentTop, Math.max(1, scrollW - 6), contentH, scrollOffset, maxScroll);
         MenuTheme.drawScrollbar(g, PAD + scrollW - 4, contentTop, contentH, scrollOffset, maxScroll, 3);
 
         if (!remoteEditable) {
-            g.drawString(font, Component.literal("§c只读：联机服务器中仅 OP 可修改"),
-                    PAD, height - 12, MenuTheme.DANGER, false);
+            g.drawString(font, Component.translatable("gui.habitrain_core.menu.readonly_op_only"),
+                    PAD, height - 12, MenuTheme.CORAL_WAX, false);
         }
     }
 

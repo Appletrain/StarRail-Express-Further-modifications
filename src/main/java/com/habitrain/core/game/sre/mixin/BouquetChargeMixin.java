@@ -28,7 +28,7 @@ public abstract class BouquetChargeMixin extends Item implements ChargeableItem 
 
     @Override
     public int getMaxChargeTime(ItemStack stack, Player player) {
-        return habitrain$computeKnifeChargeTicks(player);
+        return habitrain$computeKnifeChargeTicks(stack, player);
     }
 
     @Override
@@ -55,7 +55,7 @@ public abstract class BouquetChargeMixin extends Item implements ChargeableItem 
     private void habitrain$enforceBouquetChargeOnRelease(ItemStack stack, Level level, LivingEntity user,
                                                          int remainingUseTicks, CallbackInfo ci) {
         if (user instanceof Player player && HabiRoleItems.playerHasBouquet(player)) {
-            int requiredTicks = habitrain$computeKnifeChargeTicks(player);
+            int requiredTicks = habitrain$computeKnifeChargeTicks(stack, player);
             if (this.getUseDuration(stack, user) - remainingUseTicks < requiredTicks) {
                 ci.cancel();
             }
@@ -63,8 +63,13 @@ public abstract class BouquetChargeMixin extends Item implements ChargeableItem 
     }
 
     @Unique
-    private static int habitrain$computeKnifeChargeTicks(Player player) {
-        int ticks = player != null && player.hasEffect(ModEffects.TWO_DIMENSIONAL_CAMERA) ? 4 : 8;
+    private static int habitrain$computeKnifeChargeTicks(ItemStack stack, Player player) {
+        int ticks = player != null
+                ? new KnifeChargeableItem().getMaxChargeTime(stack, player)
+                : 8;
+        if (ticks <= 0) {
+            ticks = player != null && player.hasEffect(ModEffects.TWO_DIMENSIONAL_CAMERA) ? 4 : 8;
+        }
         if (player != null && HabiRoleItems.playerHasBouquet(player)) {
             ticks += 6;
         }

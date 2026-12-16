@@ -11,6 +11,7 @@
         "DollTailorInstinctMixin",
         "DollTailorInstinctCacheMixin",
         "DollTailorGlowMixin",
+        "RoleHighlightMixin",
         "DollTailorOutlineColorMixin",
         "DollTailorInputMixin",
         "DollTailorCameraMixin",

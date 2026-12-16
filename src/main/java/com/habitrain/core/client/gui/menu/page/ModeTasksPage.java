@@ -89,7 +89,7 @@ public class ModeTasksPage implements com.habitrain.core.client.gui.menu.ConfigP
         this.root = root;
         this.font = font;
         this.editable = editable;
-        this.searchBox = new EditBox(font, 0, 0, SIDEBAR_W - 12, 14, Component.literal(""));
+        this.searchBox = MenuTheme.editBox(font, 0, 0, SIDEBAR_W - 12, 14, Component.literal(""));
         this.searchBox.setMaxLength(64);
         this.searchBox.setHint(Component.literal("搜索任务..."));
         this.searchBox.setResponder(t -> { searchText = t == null ? "" : t.trim().toLowerCase(Locale.ROOT); contentScroll = 0; });
@@ -184,7 +184,7 @@ public class ModeTasksPage implements com.habitrain.core.client.gui.menu.ConfigP
 
         // 搜索框
         if (searchBox == null) {
-            searchBox = new EditBox(font, sidebarX + 6, y + 6, SIDEBAR_W - 12, 14, Component.literal(""));
+            searchBox = MenuTheme.editBox(font, sidebarX + 6, y + 6, SIDEBAR_W - 12, 14, Component.literal(""));
             searchBox.setMaxLength(64);
             searchBox.setHint(Component.literal("搜索任务..."));
             searchBox.setResponder(t -> { searchText = t == null ? "" : t.trim().toLowerCase(Locale.ROOT); contentScroll = 0; });
@@ -201,7 +201,7 @@ public class ModeTasksPage implements com.habitrain.core.client.gui.menu.ConfigP
         sidebarHits.clear();
         g.enableScissor(sidebarX, sidebarListY, sidebarX + SIDEBAR_W, sidebarListY + sidebarListH);
         try {
-            int rowY = sidebarListY - (int) sidebarScroll;
+            int rowY = sidebarListY + 4 - (int) sidebarScroll;
             for (var section : sections.values()) {
                 boolean selected = section.groupKey().equals(selectedGroup);
                 boolean hover = MenuTheme.inBounds(mx, my, sidebarX, rowY, SIDEBAR_W, ROW_H);
@@ -216,9 +216,10 @@ public class ModeTasksPage implements com.habitrain.core.client.gui.menu.ConfigP
                 rowY += ROW_H;
             }
             // 滚动条
-            int sidebarContentH = rowY + (int) sidebarScroll - sidebarListY;
+            int sidebarContentH = (rowY + (int) sidebarScroll - sidebarListY) + 8;
             maxSidebarScroll = Math.max(0, sidebarContentH - sidebarListH);
             sidebarScroll = Mth.clamp(sidebarScroll, 0, maxSidebarScroll);
+            MenuTheme.drawScrollFeather(g, sidebarX, sidebarListY, Math.max(1, SIDEBAR_W - 5), sidebarListH, sidebarScroll, maxSidebarScroll);
             MenuTheme.drawScrollbar(g, sidebarX + SIDEBAR_W - 4, sidebarListY, sidebarListH, sidebarScroll, maxSidebarScroll, 3);
         } finally {
             g.disableScissor();
@@ -230,7 +231,7 @@ public class ModeTasksPage implements com.habitrain.core.client.gui.menu.ConfigP
         taskHits.clear();
         g.enableScissor(contentX, y, contentX + contentW, y + h);
         try {
-            int cy = y - (int) contentScroll;
+            int cy = y + 8 - (int) contentScroll;
 
             // 内容标题
             g.drawString(font, Component.literal("§l" + section.title()), contentX + 6, cy + 4, 0xFFFFFFFF, false);
@@ -256,9 +257,10 @@ public class ModeTasksPage implements com.habitrain.core.client.gui.menu.ConfigP
                 }
             }
             // 内容滚动条
-            int contentContentH = cy + (int) contentScroll - y;
+            int contentContentH = (cy + (int) contentScroll - y) + 10;
             maxContentScroll = Math.max(0, contentContentH - h);
             contentScroll = Mth.clamp(contentScroll, 0, maxContentScroll);
+            MenuTheme.drawScrollFeather(g, contentX, y, Math.max(1, contentW - 5), h, contentScroll, maxContentScroll);
             MenuTheme.drawScrollbar(g, contentX + contentW - 4, y, h, contentScroll, maxContentScroll, 3);
         } finally {
             g.disableScissor();

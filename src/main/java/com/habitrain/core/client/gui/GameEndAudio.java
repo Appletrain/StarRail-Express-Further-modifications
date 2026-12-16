@@ -15,15 +15,18 @@ import org.jetbrains.annotations.Nullable;
 
 final class GameEndAudio {
     static final String INTRO_EVENT = "last_stop.intro";
+    static final String MVP_EVENT = "last_stop.mvp";
+    static final String NO_MVP_EVENT = "last_stop.no_mvp";
     private static final String NAMESPACE = "habitrain_core";
-    private static final float MUSIC_VOLUME = 0.68f;
-    private static final long FIGURE_CROSSFADE_MILLIS = 650L;
+    private static final float MUSIC_VOLUME = 0.85f;
+    private static final long TAIL_FADE_MILLIS = 120L;
 
     private final Theme theme;
     private final Consumer<SoundInstance> playSound;
     private final Consumer<SoundInstance> stopSound;
     private final List<SoundInstance> sounds = new ArrayList<>();
     private final List<AtmosphereCue> atmosphere = new ArrayList<>(3);
+    private @Nullable AtmosphereCue noMvpEnding;
     private Phase phase;
 
     GameEndAudio(Theme theme, boolean startsRoundAudio) {
@@ -58,7 +61,7 @@ final class GameEndAudio {
     }
 
     boolean isClaiming() {
-        return this.phase == Phase.INTRO || this.phase == Phase.THEME || this.phase == Phase.FIGURE
+        return this.phase == Phase.INTRO || this.phase == Phase.THEME || this.phase == Phase.MVP
                 || this.phase == Phase.EXITING || this.phase == Phase.BURNING;
     }
 
@@ -68,24 +71,31 @@ final class GameEndAudio {
         }
         this.phase = Phase.INTRO;
         this.playAtmosphere(INTRO_EVENT, MUSIC_VOLUME);
-        this.effect(Effect.BRAKE, 1.0f, 0.55f);
+        this.effect(Effect.BRAKE, 1.0f, 0.155f);
     }
 
-    void reveal() {
+    void reveal(boolean hasMvp) {
         if (this.phase != Phase.INTRO) {
             return;
         }
         this.phase = Phase.THEME;
         this.playAtmosphere(this.theme.event(), MUSIC_VOLUME);
+        if (!hasMvp) {
+            // 无 MVP 的尾奏从盖章计时，先留出印章落下的空间。
+            this.noMvpEnding = this.playAtmosphere(NO_MVP_EVENT, MUSIC_VOLUME);
+        }
     }
 
-    void beginFigure(long now) {
+    void beginMvp(long now) {
         if (this.phase != Phase.THEME) {
             return;
         }
-        this.phase = Phase.FIGURE;
-        this.fadeAtmosphere(now, FIGURE_CROSSFADE_MILLIS);
-        this.playAtmosphere(Effect.BELL.event(), 0.76f);
+        this.phase = Phase.MVP;
+        if (this.noMvpEnding != null) {
+            // MVP 包晚到时仅淡出短尾奏，让盖章和弦自然衰减。
+            this.noMvpEnding.fade(now, TAIL_FADE_MILLIS);
+        }
+        this.playAtmosphere(MVP_EVENT, MUSIC_VOLUME);
     }
 
     void beginExit(long now, long ignitionDelay) {
@@ -97,7 +107,9 @@ final class GameEndAudio {
             return;
         }
         this.phase = Phase.EXITING;
-        this.fadeAtmosphere(now, ignitionDelay);
+        // 两条尾奏已经按退场曲线松开踏板，仅在点火前兜底淡出。
+        long fade = Math.min(TAIL_FADE_MILLIS, ignitionDelay);
+        this.fadeAtmosphere(now + ignitionDelay - fade, fade);
     }
 
     void ignite() {
@@ -106,7 +118,7 @@ final class GameEndAudio {
         }
         this.phase = Phase.BURNING;
         this.stopOwnedSounds();
-        this.effect(Effect.EMBER, 1.0f, 0.72f);
+        this.effect(Effect.EMBER, 1.0f, 0.338f);
     }
 
     void close() {
@@ -117,6 +129,7 @@ final class GameEndAudio {
     private void stopOwnedSounds() {
         this.atmosphere.forEach(AtmosphereCue::finish);
         this.atmosphere.clear();
+        this.noMvpEnding = null;
         this.sounds.forEach(this.stopSound);
         this.sounds.clear();
     }
@@ -131,10 +144,11 @@ final class GameEndAudio {
         }
     }
 
-    private void playAtmosphere(String key, float gain) {
+    private AtmosphereCue playAtmosphere(String key, float gain) {
         AtmosphereCue track = new AtmosphereCue(key, gain);
         this.atmosphere.add(track);
         this.playOwned(track);
+        return track;
     }
 
     private void fadeAtmosphere(long now, long duration) {
@@ -168,7 +182,7 @@ final class GameEndAudio {
     }
 
     enum Effect {
-        BRAKE("brake"), PAPER("paper"), LAND("land"), STAMP("stamp"), BELL("bell"),
+        BRAKE("brake"), PAPER("paper"), LAND("land"), STAMP("stamp"),
         HEARTBEAT("heartbeat"), EMBER("ember");
 
         private final String key;
@@ -182,7 +196,7 @@ final class GameEndAudio {
         }
     }
 
-    private enum Phase { READY, INTRO, THEME, FIGURE, EXITING, BURNING, CLOSED }
+    private enum Phase { READY, INTRO, THEME, MVP, EXITING, BURNING, CLOSED }
 
     private static final class AtmosphereCue extends AbstractTickableSoundInstance {
         private final float gain;

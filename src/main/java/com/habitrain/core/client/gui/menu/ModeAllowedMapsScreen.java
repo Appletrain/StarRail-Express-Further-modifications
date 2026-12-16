@@ -26,7 +26,7 @@ public class ModeAllowedMapsScreen extends Screen {
     private static final int HEADER_H = 44;
     private static final int FOOTER_H = 36;
     private static final int ROW_H = 22;
-    private static final int ACCENT = MenuTheme.ACCENT_BLUE;
+    private static final int ACCENT = MenuTheme.TUNGSTEN_GOLD;
 
     private final Screen parent;
     private final String modeId;
@@ -89,17 +89,17 @@ public class ModeAllowedMapsScreen extends Screen {
         super.init();
         ConfigUpdateContext.activate(updateSession);
         ConfigManager.getInstance().beginClientEditing();
-        backBtn = Button.builder(Component.literal("§7← 返回"), b -> onClose())
-                .bounds(PAD, 4, 70, 18).build();
+        backBtn = MenuTheme.brassButton(Component.literal("← 返回"), b -> onClose(),
+                PAD, 11, 68, 18, MenuTheme.BRASS_DIM);
         addRenderableWidget(backBtn);
 
-        clearBtn = Button.builder(Component.literal("§7清空（不限制）"), b -> {
+        clearBtn = MenuTheme.brassButton(Component.literal("清空（不限制）"), b -> {
             if (!remoteEditable) { MenuPermissions.showDeniedMessage(); return; }
             selected.clear();
-        }).bounds(-10000, -10000, 110, 20).build();
+        }, -10000, -10000, 114, 20, MenuTheme.CORAL_WAX);
         addRenderableWidget(clearBtn);
 
-        saveBtn = Button.builder(Component.literal("§a保存"), b -> {
+        saveBtn = MenuTheme.brassButton(Component.literal("保存"), b -> {
             if (!remoteEditable || !MenuPermissions.canEditRemoteConfigs(updateSession.scope())) {
                 MenuPermissions.showDeniedMessage();
                 return;
@@ -111,7 +111,7 @@ public class ModeAllowedMapsScreen extends Screen {
                     () -> Minecraft.getInstance().screen == this && Minecraft.getInstance().getConnection() == connection,
                     () -> Minecraft.getInstance().setScreen(parent),
                     null);
-        }).bounds(-10000, -10000, 80, 20).build();
+        }, -10000, -10000, 84, 20, MenuTheme.EMERALD_WAX);
         addRenderableWidget(saveBtn);
 
         if (!remoteEditable) {
@@ -142,7 +142,6 @@ public class ModeAllowedMapsScreen extends Screen {
     public void render(GuiGraphics g, int mx, int my, float delta) {
         // Single background pass only. Screen.render() would call renderBackground again
         // and cover custom content with blur; widgets are drawn manually below.
-        renderBackground(g, mx, my, delta);
         MenuTheme.drawBackdrop(g, width, height, ACCENT);
         MenuTheme.editorHeader(g, font, width, "可选地图",
                 "模式 " + modeId + " · 空选表示不限制地图", ACCENT);
@@ -156,7 +155,7 @@ public class ModeAllowedMapsScreen extends Screen {
         rowHits.clear();
         g.enableScissor(PAD, contentTop, PAD + scrollW, contentBot);
         try {
-            int y = contentTop + 4 - (int) scrollOffset;
+            int y = contentTop + 8 - (int) scrollOffset;
             if (mapIds.isEmpty()) {
                 g.drawString(font, Minecraft.getInstance().level != null ? "§7暂无地图配置条目" : "§7暂无地图条目（需在世界中配置）", PAD + 4, y + 4, MenuTheme.TEXT_SECONDARY, false);
                 y += ROW_H;
@@ -181,13 +180,14 @@ public class ModeAllowedMapsScreen extends Screen {
                 }
             }
 
-            contentHeight = y - contentTop + (int) scrollOffset;
+            contentHeight = (y - contentTop + (int) scrollOffset) + 10;
         } finally {
             g.disableScissor();
         }
 
         int maxScroll = Math.max(0, contentHeight - contentH);
         scrollOffset = Mth.clamp(scrollOffset, 0, maxScroll);
+        MenuTheme.drawScrollFeather(g, PAD, contentTop, Math.max(1, scrollW - 6), contentH, scrollOffset, maxScroll);
         MenuTheme.drawScrollbar(g, PAD + scrollW - 4, contentTop, contentH, scrollOffset, maxScroll, 3);
 
         clearBtn.setX(width / 2 - 110);
@@ -204,8 +204,8 @@ public class ModeAllowedMapsScreen extends Screen {
         saveBtn.render(g, mx, my, delta);
 
         if (!remoteEditable) {
-            g.drawString(font, Component.literal("§c只读：联机服务器中仅 OP 可修改"),
-                    PAD, height - 12, MenuTheme.DANGER, false);
+            g.drawString(font, Component.translatable("gui.habitrain_core.menu.readonly_op_only"),
+                    PAD, height - 12, MenuTheme.CORAL_WAX, false);
         }
     }
 

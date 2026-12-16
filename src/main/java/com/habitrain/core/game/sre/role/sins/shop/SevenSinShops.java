@@ -1,12 +1,10 @@
 package com.habitrain.core.game.sre.role.sins.shop;
 
-import com.habitrain.core.game.sre.role.HabiRoleItems;
 import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
 import io.wifi.starrailexpress.game.KillerKnifeShopEntry;
 import io.wifi.starrailexpress.index.TMMItems;
 import io.wifi.starrailexpress.util.ShopEntry;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.Item;
@@ -90,7 +88,7 @@ public final class SevenSinShops {
 
     /**
      * 暴食店：上架常规食物（排除紫颂果、附魔金苹果及特殊技能食物），按合理价格区间定价；
-     * 奶桶 300、蜜瓶 100（覆盖食物价）。缓存构建结果以避免每 tick 遍历全注册表。
+     * 奶桶 300、蜜瓶 100（覆盖食物价）。缓存构建结果以避免每 tick 重建清单。
      */
     public static List<ShopEntry> gluttonyShop() {
         List<ShopEntry> cached = cachedGluttonyShop;
@@ -98,11 +96,17 @@ public final class SevenSinShops {
             return new ArrayList<>(cached);
         }
         List<ShopEntry> shop = new ArrayList<>();
-        for (Item item : BuiltInRegistries.ITEM) {
-            if (item == null || item == Items.AIR) continue;
-            if (isExcludedGluttonyItem(item)) continue;
+        // FOOD also marks role abilities and special drinks. New foods must opt in.
+        for (Item item : List.of(
+                Items.APPLE, Items.BREAD, Items.CARROT, Items.GOLDEN_CARROT, Items.POTATO,
+                Items.BAKED_POTATO, Items.BEETROOT, Items.BEETROOT_SOUP, Items.MUSHROOM_STEW,
+                Items.RABBIT_STEW, Items.MELON_SLICE, Items.SWEET_BERRIES, Items.GLOW_BERRIES,
+                Items.COOKIE, Items.PUMPKIN_PIE, Items.DRIED_KELP, Items.BEEF, Items.COOKED_BEEF,
+                Items.PORKCHOP, Items.COOKED_PORKCHOP, Items.MUTTON, Items.COOKED_MUTTON,
+                Items.CHICKEN, Items.COOKED_CHICKEN, Items.RABBIT, Items.COOKED_RABBIT,
+                Items.COD, Items.COOKED_COD, Items.SALMON, Items.COOKED_SALMON, Items.TROPICAL_FISH,
+                Items.GOLDEN_APPLE, Items.HONEY_BOTTLE, Items.MILK_BUCKET)) {
             ItemStack stack = item.getDefaultInstance();
-            if (isSpecialRoleFoodStack(stack)) continue;
             FoodProperties food = stack.get(DataComponents.FOOD);
             int price;
             if (item == Items.MILK_BUCKET) {
@@ -113,48 +117,16 @@ public final class SevenSinShops {
                 price = GLUTTONY_GOLDEN_APPLE_PRICE;
             } else if (food != null) {
                 int nutritionPrice = Math.clamp(food.nutrition() * 2, GLUTTONY_FOOD_PRICE, 25);
-                price = !food.effects().isEmpty() ? Math.max(15, nutritionPrice) : GLUTTONY_FOOD_PRICE;
+                price = food.effects().isEmpty() ? nutritionPrice : Math.max(15, nutritionPrice);
             } else {
                 continue;
             }
             shop.add(new ShopEntry(stack, price, ShopEntry.Type.TOOL));
         }
-        // Ensure milk/honey are listed even if a pack omits FOOD on default stack.
-        boolean hasMilk = false;
-        boolean hasHoney = false;
-        for (ShopEntry e : shop) {
-            if (e == null) continue;
-            ItemStack s = e.stack();
-            if (s == null || s.isEmpty()) continue;
-            if (s.is(Items.MILK_BUCKET)) hasMilk = true;
-            if (s.is(Items.HONEY_BOTTLE)) hasHoney = true;
-        }
-        if (!hasMilk) {
-            shop.add(new ShopEntry(Items.MILK_BUCKET.getDefaultInstance(), GLUTTONY_MILK_PRICE, ShopEntry.Type.TOOL));
-        }
-        if (!hasHoney) {
-            shop.add(new ShopEntry(Items.HONEY_BOTTLE.getDefaultInstance(), GLUTTONY_HONEY_PRICE, ShopEntry.Type.TOOL));
-        }
         if (!shop.isEmpty()) {
             cachedGluttonyShop = List.copyOf(shop);
         }
         return shop;
-    }
-
-    private static boolean isExcludedGluttonyItem(Item item) {
-        return item == Items.CHORUS_FRUIT || item == Items.ENCHANTED_GOLDEN_APPLE;
-    }
-
-    private static boolean isSpecialRoleFoodStack(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return true;
-        if (HabiRoleItems.isRedApple(stack)
-                || HabiRoleItems.isPepperSpray(stack)
-                || HabiRoleItems.isBouquet(stack)
-                || HabiRoleItems.isScapegoatKnife(stack)
-                || HabiRoleItems.hasFlag(stack, HabiRoleItems.TAG_LUST_INCENSE)) {
-            return true;
-        }
-        return stack.has(DataComponents.CUSTOM_DATA) || stack.has(DataComponents.CUSTOM_NAME);
     }
 
     /** Incense is a consumable; stimulant applies immediately on purchase. */

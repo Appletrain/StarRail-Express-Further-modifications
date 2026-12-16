@@ -17,6 +17,8 @@ public final class GameEndOverlayState {
     private static boolean active = false;
     /** 覆盖层关闭后仍屏蔽原版动画的宽限期结束时间戳（毫秒）。 */
     private static long blockUntilMillis = Long.MIN_VALUE;
+    /** 终局结算名单牌匾审计预览激活标记（仅在 r09_13 截图阶段避让顶部候车大厅人数牌匾）。 */
+    private static boolean auditEndRosterPreviewActive = false;
 
     private GameEndOverlayState() {}
 
@@ -33,9 +35,24 @@ public final class GameEndOverlayState {
         active = value;
     }
 
+    public static boolean isAuditEndRosterPreviewActive() {
+        return auditEndRosterPreviewActive;
+    }
+
+    public static void setAuditEndRosterPreviewActive(boolean value) {
+        auditEndRosterPreviewActive = value;
+    }
+
     /** 覆盖层关闭时调用：开启宽限期，期间仍屏蔽原版动画。 */
     public static void scheduleGrace(long graceMillis) {
         blockUntilMillis = Util.getMillis() + Math.max(0, graceMillis);
         active = false;
+    }
+
+    /** 断线/切换单机存档会话时彻底清空结束转场状态与审计预览锁，确保零跨会话泄漏。 */
+    public static void clear() {
+        active = false;
+        blockUntilMillis = Long.MIN_VALUE;
+        auditEndRosterPreviewActive = false;
     }
 }

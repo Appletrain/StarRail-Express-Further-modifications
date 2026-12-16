@@ -356,8 +356,10 @@ final class ArchiveHardware3D {
         if (shader == null || alpha <= 0.01f || w <= 3.0f || h <= 3.0f) return;
         if (plateBtnMesh == null) plateBtnMesh = buildPlateButtonMesh();
 
+        float outerCut = Math.min(2.4f, Math.min(w, h) * 0.22f);
         GuiGeo bg = GuiGeo.begin(g);
-        bg.rect(x + 1.0f, y + 1.4f, x + w + 1.4f, y + h + 1.8f, DecoArt.a(0xFF050301, 0.34f * alpha));
+        NocturnalMotion.drawMiteredChamferFill(bg, x + 1.0f, y + 1.4f, w + 0.4f, h + 0.4f, outerCut,
+                DecoArt.a(0xFF050301, 0.34f * alpha), DecoArt.a(0xFF030201, 0.40f * alpha));
         bg.end();
 
         beginHardware3D(g, shader, x + w * 0.5f, y + h * 0.5f, hover + (primary ? 0.25f : 0.0f), alpha, 8.0f);
@@ -371,12 +373,14 @@ final class ArchiveHardware3D {
         }
 
         if (!primary) {
-            // Recessed midnight-navy enamel center plaque inside the 3D cast-brass bevelled frame
+            // Recessed mitered midnight-navy enamel center plaque inside the 3D cast-brass bevelled frame
             GuiGeo enamel = GuiGeo.begin(g);
             int topC = DecoArt.mix(0xFF132038, 0xFF1F3254, hover);
             int botC = DecoArt.mix(0xFF0B1324, 0xFF15243E, hover);
-            float pad = Math.min(2.2f, Math.min(w, h) * 0.16f);
-            enamel.rectV(x + pad, y + pad - hover * 0.4f, x + w - pad, y + h - pad - hover * 0.4f,
+            float pad = Math.min(2.0f, Math.min(w, h) * 0.15f);
+            NocturnalMotion.drawMiteredChamferFill(enamel,
+                    x + pad, y + pad - hover * 0.4f, w - pad * 2.0f, h - pad * 2.0f,
+                    NocturnalMotion.innerChamfer(outerCut, pad),
                     DecoArt.a(topC, 0.92f * alpha), DecoArt.a(botC, 0.94f * alpha));
             enamel.end();
         }

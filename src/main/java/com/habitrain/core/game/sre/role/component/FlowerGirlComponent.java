@@ -16,8 +16,6 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.effect.MobEffectInstance;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -188,8 +186,8 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
         } catch (Throwable ignored) {}
         // 透视轮廓 60s
         int durationTicks = GLOW_SECONDS * 20;
-        target.addEffect(new MobEffectInstance(MobEffects.GLOWING, durationTicks, 0, false, false, true));
         rewardedGlowUntil.put(target.getUUID(), target.level().getGameTime() + durationTicks);
+        sync();
     }
 
     private static void tryPlaceFallenLeaves(ServerPlayer target) {
@@ -216,7 +214,6 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
             return;
         }
         comp.pruneConsumedShields(level);
-        long now = level.getGameTime();
         for (UUID id : giftedIds(comp)) {
             if (!(level.getPlayerByUUID(id) instanceof ServerPlayer p)) continue;
             boolean otherFlowerGirlGifted = isGiftedByOtherAliveFlowerGirl(level, flowerGirl, id);
@@ -239,22 +236,13 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
                     if (armor != null) armor.removeArmor(Math.min(intact, armor.getArmor()));
                 } catch (Throwable ignored) {}
             }
-            Long glowUntil = comp.rewardedGlowUntil.get(id);
-            if (Boolean.TRUE.equals(comp.rewarded.get(id))
-                    && glowUntil != null
-                    && now < glowUntil
-                    && !isGlowingFromOtherAliveFlowerGirl(level, flowerGirl, id, now)) {
-                MobEffectInstance activeGlow = p.getEffect(MobEffects.GLOWING);
-                if (activeGlow != null && activeGlow.getDuration() <= GLOW_SECONDS * 20) {
-                    p.removeEffect(MobEffects.GLOWING);
-                }
-            }
         }
         comp.shieldFloors.clear();
         comp.stillTicks.clear();
         comp.lastPos.clear();
         comp.rewarded.clear();
         comp.rewardedGlowUntil.clear();
+        comp.sync();
         MELEE_IMMUNE_UNTIL.remove(flowerGirl.getUUID());
     }
 
@@ -265,21 +253,6 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
             try {
                 FlowerGirlComponent other = KEY.get(sp);
                 if (other != null && giftedIds(other).contains(targetId)) {
-                    return true;
-                }
-            } catch (Throwable ignored) {}
-        }
-        return false;
-    }
-
-    private static boolean isGlowingFromOtherAliveFlowerGirl(ServerLevel level, ServerPlayer dying, UUID targetId, long now) {
-        for (ServerPlayer sp : level.players()) {
-            if (sp == dying || !ServerAimTargeting.isAliveParticipant(sp)) continue;
-            if (!HabiRoles.isHabiRole(sp, HabiRoles.FLOWER_GIRL)) continue;
-            try {
-                FlowerGirlComponent other = KEY.get(sp);
-                Long until = other != null ? other.rewardedGlowUntil.get(targetId) : null;
-                if (until != null && now < until) {
                     return true;
                 }
             } catch (Throwable ignored) {}
@@ -320,18 +293,43 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
         stillTicks.clear();
         lastPos.clear();
         rewarded.clear();
-        rewardedGlowUntil.clear();
+        if (!rewardedGlowUntil.isEmpty()) {
+            rewardedGlowUntil.clear();
+            sync();
+        }
+    }
+
+    public boolean highlights(UUID target) {
+        return rewardedGlowUntil.getOrDefault(target, 0L) > player.level().getGameTime();
     }
 
     public void sync() {
-        // Server-only component (writeToSyncNbt is empty); avoid sending empty CCA sync packets.
+        if (player instanceof ServerPlayer) KEY.sync(player);
+    }
+
+    // RoleComponent.shouldSyncWith limits this view to the giver.
+    @Override
+    public void writeToSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
+        ListTag entries = new ListTag();
+        rewardedGlowUntil.forEach((id, until) -> {
+            if (!highlights(id)) return;
+            CompoundTag entry = new CompoundTag();
+            entry.putUUID("Id", id);
+            entry.putLong("Until", until);
+            entries.add(entry);
+        });
+        tag.put("Highlights", entries);
     }
 
     @Override
-    public void writeToSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {}
-
-    @Override
-    public void readFromSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {}
+    public void readFromSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
+        rewardedGlowUntil.clear();
+        ListTag entries = tag.getList("Highlights", 10);
+        for (int i = 0; i < entries.size(); i++) {
+            CompoundTag entry = entries.getCompound(i);
+            if (entry.hasUUID("Id")) rewardedGlowUntil.put(entry.getUUID("Id"), entry.getLong("Until"));
+        }
+    }
 
     @Override
     public void writeToNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
@@ -362,6 +360,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
             shieldTag.add(line);
         }
         tag.put("ShieldFloors", shieldTag);
+        writeToSyncNbt(tag, registryLookup);
     }
 
     @Override
@@ -370,6 +369,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
         stillTicks.clear();
         lastPos.clear();
         rewarded.clear();
+        readFromSyncNbt(tag, registryLookup);
         if (tag.contains("ShieldFloors", Tag.TAG_LIST)) {
             ListTag shieldTag = tag.getList("ShieldFloors", Tag.TAG_COMPOUND);
             for (int i = 0; i < shieldTag.size(); i++) {

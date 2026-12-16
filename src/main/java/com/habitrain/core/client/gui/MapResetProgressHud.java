@@ -1,6 +1,7 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.client.RepairModeClientState;
+import com.habitrain.core.client.config.ClientVisualPreferences;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
@@ -34,10 +35,10 @@ public final class MapResetProgressHud {
     private static final int HEADER_Y = 6;
     private static final int RAIL_Y = 33;
     private static final int FOOTER_Y = 39;
-    private static final int PANEL_HEIGHT = FOOTER_Y + 14;
+    public static final int PANEL_HEIGHT = FOOTER_Y + 14;
 
-    private static final long PANEL_DROP_MILLIS = 560L;
-    private static final long PANEL_RETRACT_MILLIS = 260L;
+    public static final long PANEL_DROP_MILLIS = 560L;
+    public static final long PANEL_RETRACT_MILLIS = 260L;
     /** 投票面板收回（220ms）后再落下，两块牌子一收一放而不是叠在一起。 */
     private static final long AFTER_VOTE_DELAY_MILLIS = 200L;
 
@@ -127,8 +128,22 @@ public final class MapResetProgressHud {
         destination = Component.empty();
     }
 
+    /** 实机视觉自测：直接将顶部整备进度牌落定在屏幕顶缘并锁定当前显示百分比。 */
+    public static void seekSettledForAudit(int settledPercent) {
+        shown = true;
+        shownAtMillis = Util.getMillis() - PANEL_DROP_MILLIS - 400L;
+        dropDelayMillis = 0L;
+        hiddenAtMillis = Long.MIN_VALUE / 2;
+        targetProgress = Mth.clamp(settledPercent, 0, 100);
+        displayedProgress = targetProgress;
+        PERCENT_BOARD.set(String.format(Locale.ROOT, "%02d", targetProgress));
+    }
+
     /** 进度牌正在显示或收起中（供大厅顶部文字让位）。 */
     public static boolean isOccupyingTop() {
+        if (ClientVisualPreferences.isLowMotionEnabled()) {
+            return shown;
+        }
         return shown || Util.getMillis() - hiddenAtMillis < PANEL_RETRACT_MILLIS;
     }
 
@@ -188,18 +203,19 @@ public final class MapResetProgressHud {
         if (mc == null || mc.player == null) {
             return;
         }
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
         long now = Util.getMillis();
         boolean wanted = refresh(now);
         if (wanted && !shown) {
             shown = true;
             shownAtMillis = now;
-            // 投票面板正在收回时稍等一下再落下；收起途中又要显示则直接重新落下
-            dropDelayMillis = mc.screen instanceof OptionVoteScreen ? AFTER_VOTE_DELAY_MILLIS : 0L;
+            // 投票面板正在收回时稍等一下再落下；F6 简洁模式直接原位就绪
+            dropDelayMillis = (!lowMotion && mc.screen instanceof OptionVoteScreen) ? AFTER_VOTE_DELAY_MILLIS : 0L;
         } else if (!wanted && shown) {
             shown = false;
             hiddenAtMillis = now;
         }
-        if (!shown && now - hiddenAtMillis >= PANEL_RETRACT_MILLIS) {
+        if (!shown && (lowMotion || now - hiddenAtMillis >= PANEL_RETRACT_MILLIS)) {
             displayedProgress = -1.0f;
             return;
         }
@@ -208,7 +224,7 @@ public final class MapResetProgressHud {
         }
 
         float dt = frameSeconds(now);
-        if (displayedProgress < 0.0f || targetProgress < displayedProgress) {
+        if (lowMotion || displayedProgress < 0.0f || targetProgress < displayedProgress) {
             displayedProgress = targetProgress;
         } else {
             displayedProgress += (targetProgress - displayedProgress) * (1.0f - (float) Math.exp(-dt * 5.0f));
@@ -218,21 +234,21 @@ public final class MapResetProgressHud {
         int w = Math.min(MAX_PANEL_WIDTH, Math.max(Math.min(screenW - 8, 200), screenW - 24));
         w = Math.max(120, Math.min(w, screenW));
         int x = (screenW - w) / 2;
-        float top = panelTop(now);
+        float top = computePanelTop(shown, now, shownAtMillis, dropDelayMillis, hiddenAtMillis, lowMotion);
         if (top + PANEL_HEIGHT <= 0.0f) {
             return;
         }
 
         Font font = mc.font;
-        float time = (now - shownAtMillis) / 1000.0f;
+        float time = lowMotion ? 0.0f : (now - shownAtMillis) / 1000.0f;
         RailArt.drawCeilingShade(g, screenW, top, PANEL_HEIGHT);
         RailArt.drawHangingPanel(g, x, w, top, PANEL_HEIGHT);
         int y = Math.round(top) + HEADER_Y;
-        int[] titleBounds = renderHeader(g, font, x, w, y, time);
+        int[] titleBounds = renderHeader(g, font, x, w, y, time, lowMotion);
         renderTitle(g, font, x + w / 2.0f, y, titleBounds[0], titleBounds[1]);
 
         boolean departing = stage == MapResetProgressTracker.Stage.DEPARTING;
-        float blink = 0.55f + 0.45f * Mth.sin(time * 5.0f);
+        float blink = lowMotion ? 1.0f : (0.55f + 0.45f * Mth.sin(time * 5.0f));
         int signal = departing ? GOLD_BRIGHT : RailArt.a(RailArt.LAMP, 0.45f + 0.55f * blink);
         RailArt.drawRouteRail(g, x + SIDE, x + w - SIDE, top + RAIL_Y, displayedProgress / 100.0f,
                 signal, RailArt.LAMP, time);
@@ -240,28 +256,39 @@ public final class MapResetProgressHud {
         renderFooter(g, font, x, w, Math.round(top) + FOOTER_Y);
     }
 
-    /** 面板上缘的 y：落下时带一次轻微回弹；收起时向上滑出。 */
-    private static float panelTop(long now) {
+    /**
+     * 面板上缘的 y：普通模式下落下带一次轻微回弹、收起向上滑出；{@code F6} 低动效模式下零回弹瞬时到位/收起。
+     */
+    public static float computePanelTop(
+            boolean isShown,
+            long nowMs,
+            long shownAtMs,
+            long dropDelayMs,
+            long hiddenAtMs,
+            boolean lowMotion) {
         float hidden = -(PANEL_HEIGHT + 14.0f);
-        if (!shown) {
-            float t = TransitionFx.clamp01((now - hiddenAtMillis) / (float) PANEL_RETRACT_MILLIS);
+        if (lowMotion) {
+            return isShown ? 0.0f : hidden;
+        }
+        if (!isShown) {
+            float t = TransitionFx.clamp01((nowMs - hiddenAtMs) / (float) PANEL_RETRACT_MILLIS);
             return hidden * TransitionFx.easeInCubic(t);
         }
-        float t = TransitionFx.clamp01((now - shownAtMillis - dropDelayMillis) / (float) PANEL_DROP_MILLIS);
+        float t = TransitionFx.clamp01((nowMs - shownAtMs - dropDelayMs) / (float) PANEL_DROP_MILLIS);
         return hidden * (1.0f - easeOutBack(t, 1.15f));
     }
 
     /**
-     * 标题行两端：左侧阶段铭牌（闪烁的信号菱形），右侧翻牌百分比。
+     * 标题行两端：左侧阶段铭牌（信号菱形），右侧翻牌百分比（{@code F6} 下跳过翻页滚动动画）。
      *
      * @return 标题可用的 {左边界, 右边界}
      */
-    private static int[] renderHeader(GuiGraphics g, Font font, int x, int w, int y, float time) {
+    private static int[] renderHeader(GuiGraphics g, Font font, int x, int w, int y, float time, boolean lowMotion) {
         Component phase = Component.translatable("vote.habitrain_core.reset_hud.phase");
         int chipX = x + SIDE;
         int chipW = font.width(phase) + 16;
         float[] chip = RailArt.chamfer(chipX, y - 1, chipW, 13, 3.0f);
-        float blink = 0.5f + 0.5f * Mth.sin(time * 5.0f);
+        float blink = lowMotion ? 1.0f : (0.5f + 0.5f * Mth.sin(time * 5.0f));
         GuiGeo geo = GuiGeo.begin(g);
         geo.convexV(chip, y - 1, y + 12, RailArt.a(0xFF22335F, 0.95f), RailArt.a(RailArt.NIGHT_2, 0.95f));
         geo.outline(chip, 0.8f, RailArt.a(GOLD_DARK, 1.0f));
@@ -299,7 +326,7 @@ public final class MapResetProgressHud {
         int boardW = Math.round(PERCENT_BOARD.tileWidth(tileW, 2));
         int boardX = unitTileX - 2 - boardW;
         PERCENT_BOARD.render(g, font, boardX, boardY, tileW, tileH, 2, IVORY,
-                RailArt.NIGHT_4, RailArt.NIGHT_1, 1.0f);
+                RailArt.NIGHT_4, RailArt.NIGHT_1, 1.0f, !lowMotion);
         return new int[] {leftEdge, boardX - 6};
     }
 

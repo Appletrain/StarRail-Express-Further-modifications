@@ -5,12 +5,12 @@ import com.habitrain.core.client.gui.TicketShopRenderer;
 import com.habitrain.core.game.sre.role.shop.ApplePriceState;
 import com.habitrain.core.game.sre.role.shop.AppleShopSignature;
 import com.habitrain.core.network.AppleShopBuyPayload;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.minecraft.client.gui.components.Button;
 import io.wifi.starrailexpress.cca.DynamicShopComponent;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen.StoreItemWidget;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.spongepowered.asm.mixin.Mixin;
@@ -37,11 +37,14 @@ public abstract class TicketShopItemMixin extends Button implements AppleShopPri
     }
 
     @Override public void onPress() {
+        StoreItemWidget widget = (StoreItemWidget) (Object) this;
+        if (widget.screen instanceof TicketShopRenderer.ScreenAccess access) {
+            access.habitrain$onShopItemPressed(widget);
+        }
         if (habitrain$renderedOffer == null) {
             super.onPress();
             return;
         }
-        StoreItemWidget widget = (StoreItemWidget) (Object) this;
         ClientPlayNetworking.send(new AppleShopBuyPayload(widget.index,
                 habitrain$renderedOffer.revision(), habitrain$renderedOffer.frame()));
     }
@@ -77,22 +80,8 @@ public abstract class TicketShopItemMixin extends Button implements AppleShopPri
     @Redirect(method = "renderWidget", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/gui/GuiGraphics;renderComponentTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;II)V"))
     private void habitrain$inlinePriceChange(GuiGraphics graphics, Font font, List<Component> lines, int x, int y) {
-        if (habitrain$applePrice == null) {
-            graphics.renderComponentTooltip(font, lines, x, y);
-            return;
-        }
-        Component amount = AppleShopPriceDisplay.amount(habitrain$applePrice.normalPrice(), habitrain$applePrice.price());
         StoreItemWidget widget = (StoreItemWidget) (Object) this;
-        int width = font.width(amount);
-        float scale = Math.min(1.0f, 32.0f / (width + 6));
-        graphics.pose().pushPose();
-        try {
-            graphics.pose().translate(widget.getX() + 8 - width * scale / 2, widget.getY() - 14, 400);
-            graphics.pose().scale(scale, scale, 1);
-            graphics.fill(-2, -2, width + 2, font.lineHeight + 2, 0xE0100010);
-            graphics.drawString(font, amount, 0, 0, 0xFFFFFFFF);
-        } finally {
-            graphics.pose().popPose();
-        }
+        AppleShopPriceDisplay.renderClassicPricePill(
+                graphics, font, widget, habitrain$applePrice, habitrain$renderedOffer, lines, x, y);
     }
 }

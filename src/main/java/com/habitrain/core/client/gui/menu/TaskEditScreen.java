@@ -69,7 +69,7 @@ public class TaskEditScreen extends Screen {
         ConfigManager.getInstance().beginClientEditing();
         Font f = font;
 
-        enableBtn = Button.builder(makeEnableText(), b -> {
+        enableBtn = MenuTheme.brassButton(makeEnableText(), b -> {
             if (!remoteEditable) {
                 MenuPermissions.showDeniedMessage();
                 return;
@@ -77,25 +77,25 @@ public class TaskEditScreen extends Screen {
             cfg.enabled = !cfg.enabled;
             enableBtn.setMessage(makeEnableText());
             saveController.saveCurrent();
-        }).bounds(-10000, -10000, 88, 20).build();
+        }, -10000, -10000, 88, 20, MenuTheme.EMERALD_WAX);
 
         colorPicker = new TaskColorPicker(cfg, remoteEditable, () -> saveController.saveCurrent());
 
         mapEditor = new TaskMapFilterEditor(cfg, remoteEditable, () -> saveController.saveCurrent(), f);
 
-        goldField = new EditBox(f, -10000, -10000, 60, 14, Component.literal(""));
+        goldField = MenuTheme.editBox(f, -10000, -10000, 60, 16, Component.literal(""));
         goldField.setMaxLength(8);
         if (cfg.hasGoldReward) goldField.setValue(String.valueOf(cfg.goldReward));
         goldField.setHint(Component.literal("默认"));
         goldField.setEditable(remoteEditable);
 
-        emotionField = new EditBox(f, -10000, -10000, 60, 14, Component.literal(""));
+        emotionField = MenuTheme.editBox(f, -10000, -10000, 60, 16, Component.literal(""));
         emotionField.setMaxLength(8);
         if (cfg.hasEmotionReward) emotionField.setValue(String.format(Locale.ROOT, "%.2f", cfg.emotionReward));
         emotionField.setHint(Component.literal("默认"));
         emotionField.setEditable(remoteEditable);
 
-        weightField = new EditBox(f, -10000, -10000, 60, 14, Component.literal(""));
+        weightField = MenuTheme.editBox(f, -10000, -10000, 60, 16, Component.literal(""));
         weightField.setMaxLength(8);
         if (cfg.hasRefreshWeight) weightField.setValue(String.format(Locale.ROOT, "%.1f", cfg.refreshWeight));
         weightField.setHint(Component.literal("默认"));
@@ -110,16 +110,16 @@ public class TaskEditScreen extends Screen {
         int centerX = width / 2;
         int btnY = height - FOOTER_H + 6;
 
-        saveBtn = Button.builder(Component.literal("§a✔ 保存修改"), b -> {
+        saveBtn = MenuTheme.brassButton(Component.literal("✔ 保存修改"), b -> {
             if (!remoteEditable) {
                 MenuPermissions.showDeniedMessage();
                 return;
             }
             saveController.syncAndSave(goldField, emotionField, weightField, mapEditor.mapField);
-        }).bounds(centerX - 155, btnY, 90, 20).build();
+        }, centerX - 155, btnY, 92, 19, MenuTheme.TUNGSTEN_GOLD);
         addRenderableWidget(saveBtn);
 
-        saveReturnBtn = Button.builder(Component.literal("§b✔ 保存并返回"), b -> {
+        saveReturnBtn = MenuTheme.brassButton(Component.literal("✔ 保存并返回"), b -> {
             if (!remoteEditable) {
                 MenuPermissions.showDeniedMessage();
                 return;
@@ -131,10 +131,10 @@ public class TaskEditScreen extends Screen {
                     () -> Minecraft.getInstance().screen == this && Minecraft.getInstance().getConnection() == connection,
                     () -> Minecraft.getInstance().setScreen(parent),
                     null);
-        }).bounds(centerX - 58, btnY, 100, 20).build();
+        }, centerX - 57, btnY, 104, 19, MenuTheme.EMERALD_WAX);
         addRenderableWidget(saveReturnBtn);
 
-        resetBtn = Button.builder(Component.literal("§7↺ 重置默认"), b -> {
+        resetBtn = MenuTheme.brassButton(Component.literal("↺ 重置默认"), b -> {
             if (!remoteEditable) {
                 MenuPermissions.showDeniedMessage();
                 return;
@@ -143,11 +143,11 @@ public class TaskEditScreen extends Screen {
             goldField = null;
             clearWidgets();
             init();
-        }).bounds(centerX + 50, btnY, 80, 20).build();
+        }, centerX + 53, btnY, 84, 19, MenuTheme.CORAL_WAX);
         addRenderableWidget(resetBtn);
 
-        topBackBtn = Button.builder(Component.literal("§7← 返回列表"), b -> goBack())
-                .bounds(8, 4, 74, 16).build();
+        topBackBtn = MenuTheme.brassButton(Component.literal("← 返回列表"), b -> goBack(),
+                8, 11, 72, 18, MenuTheme.BRASS_DIM);
         addRenderableWidget(topBackBtn);
 
         if (!remoteEditable) {
@@ -195,7 +195,6 @@ public class TaskEditScreen extends Screen {
     public void render(GuiGraphics g, int mx, int my, float delta) {
         // Single background pass only. Screen.render() would call renderBackground again
         // and cover custom header/footer with blur; widgets are drawn manually below.
-        renderBackground(g, mx, my, delta);
         MenuTheme.drawBackdrop(g, width, height, modeAccentColor);
         MenuTheme.editorHeader(g, font, width, def.getDisplayName(),
                 modeDisplayName + "  /  " + def.getFullId(), modeAccentColor);
@@ -208,8 +207,8 @@ public class TaskEditScreen extends Screen {
         int bodyTop = getBodyTop();
         int bodyBot = getBodyBottom();
         if (!remoteEditable) {
-            String readOnly = "只读 · 仅 OP 可修改";
-            g.drawString(font, readOnly, width - PAD - font.width(readOnly), 10, MenuTheme.DANGER, false);
+            String readOnly = Component.translatable("gui.habitrain_core.menu.readonly_op_only").getString();
+            g.drawString(font, readOnly, width - PAD - font.width(readOnly), 10, MenuTheme.CORAL_WAX, false);
         }
 
         int leftX = PAD;
@@ -225,14 +224,14 @@ public class TaskEditScreen extends Screen {
 
         g.enableScissor(rightX, bodyTop, rightX + rightW, bodyBot);
         try {
-            int contentStartY = bodyTop - (int) scrollOffset;
+            int contentStartY = bodyTop + 8 - (int) scrollOffset;
             int curY = contentStartY;
             curY = renderRewardCard(g, mx, my, delta, rightX, curY, rightW);
             curY += SECTION_GAP;
             curY = renderMapCard(g, mx, my, delta, rightX, curY, rightW);
             curY += SECTION_GAP;
             curY = renderInfoCard(g, rightX, curY, rightW);
-            contentHeight = curY - contentStartY;
+            contentHeight = (curY - contentStartY) + 18;
         } finally {
             g.disableScissor();
         }
@@ -243,13 +242,9 @@ public class TaskEditScreen extends Screen {
         }
 
         int bodyH = getBodyHeight();
-        if (contentHeight > bodyH) {
-            int thumbH = MenuTheme.scrollbarThumbHeight(bodyH, contentHeight - bodyH);
-            int thumbY = bodyTop + (int) ((float) scrollOffset / (contentHeight - bodyH) * (bodyH - thumbH));
-            int sx = rightX + rightW - SCROLLBAR_W;
-            g.fill(sx, bodyTop, sx + SCROLLBAR_W, bodyBot, MenuTheme.BG_PANEL);
-            g.fill(sx, thumbY, sx + SCROLLBAR_W, thumbY + thumbH, modeAccentColor);
-        }
+        int maxScroll = Math.max(0, contentHeight - bodyH);
+        MenuTheme.drawScrollFeather(g, rightX + 1, bodyTop, Math.max(1, rightW - SCROLLBAR_W - 2), bodyH, scrollOffset, maxScroll);
+        MenuTheme.drawScrollbar(g, rightX + rightW - SCROLLBAR_W, bodyTop, bodyH, scrollOffset, maxScroll, SCROLLBAR_W);
 
         String tip = "颜色/开关会立即写入；联机需 OP，保存后才会改服务端任务池";
         g.drawString(font, fit(tip, width - 2 * PAD), PAD, height - 10,
@@ -361,7 +356,7 @@ public class TaskEditScreen extends Screen {
     }
 
     private int leftPanelWidth() {
-        return Math.min(240, Math.max(210, width / 3));
+        return Math.min(236, Math.max(176, width * 37 / 100));
     }
 
     private int rightPanelX() {

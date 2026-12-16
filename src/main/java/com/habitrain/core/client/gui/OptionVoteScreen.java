@@ -1,6 +1,7 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.client.VoteKeyHandler;
+import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.network.PayloadSenders;
 import com.habitrain.core.network.MapVoteProfilePayload;
 import com.habitrain.core.network.OptionVotePayload;
@@ -66,15 +67,83 @@ public class OptionVoteScreen extends Screen {
     /** 最近一次任意投票面板绘制的时刻，用于识别衔接。 */
     private static long lastRenderedAtMillis;
 
+    public static final float VOTE_SHARE_SPRING_OMEGA = 24.0f;
+    public static final float VOTE_SHARE_SPRING_ZETA = 0.86f;
+    public static final float VOTE_POP_SPRING_OMEGA = 32.0f;
+    public static final float VOTE_POP_SPRING_ZETA = 0.62f;
+
+    /**
+     * Per-candidate {@code <= 2ms} sub-stepped {@link NocturnalMotion.Spring1D} tally share and
+     * vote-increment pop state. Snaps cleanly on initial open and settles immediately under {@code F6}.
+     */
+    public static final class TallySpringState {
+        private final NocturnalMotion.Spring1D shareSpring = new NocturnalMotion.Spring1D(0.0f);
+        private final NocturnalMotion.Spring1D popSpring = new NocturnalMotion.Spring1D(0.0f);
+        private boolean shareInitialized;
+        private int lastObservedVotes = -1;
+
+        public float stepShare(float targetShare, float dtSec, boolean lowMotion) {
+            float clamped = Mth.clamp(targetShare, 0.0f, 1.0f);
+            if (!shareInitialized || lowMotion) {
+                shareSpring.snap(clamped);
+                shareInitialized = true;
+                return clamped;
+            }
+            return Mth.clamp(
+                    shareSpring.step(clamped, dtSec, VOTE_SHARE_SPRING_OMEGA, VOTE_SHARE_SPRING_ZETA, false),
+                    0.0f, 1.0f);
+        }
+
+        public void observeVotes(int votes, boolean lowMotion) {
+            if (lastObservedVotes >= 0 && votes > lastObservedVotes && !lowMotion) {
+                popSpring.snap(1.0f);
+            } else if (lowMotion) {
+                popSpring.snap(0.0f);
+            }
+            lastObservedVotes = votes;
+        }
+
+        public float stepPopImpulse(float dtSec, boolean lowMotion) {
+            if (lowMotion) {
+                popSpring.snap(0.0f);
+                return 0.0f;
+            }
+            return Math.max(0.0f, popSpring.step(0.0f, dtSec, VOTE_POP_SPRING_OMEGA, VOTE_POP_SPRING_ZETA, false));
+        }
+    }
+
+    public static float evaluateCheckStampScale(float slam01, boolean big, boolean lowMotion) {
+        if (lowMotion) {
+            return 1.0f;
+        }
+        return TicketArt.stampSpringScale(TransitionFx.clamp01(slam01), big ? 2.05f : 1.58f);
+    }
+
+    public static boolean isOccupyingTopHud() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc != null && mc.screen instanceof OptionVoteScreen;
+    }
+
+    public static boolean shouldUseCompactFooterHint(int fullHintWidth, int availableHintRoom) {
+        return fullHintWidth > availableHintRoom;
+    }
+
+    public static int computeFooterStatusMaxWidth(int footerSpan, int compactHintWidth) {
+        int defaultCap = footerSpan * 3 / 5;
+        if (compactHintWidth > 0 && footerSpan - compactHintWidth - 12 >= 88) {
+            return Math.min(defaultCap, footerSpan - compactHintWidth - 12);
+        }
+        return defaultCap;
+    }
+
     private final Screen parent;
-    private final long openedAtMillis = Util.getMillis();
+    private long openedAtMillis = Util.getMillis();
     private final boolean handoff;
     private long closingAtMillis;
 
     private final Map<String, Float> cardEmphasis = new HashMap<>();
     private final Map<String, Float> cardSelected = new HashMap<>();
-    private final Map<String, Float> cardShare = new HashMap<>();
-    private final Map<String, Integer> lastVotes = new HashMap<>();
+    private final Map<String, TallySpringState> tallySprings = new HashMap<>();
     private final Map<String, Long> voteBumpAtMillis = new HashMap<>();
     private final Map<String, List<FormattedCharSequence>> wrappedTextCache = new HashMap<>();
     /** 上次 wrap 时的 Language 实例，用于 F3+T 重载后失效缓存（review L8）。 */
@@ -109,6 +178,16 @@ public class OptionVoteScreen extends Screen {
         super(OptionVoteTexts.titleFor(OptionVoteState.getVoteId()));
         this.parent = sanitizeReturnScreen(parent);
         this.handoff = Util.getMillis() - lastRenderedAtMillis < HANDOFF_WINDOW_MILLIS;
+    }
+
+    public void seekForAudit(long openedAgoMs, @Nullable String pulseId, long pulseAgoMs) {
+        long now = Util.getMillis();
+        this.openedAtMillis = now - Math.max(0L, openedAgoMs);
+        if (pulseId != null && !pulseId.isBlank()) {
+            this.pulseOptionId = pulseId;
+            this.pulseAtMillis = now - Math.max(0L, pulseAgoMs);
+            this.pulseBig = false;
+        }
     }
 
     /**
@@ -174,13 +253,14 @@ public class OptionVoteScreen extends Screen {
         }
         scroll += (target - scroll) * approachFactor(dt, 13.0f);
 
-        float top = panelTop(layout, now);
-        float elapsed = (now - openedAtMillis) / 1000.0f;
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        float top = panelTop(layout, now, lowMotion);
+        float elapsed = lowMotion ? 0.0f : (now - openedAtMillis) / 1000.0f;
         renderScreenShade(g, layout, top);
         renderPanelBody(g, layout, top);
-        renderHeader(g, layout, top, mouseX, mouseY, dt);
+        renderHeader(g, layout, top, mouseX, mouseY, dt, lowMotion);
         renderRail(g, layout, top, elapsed);
-        renderStrip(g, layout, top, candidates, mouseX, mouseY, dt, now);
+        renderStrip(g, layout, top, candidates, mouseX, mouseY, dt, now, lowMotion);
         renderFooter(g, layout, top, candidates);
         if (OptionVoteState.isAutoPickAnimating()) {
             renderRoulettePill(g, layout, top);
@@ -188,9 +268,12 @@ public class OptionVoteScreen extends Screen {
         // 本界面没有原版控件；不调用 super.render，避免 Screen.render 再画一层模糊背景。
     }
 
-    /** 面板上缘的 y：落下时带一次轻微回弹；收回时向上滑出。 */
-    private float panelTop(OptionVoteLayout.Panel layout, long now) {
+    /** 面板上缘的 y：落下时带一次轻微回弹；收回时向上滑出；F6 下瞬时就位。 */
+    private float panelTop(OptionVoteLayout.Panel layout, long now, boolean lowMotion) {
         float hidden = -(layout.height() + 14.0f);
+        if (lowMotion) {
+            return closingAtMillis > 0L ? hidden : 0.0f;
+        }
         if (closingAtMillis > 0L) {
             float t = TransitionFx.clamp01((now - closingAtMillis) / (float) PANEL_RETRACT_MILLIS);
             return hidden * TransitionFx.easeInCubic(t);
@@ -215,7 +298,7 @@ public class OptionVoteScreen extends Screen {
     }
 
     private void renderHeader(GuiGraphics g, OptionVoteLayout.Panel layout, float top,
-                              int mouseX, int mouseY, float dt) {
+                              int mouseX, int mouseY, float dt, boolean lowMotion) {
         String voteId = OptionVoteState.getVoteId();
         boolean active = OptionVoteState.isActive();
         int remaining = Math.max(0, OptionVoteState.getRemainingSeconds());
@@ -251,17 +334,19 @@ public class OptionVoteScreen extends Screen {
             int tileW = 8;
             int tileH = 12;
             int boardW = Math.round(countdownBoard.tileWidth(tileW, 2));
+            Component unit = OptionVoteTexts.countdownUnit();
+            int unitW = font.width(unit);
+            // Natural Chinese order: "11 秒后截止" (flap digits first, unit suffix on the right)
+            if (rightEdge - unitW - boardW - 12 > leftEdge + 80) {
+                int unitX = rightEdge - unitW;
+                drawText(g, unit, unitX, y + 2, urgent ? DANGER : TEXT_MUTED, false);
+                rightEdge = unitX - 4;
+            }
             int boardX = rightEdge - boardW;
             int digit = urgent ? GuiGeo.lerpColor(IVORY, DANGER, 0.85f) : IVORY;
             countdownBoard.render(g, font, boardX, y, tileW, tileH, 2, digit,
-                    urgent ? 0xFF3C1A26 : NIGHT_4, urgent ? 0xFF1A0A12 : RailArt.NIGHT_1, 1.0f);
-            rightEdge = boardX - 4;
-            Component unit = OptionVoteTexts.countdownUnit();
-            int unitW = font.width(unit);
-            if (rightEdge - unitW - 8 > leftEdge + 80) {
-                drawText(g, unit, rightEdge - unitW, y + 2, urgent ? DANGER : TEXT_MUTED, false);
-                rightEdge -= unitW + 6;
-            }
+                    urgent ? 0xFF3C1A26 : NIGHT_4, urgent ? 0xFF1A0A12 : RailArt.NIGHT_1, 1.0f, !lowMotion);
+            rightEdge = boardX - 6;
         } else {
             Component ended = OptionVoteTexts.ended();
             drawText(g, ended, rightEdge - font.width(ended), y + 2, TEXT_MUTED, false);
@@ -307,7 +392,7 @@ public class OptionVoteScreen extends Screen {
 
     private void renderStrip(GuiGraphics g, OptionVoteLayout.Panel layout, float top,
                              List<OptionVotePayload.Entry> candidates, int mouseX, int mouseY,
-                             float dt, long now) {
+                             float dt, long now, boolean lowMotion) {
         int stripTop = Math.round(top) + OptionVoteLayout.STRIP_Y;
         int clipTop = stripTop - 4;
         int clipBottom = stripTop + layout.cardH() + 4;
@@ -343,20 +428,27 @@ public class OptionVoteScreen extends Screen {
                         && mouseX >= clipLeft && mouseX < clipRight;
                 boolean focused = slot == focusedIndex;
                 boolean selected = entry != null && OptionVoteState.isSelected(id);
-                float emphasis = approach(cardEmphasis, id, focused ? 1.0f : (hovered ? 0.55f : 0.0f), dt, 12.0f);
-                float selectedT = approach(cardSelected, id, selected ? 1.0f : 0.0f, dt, 9.0f);
+                float emphasisTarget = focused ? 1.0f : (hovered ? 0.55f : 0.0f);
+                float selectedTarget = selected ? 1.0f : 0.0f;
+                float emphasis = lowMotion ? emphasisTarget : approach(cardEmphasis, id, emphasisTarget, dt, 12.0f);
+                float selectedT = lowMotion ? selectedTarget : approach(cardSelected, id, selectedTarget, dt, 11.0f);
                 float shareTarget = entry == null || frameTotalVotes <= 0 ? 0.0f : entry.votes() / (float) frameTotalVotes;
-                float share = approach(cardShare, id, shareTarget, dt, 6.0f);
+                TallySpringState tallyState = tallySprings.computeIfAbsent(id, k -> new TallySpringState());
+                float share = tallyState.stepShare(shareTarget, dt, lowMotion);
 
-                // 入场：车票自上缘逐张翻下（像翻牌器一样绕顶边展开）
-                int visibleOrder = Math.max(0, Math.round((cardX - clipLeft) / step));
-                long flipStart = (handoff ? 60L : CARD_FLIP_START) + visibleOrder * CARD_FLIP_STAGGER;
-                float flip = TransitionFx.clamp01((now - openedAtMillis - flipStart) / (float) CARD_FLIP_MILLIS);
-                if (flip <= 0.0f) {
-                    continue;
+                // 入场：车票自上缘逐张翻下（像翻牌器一样绕顶边展开；F6 下瞬时呈现）
+                float cardFlipScale = 1.0f;
+                if (!lowMotion) {
+                    int visibleOrder = Math.max(0, Math.round((cardX - clipLeft) / step));
+                    long flipStart = (handoff ? 60L : CARD_FLIP_START) + visibleOrder * CARD_FLIP_STAGGER;
+                    float flip = TransitionFx.clamp01((now - openedAtMillis - flipStart) / (float) CARD_FLIP_MILLIS);
+                    if (flip <= 0.0f) {
+                        continue;
+                    }
+                    cardFlipScale = easeOutBack(flip, 1.6f);
                 }
                 renderCard(g, entry, candidateIndex, cardX, stripTop, layout.cardW(), layout.cardH(),
-                        easeOutBack(flip, 1.6f), emphasis, selectedT, share, focused, mapPhase, now);
+                        cardFlipScale, emphasis, selectedT, share, tallyState, dt, focused, mapPhase, now, lowMotion);
                 int hitLeft = Math.max(clipLeft, bounds.x());
                 int hitRight = Math.min(clipRight, bounds.right());
                 if (hitRight > hitLeft) {
@@ -393,7 +485,8 @@ public class OptionVoteScreen extends Screen {
      */
     private void renderCard(GuiGraphics g, @Nullable OptionVotePayload.Entry entry, int index, float x, float y,
                             int w, int h, float flip, float emphasis, float selectedT, float share,
-                            boolean focused, boolean mapPhase, long now) {
+                            TallySpringState tallyState, float dt,
+                            boolean focused, boolean mapPhase, long now, boolean lowMotion) {
         String id = entry == null ? "" : entry.optionId();
         TicketArt.Shape shape = TicketArt.Shape.of(w, h, STUB_FRACTION);
         TicketArt.Palette palette = entry == null ? TicketArt.EMERALD
@@ -432,10 +525,10 @@ public class OptionVoteScreen extends Screen {
         // 编号与百分比都是 ASCII，可以比中文更小
         float small = TicketArt.crispAscii(0.5f);
 
-        // 票头：编号
+        // 票头：编号（留足与内框黄铜线的呼吸间距）
         Component serial = Component.literal(entry == null ? "No.??" : String.format(Locale.ROOT, "No.%02d", index + 1));
         TicketArt.drawScaled(g, font, serial,
-                shape.inset() + 3.0f, (shape.band() - 8.0f * small) / 2.0f + 0.5f, small, palette.bandInk());
+                shape.inset() + 4.5f, (shape.band() - 8.0f * small) / 2.0f - 0.5f, small, palette.bandInk());
 
         // 票身：地图预览（车窗风景）或名称
         Component label = entry == null ? OptionVoteTexts.randomMap() : OptionVoteTexts.candidateLabel(id, entry.displayName());
@@ -478,15 +571,17 @@ public class OptionVoteScreen extends Screen {
         if (entry == null) {
             renderRandomMapDie(g, shape);
         } else {
-            renderVoteStub(g, shape, palette, entry, selectedT, share, small, now);
+            renderVoteStub(g, shape, palette, entry, selectedT, share, tallyState, dt, small, now, lowMotion);
         }
 
-        // 选中印章：脉冲期间带轻微过冲弹性回弹落到原位（盖章），其余时刻静止
+        // 选中湿墨检票章：脉冲期间带微回弹落印，F6 下零弹跳瞬时静态落定
         if (selectedT > 0.02f) {
-            float slam = pulse < 1.0f ? TransitionFx.clamp01(pulse / (pulseBig ? 0.32f : 0.26f)) : 1.0f;
-            float stampScale = TicketArt.stampSpringScale(slam, pulseBig ? 2.1f : 1.65f);
-            float stampAlpha = selectedT * TransitionFx.clamp01(slam * 1.6f);
-            renderCheckStamp(g, bodyR - 6.0f, bodyT + 5.0f, stampScale, stampAlpha, palette.serial());
+            float slam = (!lowMotion && pulse < 1.0f)
+                    ? TransitionFx.clamp01(pulse / (pulseBig ? 0.32f : 0.26f))
+                    : 1.0f;
+            float stampScale = evaluateCheckStampScale(slam, pulseBig, lowMotion);
+            float stampAlpha = selectedT * (lowMotion ? 1.0f : TransitionFx.clamp01(slam * 1.6f));
+            renderCheckStamp(g, bodyR - 6.5f, bodyT + 5.5f, stampScale, stampAlpha, palette.serial());
         }
 
         // 焦点/悬停：黄铜描边；焦点额外在票下方挂一枚指示
@@ -497,8 +592,8 @@ public class OptionVoteScreen extends Screen {
             frame.end();
         }
 
-        // 揭晓/检票闪光
-        if (pulse < 1.0f) {
+        // 揭晓/检票闪光（F6 下抑制扩散闪光）
+        if (!lowMotion && pulse < 1.0f) {
             float fadeOut = 1.0f - pulse;
             GuiGeo flash = GuiGeo.glow(g);
             flash.convexV(RailArt.chamfer(0, 0, w, h, shape.corner()), 0, h,
@@ -515,29 +610,32 @@ public class OptionVoteScreen extends Screen {
     }
 
     private void renderVoteStub(GuiGraphics g, TicketArt.Shape shape, TicketArt.Palette palette,
-                                OptionVotePayload.Entry entry, float selectedT, float share, float small, long now) {
+                                OptionVotePayload.Entry entry, float selectedT, float share,
+                                TallySpringState tallyState, float dt, float small, long now, boolean lowMotion) {
         float h = shape.h();
         String id = entry.optionId();
         float stubL = shape.stubLeft();
         float stubR = shape.w() - shape.inset() - 1.0f;
         float stubCx = (stubL + stubR) / 2.0f;
         int votes = entry.votes();
-        Integer previous = lastVotes.put(id, votes);
-        if (previous != null && previous != votes) {
+        int prevObserved = tallyState.lastObservedVotes;
+        tallyState.observeVotes(votes, lowMotion);
+        if (prevObserved >= 0 && prevObserved != votes) {
             voteBumpAtMillis.put(id, now);
         }
         long bumpAt = voteBumpAtMillis.getOrDefault(id, 0L);
         float bump = bumpAt > 0L ? 1.0f - TransitionFx.clamp01((now - bumpAt) / 520.0f) : 0.0f;
+        float springPop = tallyState.stepPopImpulse(dt, lowMotion);
         float countScale = TicketArt.crisp(h >= 56 ? 1.5f : 1.0f);
         Component countText = Component.literal(String.valueOf(votes)).withStyle(ChatFormatting.BOLD);
         float countY = shape.band() + (h - shape.band()) * 0.29f;
         int countColor = GuiGeo.lerpColor(palette.ink(), selectedT > 0.5f ? palette.serial() : GOLD_BRIGHT, bump);
         g.pose().pushPose();
         try {
-        g.pose().translate(stubCx, countY + 4.0f * countScale, 0.0f);
-        float pop = 1.0f + 0.3f * bump * bump;
-        g.pose().scale(pop, pop, 1.0f);
-        TicketArt.drawCentered(g, font, countText, 0.0f, -4.0f * countScale, countScale, countColor);
+            g.pose().translate(stubCx, countY + 4.0f * countScale, 0.0f);
+            float pop = lowMotion ? 1.0f : (1.0f + 0.24f * springPop);
+            g.pose().scale(pop, pop, 1.0f);
+            TicketArt.drawCentered(g, font, countText, 0.0f, -4.0f * countScale, countScale, countColor);
         } finally {
             g.pose().popPose();
         }
@@ -610,22 +708,26 @@ public class OptionVoteScreen extends Screen {
         die.end();
     }
 
-    /** 选中车票的「✓」检票章：圆环 + 对勾，略微倾斜。 */
+    /** 选中车票的「✓」湿墨检票章：双圈朱砂油墨印鉴 + 纸纤维微渗边 + 检票勾画。 */
     private void renderCheckStamp(GuiGraphics g, float cx, float cy, float scale, float alpha, int color) {
         if (alpha <= 0.02f) {
             return;
         }
         g.pose().pushPose();
         try {
-        g.pose().translate(cx, cy, 0.0f);
-        g.pose().mulPose(Axis.ZP.rotationDegrees(-14.0f));
-        g.pose().scale(scale, scale, 1.0f);
-        int ink = RailArt.a(color, alpha * 0.92f);
-        GuiGeo geo = GuiGeo.begin(g);
-        geo.ring(0.0f, 0.0f, 4.6f, 5.8f, ink);
-        geo.line(-2.4f, 0.2f, -0.6f, 2.1f, 1.3f, ink);
-        geo.line(-0.6f, 2.1f, 2.8f, -2.2f, 1.3f, ink);
-        geo.end();
+            g.pose().translate(cx, cy, 0.0f);
+            g.pose().mulPose(Axis.ZP.rotationDegrees(-14.0f));
+            g.pose().scale(scale, scale, 1.0f);
+            int bleed = RailArt.a(color, alpha * 0.24f);
+            int innerRing = RailArt.a(color, alpha * 0.56f);
+            int ink = RailArt.a(color, alpha * 0.95f);
+            GuiGeo geo = GuiGeo.begin(g);
+            geo.ring(0.0f, 0.0f, 5.5f, 6.4f, bleed);
+            geo.ring(0.0f, 0.0f, 4.7f, 5.8f, ink);
+            geo.ring(0.0f, 0.0f, 3.6f, 4.0f, innerRing);
+            geo.line(-2.3f, 0.15f, -0.55f, 2.05f, 1.35f, ink);
+            geo.line(-0.55f, 2.05f, 2.75f, -2.15f, 1.35f, ink);
+            geo.end();
         } finally {
             g.pose().popPose();
         }
@@ -686,14 +788,23 @@ public class OptionVoteScreen extends Screen {
                     .append(Component.literal("  ").append(OptionVoteTexts.voteShare(focused.votes(), percent))
                             .withStyle(ChatFormatting.GRAY));
         }
-        Component hint = OptionVoteTexts.panelHint();
-        int statusW = Math.min(font.width(status), span * 3 / 5);
-        int hintRoom = span - statusW - 12;
+        Component fullHint = OptionVoteTexts.panelHint();
+        Component compactHint = OptionVoteTexts.compactPanelHint();
+        int fullHintW = font.width(fullHint);
+        int compactHintW = font.width(compactHint);
+        int rawStatusW = font.width(status);
+
+        int maxStatusW = shouldUseCompactFooterHint(fullHintW, span - Math.min(rawStatusW, span * 3 / 5) - 12)
+                ? computeFooterStatusMaxWidth(span, compactHintW)
+                : (span * 3 / 5);
+        int statusW = Math.min(rawStatusW, Math.max(0, maxStatusW));
+        int hintRoom = span - (statusW > 0 ? statusW + 12 : 0);
         if (statusW > 0) {
             drawText(g, fit(status, statusW), left, y, TEXT, false);
         }
         if (hintRoom > 40) {
-            Component fittedHint = fit(hint, hintRoom);
+            Component chosenHint = shouldUseCompactFooterHint(fullHintW, hintRoom) ? compactHint : fullHint;
+            Component fittedHint = fit(chosenHint, hintRoom);
             drawText(g, fittedHint, right - font.width(fittedHint), y, RailArt.TEXT_FAINT, false);
         }
     }
@@ -759,9 +870,9 @@ public class OptionVoteScreen extends Screen {
         geo.end();
     }
 
-    /** 文字 alpha 过低时 MC 会按不透明绘制，统一在此跳过。 */
+    /** 文字 alpha 过低时 MC 会按不透明绘制，统一按 >= 8 阈值防护。 */
     private void drawText(GuiGraphics g, Component text, int x, int y, int color, boolean shadow) {
-        if (((color >>> 24) & 0xFF) < 6) {
+        if (!NocturnalMotion.isSafeTextAlpha(color)) {
             return;
         }
         g.drawString(font, text, x, y, color, shadow);

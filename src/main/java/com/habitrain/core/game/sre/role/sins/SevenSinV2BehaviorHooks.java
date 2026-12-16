@@ -1,5 +1,6 @@
 package com.habitrain.core.game.sre.role.sins;
 
+import com.habitrain.core.game.sre.role.HabiRoleItems;
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.game.sre.role.HabiRoles;
 import com.habitrain.core.api.role.v2.RoleExtensionRegistrar;
@@ -21,7 +22,6 @@ import com.habitrain.core.game.sre.role.sins.item.GreedPouchItem;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.content.item.KeyItem;
 import io.wifi.starrailexpress.content.item.NoteItem;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -33,7 +33,6 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.UseAnim;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -353,7 +352,9 @@ public final class SevenSinV2BehaviorHooks {
         List<ItemStack> deathWeapons = EnvyDeathLoot.weaponsFor(victim);
         if (deathWeapons != null) {
             for (ItemStack weapon : deathWeapons) {
-                candidates.add(new SlotRef(SlotKind.MAIN, -1, weapon));
+                if (canEnvyTake(weapon)) {
+                    candidates.add(new SlotRef(SlotKind.MAIN, -1, weapon));
+                }
             }
         }
         for (int i = 0; i < inv.offhand.size(); i++) {
@@ -416,9 +417,7 @@ public final class SevenSinV2BehaviorHooks {
         if (path.equals("key") || path.endsWith("_key")
                 || path.equals("letter") || path.endsWith("_letter")
                 || path.equals("note") || path.endsWith("_note")) return false;
-        return !stack.has(DataComponents.FOOD)
-                && stack.getUseAnimation() != UseAnim.EAT
-                && stack.getUseAnimation() != UseAnim.DRINK;
+        return !HabiRoleItems.isFoodOrDrink(stack);
     }
 
     private enum SlotKind { MAIN, OFF, ARMOR }

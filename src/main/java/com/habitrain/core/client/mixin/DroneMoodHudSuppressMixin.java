@@ -1,6 +1,6 @@
 package com.habitrain.core.client.mixin;
 
-import com.habitrain.core.client.drone.DroneOperatorClient;
+import com.habitrain.core.client.gui.PassengerManifestController;
 import io.wifi.starrailexpress.client.gui.HudMoodRenderer;
 import io.wifi.utils.client.betterrender.FakeGuiGraphics;
 import net.minecraft.client.DeltaTracker;
@@ -12,8 +12,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Closes the player's top-left mood & task bar ({@link HudMoodRenderer}) while
- * operating the drone in FPV.
+ * Yields the top-left mood &amp; task bar ({@link HudMoodRenderer}) while operating the drone in FPV,
+ * while the full-screen {@code Tab} Passenger Manifest is visible, or while the in-game 4-segment
+ * {@code LimitedInventoryScreen} shop/docket overlay is open.
  */
 @Mixin(value = HudMoodRenderer.class, remap = false)
 public abstract class DroneMoodHudSuppressMixin {
@@ -26,7 +27,7 @@ public abstract class DroneMoodHudSuppressMixin {
             DeltaTracker tickCounter,
             CallbackInfo ci
     ) {
-        if (DroneOperatorClient.isCameraControlledByDrone()) {
+        if (PassengerManifestController.shouldYieldTopLeftMoodHud()) {
             ci.cancel();
         }
     }

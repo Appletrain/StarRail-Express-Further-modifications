@@ -74,6 +74,9 @@ final class ReplayBoardControlsScreen extends Screen {
     private @Nullable UUID requestedRound;
     private long playDeadline;
     private boolean playTimedOut;
+    private final com.habitrain.core.client.gui.NocturnalMotion.Spring1D drawerSpring = new com.habitrain.core.client.gui.NocturnalMotion.Spring1D(0.0f);
+    private boolean drawerInitialized;
+    private long lastEaseMs = -1L;
 
     ReplayBoardControlsScreen(ClientLevel level, BlockPos pos) {
         this(level, pos, false);
@@ -97,6 +100,11 @@ final class ReplayBoardControlsScreen extends Screen {
     }
 
     @Override protected void init() {
+        if (!drawerInitialized) {
+            drawerInitialized = true;
+            drawerSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+            lastEaseMs = net.minecraft.Util.getMillis();
+        }
         panelWidth = Math.min(404, width - 16);
         panelHeight = Math.min(346, height - 12);
         left = width > 660 ? width - panelWidth - 16 : (width - panelWidth) / 2;
@@ -492,26 +500,22 @@ final class ReplayBoardControlsScreen extends Screen {
     // ------------------------------------------------------------------ Star-Night Express rendering
 
     @Override public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        // 1. Star-Night Express midnight panel body + double brass chamfered border
-        g.fillGradient(left, top, left + panelWidth, top + panelHeight,
-                ReplayPalette.alpha(ReplayPalette.NIGHT_2, 0.95),
-                ReplayPalette.alpha(ReplayPalette.NIGHT_0, 0.96));
-        g.renderOutline(left, top, panelWidth, panelHeight, ReplayPalette.BRASS);
-        g.renderOutline(left + 2, top + 2, panelWidth - 4, panelHeight - 4,
-                ReplayPalette.alpha(ReplayPalette.BRASS_DIM, 0.85));
-        // 4 brass corner ornaments
-        int cs = 6;
-        g.fill(left, top, left + cs, top + 2, ReplayPalette.BRASS_LIGHT);
-        g.fill(left, top, left + 2, top + cs, ReplayPalette.BRASS_LIGHT);
-        g.fill(left + panelWidth - cs, top, left + panelWidth, top + 2, ReplayPalette.BRASS_LIGHT);
-        g.fill(left + panelWidth - 2, top, left + panelWidth, top + cs, ReplayPalette.BRASS_LIGHT);
-        g.fill(left, top + panelHeight - 2, left + cs, top + panelHeight, ReplayPalette.BRASS_LIGHT);
-        g.fill(left, top + panelHeight - cs, left + 2, top + panelHeight, ReplayPalette.BRASS_LIGHT);
-        g.fill(left + panelWidth - cs, top + panelHeight - 2, left + panelWidth, top + panelHeight, ReplayPalette.BRASS_LIGHT);
-        g.fill(left + panelWidth - 2, top + panelHeight - cs, left + panelWidth, top + panelHeight, ReplayPalette.BRASS_LIGHT);
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        ReplayDraw.guiModalFrame(g, left, top, panelWidth, panelHeight, 6.0f, Math.max(0.25f, drawerSpring.pos()), lowMotion);
     }
 
     @Override public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        long nowMs = net.minecraft.Util.getMillis();
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
+        float dt = lastEaseMs < 0L ? 0.016f : Mth.clamp((nowMs - lastEaseMs) / 1000.0f, 0.0f, 0.1f);
+        lastEaseMs = nowMs;
+        float ease = ReplayDraw.stepDrawerSpring(drawerSpring, 1.0f, dt, lowMotion);
+        int slideX = lowMotion ? 0 : Math.round((1.0f - ease) * 10.0f);
+        g.pose().pushPose();
+        if (slideX != 0) {
+            g.pose().translate((float) slideX, 0.0f, 0.0f);
+        }
+        try {
         boolean modalOpen = volumeOverlay.isOpen();
         if (modalOpen && getFocused() != null) {
             setFocused(null);
@@ -552,6 +556,9 @@ final class ReplayBoardControlsScreen extends Screen {
         // 7. Client-local volume settings overlay (rendered above all widgets and base text)
         if (modalOpen) {
             volumeOverlay.render(g, font, mouseX, mouseY, left, top, panelWidth, panelHeight, width, height);
+        }
+        } finally {
+            g.pose().popPose();
         }
     }
 
@@ -612,10 +619,8 @@ final class ReplayBoardControlsScreen extends Screen {
         int w = x1 - x0;
         int midY = (y0 + y1) / 2;
 
-        // Inset rail background
-        g.fill(x0, y0, x1, y1, 0xCC070B18);
-        g.renderOutline(x0, y0, w, y1 - y0,
-                isSessionActive() ? ReplayPalette.BRASS_DIM : ReplayPalette.alpha(ReplayPalette.BRASS_DIM, 0.45));
+        // Chamfered recessed velvet rail background
+        ReplayDraw.guiVelvetWell(g, x0, y0, w, y1 - y0, 3.0f, 1.0f);
 
         LastMatchReplay replay = view == null ? null : view.replay();
         if (replay == null || replay.durationTicks() <= 0) return;
@@ -680,9 +685,8 @@ final class ReplayBoardControlsScreen extends Screen {
             g.drawString(font, countText, rosterX1 - font.width(countText), top + 126, ReplayPalette.TEXT_MUTED, false);
         }
 
-        // Outer roster frame
-        g.fill(rosterX0, rosterY0, rosterX1, rosterY1, 0xAA070B16);
-        g.renderOutline(rosterX0, rosterY0, rosterX1 - rosterX0, rosterY1 - rosterY0, ReplayPalette.BRASS_DIM);
+        // Outer chamfered recessed velvet roster frame
+        ReplayDraw.guiVelvetWell(g, rosterX0, rosterY0, rosterX1 - rosterX0, rosterY1 - rosterY0, 3.5f, 1.0f);
 
         UUID currentFollow = isSessionActive() ? session.followPlayerUuid() : null;
         int totalRows = 1 + participants.size();
@@ -819,36 +823,9 @@ final class ReplayBoardControlsScreen extends Screen {
         }
 
         @Override protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float delta) {
-            int x0 = getX(), y0 = getY(), x1 = x0 + width, y1 = y0 + height;
-            boolean hov = active && isHoveredOrFocused();
-            int bgTop, bgBot, border, text;
-            if (!active) {
-                bgTop = 0xAA0C1120;
-                bgBot = 0xAA070A14;
-                border = 0xFF3E3830;
-                text = 0xFF6E7484;
-            } else if (danger) {
-                bgTop = hov ? 0xEE5C1B26 : 0xDD3C121C;
-                bgBot = hov ? 0xEE380E16 : 0xDD240A10;
-                border = hov ? ReplayPalette.RUBY : 0xFFAA424F;
-                text = hov ? 0xFFFFE5E8 : 0xFFF3BCC2;
-            } else if (highlighted) {
-                bgTop = hov ? 0xEE382D18 : 0xDD2B2212;
-                bgBot = hov ? 0xEE221A0D : 0xDD1A140A;
-                border = ReplayPalette.BRASS_LIGHT;
-                text = ReplayPalette.CHAMPAGNE;
-            } else {
-                bgTop = hov ? 0xEE1F2D4B : 0xDD121B32;
-                bgBot = hov ? 0xEE141E36 : 0xDD0A1020;
-                border = hov ? ReplayPalette.BRASS_LIGHT : ReplayPalette.BRASS_DIM;
-                text = hov ? ReplayPalette.CHAMPAGNE : ReplayPalette.TEXT;
-            }
-            g.fillGradient(x0, y0, x1, y1, bgTop, bgBot);
-            g.renderOutline(x0, y0, width, height, border);
-            var font = net.minecraft.client.Minecraft.getInstance().font;
-            String raw = getMessage().getString();
-            String fit = font.plainSubstrByWidth(raw, Math.max(8, width - 6));
-            g.drawCenteredString(font, fit, x0 + width / 2, y0 + (height - 8) / 2, text);
+            ReplayDraw.guiBrassPill(g, net.minecraft.client.Minecraft.getInstance().font,
+                    getX(), getY(), width, height, getMessage(),
+                    active, active && isHoveredOrFocused(), highlighted, danger, false);
         }
     }
 }
