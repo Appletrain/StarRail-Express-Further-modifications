@@ -11,6 +11,7 @@ import com.habitrain.core.game.sre.role.tailor.DollTailorRules;
 import com.habitrain.core.network.DollTailorStatePayload;
 import com.habitrain.core.network.SlothSleepRosterPayload;
 import com.mojang.blaze3d.systems.RenderSystem;
+import io.wifi.starrailexpress.api.CoinDisplayApi;
 import io.wifi.starrailexpress.cca.SREAbilityPlayerComponent;
 import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
 import io.wifi.starrailexpress.client.SREClient;
@@ -101,7 +102,6 @@ public final class AppleInventoryPlayerStrip {
     public static final int CARD_GAP = 4;
     public static final int CARD_PITCH = CARD_WIDTH + CARD_GAP; // 38px
     public static final int MAX_FULL_SLOTS = 7;
-    public static final int MIN_FULL_SLOTS = 3;
     public static final int PAD_X = 7;
     public static final int ARROW_GUTTER_WIDTH = 12;
     public static final int SCROLL_PAD_X = ARROW_GUTTER_WIDTH + 1;
@@ -218,6 +218,11 @@ public final class AppleInventoryPlayerStrip {
             int candidateCount,
             float trayScale
     ) {
+        return solveGeometry(screenW, screenH, hotbarY, candidateCount, trayScale, 0);
+    }
+
+    static StripGeometry solveGeometry(int screenW, int screenH, int hotbarY, int candidateCount,
+                                       float trayScale, int minLeft) {
         if (candidateCount <= 0 || screenW < 140 || screenH < 100) {
             return StripGeometry.EMPTY;
         }
@@ -231,21 +236,15 @@ public final class AppleInventoryPlayerStrip {
         boolean sharesRowWithTray = (top + STRIP_HEIGHT) >= trayTopThreshold;
         int rightReserve = sharesRowWithTray ? Math.round(88.0f * cleanTrayScale) : 10;
 
-        // Centered strip: left = (screenW - width)/2, right = (screenW + width)/2 <= screenW - rightReserve
-        int maxByTraySymmetry = 2 * Math.max(64, (screenW / 2) - rightReserve);
-        int maxOuterWidth = Math.max(124, Math.min(screenW - 20, maxByTraySymmetry));
-
-        int maxFullSlots = MAX_FULL_SLOTS;
-        while (maxFullSlots > MIN_FULL_SLOTS) {
-            int neededOverflowOuter = 2 * SCROLL_PAD_X + maxFullSlots * CARD_PITCH + (CARD_WIDTH / 2);
-            if (neededOverflowOuter <= maxOuterWidth) {
-                break;
-            }
-            maxFullSlots--;
-        }
-
+        // Keep the centered width until shifting right would cross the screen or stamp album.
+        int safeRight = screenW - rightReserve;
+        int centeredWidth = screenW - 2 * rightReserve;
+        int minWidth = CARD_WIDTH + 2 * SCROLL_PAD_X;
+        int maxOuterWidth = Math.min(screenW - 10, Math.max(minWidth, Math.min(centeredWidth, safeRight - minLeft)));
+        int overflowSlots = (maxOuterWidth - 2 * SCROLL_PAD_X - CARD_WIDTH / 2) / CARD_PITCH;
         int fullSpan = candidateCount * CARD_PITCH - CARD_GAP;
-        boolean scrollable = candidateCount > maxFullSlots || (fullSpan + 2 * PAD_X > maxOuterWidth);
+        boolean scrollable = candidateCount > MAX_FULL_SLOTS || fullSpan + 2 * PAD_X > maxOuterWidth;
+        int maxFullSlots = Mth.clamp(overflowSlots, 1, MAX_FULL_SLOTS);
 
         int outerWidth;
         int viewportWidth;
@@ -253,14 +252,15 @@ public final class AppleInventoryPlayerStrip {
             // N + 0.5 seat widths inside viewport, flanked by dedicated 12px arrow gutters outside scissor bounds
             int desiredViewportW = maxFullSlots * CARD_PITCH + (CARD_WIDTH / 2);
             outerWidth = Math.min(maxOuterWidth, desiredViewportW + 2 * SCROLL_PAD_X);
-            viewportWidth = Math.max(CARD_WIDTH + 8, outerWidth - 2 * SCROLL_PAD_X);
+            viewportWidth = outerWidth - 2 * SCROLL_PAD_X;
         } else {
+            maxFullSlots = Math.max(maxFullSlots, candidateCount);
             int minComfortableOuter = Math.min(maxOuterWidth, 164);
             outerWidth = Math.min(maxOuterWidth, Math.max(minComfortableOuter, fullSpan + 2 * PAD_X));
             viewportWidth = Math.max(fullSpan, outerWidth - 2 * PAD_X);
         }
 
-        int left = (screenW - outerWidth) / 2;
+        int left = Math.min(safeRight - outerWidth, Math.max(minLeft, (screenW - outerWidth) / 2));
         int vpLeft = left + (outerWidth - viewportWidth) / 2;
         int vpTop = top + HEADER_HEIGHT;
         int maxScrollPx = scrollable ? Math.max(0, fullSpan - viewportWidth) : 0;
@@ -499,19 +499,17 @@ public final class AppleInventoryPlayerStrip {
 
     /**
      * Scans {@code screen.children()}, hides legacy {@code 上一页 / 下一页} buttons, adopts all role target
-     * widgets, and solves the 50px strip geometry below {@code hotbarY}.
+     * widgets, and exposes the centered bounds for sizing the docket without feedback.
      *
      * @return true if the presence of role target widgets changed (requiring {@code refreshShopLayout()}).
      */
-    public boolean syncAndPrepare(
+    public boolean syncWidgets(
             Screen screen,
             Set<Object> coreExcludedWidgets,
             int hotbarY,
             float trayScale,
-            boolean pointerBlocked,
             boolean resting
     ) {
-        this.pointerBlocked = pointerBlocked;
         this.hoveredIndex = -1;
         this.hoveredSeat = null;
 
@@ -556,18 +554,35 @@ public final class AppleInventoryPlayerStrip {
             }
         }
 
+        geometry = layout(screen, hotbarY, trayScale, 0);
+        return hadRolePresence != hasRoleContent();
+    }
+
+    private StripGeometry layout(Screen screen, int hotbarY, float trayScale, int minLeft) {
+        int effectiveCount = adoptedWidgets.size();
+        if (effectiveCount > 0) {
+            return solveGeometry(screen.width, screen.height, hotbarY, effectiveCount, trayScale, minLeft);
+        } else if (activeHint != null) {
+            // Empty-roster hint state (e.g. Lust/Sloth/Doll Tailor with 0 current targets)
+            return solveEmptyHintGeometry(screen.width, screen.height, hotbarY, trayScale, minLeft);
+        }
+        return StripGeometry.EMPTY;
+    }
+
+    /** Apply the current paper pose and hotbar position before clamping scroll or hit-testing. */
+    public void prepareLayout(Screen screen, int hotbarY, float trayScale, boolean pointerBlocked,
+                              @Nullable AppleInventoryCrewDocket docket) {
+        this.pointerBlocked = pointerBlocked;
         long now = Util.getMillis();
         this.lastDt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.001f, 0.08f);
         this.lastFrameMs = now;
 
-        int effectiveCount = adoptedWidgets.size();
-        if (effectiveCount > 0) {
-            geometry = solveGeometry(screen.width, screen.height, hotbarY, effectiveCount, trayScale);
-        } else if (activeHint != null) {
-            // Empty-roster hint state (e.g. Lust/Sloth/Doll Tailor with 0 current targets)
-            geometry = solveEmptyHintGeometry(screen.width, screen.height, hotbarY, trayScale);
-        } else {
-            geometry = StripGeometry.EMPTY;
+        geometry = layout(screen, hotbarY, trayScale, 0);
+        if (geometry.visible() && docket != null) {
+            int minLeft = docket.stripAvoidMinLeft(geometry.top(), geometry.bottom());
+            if (minLeft > geometry.left()) {
+                geometry = layout(screen, hotbarY, trayScale, minLeft);
+            }
         }
 
         if (geometry.visible()) {
@@ -588,12 +603,11 @@ public final class AppleInventoryPlayerStrip {
         if (focusedIndex >= adoptedWidgets.size()) {
             focusedIndex = adoptedWidgets.isEmpty() ? -1 : adoptedWidgets.size() - 1;
         }
-
-        return hadRolePresence != hasRoleContent();
     }
 
-    private static StripGeometry solveEmptyHintGeometry(int screenW, int screenH, int hotbarY, float trayScale) {
-        StripGeometry base = solveGeometry(screenW, screenH, hotbarY, 4, trayScale);
+    private static StripGeometry solveEmptyHintGeometry(int screenW, int screenH, int hotbarY, float trayScale,
+                                                        int minLeft) {
+        StripGeometry base = solveGeometry(screenW, screenH, hotbarY, 4, trayScale, minLeft);
         if (!base.visible()) {
             return StripGeometry.EMPTY;
         }
@@ -854,11 +868,12 @@ public final class AppleInventoryPlayerStrip {
         if (prompt != null && !adoptedWidgets.isEmpty()) {
             String raw = cleanFormattingPrefix(prompt.getString());
             float promptScale = TicketArt.crispFor(raw, 0.78f);
-            float availPromptW = Math.max(36.0f, w - 16.0f - (counterW > 0 ? counterW + 8.0f : 0.0f));
-            int maxLogical = Math.max(12, (int) Math.floor(availPromptW / promptScale));
+            float availPromptW = w - 16.0f - (counterW > 0 ? counterW + 8.0f : 0.0f);
+            int maxLogical = (int) Math.floor(availPromptW / promptScale);
+            if (maxLogical < font.width("…")) return;
             String shown = raw;
             if (font.width(shown) > maxLogical) {
-                shown = font.plainSubstrByWidth(shown, Math.max(8, maxLogical - font.width("…"))) + "…";
+                shown = font.plainSubstrByWidth(shown, maxLogical - font.width("…")) + "…";
             }
             int promptInk = activeHint != null ? brightenHintInk(activeHintColor) : RailArt.CHAMPAGNE;
             int pipColor = activeHint != null ? GuiGeo.lerpColor(promptInk, RailArt.BRASS, 0.35f) : RailArt.BRASS;
@@ -1668,7 +1683,7 @@ public final class AppleInventoryPlayerStrip {
             int deficit = shop.balance < 100 ? (100 - shop.balance) : 0;
             boolean dimmed = cdSec > 0 || deficit > 0 || self.hasEffect(ModEffects.SAFE_TIME);
             return buildPlayerInfoSeat(target, readDisplayText(ew),
-                    false, false, cdSec, deficit, dimmed, null);
+                    false, false, cdSec, CoinDisplayApi.isMasked(self) ? 0 : deficit, dimmed, null);
         }
         if (widget instanceof ManipulatorPlayerWidget mpw && self != null) {
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.get(self);

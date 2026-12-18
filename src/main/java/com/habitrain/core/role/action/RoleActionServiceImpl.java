@@ -134,6 +134,11 @@ public final class RoleActionServiceImpl implements RoleActionApi {
         lastUseMs.entrySet().removeIf(e -> playerId.equals(e.getKey().playerId()) && now - e.getValue() > 600_000L);
     }
 
+    /** Keep rate and sequence windows intact when testing a skill again. */
+    public void resetPlayerCooldowns(UUID playerId) {
+        lastUseMs.keySet().removeIf(key -> playerId.equals(key.playerId()));
+    }
+
     /** Clears cooldown/rate/sequence state for one player's role on role assignment/loss. */
     public void clearCooldownsForRole(@Nullable UUID playerId, @Nullable RoleKey role) {
         if (playerId == null) {

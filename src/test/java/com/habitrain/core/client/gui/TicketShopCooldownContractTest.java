@@ -56,6 +56,10 @@ class TicketShopCooldownContractTest {
         assertFalse(renderItemCalls.stream().anyMatch(c -> c.endsWith("/GuiGraphics.renderItemDecorations")),
                 "renderItem must not call renderItemDecorations (which draws vanilla item usage cooldown wipe): " + renderItemCalls);
 
+        assertTrue(renderTooltipCalls.contains("io/wifi/starrailexpress/api/CoinDisplayApi.isMasked"),
+                "Check display permission before printing balance, projected funds or a shortfall");
+        assertTrue(renderTooltipCalls.stream().anyMatch(call -> call.endsWith("/TicketShopRenderer.canAfford")),
+                "Masked wallets still use the real price check");
         assertTrue(renderTooltipCalls.contains("io/wifi/starrailexpress/client/util/TMMItemTooltips.withShopTooltipContext"),
                 "renderTooltip must wrap item tooltip lookup in TMMItemTooltips.withShopTooltipContext");
         assertTrue(renderTooltipCalls.contains("io/wifi/starrailexpress/cca/SREPlayerShopComponent.getShopCooldownPercent"),

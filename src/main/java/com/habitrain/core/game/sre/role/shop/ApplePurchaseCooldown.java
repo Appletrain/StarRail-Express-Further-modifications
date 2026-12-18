@@ -20,6 +20,10 @@ public final class ApplePurchaseCooldown {
         return deadline - now;
     }
 
+    void clear(UUID player) {
+        deadlines.remove(player);
+    }
+
     public void recordPurchase(UUID player, long now) {
         deadlines.put(player, now + DURATION_TICKS);
     }

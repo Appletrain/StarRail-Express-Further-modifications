@@ -9,6 +9,7 @@ import com.habitrain.core.client.gui.TicketShopMotion.TooltipBox;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.math.Axis;
+import io.wifi.starrailexpress.api.CoinDisplayApi;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREPlayerMinigameTaskComponent;
 import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
@@ -1918,7 +1919,8 @@ public final class TicketShopRenderer {
         boolean compact = screenW < 540 || screenH < 310;
         boolean lowMotion = ClientVisualPreferences.isLightweightInventory();
 
-        int balance = resolveBalance(hoveredEntry);
+        boolean masked = hoveredEntry.currency() == ShopEntry.Currency.MONEY
+                && mc.player != null && CoinDisplayApi.isMasked(mc.player);
         int basePrice = hoveredPrice.base();
         int effectivePrice = hoveredPrice.effective();
         boolean affordable = canAfford(hoveredEntry, effectivePrice);
@@ -2014,16 +2016,22 @@ public final class TicketShopRenderer {
         }
 
         // Footer Row 2: Balance Comparison / Shortfall Alert
-        int shortfall = Math.max(0, effectivePrice - balance);
-        String shortfallLeft = !affordable
-                ? Component.translatable("inventory.habitrain_core.ticket.shop.shortfall",
-                String.valueOf(shortfall), glyph).getString()
-                : Component.translatable("inventory.habitrain_core.ticket.shop.balance_after",
-                String.valueOf(balance), glyph, String.valueOf(Math.max(0, balance - effectivePrice)), glyph).getString();
-        String shortfallRight = !affordable
-                ? Component.translatable("inventory.habitrain_core.ticket.shop.balance_now",
-                String.valueOf(balance), glyph).getString()
-                : "";
+        String shortfallLeft;
+        String shortfallRight = "";
+        if (masked) {
+            shortfallLeft = Component.translatable("inventory.habitrain_core.ticket.shop.balance_hidden").getString();
+        } else {
+            int balance = resolveBalance(hoveredEntry);
+            if (affordable) {
+                shortfallLeft = Component.translatable("inventory.habitrain_core.ticket.shop.balance_after",
+                        String.valueOf(balance), glyph, String.valueOf(Math.max(0, balance - effectivePrice)), glyph).getString();
+            } else {
+                shortfallLeft = Component.translatable("inventory.habitrain_core.ticket.shop.shortfall",
+                        String.valueOf(Math.max(0, effectivePrice - balance)), glyph).getString();
+                shortfallRight = Component.translatable("inventory.habitrain_core.ticket.shop.balance_now",
+                        String.valueOf(balance), glyph).getString();
+            }
+        }
 
         int catTagW = font.width(typeCategory) + 8;
         int maxTitleBudget = Math.max(48, maxWrapW - 14 - catTagW - 6);

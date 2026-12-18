@@ -24,17 +24,22 @@ public final class HabiAdminItems {
     public static final Item SCENE_CONFIGURATOR = new SceneConfiguratorItem(
             new Item.Properties().stacksTo(1).rarity(Rarity.EPIC));
 
+    public static final Item ROLE_TESTER = new RoleTesterItem(
+            new Item.Properties().stacksTo(1).rarity(Rarity.EPIC));
+
     private HabiAdminItems() {}
 
     public static void init() {
         com.habitrain.core.scene.block.SettlementSummaryBoard.register();
         Registry.register(BuiltInRegistries.ITEM, SCENE_CONFIGURATOR_ID, SCENE_CONFIGURATOR);
+        Registry.register(BuiltInRegistries.ITEM, HabiTrainCore.id("role_tester"), ROLE_TESTER);
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, ITEMS_TAB_ID,
                 FabricItemGroup.builder()
                         .title(Component.translatable("itemGroup.habitrain_core.items"))
                         .icon(() -> SCENE_CONFIGURATOR.getDefaultInstance())
                         .displayItems((parameters, entries) -> {
                             entries.accept(SCENE_CONFIGURATOR);
+                            entries.accept(ROLE_TESTER);
                             entries.accept(com.habitrain.core.scene.block.SettlementSummaryBoard.ITEM);
                             // The lottery mod is optional for core. Resolve its item only when
                             // the creative tab is populated, after mod item registration.

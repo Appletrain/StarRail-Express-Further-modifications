@@ -30,6 +30,13 @@ public final class C2SReceiverRegistrar {
     }
 
     public static void init() {
+        ServerPlayNetworking.registerGlobalReceiver(RoleTesterPackets.Request.TYPE, (request, context) ->
+                runOnServer(context.server(), () -> {
+                    var player = context.player();
+                    if (C2SRateLimiter.tryAcquire(player.getUUID(), "role_tester", 100)) {
+                        com.habitrain.core.game.sre.testing.RoleTester.handle(player, request);
+                    }
+                }));
         ServerPlayNetworking.registerGlobalReceiver(
                 com.habitrain.core.network.replay.ReplayBoardSettingsPackets.Save.TYPE, (payload, context) ->
                         runOnServer(context.server(), () ->

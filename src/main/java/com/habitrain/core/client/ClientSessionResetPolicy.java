@@ -25,6 +25,10 @@ public final class ClientSessionResetPolicy {
 
     private ClientSessionResetPolicy() {}
 
+    public static void resetInventory() {
+        com.habitrain.core.client.gui.SpatialInventoryController.reset();
+    }
+
     public static boolean clearEspCachesOnJoin(boolean integratedHost) {
         return false;
     }
@@ -51,6 +55,7 @@ public final class ClientSessionResetPolicy {
      * Resets transient round UI controllers cleanly without touching server-authoritative state.
      */
     public static void resetRoundControllers(boolean matchFinished) {
+        resetInventory();
         RoundWelcomeHudRenderer.clear();
         RoundStartRelayController.reset();
         BlackoutChoreographyController.resetSessionState();

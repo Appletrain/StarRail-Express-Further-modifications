@@ -83,6 +83,11 @@ public final class SnakeFruitService {
         return cooldown == null ? 0 : cooldown.remainingTicks(player.getUUID(), level.getGameTime());
     }
 
+    public static void clearPurchaseCooldown(ServerPlayer player) {
+        var cooldown = PURCHASES.get(player.serverLevel());
+        if (cooldown != null) cooldown.clear(player.getUUID());
+    }
+
     public static void recordApplePurchase(Player player) {
         if (player.level() instanceof ServerLevel level) {
             PURCHASES.computeIfAbsent(level, ignored -> new ApplePurchaseCooldown())

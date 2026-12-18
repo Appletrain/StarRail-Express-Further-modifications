@@ -63,6 +63,7 @@ final class StampArt {
 
     private static final Wire3D.View ICON_VIEW = new Wire3D.View();
     private static final Wire3D.Style ICON_STYLE = new Wire3D.Style(RailArt.BRASS_LIGHT, 0.55f, 1.8f, 0.16f, 0.45f);
+    private static final Wire3D.Style TICKET_ICON = new Wire3D.Style(0xFFFFDC92, .73f, 1.45f, .09f, .62f);
     private static final Wire3D.Style ICON_STYLE_VOID = new Wire3D.Style(0xFFB8B8C0, 0.5f, 1.4f, 0.08f, 0.45f);
     private static final Wire3D.Style ICON_STYLE_LIGHT = new Wire3D.Style(INK_LIGHT, 0.55f, 0, 0, 0.35f);
     private static final Component HABI = Component.literal("HABI");
@@ -120,7 +121,7 @@ final class StampArt {
      * @param k           pose 上已有的缩放（用于把文字缩放取整到屏幕像素）
      */
     static void draw(GuiGraphics g, Font font, Face face, float w, float h, boolean labelBottom, float iconYaw,
-                     float glow, float alpha, int seed, float k, Cache cache, boolean lightweight) {
+                     float glow, float alpha, int seed, float k, Cache cache, boolean lightweight, boolean spatial) {
         if (alpha <= 0.01f) {
             return;
         }
@@ -135,7 +136,7 @@ final class StampArt {
         float bandTop = labelBottom ? py1 - bandH : py0;
         float iconAreaH = labelBottom ? (bandTop - py0) : (py1 - bandTop - bandH);
         float iconCx = w / 2.0f;
-        float ovalRx = (px1 - px0) * 0.34f;
+        float ovalRx = (px1 - px0) * (spatial ? .37f : .34f);
         float ovalRy = Math.min(ovalRx * 0.96f, Math.max(6.5f, (iconAreaH - 5.2f) * 0.44f));
         // 将椭圆画框与线框图标中心向露在车票外侧的那一端偏移约 4 DU，确保静止露头态图标 100% 完整可见、绝不被票沿腰斩
         float iconCy = labelBottom
@@ -157,13 +158,13 @@ final class StampArt {
             perforated(geo, w, h, tooth, PAPER_TOP, PAPER_BOTTOM, lightweight);
             // 色块 + 凹版细线
             geo.rectV(px0, py0, px1, py1, TicketArt.fade(ink.top, alpha), TicketArt.fade(ink.bottom, alpha));
-            for (float y = py0 + 1.2f; !lightweight && y < py1; y += 1.6f) {
+            for (float y = py0 + 1.2f; !lightweight && !spatial && y < py1; y += 1.6f) {
                 geo.rect(px0, y, px1, y + 0.35f, RailArt.a(0xFFFFFFFF, 0.06f * alpha));
             }
             // 标签条
-            geo.rect(px0, bandTop, px1, bandTop + bandH, RailArt.a(0xFF000000, 0.32f * alpha));
+            geo.rect(px0, bandTop, px1, bandTop + bandH, RailArt.a(0xFF000000, (spatial ? .49f : .32f) * alpha));
             // 画框：CHAMFER_INSET_K 斜接内细线 + 椭圆
-            int frame = TicketArt.fade(INK_LIGHT, alpha * 0.75f);
+            int frame = TicketArt.fade(INK_LIGHT, alpha * (spatial ? .42f : .75f));
             float innerIn = 1.1f;
             NocturnalMotion.drawMiteredChamferRing(geo,
                     px0 + innerIn, py0 + innerIn,
@@ -183,6 +184,12 @@ final class StampArt {
         alpha = opacity;
         cache.paper.draw(g, alpha, false);
 
+        if (spatial && glow > .01f && !face.locked) {
+            GuiGeo trim = GuiGeo.begin(g);
+            trim.outline(RailArt.chamfer(2, 2, w - 4, h - 4, 2), 2.2f, RailArt.a(0xFFFFB443, glow * alpha));
+            trim.outline(RailArt.chamfer(3, 3, w - 6, h - 6, 2), .8f, RailArt.a(0xFFFFF1BB, glow * alpha));
+            trim.end();
+        }
         // 线框图标
         if (lightweight) {
             drawLightSelection(g, w, h, glow, alpha);
@@ -192,9 +199,9 @@ final class StampArt {
             if (glow > 0.01f && !face.locked) {
                 glowGeo.softGlow(iconCx, iconCy, ovalRx * 1.4f, ovalRy * 1.4f, RailArt.BRASS_LIGHT, Math.round(70 * glow * alpha));
             }
-            float iconR = Math.min(ovalRx, ovalRy) * 0.78f;
+            float iconR = Math.min(ovalRx, ovalRy) * (spatial ? .89f : .78f);
             ICON_VIEW.orient(iconYaw, -0.42f, 0.0f).origin(0, 0, 0).at(iconCx, iconCy, iconR, 6.0f, 1.2f);
-            Wire3D.draw(glowGeo, face.icon.mesh(), ICON_VIEW, face.locked ? ICON_STYLE_VOID : ICON_STYLE,
+            Wire3D.draw(glowGeo, face.icon.mesh(), ICON_VIEW, face.locked ? ICON_STYLE_VOID : spatial ? TICKET_ICON : ICON_STYLE,
                     alpha * (face.locked ? 0.55f : 0.85f + 0.15f * glow), 1.0f, seed);
             glowGeo.end();
         }
@@ -215,12 +222,14 @@ final class StampArt {
                 textTop += lineH;
             }
         }
-        float tiny = crispDu("00", 0.5f, k);
-        float numberY = labelBottom ? py0 + 1.8f : py1 - 1.8f - 8.0f * tiny;
-        TicketArt.drawScaled(g, font, face.numberText, px0 + 2.0f, numberY, tiny,
-                TicketArt.fade(INK_LIGHT, alpha * 0.9f));
-        TicketArt.drawRight(g, font, HABI, px1 - 2.0f, numberY, tiny,
-                TicketArt.fade(INK_LIGHT, alpha * 0.58f));
+        if (!spatial) {
+            float tiny = crispDu("00", 0.5f, k);
+            float numberY = labelBottom ? py0 + 1.8f : py1 - 1.8f - 8.0f * tiny;
+            TicketArt.drawScaled(g, font, face.numberText, px0 + 2.0f, numberY, tiny,
+                    TicketArt.fade(INK_LIGHT, alpha * 0.9f));
+            TicketArt.drawRight(g, font, HABI, px1 - 2.0f, numberY, tiny,
+                    TicketArt.fade(INK_LIGHT, alpha * 0.58f));
+        }
 
         if (face.restricted) {
             opBadge(g, font, w - 7.6f, labelBottom ? h - 8.2f : 8.2f, alpha, k);

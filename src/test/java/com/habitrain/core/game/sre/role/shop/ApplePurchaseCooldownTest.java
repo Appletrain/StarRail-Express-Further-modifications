@@ -35,5 +35,8 @@ class ApplePurchaseCooldownTest {
         cooldown.recordPurchase(second, 200);
         assertEquals(2300, cooldown.remainingTicks(first, 200));
         assertEquals(2400, cooldown.remainingTicks(second, 200));
+        cooldown.clear(first);
+        assertEquals(0, cooldown.remainingTicks(first, 201));
+        assertEquals(2399, cooldown.remainingTicks(second, 201));
     }
 }

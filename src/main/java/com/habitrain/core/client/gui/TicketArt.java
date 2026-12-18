@@ -913,7 +913,8 @@ public final class TicketArt {
     /**
      * 把文字缩放取整到「每个字形像素占整数个屏幕像素」，避免非整数缩放下像素字发虚。
      */
-    private static double safeGuiScale() {
+    static double safeGuiScale() {
+        if (SpatialInventoryFbo.captureScale() > 0) return SpatialInventoryFbo.captureScale();
         Minecraft mc = Minecraft.getInstance();
         return (mc == null || mc.getWindow() == null) ? 0.0 : mc.getWindow().getGuiScale();
     }

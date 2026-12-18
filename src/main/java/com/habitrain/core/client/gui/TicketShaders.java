@@ -18,6 +18,7 @@ import net.minecraft.resources.ResourceLocation;
 public final class TicketShaders {
     private static ShaderInstance paper;
     private static ShaderInstance ghost;
+    private static ShaderInstance portrait;
     private static ShaderInstance archiveMaterial;
     private static ShaderInstance archiveLamp;
     private static ShaderInstance archiveItem;
@@ -35,7 +36,12 @@ public final class TicketShaders {
             context.register(id("archive_lamp"), DefaultVertexFormat.BLOCK, program -> archiveLamp = program);
             context.register(id("archive_item"), DefaultVertexFormat.BLOCK, program -> archiveItem = program);
             context.register(id("ticket_ghost"), DefaultVertexFormat.POSITION_TEX_COLOR, program -> ghost = program);
+            context.register(id("ticket_portrait"), DefaultVertexFormat.POSITION_TEX, program -> portrait = program);
         });
+    }
+
+    static ShaderInstance portrait() {
+        return portrait;
     }
 
     static ShaderInstance archiveMaterial() {

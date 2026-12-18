@@ -21,6 +21,19 @@ class GreedPouchItemTest {
     }
 
     @Test
+    void reporterNotesDoNotRequireTheftAndOtherPaperRestrictionsRemain() {
+        assertTrue(GreedPouchItem.isReporterNote("trainmurdermystery:note"));
+        assertTrue(GreedPouchItem.isReporterNote("wathe:note"));
+        assertFalse(GreedPouchItem.isReporterNote("noellesroles:honored_note"));
+        assertFalse(GreedPouchItem.isReporterNote("noellesroles:giant_note"));
+        assertFalse(GreedPouchItem.isReporterNote("other:note"));
+        var paper = new ItemStack(Items.PAPER);
+        assertFalse(GreedPouchItem.canStore(paper));
+        GreedPouchItem.markStolenByThief(paper);
+        assertTrue(GreedPouchItem.canStore(paper));
+    }
+
+    @Test
     void pepperSprayIsAToolEvenForSavedStacksWithLegacyFoodData() {
         var honey = new ItemStack(Items.HONEY_BOTTLE);
         var spray = HabiRoleItems.createPepperSpray();

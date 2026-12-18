@@ -91,6 +91,48 @@ class AppleInventoryPlayerStripTest {
     }
 
     @Test
+    void expandedDocketShiftsStripBeforeReducingSeatsAndKeepsLastTargetReachable() {
+        for (int sw : new int[]{320, 360, 427, 480, 640}) {
+            int sh = 270;
+            int hotbarY = 142;
+            float trayScale = TicketUiGeometry.scale(sw, sh, 3.0, 1.4f);
+            StripGeometry centered = AppleInventoryPlayerStrip.solveGeometry(sw, sh, hotbarY, 19, trayScale);
+            var docket = AppleInventoryCrewDocket.solveDocketBounds(sw, sh, 3.0, (sw - 176) / 2,
+                    hotbarY, Integer.MAX_VALUE, centered.left(), true, 5, 3);
+            var open = AppleInventoryCrewDocket.solvePaperPose(docket, 1, 0, false);
+            assertEquals(0, AppleInventoryCrewDocket.solveStripAvoidMinLeft(docket, open,
+                    docket.docketY() + docket.docketH(), sh));
+            for (float slide : new float[]{0.25f, 0.5f, 0.75f, 1.0f}) {
+                var pose = AppleInventoryCrewDocket.solvePaperPose(docket, slide, 0, true);
+                int minLeft = AppleInventoryCrewDocket.solveStripAvoidMinLeft(docket, pose,
+                        centered.top(), centered.bottom());
+                StripGeometry strip = AppleInventoryPlayerStrip.solveGeometry(sw, sh, hotbarY, 19, trayScale, minLeft);
+                assertTrue(strip.left() >= minLeft);
+                assertTrue(strip.right() <= sw - 10);
+                if (minLeft <= centered.left()) assertEquals(centered, strip);
+                if (slide == 1.0f && sw <= 480) {
+                    assertTrue(strip.left() > centered.left());
+                    assertTrue(strip.left() > docket.docketX() + docket.docketW());
+                    if (sw == 480) assertEquals(centered.width(), strip.width());
+                    if (sw <= 427) assertTrue(strip.width() < centered.width());
+                }
+                int lastX = strip.cardScreenX(18, strip.maxScrollPx());
+                assertEquals(strip.viewportRight(), lastX + AppleInventoryPlayerStrip.CARD_WIDTH);
+                assertTrue(strip.containsInViewport(lastX, strip.viewportTop()));
+            }
+        }
+    }
+
+    @Test
+    void narrowRowReservesStampAlbumEvenWhenFewerThanThreeSeatsFit() {
+        StripGeometry strip = AppleInventoryPlayerStrip.solveGeometry(320, 240, 142, 19, 0.75f, 160);
+        assertTrue(strip.left() >= 160);
+        assertTrue(strip.right() <= 320 - Math.round(86 * 0.75f));
+        assertTrue(strip.viewportWidth() >= AppleInventoryPlayerStrip.CARD_WIDTH);
+        assertTrue(strip.scrollable());
+    }
+
+    @Test
     void proximitySnapAndExponentialDampingBehaveDeterministically() {
         int maxScroll = 250;
         // Magnetic ends

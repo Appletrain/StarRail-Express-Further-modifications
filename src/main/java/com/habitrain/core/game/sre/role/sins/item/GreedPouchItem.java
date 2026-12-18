@@ -115,7 +115,8 @@ public final class GreedPouchItem {
         String itemId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
         // Explicit exclusions also apply to items carrying the thief provenance marker.
         if (itemId.equals("supplementaries:bubble_blower") || itemId.equals("supplementaries:flute")) return false;
-        if (isStolenByThief(stack)) return true;
+        // Reporter text lives on SREPlayerNoteComponent, not on the note stack.
+        if (isStolenByThief(stack) || isReporterNote(itemId)) return true;
         var item = stack.getItem();
         if (item instanceof io.wifi.starrailexpress.content.item.KeyItem
                 || item instanceof io.wifi.starrailexpress.content.item.NoteItem
@@ -125,6 +126,10 @@ public final class GreedPouchItem {
         if (path.equals("key") || path.endsWith("_key") || path.equals("letter")
                 || path.equals("note")) return false;
         return !HabiRoleItems.isFoodOrDrink(stack);
+    }
+
+    static boolean isReporterNote(String itemId) {
+        return itemId.equals("trainmurdermystery:note") || itemId.equals("wathe:note");
     }
 
     public static boolean isStolenByThief(@Nullable ItemStack stack) {

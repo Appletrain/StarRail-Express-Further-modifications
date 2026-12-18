@@ -106,7 +106,7 @@ public final class GreedComponent implements RoleComponent, ServerTickingCompone
         }
         ResourceLocation id = BuiltInRegistries.ITEM.getKey(actualItem.getItem());
         if (id == null) return false;
-        String itemId = id.toString();
+        String itemId = CollectionKind.of(id.toString());
         if (collectedTypeIds.contains(itemId)) return false;
         ItemStack stored = actualItem.copyWithCount(1);
         ItemStack pouch = findOwnPouch(self);
@@ -177,7 +177,7 @@ public final class GreedComponent implements RoleComponent, ServerTickingCompone
         storedItems.clear();
         storedItems.addAll(reconciled.storedItems());
         collectedTypeIds.clear();
-        collectedTypeIds.addAll(reconciled.collectedTypeIds());
+        for (String id : reconciled.collectedTypeIds()) collectedTypeIds.add(CollectionKind.of(id));
         pouchGiven = reconciled.pouchGiven();
         collectionComplete = reconciled.collectionComplete();
         estateDistributed = reconciled.estateDistributed();
@@ -571,14 +571,17 @@ public final class GreedComponent implements RoleComponent, ServerTickingCompone
         for (ItemStack stack : actualVisible) addStoredById(nextStoredById, stack);
 
         int before = collectedTypeIds.size();
-        Set<String> next = new HashSet<>(nextStoredById.keySet());
+        // Keep physical stacks distinct. A photo and a stack of photos score only once.
+        Set<String> next = new HashSet<>();
+        for (String id : nextStoredById.keySet()) next.add(CollectionKind.of(id));
         List<ItemStack> nextStored = new ArrayList<>(nextStoredById.values());
 
         // Detect newly added kinds vs previous set for feedback.
         Set<String> newly = new HashSet<>(next);
         newly.removeAll(collectedTypeIds);
 
-        boolean changed = !next.equals(collectedTypeIds);
+        boolean changed = !next.equals(collectedTypeIds)
+                || !nextStoredById.keySet().equals(itemIds(storedItems));
         if (!changed) return;
 
         collectedTypeIds.clear();
@@ -723,12 +726,20 @@ public final class GreedComponent implements RoleComponent, ServerTickingCompone
         // 忽略旧版残留；JOIN/init 会 clear 后再按本局角色初始化。
     }
 
+    static final class CollectionKind {
+        private CollectionKind() {}
+
+        static String of(String itemId) {
+            return "exposure:stacked_photographs".equals(itemId) ? "exposure:photograph" : itemId;
+        }
+    }
+
     private void rebuildCollectedTypes() {
         collectedTypeIds.clear();
         for (ItemStack stack : storedItems) {
             if (!GreedPouchItem.canStore(stack)) continue;
             ResourceLocation id = BuiltInRegistries.ITEM.getKey(stack.getItem());
-            if (id != null) collectedTypeIds.add(id.toString());
+            if (id != null) collectedTypeIds.add(CollectionKind.of(id.toString()));
         }
     }
 

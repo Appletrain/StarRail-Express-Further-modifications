@@ -922,8 +922,23 @@ public final class AppleInventoryCrewDocket {
         if (docketBottom <= TicketShopLayout.TOP_MARGIN - 4 || docketTop >= baseShop.hotbarTop() + 4) {
             return 0;
         }
-        int gap = Math.max(8, Math.round(10.0f * geo.uiScale()));
-        return geo.docketX() + geo.docketW() + gap;
+        return geo.docketX() + geo.docketW() + avoidanceGap(geo);
+    }
+
+    private static int avoidanceGap(DocketGeometry geo) {
+        return Math.max(8, Math.round(10.0f * geo.uiScale()));
+    }
+
+    static int solveStripAvoidMinLeft(DocketGeometry geo, PaperPose pose, int top, int bottom) {
+        if (!geo.visible()) return 0;
+        int[] visible = solveVisibleScreenBounds(pose, geo.docketW(), geo.docketH());
+        if (visible[2] == 0 || visible[1] >= bottom || visible[1] + visible[3] <= top) return 0;
+        return visible[0] + visible[2] + avoidanceGap(geo);
+    }
+
+    int stripAvoidMinLeft(int top, int bottom) {
+        return isActive() && drawerSlide > 0.0f
+                ? solveStripAvoidMinLeft(geometry, currentPaperPose(), top, bottom) : 0;
     }
 
     /** 局部纸面空间内的词条命中矩形。 */
