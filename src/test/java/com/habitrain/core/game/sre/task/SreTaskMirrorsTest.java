@@ -58,7 +58,7 @@ class SreTaskMirrorsTest {
     }
 
     /**
-     * 派发池排除清单（{@code GenerateTaskMixin}）与配置页归组清单（{@code ModeTasksPage}）
+     * 派发池排除清单（{@code CoreTaskGeneration}）与配置页归组清单（{@code ModeTasksPage}）
      * 都必须<b>派生</b>自本表，而不是各自维护一份字面量。
      *
      * <p>用常量池扫描而不是反射：{@code ModeTasksPage} 是客户端类，测试运行时不应加载它。
@@ -66,7 +66,7 @@ class SreTaskMirrorsTest {
      */
     @Test
     void bothConsumerListsDeriveFromTheMirrorTable() {
-        assertReferencesMirrorTable("com/habitrain/core/game/sre/mixin/GenerateTaskMixin.class");
+        assertReferencesMirrorTable("com/habitrain/core/game/sre/task/CoreTaskGeneration.class");
         assertReferencesMirrorTable("com/habitrain/core/client/gui/menu/page/ModeTasksPage.class");
     }
 
@@ -86,7 +86,7 @@ class SreTaskMirrorsTest {
     @Test
     void consumersNoLongerHardcodeTheVanillaTaskIdList() {
         for (String resourcePath : new String[] {
-                "com/habitrain/core/game/sre/mixin/GenerateTaskMixin.class",
+                "com/habitrain/core/game/sre/task/CoreTaskGeneration.class",
                 "com/habitrain/core/client/gui/menu/page/ModeTasksPage.class"}) {
             String pool;
             try (InputStream in = SreTaskMirrorsTest.class.getClassLoader().getResourceAsStream(resourcePath)) {

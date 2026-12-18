@@ -9,7 +9,7 @@ import com.habitrain.core.api.role.v2.behavior.RoleHooks;
 import com.habitrain.core.api.role.v2.behavior.RoleInteractionHooks;
 import com.habitrain.core.api.role.v2.behavior.RoleScope;
 import com.habitrain.core.api.role.v2.definition.PatchPriority;
-import com.habitrain.core.network.C2SRateLimiter;
+import com.habitrain.core.api.network.C2SRateLimiter;
 import com.habitrain.core.network.replay.VisualTape;
 import com.habitrain.core.role.behavior.RoleEventDispatcher;
 import com.habitrain.core.role.behavior.RoleHookRegistry;

@@ -98,15 +98,15 @@ public final class HabiLoadingFramePumper {
     }
 
     /** Caps catch-up {@code clientTick()} loops from 10 to 1 while a Kinetic loading screen/overlay is visible. */
-    public static int capCatchupTicks(@Nullable Minecraft mc, int vanillaMax, int pendingTicks) {
+    public static int catchupLimit(@Nullable Minecraft mc, int vanillaMax) {
         if (mc != null && mc.isSameThread() && HabiKineticUiController.isKineticLoadingEnabled()) {
             boolean bootOverlay = mc.getOverlay() instanceof LoadingOverlay;
             boolean worldEntryScreen = isActiveWorldEntryScreen(mc.screen);
             if (shouldCapCatchupTicksForState(true, bootOverlay, worldEntryScreen)) {
-                return Math.min(1, pendingTicks);
+                return Math.min(1, vanillaMax);
             }
         }
-        return Math.min(vanillaMax, pendingTicks);
+        return vanillaMax;
     }
 
     // ── Off-Thread WorldLoader & managedBlock Frame Pumping ──────────────────
@@ -189,19 +189,19 @@ public final class HabiLoadingFramePumper {
     // ── Minecraft#doWorldLoad Spin & Double-Sleep Fixes ──────────────────────
 
     /** Replaces {@code Thread.yield()} in {@code Minecraft#doWorldLoad}'s {@code progressListener == null} loop. */
-    public static void onDoWorldLoadProgressYield(@Nullable Minecraft mc) {
+    public static boolean pumpWorldLoadSpin(@Nullable Minecraft mc) {
         if (mc != null && canPumpWorldEntry(mc)) {
             long now = System.nanoTime();
             if (shouldPumpNow(now, lastPumpNanos, PUMP_INTERVAL_NANOS)) {
                 if (pumpRenderOnlyFrame(mc)) {
                     HabiLoadingPerfMonitor.getInstance().recordWorldLoadSpinPump();
-                    return;
+                    return true;
                 }
             }
             LockSupport.parkNanos(1_000_000L);
-            return;
+            return true;
         }
-        Thread.yield();
+        return false;
     }
 
     /** Records the start timestamp of {@code runTick(false)} inside {@code Minecraft#doWorldLoad}. */
@@ -213,7 +213,7 @@ public final class HabiLoadingFramePumper {
      * Replaces the unconditional {@code Thread.sleep(16L)} inside {@code Minecraft#doWorldLoad},
      * avoiding double-waiting on VSync / FPS-limited frames while still pacing uncapped frames.
      */
-    public static void onDoWorldLoadSleep(@Nullable Minecraft mc, long requestedMs) throws InterruptedException {
+    public static long worldLoadSleepMillis(@Nullable Minecraft mc, long requestedMs) {
         if (mc != null && mc.isSameThread() && mc.isRunning()
                 && HabiKineticUiController.isKineticLoadingEnabled()
                 && HabiWorldEntrySession.getInstance().isActive()) {
@@ -225,12 +225,9 @@ public final class HabiLoadingFramePumper {
             if (savedMs > 0L) {
                 HabiLoadingPerfMonitor.getInstance().recordWorldLoadSleepSaved(savedMs);
             }
-            if (remainingMs > 0L) {
-                Thread.sleep(remainingMs);
-            }
-            return;
+            return remainingMs;
         }
-        Thread.sleep(requestedMs);
+        return requestedMs;
     }
 
     /** Notes when a normal frame finished rendering so pumping waits a full frame interval. */

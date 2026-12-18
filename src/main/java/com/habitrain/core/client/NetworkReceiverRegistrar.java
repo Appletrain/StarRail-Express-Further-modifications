@@ -56,6 +56,9 @@ public class NetworkReceiverRegistrar {
     }
 
     private void registerReceivers() {
+        ClientPlayNetworking.registerGlobalReceiver(com.habitrain.core.network.RoleTesterPackets.Open.TYPE,
+                (payload, ctx) -> executeIfConnected(ctx, () -> ctx.client().setScreen(
+                        new com.habitrain.core.client.gui.RoleTesterScreen(payload))));
         com.habitrain.core.scene.client.replay.ReplayVisualClient.register();
         ClientPlayNetworking.registerGlobalReceiver(
                 com.habitrain.core.network.replay.ReplayBoardSettingsPackets.Result.TYPE, (payload, context) ->
@@ -339,8 +342,9 @@ public class NetworkReceiverRegistrar {
                             } catch (Throwable ignored) {
                                 return;
                             }
-                            if (ctx.client().screen instanceof com.habitrain.core.client.gui.SlothSleepRosterView view) {
-                                view.habitrain$setSleepTargets(payload.entries());
+                            if (ctx.client().screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen screen) {
+                                screen.findPanel(com.habitrain.core.client.gui.SlothSleepRosterView.class)
+                                        .ifPresent(view -> view.habitrain$setSleepTargets(payload.entries()));
                             }
                         }));
 

@@ -304,16 +304,15 @@ class Round04TicketShopMotionTest {
     }
 
     @Test
-    void ticketShopItemMixinEliminatesRaw0xE0100010FallbackBoxAndHooksClickCallback() throws Exception {
-        Path mixinSource = Path.of("src/main/java/com/habitrain/core/client/mixin/TicketShopItemMixin.java");
-        if (Files.isRegularFile(mixinSource)) {
-            String src = Files.readString(mixinSource, StandardCharsets.UTF_8);
-            assertFalse(src.contains("0xE0100010"),
-                    "TicketShopItemMixin must not render raw 0xE0100010 fallback tooltip boxes");
-            assertTrue(src.contains("AppleShopPriceDisplay.renderClassicPricePill("),
-                    "TicketShopItemMixin must delegate classic price display to AppleShopPriceDisplay.renderClassicPricePill");
-            assertTrue(src.contains("habitrain$onShopItemPressed("),
-                    "TicketShopItemMixin must forward StoreItemWidget presses to TicketShopRenderer.ScreenAccess");
-        }
+    void ticketShopItemEliminatesRaw0xE0100010FallbackBoxAndHooksClickCallback() throws Exception {
+        Path screenSource = Path.of("src/main/java/com/habitrain/core/client/gui/TicketShopItem.java");
+        assertTrue(Files.isRegularFile(screenSource));
+        String src = Files.readString(screenSource, StandardCharsets.UTF_8);
+        assertFalse(src.contains("0xE0100010"),
+                "TicketShopItem must not render raw 0xE0100010 fallback tooltip boxes");
+        assertTrue(src.contains("AppleShopPriceDisplay.renderClassicPricePill("),
+                "TicketShopItem must delegate classic price display to AppleShopPriceDisplay.renderClassicPricePill");
+        assertTrue(src.contains("habitrain$onShopItemPressed("),
+                "TicketShopItem must forward StoreItemWidget presses to TicketShopRenderer.ScreenAccess");
     }
 }

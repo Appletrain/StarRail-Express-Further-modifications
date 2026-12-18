@@ -499,7 +499,7 @@ public final class ReplayAudioSelfTest {
         if (!cancelledExport.cancelled()) {
             if (!cancelledExport.running()) throw new IllegalStateException("Third export stopped before cancellation");
             if (cancelledExport.displayProgress() < 0.05) return;
-            Screen inventory = new LimitedInventoryScreen(mc.player);
+            Screen inventory = LimitedInventoryScreen.create(mc.player);
             Screen records = new MatchRecordsScreen(inventory);
             Screen history = ReplayHistoryScreen.open(records, testRoundId.toString(), false);
             mc.setScreen(new ReplayExportScreen(history, testRoundId));

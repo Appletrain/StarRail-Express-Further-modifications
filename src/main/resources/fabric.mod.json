@@ -13,8 +13,8 @@
     "license": "GPL-3.0",
     "icon": "assets/habitrain_core/icon.png",
     "environment": "*",
+    "accessWidener": "habitrain_core.accesswidener",
     "entrypoints": {
-        "mixinsquared": ["com.habitrain.core.mixin.HabiUpstreamUiMixinCanceller"],
         "main": ["com.habitrain.core.HabiTrainCore"],
         "client": ["com.habitrain.core.client.HabiTrainCoreClient"],
         "modmenu": ["com.habitrain.core.client.gui.ModMenuIntegration"],
@@ -49,7 +49,6 @@
     "mixins": [
         "habitrain_core.mixins.json",
         "habitrain_core.rest_area.mixins.json",
-        "habitrain_core.guards.mixins.json",
         { "config": "habitrain_core.client.mixins.json", "environment": "client" }
     ],
     "depends": {
@@ -57,7 +56,8 @@
         "minecraft": "~1.21.1",
         "java": ">=21",
         "fabric-api": "*",
-        "starrailexpress": ">=5.0.0",
+        "starrailexpress": ">=5.1.0",
+        "starrailexpress_coin_api": "*",
         "playeranimator": ">=2.0.4",
         "datasync_minecraft": ">=0.10.2",
         "cardinal-components-base": ">=6.1.3",

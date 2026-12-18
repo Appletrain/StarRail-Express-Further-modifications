@@ -1,26 +1,26 @@
 package com.habitrain.core.game.sre.role.sins.component;
 
-import com.habitrain.core.game.sre.mixin.LustDeathPenaltyMixin;
-import net.minecraft.core.HolderLookup;
+import io.wifi.starrailexpress.contract.combat.IdentityRestrictions;
 import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class LustRestrictionSyncTest {
-    private static final class Fixture extends LustDeathPenaltyMixin {
-        private int syncs;
-        @Override public void sync() { syncs++; }
+    private static final String SOURCE = LustRestrictionService.SYNC_KEY;
+
+    private static final class Fixture {
+        int syncs;
+        final IdentityRestrictions flags = new IdentityRestrictions(() -> syncs++);
+        Fixture() { IdentityRestrictions.register(SOURCE); }
     }
 
     @Test void unchangedReconciliationSendsNoRepeatedPackets() {
         var server = new Fixture();
-        server.habitrain$setLustIdentityHidden(true);
-        for (int i = 0; i < 300; i++) server.habitrain$setLustIdentityHidden(true);
+        server.flags.set(SOURCE, true);
+        for (int i = 0; i < 300; i++) server.flags.set(SOURCE, true);
         assertEquals(1, server.syncs);
-        server.habitrain$setLustIdentityHidden(false);
+        server.flags.set(SOURCE, false);
         assertEquals(2, server.syncs);
     }
 
@@ -31,40 +31,24 @@ class LustRestrictionSyncTest {
         packet.putLong("penaltyExpiry", 900);
         packet.putBoolean("chatEnabled", false);
         CompoundTag before = packet.copy();
-        server.habitrain$setLustIdentityHidden(true);
-        write(server, packet);
-        read(client, packet);
-        assertTrue(combined(client, false));
-        server.habitrain$setLustIdentityHidden(false);
-        write(server, packet);
-        read(client, packet);
-        assertFalse(combined(client, false));
-        assertTrue(combined(client, true), "Conspirator/timer/camera penalties still control the same visibility gate");
-        packet.remove(LustIdentityRestriction.SYNC_KEY);
+        server.flags.set(SOURCE, true);
+        server.flags.write(packet);
+        client.flags.read(packet);
+        assertTrue(client.flags.hidden(false));
+        server.flags.set(SOURCE, false);
+        server.flags.write(packet);
+        client.flags.read(packet);
+        assertFalse(client.flags.hidden(false));
+        assertTrue(client.flags.hidden(true), "Conspirator/timer/camera penalties still control the same visibility gate");
+        packet.remove(SOURCE);
         assertEquals(before, packet);
     }
 
     @Test void missingFlagAlsoClearsPreviousClientState() throws Exception {
         var client = new Fixture();
-        client.habitrain$setLustIdentityHidden(true);
-        read(client, new CompoundTag());
-        assertFalse(combined(client, false));
+        client.flags.set(SOURCE, true);
+        client.flags.read(new CompoundTag());
+        assertFalse(client.flags.hidden(false));
     }
 
-    private static boolean combined(Fixture fixture, boolean upstream) throws Exception {
-        var method = LustDeathPenaltyMixin.class.getDeclaredMethod("habitrain$includeLust", CallbackInfoReturnable.class);
-        method.setAccessible(true);
-        var callback = new CallbackInfoReturnable<Boolean>("hasPenalty", true, upstream);
-        method.invoke(fixture, callback);
-        return callback.getReturnValue();
-    }
-
-    private static void write(Fixture fixture, CompoundTag tag) throws Exception { transfer(fixture, tag, "habitrain$writeLust"); }
-    private static void read(Fixture fixture, CompoundTag tag) throws Exception { transfer(fixture, tag, "habitrain$readLust"); }
-
-    private static void transfer(Fixture fixture, CompoundTag tag, String name) throws Exception {
-        var method = LustDeathPenaltyMixin.class.getDeclaredMethod(name, CompoundTag.class, HolderLookup.Provider.class, CallbackInfo.class);
-        method.setAccessible(true);
-        method.invoke(fixture, tag, null, new CallbackInfo(name, false));
-    }
 }

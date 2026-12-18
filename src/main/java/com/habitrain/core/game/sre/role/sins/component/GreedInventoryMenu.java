@@ -1,4 +1,5 @@
 package com.habitrain.core.game.sre.role.sins.component;
+import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
 
 import com.habitrain.core.game.sre.role.HabiRoleItems;
 import com.habitrain.core.game.sre.role.HabiRoles;
@@ -92,10 +93,9 @@ public final class GreedInventoryMenu extends ChestMenu implements CustomInvento
         var wallet = SREPlayerShopComponent.KEY.get(greed);
         if (wallet.balance < cost) {
             int remaining = Math.max(0, wallet.balance);
-            wallet.balance = 0;
-            wallet.sync();
             if (remaining > 0) {
-                GreedEconomy.credit(target, remaining);
+                wallet.mutateBalance(-remaining, LedgerCategory.MODIFIER_EFFECT, GreedEconomy.COMPENSATION, target);
+                GreedEconomy.credit(target, remaining, greed, GreedEconomy.COMPENSATION);
                 target.displayClientMessage(Component.translatable("message.habitrain_core.sin_greed.compensation", remaining), false);
             }
             greed.displayClientMessage(Component.translatable("message.habitrain_core.sin_greed.backlash", remaining), false);
@@ -104,8 +104,7 @@ public final class GreedInventoryMenu extends ChestMenu implements CustomInvento
         }
         ItemStack taken = actual.copyWithCount(1);
         if (!canReceive(taken)) return;
-        wallet.balance -= cost;
-        wallet.sync();
+        wallet.mutateBalance(-cost, LedgerCategory.ROLE_SKILL_COST, GreedEconomy.PURCHASE, target);
         actual.shrink(1);
         target.getInventory().setChanged();
         greed.getInventory().add(taken);

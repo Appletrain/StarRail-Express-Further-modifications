@@ -1,5 +1,7 @@
 package com.habitrain.core.scene.client.replay;
 
+import com.habitrain.core.api.client.session.ClientSessionLifecycle;
+import com.habitrain.core.api.client.session.ClientSessionLifecycle.ResetTrigger;
 import com.habitrain.core.api.client.replay.MatchReplayClientApi;
 import com.habitrain.core.api.match.replay.LastMatchReplay;
 import com.habitrain.core.api.match.replay.ReplayTimeline;
@@ -56,6 +58,7 @@ public final class ReplayHistoryScreen extends Screen {
     private final Screen parent;
     private UUID id;
     private final ReplayPreviewTarget target = new ReplayPreviewTarget();
+    private boolean replaySessionOpen;
 
     // Playback & view state (aligned with ReplayBoardSessionState defaults)
     private double cursor = 0.0;
@@ -181,6 +184,10 @@ public final class ReplayHistoryScreen extends Screen {
     }
 
     @Override protected void init() {
+        if (!replaySessionOpen) {
+            replaySessionOpen = true;
+            ClientSessionLifecycle.dispatchReset(ResetTrigger.REPLAY_ENTER, minecraft.hasSingleplayerServer());
+        }
         if (!screenSpringInit) {
             screenSpringInit = true;
             screenSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
@@ -707,6 +714,10 @@ public final class ReplayHistoryScreen extends Screen {
         ReplayAudioPlaybackController.stopHistory(minecraft);
         target.close();
         super.removed();
+        if (replaySessionOpen) {
+            replaySessionOpen = false;
+            ClientSessionLifecycle.dispatchReset(ResetTrigger.REPLAY_EXIT, minecraft.hasSingleplayerServer());
+        }
     }
 
     // ------------------------------------------------------------------ Input Handling

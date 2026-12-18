@@ -561,6 +561,11 @@ public class ConfigManager implements ConfigQueryService, SceneConfigBridge {
         markDirty();
     }
 
+    /** Registration is process-wide and must never observe an unsaved client draft. */
+    public boolean blocksLegacyRoleNamespace(String namespace) {
+        return repository.blockedRoleNamespaces().contains(namespace);
+    }
+
     public List<String> getShaderWhitelist() {
         return repository().getShaderWhitelist();
     }

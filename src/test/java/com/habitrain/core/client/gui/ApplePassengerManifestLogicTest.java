@@ -404,9 +404,8 @@ class ApplePassengerManifestLogicTest {
     @Test
     void passengerManifestMixinsResolveTargetsAndEnforceReadOnlyGetNullableBytecode() throws Exception {
         List<String> manifestMixins = List.of(
-                "PassengerManifestGuiMixin",
-                "PassengerManifestMouseMixin",
-                "PassengerManifestTimeHudYieldMixin"
+                "CoreGuiAdapterMixin",
+                "CoreMouseHandlerAdapterMixin"
         );
 
         Set<String> configured = new HashSet<>();
@@ -437,7 +436,12 @@ class ApplePassengerManifestLogicTest {
                     }
                 }
                 for (MethodNode method : mixin.methods) {
-                    if (!"<init>".equals(method.name) && !"<clinit>".equals(method.name)) {
+                    if (hasAnnotation(method.visibleAnnotations, method.invisibleAnnotations,
+                            "Lorg/spongepowered/asm/mixin/Shadow;")) {
+                        assertTrue(targetNode.methods.stream().anyMatch(
+                                        m -> method.name.equals(m.name) && method.desc.equals(m.desc)),
+                                name + " @Shadow method missing in " + target + ": " + method.name + method.desc);
+                    } else if (!"<init>".equals(method.name) && !"<clinit>".equals(method.name)) {
                         assertTrue(method.name.startsWith("habitrain$"),
                                 name + " method must use habitrain$ prefix: " + method.name);
                     }

@@ -5,7 +5,6 @@ import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
-import com.habitrain.core.client.mixin.FrustumAccessor;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
@@ -333,7 +332,7 @@ public final class TaskOverlayDrawer {
         Frustum frustum = context.frustum();
         // 1.21 AABB fields are final (no AABB.set); invoke cubeInFrustum with primitives.
         if (frustum != null
-                && !((FrustumAccessor) frustum).habitrain$cubeInFrustum(minX, minY, minZ, maxX, maxY, maxZ)) {
+                && !frustum.cubeInFrustum(minX, minY, minZ, maxX, maxY, maxZ)) {
             return false;
         }
         return true;

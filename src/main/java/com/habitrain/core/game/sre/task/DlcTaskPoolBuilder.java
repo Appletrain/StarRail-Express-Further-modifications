@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.task;
 
+import io.wifi.starrailexpress.contract.economy.QuestEvents;
+
 import com.habitrain.core.api.GameMode;
 import com.habitrain.core.api.TaskCategory;
 import com.habitrain.core.api.TaskDefinition;
@@ -101,7 +103,7 @@ public final class DlcTaskPoolBuilder {
 
             int timesAssigned = mgr.getDlcTaskCount(player.getUUID(), def.getFullId());
             float antiRepeat = 1f / Math.max(1, timesAssigned);
-            boostedWeight *= antiRepeat;
+            boostedWeight = QuestEvents.MODIFY_TASK_WEIGHT.invoker().weight(player, def.getFullId(), boostedWeight * antiRepeat);
             if (!Float.isFinite(boostedWeight) || boostedWeight <= 0) continue;
 
             LOGGER.debug("[HabiDebug]   ADD DLC {}: baseWeight={} × autoBoost={} × antiRepeat={} = finalWeight={}",

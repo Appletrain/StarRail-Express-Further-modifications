@@ -30,6 +30,7 @@ public class ConfigRepository {
             if (key != null && value != null) minigameConfigs.put(key, value.copy());
         });
         setShaderWhitelistConfig(source.shaderWhitelistEnabled, new ArrayList<>(source.shaderWhitelist));
+        blockedRoleNamespaces = source.blockedRoleNamespaces;
         dlcProbabilityTarget = source.dlcProbabilityTarget;
         sheriffCountDivisor = source.sheriffCountDivisor;
         minigameGlobalEnabled = source.minigameGlobalEnabled;
@@ -45,6 +46,9 @@ public class ConfigRepository {
     private final Map<String, GameModeConfigScope> gameModeConfigs = new ConcurrentHashMap<>();
     private final Map<String, MinigameConfigEntry> minigameConfigs = new ConcurrentHashMap<>();
     private final List<String> shaderWhitelist = new CopyOnWriteArrayList<>();
+    private volatile Set<String> blockedRoleNamespaces = Set.of("railrolesadapted");
+    Set<String> blockedRoleNamespaces() { return blockedRoleNamespaces; }
+    void setBlockedRoleNamespaces(Collection<String> entries) { blockedRoleNamespaces = Set.copyOf(entries); }
     private volatile float dlcProbabilityTarget = 0.5f;
     private volatile int sheriffCountDivisor = 6;
     private volatile boolean minigameGlobalEnabled = true;

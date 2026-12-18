@@ -4,15 +4,13 @@ import com.habitrain.core.game.sre.role.sins.EnvyDeathLoot;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Type;
-import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Verify the real dependency's death order and EnvyDeathLootMixin's bytecode contract. */
+/** Verify the real dependency's death order and EnvyDeathLoot's bytecode contract. */
 class EnvyDeathOrderTest {
     @Test
     void confirmedKillFollowsSpectatorTransitionAndDeathDrops() throws Exception {
@@ -33,56 +31,30 @@ class EnvyDeathOrderTest {
     }
 
     @Test
-    void envyDeathLootMixinWrapsKillPlayerAndDelegatesToEnvyDeathLoot() throws Exception {
-        assertNotNull(EnvyDeathLootMixin.class);
-        assertNotNull(EnvyDeathLoot.class);
-        ClassNode mixin = read("com/habitrain/core/game/sre/mixin/EnvyDeathLootMixin");
-        ClassNode gameMode = read("io/wifi/starrailexpress/api/GameMode");
-        var killPlayer = gameMode.methods.stream()
-                .filter(m -> "killPlayer".equals(m.name))
-                .findFirst()
-                .orElseThrow();
-
-        var handler = mixin.methods.stream()
-                .filter(m -> "habitrain$preserveDeathLoot".equals(m.name))
-                .findFirst()
-                .orElseThrow();
-        assertNotNull(handler.visibleAnnotations, "habitrain$preserveDeathLoot must have visible annotations");
-        AnnotationNode wrapMethod = handler.visibleAnnotations.stream()
-                .filter(a -> "Lcom/llamalad7/mixinextras/injector/wrapmethod/WrapMethod;".equals(a.desc))
-                .findFirst()
-                .orElseThrow();
-        @SuppressWarnings("unchecked")
-        List<String> targets = (List<String>) annotationValue(wrapMethod, "method");
-        assertEquals(List.of("killPlayer"), targets);
-
-        Type[] expectedParams = Type.getArgumentTypes(killPlayer.desc);
-        Type[] actualParams = Type.getArgumentTypes(handler.desc);
-        assertEquals(expectedParams.length + 1, actualParams.length);
-        for (int i = 0; i < expectedParams.length; i++) {
-            assertEquals(expectedParams[i], actualParams[i]);
+    void deathScopeEnclosesKillEvenOnFailureAndCoreRegistersIt() throws Exception {
+        ClassNode mode = read("io/wifi/starrailexpress/api/GameMode");
+        var kill = mode.methods.stream().filter(method -> method.name.equals("killPlayer")).findFirst().orElseThrow();
+        int enter = -1, reward = -1, exit = -1;
+        for (int i = 0; i < kill.instructions.size(); i++) {
+            if (!(kill.instructions.get(i) instanceof MethodInsnNode call)) continue;
+            if (call.owner.equals(mode.name + "$DeathScope") && call.name.equals("enter")) enter = i;
+            if (call.owner.equals("io/wifi/starrailexpress/event/OnPlayerDeathWithKiller") && call.name.equals("onPlayerDeath")) reward = i;
+            if (call.owner.equals(mode.name + "$DeathScope") && call.name.equals("exit")) exit = i;
         }
-        assertEquals("com.llamalad7.mixinextras.injector.wrapoperation.Operation",
-                actualParams[actualParams.length - 1].getClassName());
-
-        boolean callsDuringKill = false;
-        for (int i = 0; i < handler.instructions.size(); i++) {
-            if (handler.instructions.get(i) instanceof MethodInsnNode call
-                    && "com/habitrain/core/game/sre/role/sins/EnvyDeathLoot".equals(call.owner)
-                    && "duringKill".equals(call.name)) {
-                callsDuringKill = true;
-                break;
-            }
+        assertTrue(enter >= 0 && reward > enter && exit > reward);
+        int rewardIndex = reward;
+        assertTrue(kill.tryCatchBlocks.stream().anyMatch(block -> block.type == null
+                && kill.instructions.indexOf(block.start) <= rewardIndex
+                && kill.instructions.indexOf(block.end) > rewardIndex));
+        var init = read("com/habitrain/core/HabiTrainCore").methods.stream()
+                .filter(method -> method.name.equals("onInitialize")).findFirst().orElseThrow();
+        boolean registered = false;
+        for (var node : init.instructions) {
+            if (node instanceof MethodInsnNode call && call.name.equals("registerDeathScope")
+                    && call.owner.equals(mode.name) && node.getPrevious() instanceof MethodInsnNode constructor
+                    && constructor.owner.equals(Type.getInternalName(EnvyDeathLoot.class))) registered = true;
         }
-        assertTrue(callsDuringKill, "EnvyDeathLootMixin must invoke EnvyDeathLoot.duringKill");
-    }
-
-    private static Object annotationValue(AnnotationNode annotation, String key) {
-        if (annotation.values == null) return null;
-        for (int i = 0; i < annotation.values.size(); i += 2) {
-            if (key.equals(annotation.values.get(i))) return annotation.values.get(i + 1);
-        }
-        return null;
+        assertTrue(registered);
     }
 
     private static ClassNode read(String name) throws Exception {

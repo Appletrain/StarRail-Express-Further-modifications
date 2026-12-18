@@ -2,7 +2,7 @@ package com.habitrain.core.client.gui;
 
 import com.habitrain.core.client.gui.AppleInventoryCrewDocket.DocketGeometry;
 import com.habitrain.core.client.gui.AppleInventoryCrewDocket.PaperPose;
-import com.habitrain.core.mixin.HabiUpstreamUiMixinCanceller;
+import io.wifi.starrailexpress.contract.client.ClientUiFeatureFlags;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -32,26 +32,20 @@ class AppleInventoryCrewDocketTest {
     }
 
     @Test
-    void upstreamInventoryIntroMixinCancellerBlocksOnlyLegacyBlackBoxIntro() throws Exception {
-        HabiUpstreamUiMixinCanceller canceller = new HabiUpstreamUiMixinCanceller();
-        assertTrue(canceller.shouldCancel(
-                List.of("io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen"),
-                "org.agmas.noellesroles.mixin.client.general.InventoryIntroductionRenderer"));
-        assertFalse(canceller.shouldCancel(
-                List.of("io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen"),
-                "com.habitrain.core.client.mixin.LimitedInventoryTicketMixin"));
-        assertFalse(canceller.shouldCancel(
-                List.of("org.agmas.noellesroles.client.PlayerPaginationHelper"),
-                "com.habitrain.core.client.mixin.PlayerSelectionShopLayoutMixin"));
-
-        Path fabricModJson = Path.of("src/main/resources/fabric.mod.json");
-        if (Files.isRegularFile(fabricModJson)) {
-            String json = Files.readString(fabricModJson, StandardCharsets.UTF_8);
-            assertTrue(json.contains("\"mixinsquared\""),
-                    "fabric.mod.json must register mixinsquared entrypoint");
-            assertTrue(json.contains(HabiUpstreamUiMixinCanceller.class.getName()),
-                    "fabric.mod.json mixinsquared must reference HabiUpstreamUiMixinCanceller");
+    void upstreamInventoryIntroUsesOptOutInsteadOfMixinCancellation() throws Exception {
+        boolean original = ClientUiFeatureFlags.isBuiltinIntroOverlayEnabled();
+        try {
+            ClientUiFeatureFlags.setBuiltinIntroOverlayEnabled(false);
+            assertFalse(ClientUiFeatureFlags.isBuiltinIntroOverlayEnabled());
+            ClientUiFeatureFlags.setBuiltinIntroOverlayEnabled(true);
+            assertTrue(ClientUiFeatureFlags.isBuiltinIntroOverlayEnabled());
+        } finally {
+            ClientUiFeatureFlags.setBuiltinIntroOverlayEnabled(original);
         }
+        String manifest = Files.readString(Path.of("src/main/resources/fabric.mod.json"));
+        assertFalse(manifest.contains("HabiUpstreamUiMixinCanceller"));
+        String client = Files.readString(Path.of("src/main/java/com/habitrain/core/client/HabiTrainCoreClient.java"));
+        assertTrue(client.contains("ClientUiFeatureFlags.setBuiltinIntroOverlayEnabled(false)"));
     }
 
     @Test

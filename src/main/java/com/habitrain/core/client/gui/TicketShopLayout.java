@@ -48,9 +48,9 @@ public record TicketShopLayout(
     public static final int CARD_BOTTOM_PAD = 5;
     public static final int SCROLLBAR_GUTTER = 6;
 
-    public static final int HOTBAR_HEIGHT = 32;
+    public static final int HOTBAR_HEIGHT = com.habitrain.core.api.client.menu.InventoryShopLayoutAccess.HOTBAR_HEIGHT;
     public static final int SHOP_HOTBAR_GAP = 8;
-    public static final int HOTBAR_PLAYER_GAP = 8;
+    public static final int HOTBAR_PLAYER_GAP = com.habitrain.core.api.client.menu.InventoryShopLayoutAccess.HOTBAR_PLAYER_GAP;
     public static final int PLAYER_STRIP_HEIGHT = 50;
     /** Lower stack height beneath the shop when a role player-selection strip is present (32 + 8 + 50 = 90). */
     public static final int ROLE_SELECTION_BOTTOM = HOTBAR_HEIGHT + HOTBAR_PLAYER_GAP + PLAYER_STRIP_HEIGHT;

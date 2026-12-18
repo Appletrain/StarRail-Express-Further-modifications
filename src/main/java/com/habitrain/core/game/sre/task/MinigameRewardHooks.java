@@ -1,0 +1,60 @@
+package com.habitrain.core.game.sre.task;
+
+import com.habitrain.core.game.sre.role.HabiRoles;
+import com.habitrain.core.config.ConfigManager;
+import com.habitrain.core.config.MinigameConfigEntry;
+import com.habitrain.core.game.sre.role.HabiRoundSession;
+import com.habitrain.core.game.sre.task.MinigameRewardGuard;
+import io.wifi.starrailexpress.cca.AreasWorldComponent;
+import io.wifi.starrailexpress.cca.SREGameWorldComponent;
+import io.wifi.starrailexpress.cca.SREPlayerMoodComponent;
+import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
+import io.wifi.starrailexpress.game.GameUtils;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
+import net.minecraft.core.BlockPos;
+
+final class MinigameRewardHooks {
+    private static final Logger LOGGER = LoggerFactory.getLogger("MinigameReward");
+    private MinigameRewardHooks() {}
+
+    static void apply(ServerPlayer player, BlockPos pos, int reward, String minigameId) {
+        try {
+            if (player == null || pos == null || !(player.level() instanceof ServerLevel level)) return;
+            boolean running = SREGameWorldComponent.KEY.get(level).isRunning();
+            boolean questEnabled = AreasWorldComponent.KEY.get(level).areasSettings.minigameQuestEnabled;
+            boolean eligible = !player.isSpectator() && GameUtils.isPlayerAliveAndSurvival(player);
+            String roundId = HabiRoundSession.currentRoundId(level);
+            if (!MinigameRewardGuard.tryClaim(
+                    true, running, questEnabled, eligible,
+                    level.dimension(), roundId, player.getUUID(), pos, minigameId, level.getGameTime())) {
+                return;
+            }
+            MinigameConfigEntry entry = ConfigManager.getInstance().getMinigameConfig(minigameId);
+            if (entry == null) return;
+
+            if (entry.hasGoldReward && !HabiRoles.isHabiRole(player, HabiRoles.MIME_KILLER)) {
+                SREPlayerShopComponent.KEY.maybeGet(player).ifPresent(shop -> {
+                    try (var ignored = shop.classify(LedgerCategory.MINIGAME_REWARD)) {
+                        shop.addToBalance(entry.goldReward);
+                    }
+                    LOGGER.info("[MinigameReward] 自定义金币奖励: {} 给 {} (小游戏={})",
+                            entry.goldReward, player.getName().getString(), minigameId);
+                });
+            }
+            if (entry.hasEmotionReward) {
+                SREPlayerMoodComponent.KEY.maybeGet(player).ifPresent(mood -> {
+                    mood.addMood(entry.emotionReward);
+                    LOGGER.info("[MinigameReward] 自定义情绪奖励: {} 给 {} (小游戏={})",
+                            String.format("%.2f", entry.emotionReward),
+                            player.getName().getString(), minigameId);
+                });
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[MinigameReward] 发放自定义奖励失败", e);
+        }
+    }
+}

@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.task;
 
+import io.wifi.starrailexpress.contract.economy.QuestEvents;
+
 import com.habitrain.core.api.GameMode;
 import com.habitrain.core.task.TaskManager;
 import io.wifi.starrailexpress.api.SRERole;
@@ -103,7 +105,7 @@ public final class TaskWeightCalculator {
                 continue;
             }
 
-            float weight = originalWeight(task, currentMood, timesGotten);
+            float weight = QuestEvents.MODIFY_TASK_WEIGHT.invoker().weight(player, task.name(), originalWeight(task, currentMood, timesGotten));
             if (weight <= 0f) {
                 continue;
             }
@@ -123,7 +125,7 @@ public final class TaskWeightCalculator {
                 if (mgr.isOriginalTaskDisabled(task.name(), mapName)) continue;
                 if (role != null && !role.canRefreshTask(player, task)) continue;
 
-                float weight = originalWeight(task, currentMood, timesGotten);
+                float weight = QuestEvents.MODIFY_TASK_WEIGHT.invoker().weight(player, task.name(), originalWeight(task, currentMood, timesGotten));
                 if (weight <= 0f) continue;
                 LOGGER.debug("[HabiDebug]   ADD scene original {}: weight={}", task.name(), weight);
                 entries.add(new AbstractMap.SimpleEntry<>(task, weight));

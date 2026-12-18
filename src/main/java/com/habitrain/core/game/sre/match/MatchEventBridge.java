@@ -1,5 +1,6 @@
 package com.habitrain.core.game.sre.match;
 
+import io.wifi.starrailexpress.contract.match.GameLifecycleEvents.FinalizationScope;
 import com.habitrain.core.api.match.MatchEvents;
 import com.habitrain.core.api.match.MatchSettlement;
 import com.habitrain.core.game.sre.map.MapVoteLoadCoordinator;
@@ -87,16 +88,13 @@ public final class MatchEventBridge {
         }
     }
 
-    public static void finalizeNativeRound(ServerLevel level, Runnable upstream) {
+    public static boolean beginNativeFinalization(ServerLevel level, FinalizationScope scope) {
         var dimension = level.dimension();
         var reservation = ServerMatchContext.nativeReservation(level);
         boolean initializing = reservation != null && reservation.phase() == SingleMatchGate.Phase.STARTING
                 && !GameUtils.isGameStarted;
-        if (!FINALIZING_LEVELS.add(dimension)) return;
-        if (reservation != null) {
-            ServerMatchContext.GATE.transition(reservation.dimension(), SingleMatchGate.Phase.SETTLING);
-        }
-        runFinalization(upstream, completed -> {
+        if (!FINALIZING_LEVELS.add(dimension)) return false;
+        scope.onFinish(completed -> {
             boolean ended = PENDING_ROUND_END.remove(dimension);
             try {
                 if (reservation != null && !ServerMatchContext.GATE.isCurrent(reservation)) return;
@@ -117,22 +115,10 @@ public final class MatchEventBridge {
                 ServerMatchContext.GATE.release(reservation);
             }
         });
-    }
-
-    static void runFinalization(Runnable upstream, Consumer<Boolean> finish) {
-        Throwable originalFailure = null;
-        try {
-            upstream.run();
-        } catch (RuntimeException | Error failure) {
-            originalFailure = failure;
-            throw failure;
-        } finally {
-            try { finish.accept(originalFailure == null); }
-            catch (RuntimeException | Error failure) {
-                if (originalFailure == null) throw failure;
-                if (originalFailure != failure) originalFailure.addSuppressed(failure);
-            }
+        if (reservation != null) {
+            ServerMatchContext.GATE.transition(reservation.dimension(), SingleMatchGate.Phase.SETTLING);
         }
+        return true;
     }
 
     public static void onAfterRecordWinStats(ServerLevel level) {

@@ -44,6 +44,7 @@ repositories {
 }
 
 loom {
+    accessWidenerPath = file("src/main/resources/habitrain_core.accesswidener")
     runs {
         s0Server {
             server()
@@ -119,6 +120,12 @@ dependencies {
     testImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 }
 
+ext.remapApiTaskType = net.fabricmc.loom.task.RemapJarTask
+apply from: "gradle/api-sourceset-isolation.gradle"
+
+// Match the production CodeSource in Loom runs, without adding main to compileApiJava.
+sourceSets.main.runtimeClasspath = files(tasks.named("jar")) + configurations.runtimeClasspath
+
 afterEvaluate {
     def mcNamedCompile = configurations.findByName("minecraftNamedCompile")
     if (mcNamedCompile != null) configurations.testCompileClasspath.extendsFrom(mcNamedCompile)
@@ -155,6 +162,8 @@ tasks.register("stageTestRuntime", Sync) {
             into("test")
         }
     }
+    // CoreLifecycle and its trusted owner require the exact same CodeSource.
+    from(sourceSets.api.output) { into("main") }
     from(sourceSets.main.output) {
         into("main")
     }
@@ -165,8 +174,10 @@ tasks.register("stageTestRuntime", Sync) {
 
 test {
     useJUnitPlatform()
+    exclude("**/HeadlessClinitPurityTest.class")
     // Real ItemStack tests need a fresh Minecraft bootstrap, isolated from registry mocks.
     exclude("**/GreedPouchItemTest.class")
+    exclude("**/HabiBoundItemsTest.class")
     exclude("**/ReplacementRoleBootstrapTest.class")
     exclude("**/ApiRuntimeRegressionTest.class")
     exclude("**/ProviderConstructorFailureTest.class")
@@ -184,12 +195,21 @@ test {
     }
 }
 
+tasks.register("headlessClinitTest", Test) {
+    useJUnitPlatform()
+    dependsOn(tasks.named("stageTestRuntime"))
+    testClassesDirs = tasks.named("test").get().testClassesDirs
+    classpath = tasks.named("test").get().classpath
+    include("**/HeadlessClinitPurityTest.class")
+}
+
 tasks.register("greedPouchTest", Test) {
     useJUnitPlatform()
     dependsOn(tasks.named("stageTestRuntime"))
     testClassesDirs = tasks.named("test").get().testClassesDirs
     classpath = tasks.named("test").get().classpath
     include("**/GreedPouchItemTest.class")
+    include("**/HabiBoundItemsTest.class")
 }
 
 tasks.register("replacementRoleBootstrapTest", Test) {
@@ -222,7 +242,7 @@ tasks.register("apiRuntimeRegressionTest", Test) {
 // `test` is the normal verification entry point as well as `build`/`check`.
 // Keep real bootstraps in separate workers instead of silently excluding them.
 tasks.named("test") {
-    dependsOn("greedPouchTest", "replacementRoleBootstrapTest", "apiRuntimeRegressionTest")
+    dependsOn("headlessClinitTest", "greedPouchTest", "replacementRoleBootstrapTest", "apiRuntimeRegressionTest")
 }
 
 processResources {
@@ -289,6 +309,7 @@ publishing {
         create("mavenJava", MavenPublication) {
             artifactId = project.archives_base_name
             from components.java
+            artifact(tasks.named("remapApiJar"))
         }
     }
     repositories {

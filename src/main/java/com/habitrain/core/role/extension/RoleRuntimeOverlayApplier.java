@@ -5,7 +5,6 @@ import com.habitrain.core.api.role.v2.RoleKey;
 import com.habitrain.core.api.role.v2.RoleSnapshot;
 import com.habitrain.core.api.role.v2.definition.RolePatch;
 import com.habitrain.core.api.role.v2.definition.RoleRelationProfile;
-import com.habitrain.core.game.sre.mixin.RoleSkillUnifiedSkillsAccessor;
 import io.wifi.starrailexpress.api.RoleSkill;
 import io.wifi.starrailexpress.api.SRERole;
 import net.minecraft.resources.ResourceLocation;
@@ -54,17 +53,8 @@ public final class RoleRuntimeOverlayApplier {
                 return;
             }
             List<RoleSkill.Definition> safe = definitions == null ? List.of() : List.copyOf(definitions);
-            // RoleSkill.register rejects an empty vararg list.  Go through the
-            // unified-skill accessor so REPLACE_ALL
-            // can represent an intentional empty list and baseline restoration
-            // can faithfully restore a role that started without skills.
-            Map<ResourceLocation, List<RoleSkill.Definition>> unified =
-                    RoleSkillUnifiedSkillsAccessor.habitrain$getUnifiedSkills();
-            Map<ResourceLocation, RoleSkill.SkillEntry> registry =
-                    RoleSkillUnifiedSkillsAccessor.habitrain$getSkillRegistry();
-            registry.entrySet().removeIf(entry -> roleId.equals(entry.getValue().roleId()));
             if (safe.isEmpty()) {
-                unified.remove(roleId);
+                RoleSkill.unregisterUnified(roleId);
             } else {
                 RoleSkill.register(roleId, safe.toArray(RoleSkill.Definition[]::new));
             }

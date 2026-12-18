@@ -1,5 +1,6 @@
 package com.habitrain.core.client;
 
+import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.role.sre.HabiRoleClientHooks;
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.client.render.TaskOverlayDrawer;
@@ -25,6 +26,13 @@ public class HabiTrainCoreClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        io.wifi.starrailexpress.contract.client.ClientUiFeatureFlags.setBuiltinIntroOverlayEnabled(false);
+        CorePresentation.register();
+        io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen.setScreenFactory(
+                com.habitrain.core.client.gui.TicketInventoryScreen::new);
+        org.agmas.noellesroles.client.PlayerPaginationHelper.setLayout(
+                new com.habitrain.core.client.gui.PlayerSelectionShopLayout());
+        com.habitrain.core.client.gui.TicketInventoryLayer.registerPanels();
         // A built-in patch loads above normal mod assets; root assets alone may
         // lose to SRE's own language file in the production resource stack.
         boolean languagePatch = net.fabricmc.fabric.api.resource.ResourceManagerHelper.registerBuiltinResourcePack(
@@ -54,12 +62,16 @@ public class HabiTrainCoreClient implements ClientModInitializer {
                     () -> com.habitrain.core.client.role.RoleScreenDispatcher.INSTANCE);
         });
         com.habitrain.core.client.config.ClientVisualPreferences.load();
+        io.wifi.starrailexpress.contract.client.NocturnalDesignTokens.bindLowMotionProvider(ClientVisualPreferences::isLowMotionEnabled);
         // Kick off async 5-stem WAV decode & CPU sprite rasterization early so frame 0 renders immediately
         com.habitrain.core.client.title.HabiBootAudioEngine.getInstance().preloadAsync();
         com.habitrain.core.client.title.HabiKineticAtlas.getInstance().preloadAsync();
         // 结算纪念车票的做旧/燃烧与 MVP 人像着色器
         com.habitrain.core.client.gui.TicketShaders.register();
+        com.habitrain.core.client.gui.SpatialInventoryController.register();
         com.habitrain.core.scene.client.SceneShaders.register();
+        io.wifi.utils.client.betterrender.OptimizedTextRenderer.setFrameObserver(
+                new com.habitrain.core.scene.client.replay.ReplayHudCapture());
         net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.START.register(
                 com.habitrain.core.scene.client.SceneCameraShakeRenderer::apply);
         HabiTrainCore.LOGGER.info("哈比列车任务API 客户端初始化完成");

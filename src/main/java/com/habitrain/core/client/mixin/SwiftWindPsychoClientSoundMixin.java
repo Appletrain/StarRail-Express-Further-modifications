@@ -63,4 +63,10 @@ public abstract class SwiftWindPsychoClientSoundMixin {
         }
         original.call(level, player, x, y, z, sound, source, volume, pitch, seed);
     }
+
+    @org.spongepowered.asm.mixin.injection.Inject(method = "handleSetChunkCacheRadius", at = @At("RETURN"))
+    private void habitrain$captureServerViewDistance(net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket packet,
+                                                     org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        com.habitrain.core.scene.client.SceneProjectionDiagnostics.setServerViewDistanceChunks(packet.getRadius());
+    }
 }

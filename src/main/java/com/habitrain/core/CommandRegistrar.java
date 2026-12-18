@@ -1016,8 +1016,7 @@ public final class CommandRegistrar {
      */
     private static boolean isServerConsole(CommandSourceStack source) {
         if (source == null || !source.hasPermission(4) || source.getServer() == null) return false;
-        Object origin = ((com.habitrain.core.game.sre.mixin.CommandSourceStackAccessor) (Object) source)
-                .habitrain$getOriginalSource();
+        Object origin = source.source;
         return origin == source.getServer() || origin instanceof net.minecraft.server.rcon.RconConsoleSource;
     }
 
@@ -1028,8 +1027,7 @@ public final class CommandRegistrar {
         if (isServerConsole(source)) {
             return true;
         }
-        if (((com.habitrain.core.game.sre.mixin.CommandSourceStackAccessor) (Object) source)
-                .habitrain$getOriginalSource() instanceof ServerPlayer player) {
+        if (source.source instanceof ServerPlayer player) {
             return !MenuGateApi.isBlocked(player, source.getServer());
         }
         return false;
@@ -1047,8 +1045,7 @@ public final class CommandRegistrar {
         if (isServerConsole(source)) {
             return true;
         }
-        if (((com.habitrain.core.game.sre.mixin.CommandSourceStackAccessor) (Object) source)
-                .habitrain$getOriginalSource() instanceof ServerPlayer player) {
+        if (source.source instanceof ServerPlayer player) {
             MinecraftServer server = source.getServer();
             if (server == null || !server.isDedicatedServer() || !MenuGateService.isEnabled()) {
                 return true;

@@ -83,6 +83,8 @@ public final class EliminatedRestPromptState {
             return;
         }
         lifecycleRegistered = true;
+        com.habitrain.core.api.client.ClientRestStateApi.install(
+                EliminatedRestPromptState::isResting, ClientRestingPlayersState::isResting);
 
         ClientPlayConnectionEvents.INIT.register((handler, client) -> clear());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {

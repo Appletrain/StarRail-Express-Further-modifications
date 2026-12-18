@@ -41,16 +41,17 @@ class InGameInventoryBackdropTest {
     }
 
     @Test
-    void limitedInventoryTicketMixinWiresOutermostRenderBackdropAndSuppressesDefaultTextureBackground() throws Exception {
-        Path mixinSource = Path.of("src/main/java/com/habitrain/core/client/mixin/LimitedInventoryTicketMixin.java");
-        if (Files.isRegularFile(mixinSource)) {
-            String src = Files.readString(mixinSource, StandardCharsets.UTF_8);
-            assertTrue(src.contains("@WrapMethod(method = \"render\")"),
-                    "In-game backdrop must wrap outermost LimitedInventoryScreen#render");
-            assertTrue(src.contains("InGameInventoryBackdrop.render("),
-                    "LimitedInventoryTicketMixin must delegate to InGameInventoryBackdrop.render");
-            assertTrue(src.contains("renderTransparentBackground("),
-                    "LimitedInventoryTicketMixin must guard Screen#renderTransparentBackground against double darkening");
-        }
+    void ticketScreenDrawsBackdropBeforeContentAndSuppressesDefaultTextureBackground() throws Exception {
+        Path screenSource = Path.of("src/main/java/com/habitrain/core/client/gui/TicketInventoryScreen.java");
+        assertTrue(Files.isRegularFile(screenSource));
+        String src = Files.readString(screenSource, StandardCharsets.UTF_8);
+        int backdrop = src.indexOf("InGameInventoryBackdrop.render(");
+        int frame = src.indexOf("renderTicketFrame(graphics, mouseX, mouseY, delta)");
+        assertTrue(backdrop >= 0 && frame > backdrop && src.contains("super.render(graphics, mouseX, mouseY, delta)"),
+                "In-game backdrop must wrap outermost LimitedInventoryScreen#render");
+        assertTrue(src.contains("InGameInventoryBackdrop.render("),
+                "TicketInventoryScreen must delegate to InGameInventoryBackdrop.render");
+        assertTrue(src.contains("renderTransparentBackground("),
+                "TicketInventoryScreen must guard Screen#renderTransparentBackground against double darkening");
     }
 }

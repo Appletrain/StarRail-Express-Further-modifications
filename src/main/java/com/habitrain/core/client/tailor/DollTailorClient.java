@@ -49,7 +49,9 @@ public final class DollTailorClient {
         ClientPlayNetworking.registerGlobalReceiver(DollTailorStatePayload.TYPE, (payload, ctx) ->
                 com.habitrain.core.client.ClientConnectionSession.executeIfConnected(ctx, () -> {
                     state = payload;
-                    if (ctx.client().screen instanceof DollTailorRosterView view) view.habitrain$tailorRoster(payload.entries());
+                    if (ctx.client().screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen screen) {
+                        screen.findPanel(DollTailorRosterView.class).ifPresent(view -> view.habitrain$tailorRoster(payload.entries()));
+                    }
                 }));
         ClientPlayNetworking.registerGlobalReceiver(DollProtectionPayload.TYPE, (payload, ctx) ->
                 com.habitrain.core.client.ClientConnectionSession.executeIfConnected(ctx, () -> {

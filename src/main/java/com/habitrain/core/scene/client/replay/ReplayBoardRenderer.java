@@ -3,7 +3,6 @@ package com.habitrain.core.scene.client.replay;
 import com.habitrain.core.api.match.replay.LastMatchReplay;
 import com.habitrain.core.api.match.replay.ReplayTimeline;
 import com.habitrain.core.api.scene.asset.SceneAssetCodec;
-import com.habitrain.core.client.mixin.FrustumAccessor;
 import com.habitrain.core.client.render.ClientRenderState;
 import com.habitrain.core.network.replay.ReplayPackets;
 import com.habitrain.core.scene.block.ReplayBoardSettings;
@@ -398,7 +397,7 @@ public final class ReplayBoardRenderer {
                     ReplayBoardSite.MAP_BASE, model.mapH, Double.NEGATIVE_INFINITY, model.scale,
                     ReplayFocusPlan.MAX_ZOOM, ReplayStagePlan.DEFAULT_FEED_CLEARANCE) + 1.45f;
             float visualTop = Math.max(Math.max(4.4f, honorsCenter + honorsRadius), feedEnvelope) * settings.scale();
-            boolean visible = frustum == null || ((FrustumAccessor) frustum).habitrain$cubeInFrustum(
+            boolean visible = frustum == null || frustum.cubeInFrustum(
                     Math.min(pos.getX(), centerX - reach), Math.min(pos.getY(), centerY + visualBottom),
                     Math.min(pos.getZ(), centerZ - reach), Math.max(pos.getX() + 1, centerX + reach),
                     Math.max(pos.getY() + 1, centerY + visualTop), Math.max(pos.getZ() + 1, centerZ + reach));

@@ -1,5 +1,14 @@
 package com.habitrain.core.client.mixin;
 
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.phys.BlockHitResult;
+import com.habitrain.core.api.client.input.ClientInputLockApi;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import com.habitrain.core.game.sre.role.sins.component.WrathComponent;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
@@ -22,5 +31,30 @@ public abstract class WrathDoorAttackMixin {
             return false;
         }
         return original.call(player, level, pos, gameType);
+    }
+
+    @Inject(method = "attack", at = @At("HEAD"), cancellable = true)
+    private void habitrain$deferAttack(Player player, Entity target, CallbackInfo ci) {
+        var mode = (MultiPlayerGameMode) (Object) this;
+        if (ClientInputLockApi.blocksItem(null) || ClientInputLockApi.defer(() -> mode.attack(player, target))) ci.cancel();
+    }
+
+    @Inject(method = "releaseUsingItem", at = @At("HEAD"), cancellable = true)
+    private void habitrain$deferRelease(Player player, CallbackInfo ci) {
+        var mode = (MultiPlayerGameMode) (Object) this;
+        if (ClientInputLockApi.defer(() -> mode.releaseUsingItem(player))) ci.cancel();
+    }
+
+    @Inject(method = "useItem", at = @At("HEAD"), cancellable = true)
+    private void habitrain$deferUse(Player player, InteractionHand hand, CallbackInfoReturnable<InteractionResult> cir) {
+        var mode = (MultiPlayerGameMode) (Object) this;
+        if (ClientInputLockApi.blocksItem(hand) || ClientInputLockApi.defer(() -> mode.useItem(player, hand))) cir.setReturnValue(InteractionResult.PASS);
+    }
+
+    @Inject(method = "useItemOn", at = @At("HEAD"), cancellable = true)
+    private void habitrain$deferUseOn(LocalPlayer player, InteractionHand hand, BlockHitResult hit,
+                                     CallbackInfoReturnable<InteractionResult> cir) {
+        var mode = (MultiPlayerGameMode) (Object) this;
+        if (ClientInputLockApi.defer(() -> mode.useItemOn(player, hand, hit))) cir.setReturnValue(InteractionResult.PASS);
     }
 }

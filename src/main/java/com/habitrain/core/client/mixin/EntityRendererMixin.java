@@ -38,7 +38,7 @@ public abstract class EntityRendererMixin<T extends Entity> {
         }
     }
 
-    @ModifyVariable(method = "renderNameTag(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/network/chat/Component;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IF)V", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    @ModifyVariable(method = "renderNameTag(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/network/chat/Component;Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;IF)V", at = @At("HEAD"), argsOnly = true)
     private Component habitrain$recolorNameTag(Component component, T entity) {
         if (entity instanceof Player player) {
             RoleNameRenderRule rule = RoleNameRenderHelper.findNameplateRule(player);

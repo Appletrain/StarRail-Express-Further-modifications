@@ -18,8 +18,16 @@ public final class LustCharmPlayerWidget extends Button {
     private final boolean selected;
 
     public LustCharmPlayerWidget(int x, int y, LustComponent.CharmEntry entry) {
+        this(x, y, entry, () -> select(entry.id()));
+    }
+
+    public static void select(java.util.UUID target) {
+        ClientPlayNetworking.send(new LustActionPayload(LustActionPayload.SELECT, target));
+    }
+
+    public LustCharmPlayerWidget(int x, int y, LustComponent.CharmEntry entry, Runnable selectTarget) {
         super(x, y, 16, 16, Component.literal(entry.name()), button -> {
-            ClientPlayNetworking.send(new LustActionPayload(LustActionPayload.SELECT, entry.id()));
+            selectTarget.run();
             button.active = false;
         }, DEFAULT_NARRATION);
         this.entry = entry;

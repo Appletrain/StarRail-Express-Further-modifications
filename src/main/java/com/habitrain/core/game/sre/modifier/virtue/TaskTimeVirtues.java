@@ -12,7 +12,7 @@ import org.agmas.harpymodloader.component.WorldModifierComponent;
  *   <li>勤勉 ×0.7（更快）</li>
  * </ul>
  * 仅作用于交互进度任务（有 duration 的 timer 类任务），不影响纯点击/进食/场景触发等。
- * 实际注入见 {@link com.habitrain.core.game.sre.mixin.TaskInteractTimeMixin}。
+ * 通过 SREPlayerTaskComponent.setInteractionDurationScale 设置新任务的时长倍率。
  */
 public final class TaskTimeVirtues {
     public static final double PATIENCE_MULT = 1.5;
@@ -21,7 +21,7 @@ public final class TaskTimeVirtues {
     private TaskTimeVirtues() {}
 
     public static void init() {
-        HabiTrainCore.LOGGER.info("[TaskTimeVirtues] patience×{} diligence×{} (via TaskInteractTimeMixin)",
+        HabiTrainCore.LOGGER.info("[TaskTimeVirtues] patience×{} diligence×{} (via SREPlayerTaskComponent)",
                 PATIENCE_MULT, DILIGENCE_MULT);
     }
 

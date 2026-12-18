@@ -7,8 +7,6 @@ import com.habitrain.core.game.sre.mode.RepairModeManager;
 import com.habitrain.core.game.sre.task.CustomTaskBlockScanner;
 import com.habitrain.core.api.GameModeRegistry;
 import com.habitrain.core.api.WinResult;
-import com.habitrain.core.game.sre.mixin.FullTrainResetTaskAccessor;
-import com.habitrain.core.game.sre.mixin.OnlySomeBlockResetTaskAccessor;
 import com.habitrain.core.network.MapVoteLaunchAbortPayload;
 import com.habitrain.core.network.MapVoteLaunchTransitionPayload;
 import com.habitrain.core.network.MapVoteProgressPayload;
@@ -326,18 +324,16 @@ public final class MapVoteLoadCoordinator {
             }
             if (task instanceof ServerTaskInfoClasses.FullTrainResetTask full
                     && full.shouldStartGame
-                    && task instanceof FullTrainResetTaskAccessor accessor
-                    && accessor.habitrain$getServerWorld() == level) {
+                    && full.resetWorld() == level) {
                 progress.fullReset(MapResetProgressPercent.from(
-                        accessor.habitrain$getProgress(), accessor.habitrain$getTotalProgress()).orElse(0));
+                        full.resetProgress(), full.resetTotal()).orElse(0));
                 return;
             }
             if (task instanceof ServerTaskInfoClasses.OnlySomeBlockResetTask partial
                     && partial.shouldStartGame
-                    && task instanceof OnlySomeBlockResetTaskAccessor accessor
-                    && accessor.habitrain$getWorld() == level) {
+                    && partial.resetWorld() == level) {
                 progress.blockReset(MapResetProgressPercent.from(
-                        accessor.habitrain$getProgress(), accessor.habitrain$getTotalProgress()).orElse(0));
+                        partial.resetProgress(), partial.resetTotal()).orElse(0));
                 return;
             }
         }

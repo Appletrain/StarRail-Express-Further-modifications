@@ -1,5 +1,6 @@
 package com.habitrain.core.role.extension;
 
+import io.wifi.starrailexpress.contract.match.GameLifecycleEvents.FinalizationScope;
 import com.habitrain.core.api.*;
 import com.habitrain.core.api.role.v2.*;
 import com.habitrain.core.api.role.v2.action.*;
@@ -349,18 +350,28 @@ class ApiRuntimeRegressionTest {
             for (int attempt = 1; attempt <= 2; attempt++) {
                 assertTrue(gate.nativeConfirm(world));
                 ForcedReadyJoinGate.snapshot(List.of(player));
-                MatchEventBridge.finalizeNativeRound(level, () -> {});
-                MatchEventBridge.finalizeNativeRound(level, () -> {});
+                try (var scope = new FinalizationScope()) {
+                    assertTrue(MatchEventBridge.beginNativeFinalization(level, scope));
+                    assertFalse(MatchEventBridge.beginNativeFinalization(level, scope));
+                    scope.markCompleted();
+                }
+                try (var scope = new FinalizationScope()) {
+                    assertTrue(MatchEventBridge.beginNativeFinalization(level, scope));
+                    assertFalse(MatchEventBridge.beginNativeFinalization(level, scope));
+                    scope.markCompleted();
+                }
                 assertEquals(attempt, cleanups.get());
                 assertFalse(ForcedReadyJoinGate.contains(player));
                 assertEquals(SingleMatchGate.Phase.LOBBY, gate.snapshot().phase());
             }
             assertTrue(gate.nativeConfirm(world));
-            MatchEventBridge.finalizeNativeRound(level, () -> {
+            try (var scope = new FinalizationScope()) {
+                assertTrue(MatchEventBridge.beginNativeFinalization(level, scope));
                 gate.release(world);
                 assertTrue(gate.nativeConfirm(world));
                 ForcedReadyJoinGate.snapshot(List.of(player));
-            });
+                scope.markCompleted();
+            }
             assertEquals(2, cleanups.get());
             assertTrue(ForcedReadyJoinGate.contains(player));
             assertEquals(SingleMatchGate.Phase.STARTING, gate.snapshot().phase());

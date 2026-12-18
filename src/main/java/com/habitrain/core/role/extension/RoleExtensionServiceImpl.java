@@ -38,7 +38,7 @@ import org.slf4j.LoggerFactory;
  * hooks/state/action/voice/chat — must go through the entrypoint-scoped
  * registrar; calling any method on the process-wide facade throws.
  */
-public final class RoleExtensionServiceImpl implements RoleExtensionApi {
+public final class RoleExtensionServiceImpl extends SreRoleCatalog implements RoleExtensionApi {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("RoleExtensionApi");
     private static final String ENTRYPOINT_KEY = "habitrain:role_extensions";

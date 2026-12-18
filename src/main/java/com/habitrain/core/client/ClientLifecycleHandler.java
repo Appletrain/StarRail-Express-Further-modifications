@@ -1,5 +1,7 @@
 package com.habitrain.core.client;
 
+import com.habitrain.core.api.client.session.ClientSessionLifecycle;
+import com.habitrain.core.api.client.session.ClientSessionLifecycle.ResetTrigger;
 import com.habitrain.core.client.cache.ActiveTaskCache;
 import com.habitrain.core.client.cache.ClientMapIntroCache;
 import com.habitrain.core.client.gui.GameEndTransitionScreen;
@@ -39,6 +41,7 @@ public class ClientLifecycleHandler {
 
     public ClientLifecycleHandler(ShaderMonitor shaderMonitor) {
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            ClientSessionResetPolicy.resetInventory();
             com.habitrain.core.client.render.BlackoutChoreographyController.resetSessionState();
             com.habitrain.core.client.role.sre.WrathBoilerHudRenderer.clearAuditState();
             SpectatorRoleFactionHud.reset();
@@ -68,6 +71,7 @@ public class ClientLifecycleHandler {
                 if (!ClientConnectionSession.isCurrent(handler)) return;
                 com.habitrain.core.client.config.ClientPreviewUploadCoordinator.getInstance().onConnectionChanged();
                 ConfigManager.getInstance().markClientConnected();
+                ClientSessionLifecycle.dispatchReset(ResetTrigger.CONNECTION_INIT, client.hasSingleplayerServer());
                 resetState(true, false, false, true);
             };
             if (client.isSameThread()) initialize.run(); else client.execute(initialize);
@@ -102,6 +106,7 @@ public class ClientLifecycleHandler {
                 com.habitrain.core.game.sre.modifier.virtue.TemperancePurchaseState.clearClientState();
                 ConfigManager.getInstance().clearClientSession();
                 boolean integratedHost = Minecraft.getInstance().getSingleplayerServer() != null;
+                ClientSessionLifecycle.dispatchReset(ResetTrigger.DISCONNECT, integratedHost || client.hasSingleplayerServer());
                 resetState(ClientSessionResetPolicy.clearEspCachesOnDisconnect(integratedHost),
                         ClientSessionResetPolicy.reloadLocalConfigOnDisconnect(integratedHost),
                         false,
@@ -142,6 +147,7 @@ public class ClientLifecycleHandler {
                 }
                 PassengerManifestController.closeIfActive(Minecraft.getInstance());
                 com.habitrain.core.scene.client.replay.ReplayVisualClient.onClientGameFinished();
+                ClientSessionLifecycle.dispatchReset(ResetTrigger.ROUND_ENDED, Minecraft.getInstance().hasSingleplayerServer());
                 GameRunningCache.invalidate();
                 resetState(ClientSessionResetPolicy.clearEspCachesOnGameFinished(), false, true);
             });
@@ -156,6 +162,7 @@ public class ClientLifecycleHandler {
                     transition.stopSettlementAudio();
                 }
                 PassengerManifestController.closeIfActive(Minecraft.getInstance());
+                ClientSessionResetPolicy.resetInventory();
                 com.habitrain.core.client.render.BlackoutChoreographyController.resetSessionState();
                 com.habitrain.core.client.role.sre.WrathBoilerHudRenderer.reset();
                 SpectatorRoleFactionHud.reset();

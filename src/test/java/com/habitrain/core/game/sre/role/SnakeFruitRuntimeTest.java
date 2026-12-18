@@ -170,11 +170,15 @@ class SnakeFruitRuntimeTest {
         }
     }
 
-    @Test void mixinTargetsMatchTheActualUpstreamBytecode() throws Exception {
-        var clientCalls = calls("io/wifi/starrailexpress/client/gui/screen/ingame/LimitedInventoryScreen$StoreItemWidget", "renderWidget");
-        assertEquals(1, clientCalls.stream().filter(c -> c.equals(
+    @Test void shopWidgetDispatchesPricingAndRenderingThroughTheOverridableHooks() throws Exception {
+        String widget = "io/wifi/starrailexpress/client/gui/screen/ingame/LimitedInventoryScreen$StoreItemWidget";
+        var clientCalls = calls(widget, "renderWidget");
+        for (String hook : java.util.List.of("effectivePrice", "renderPrice")) {
+            assertEquals(1, clientCalls.stream().filter(c -> c.startsWith(widget + "." + hook + "(")).count(), hook);
+        }
+        assertEquals(1, calls(widget, "effectivePrice").stream().filter(c -> c.equals(
                 "io/wifi/starrailexpress/cca/DynamicShopComponent.effectivePrice(Lnet/minecraft/resources/ResourceLocation;I)I")).count());
-        assertEquals(1, clientCalls.stream().filter(c -> c.equals(
+        assertEquals(1, calls(widget, "renderPrice").stream().filter(c -> c.equals(
                 "net/minecraft/client/gui/GuiGraphics.renderComponentTooltip(Lnet/minecraft/client/gui/Font;Ljava/util/List;II)V")).count());
         var serverCalls = calls("io/wifi/starrailexpress/cca/SREPlayerShopComponent", "tryBuy");
         assertEquals(1, serverCalls.stream().filter(c -> c.equals(

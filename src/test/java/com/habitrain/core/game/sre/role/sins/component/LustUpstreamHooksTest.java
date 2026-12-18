@@ -31,7 +31,7 @@ class LustUpstreamHooksTest {
                         && call.name.equals("players") && call.desc.equals("()Ljava/util/List;")) matches++;
             }
         }
-        assertEquals(1, matches, "Upstream settlement iteration changed; update LustFollowVictoryMixin");
+        assertEquals(1, matches, "Upstream settlement iteration changed; update SETTLEMENT_ORDER");
     }
 
     @Test void deathPenaltyStillChecksRolesAndDeathEventOverloadExists() throws IOException {
@@ -58,6 +58,8 @@ class LustUpstreamHooksTest {
         assertEquals("(Lcom/mojang/brigadier/context/CommandContext;)I", stop.desc);
         assertTrue((stop.access & Opcodes.ACC_STATIC) != 0);
         assertEquals(1, calls(stop, "org/agmas/noellesroles/component/DeathPenaltyComponent", "init", "()V"));
+        assertEquals(1, calls(stop, "io/wifi/starrailexpress/contract/combat/PlayerEliminationEvents$PenaltyCleared",
+                "cleared", "(Lnet/minecraft/server/level/ServerPlayer;Lnet/minecraft/network/chat/Component;)Lnet/minecraft/network/chat/Component;"));
         assertEquals(1, calls(stop, "net/minecraft/commands/CommandSourceStack", "sendSuccess", "(Ljava/util/function/Supplier;Z)V"));
         assertTrue(calls(stop, "net/minecraft/commands/CommandSourceStack", "getPlayer", "()Lnet/minecraft/server/level/ServerPlayer;") > 0);
     }
@@ -66,13 +68,14 @@ class LustUpstreamHooksTest {
         var node = read("org/agmas/noellesroles/component/DeathPenaltyComponent");
         for (String name : java.util.List.of("check", "serverTick")) {
             var method = node.methods.stream().filter(m -> m.name.equals(name)).findFirst().orElseThrow();
-            assertEquals(1, calls(method, node.name, "hasPenalty", "()Z"), name);
+            assertEquals(1, calls(method, node.name, "hasTimedPenalty", "()Z"), name);
+            assertEquals(0, calls(method, node.name, "hasPenalty", "()Z"), name);
         }
     }
 
     @Test void lustCodeNeverWritesAnUpstreamPenaltyTimerOrResetsOtherSources() throws IOException {
         for (String type : java.util.List.of("com/habitrain/core/game/sre/role/sins/component/LustRestrictionService",
-                "com/habitrain/core/game/sre/mixin/LustDeathPenaltyMixin")) {
+                "io/wifi/starrailexpress/contract/combat/IdentityRestrictions")) {
             for (var method : read(type).methods) {
                 for (var instruction : method.instructions) {
                     if (instruction instanceof MethodInsnNode call && call.owner.equals("org/agmas/noellesroles/component/DeathPenaltyComponent")) {

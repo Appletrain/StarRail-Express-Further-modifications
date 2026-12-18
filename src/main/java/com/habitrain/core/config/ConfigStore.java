@@ -133,6 +133,11 @@ public class ConfigStore {
                     }
                 }
 
+                if (global.has("blockedRoleNamespaces")) {
+                    List<String> namespaces = new ArrayList<>();
+                    for (var entry : global.getAsJsonArray("blockedRoleNamespaces")) namespaces.add(entry.getAsString());
+                    repo.setBlockedRoleNamespaces(namespaces);
+                }
                 if (global.has("shaderWhitelistEnabled")) {
                     repo.setShaderWhitelistEnabled(global.get("shaderWhitelistEnabled").getAsBoolean());
                 }
@@ -361,6 +366,7 @@ public class ConfigStore {
         var whitelistArray = new com.google.gson.JsonArray();
         for (String name : repo.getShaderWhitelist()) whitelistArray.add(name);
         global.add("shaderWhitelist", whitelistArray);
+        global.add("blockedRoleNamespaces", gson.toJsonTree(repo.blockedRoleNamespaces().stream().sorted().toList()));
         global.addProperty("sheriffCountDivisor", repo.getSheriffCountDivisor());
         global.addProperty("knifeDurabilityEnabled", repo.isKnifeDurabilityEnabled());
         global.addProperty("lobbyVoiceGroupEnabled", repo.isLobbyVoiceGroupEnabled());

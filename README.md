@@ -11,8 +11,8 @@ HabiTrain Core 是面向 Minecraft 1.21.1 / Fabric 的《星穹列车》（StarR
 | 游戏环境 | Minecraft **1.21.1** · Fabric Loader **≥ 0.18.2** · Java **21** |
 | 模组 ID | `habitrain_core`，兼容旧依赖 ID `habitrain_taskapi` |
 | 模组版本 | 以 [gradle.properties](gradle.properties) 中的 `mod_version` 为准 |
-| API 版本 | 公开 API **2.5** · 角色扩展 API **2.0**，见 [CoreApi](src/main/java/com/habitrain/core/api/CoreApi.java) |
-| SRE 前置 | 仓库 `libs/` 中固定的 **StarRailExpress 5.0.0** 成品 |
+| API 版本 | 公开 API **2.5** · 角色扩展 API **2.0**，见 [CoreApi](src/api/java/com/habitrain/core/api/CoreApi.java) |
+| SRE 前置 | **StarRailExpress 5.1.0** 团队版 |
 | 许可证 | [GPL-3.0](LICENSE) |
 
 ## 主要功能
@@ -71,17 +71,17 @@ HabiTrain Core 是面向 Minecraft 1.21.1 / Fabric 的《星穹列车》（StarR
 
 1. 准备 Minecraft **1.21.1** 的 Fabric 实例，使用 Java **21** 和 Fabric Loader **0.18.2 或更高版本**。
 2. 将 Core 成品 `habitrain_core-<version>.jar` 放入实例的 `mods/` 目录，联机双方使用相同版本。
-3. 放入对应版本的 Appletrain `StarRailExpress` 成品 JAR（`star_rail_express-5.0.0.jar`）。
+3. 放入对应版本的 Appletrain `StarRailExpress` 成品 JAR（`star_rail_express-5.1.0.jar`）。
 4. 按下表补齐依赖，再启动游戏检查加载结果。
 
 ### 上游 SRE Maven 依赖
 
-开发构建通过 Maven 解析 `org.agmas:star_rail_express:5.0.0`（来自 `mavenLocal()` 或 Appletrain GitHub Packages）；请勿混用非团队分支构建的同名 JAR。
+开发构建通过 Maven 解析 `org.agmas:star_rail_express:5.1.0`（来自 `mavenLocal()` 或 Appletrain GitHub Packages）；请勿混用非团队分支构建的同名 JAR。
 
 | 坐标 / 工件 | 用途 |
 |---|---|
-| `org.agmas:star_rail_express:5.0.0` | 玩家与服务器使用的成品，放入游戏实例的 `mods/` |
-| `org.agmas:star_rail_express:5.0.0:dev` | 仅供开发编译和开发运行使用，不放入普通游戏实例 |
+| `org.agmas:star_rail_express:5.1.0` | 玩家与服务器使用的成品，放入游戏实例的 `mods/` |
+| `org.agmas:star_rail_express:5.1.0:dev` | 仅供开发编译和开发运行使用，不放入普通游戏实例 |
 
 两个产物不能互换。开发版使用 named 映射，且没有成品内嵌的部分依赖；开发项目中的引入方式见下方说明。
 
@@ -105,7 +105,7 @@ HabiTrain Core 是面向 Minecraft 1.21.1 / Fabric 的《星穹列车》（StarR
 
 playerAnimator **2.0.4+1.21.1 已内嵌在 Core 中**。Simple Voice Chat 是固定 SRE 的必需依赖；Wathe、TACZ 内嵌的旧版 CCA / DataSync 不能单独满足 Core 的要求。
 
-**专用服部署限制**：固定 SRE 4.3.0 强制依赖 Mod Menu，而 Mod Menu 11.0.3 仅用于客户端。部署前请阅读[专用服限制与启动验收](docs/版本与安装依赖.md#专用服限制与启动验收)，确认可用的服务端方案。完整依赖与内嵌组件说明见[版本与安装依赖](docs/版本与安装依赖.md)。
+Core 2.2.0 与 SRE 5.1.0 同批更新与回退。Mod Menu 仅供客户端使用，专用服无需安装。普通成品已包含契约类，开发时使用的 `:api` 分类器不放入游戏目录。
 
 **回放语音**：管理员可回放原始录音，参赛者只收到本人发言与当时可听的片段。大厅观众仍可回看画面和游戏音效。早期归档的预混语音仅向管理员开放。语音由服务端按当前会话授权，旧客户端语音缓存不参与播放。单局语音上限为 64 MiB，达到上限时会提示录音不完整。客户端和服务端需一同更新才能传输较大的录音。
 
@@ -154,7 +154,7 @@ playerAnimator **2.0.4+1.21.1 已内嵌在 Core 中**。Simple Voice Chat 是固
 dependencies {
     modImplementation "com.habitrain.core:habitrain_core:<version>"
     // SRE 开发版已经是 named 映射，使用 implementation + dev classifier，避免再次重映射。
-    implementation("org.agmas:star_rail_express:5.0.0:dev") { transitive = false }
+    implementation("org.agmas:star_rail_express:5.1.0:dev") { transitive = false }
 }
 ```
 
@@ -190,7 +190,7 @@ dependencies {
 
 角色扩展通过 `habitrain:role_extensions`（common）和 `habitrain:role_client_extensions`（client）入口注册。角色 API v2 当前标记为 **preview / experimental**；v1 接口与兼容桥已移除，旧扩展需按[升级说明](docs/角色扩展API-v2使用教程.md#14-升级与包路径)迁移后重新编译。
 
-模组产物版本、公开 API 版本与角色 API 版本相互独立。按能力分支时使用 `CoreApi.supports(key)`，能力键见 `CoreApi.capabilities()`；版本查询与装配状态的具体约定见 [CoreApi](src/main/java/com/habitrain/core/api/CoreApi.java)。
+模组产物版本、公开 API 版本与角色 API 版本相互独立。按能力分支时使用 `CoreApi.supports(key)`，能力键见 `CoreApi.capabilities()`；版本查询与装配状态的具体约定见 [CoreApi](src/api/java/com/habitrain/core/api/CoreApi.java)。
 
 ## 从源码构建
 

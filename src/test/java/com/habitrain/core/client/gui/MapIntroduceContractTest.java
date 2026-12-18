@@ -1,6 +1,5 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.client.mixin.MapIntroduceScreenMixin;
 import io.wifi.starrailexpress.client.gui.screen.MapIntroduceScreen;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
@@ -24,21 +23,21 @@ class MapIntroduceContractTest {
 
     @Test
     void mixinEliminatesLegacyRightPanelOverrideReflectionAndDuplicateLoading() throws Exception {
-        try (InputStream in = MapIntroduceScreenMixin.class.getClassLoader()
-                .getResourceAsStream("com/habitrain/core/client/mixin/MapIntroduceScreenMixin.class")) {
-            assertNotNull(in, "MapIntroduceScreenMixin.class must be present");
+        try (InputStream in = MapIntroduceContractTest.class.getClassLoader()
+                .getResourceAsStream("com/habitrain/core/client/CorePresentation.class")) {
+            assertNotNull(in, "CorePresentation.class must be present");
             String bytecode = new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
 
             assertTrue(bytecode.contains("hasSyncedMapData"),
-                    "MapIntroduceScreenMixin must check hasSyncedMapData() for initial cache hydration");
+                    "CorePresentation must check hasSyncedMapData() for initial cache hydration");
             assertTrue(bytecode.contains("hasMergeMarker"),
-                    "MapIntroduceScreenMixin must preserve INTRO_MERGE_MARKER hot-reload sanitization");
+                    "CorePresentation must preserve INTRO_MERGE_MARKER hot-reload sanitization");
             assertFalse(bytecode.contains("renderRightPanel"),
-                    "MapIntroduceScreenMixin must no longer cancel/override renderRightPanel");
+                    "CorePresentation must no longer cancel/override renderRightPanel");
             assertFalse(bytecode.contains("map_intro.loading"),
-                    "MapIntroduceScreenMixin must not draw a duplicate map_intro.loading prompt");
+                    "CorePresentation must not draw a duplicate map_intro.loading prompt");
             assertFalse(bytecode.contains("getDeclaredField"),
-                    "MapIntroduceScreenMixin must not reflect into private MapIntroduceScreen fields");
+                    "CorePresentation must not reflect into private MapIntroduceScreen fields");
         }
 
         MapIntroduceScreen.AtlasLayout layout = MapIntroduceScreen.solveAtlasLayout(480, 270);

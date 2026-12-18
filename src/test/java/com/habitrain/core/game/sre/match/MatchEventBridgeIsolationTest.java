@@ -1,5 +1,6 @@
 package com.habitrain.core.game.sre.match;
 
+import io.wifi.starrailexpress.contract.match.GameLifecycleEvents.FinalizationScope;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.api.Test;
@@ -17,12 +18,16 @@ class MatchEventBridgeIsolationTest {
         var round = gate.snapshot();
         var upstreamFailure = new IllegalStateException("upstream statistics failed");
         var cleanupFailure = new IllegalArgumentException("cleanup failure");
-        Throwable thrown = assertThrows(IllegalStateException.class, () -> MatchEventBridge.runFinalization(
-                () -> { throw upstreamFailure; }, completed -> {
+        Throwable thrown = assertThrows(IllegalStateException.class, () -> {
+            try (var scope = new FinalizationScope()) {
+                scope.onFinish(completed -> {
                     assertFalse(completed);
                     gate.release(round);
                     throw cleanupFailure;
-                }));
+                });
+                throw upstreamFailure;
+            }
+        });
         assertSame(upstreamFailure, thrown);
         assertArrayEquals(new Throwable[]{cleanupFailure}, thrown.getSuppressed());
         assertTrue(gate.vote("world"));

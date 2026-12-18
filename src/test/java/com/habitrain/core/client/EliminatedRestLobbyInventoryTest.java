@@ -84,12 +84,21 @@ class EliminatedRestLobbyInventoryTest {
             var root = JsonParser.parseString(new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
             Set<String> registered = new HashSet<>();
             root.getAsJsonArray("client").forEach(e -> registered.add(e.getAsString()));
-            assertTrue(registered.contains("LimitedInventoryTicketMixin"));
-            assertTrue(registered.contains("LustBackpackMixin"));
-            assertTrue(registered.contains("SlothBackpackSleepMixin"));
-            assertTrue(registered.contains("DollTailorBackpackMixin"));
+            assertFalse(registered.contains("LimitedInventoryTicketMixin"));
+            ClassNode screen = readClass("com/habitrain/core/client/gui/TicketInventoryScreen");
+            assertEquals("io/wifi/starrailexpress/client/gui/screen/ingame/LimitedInventoryScreen", screen.superName);
+            assertTrue(hasMethod(screen, "isGameActive", "()Z"));
+            assertTrue(hasMethod(screen, "getShopEntries", "()Ljava/util/List;"));
+            assertFalse(registered.contains("LustBackpackMixin"));
+            assertFalse(registered.contains("SlothBackpackSleepMixin"));
+            assertFalse(registered.contains("DollTailorBackpackMixin"));
         }
 
+        var panels = readClass("com/habitrain/core/client/gui/TicketRolePanels");
+        assertTrue(panels.interfaces.contains("com/habitrain/core/client/gui/SlothSleepRosterView"));
+        assertTrue(panels.interfaces.contains("com/habitrain/core/client/tailor/DollTailorRosterView"));
+        assertTrue(hasMethod(panels, "afterInit", "()V"));
+        assertTrue(hasMethod(panels, "beforeRender", "(Lnet/minecraft/client/gui/GuiGraphics;IIF)V"));
         ClassNode inventoryScreen = readClass("io/wifi/starrailexpress/client/gui/screen/ingame/LimitedInventoryScreen");
         assertTrue(hasMethod(inventoryScreen, "isGameActive", "()Z"),
                 "LimitedInventoryScreen#isGameActive()Z must exist");
@@ -100,8 +109,12 @@ class EliminatedRestLobbyInventoryTest {
                 .filter(m -> "render".equals(m.name))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("LimitedInventoryScreen#render missing"));
+        assertTrue(java.util.stream.StreamSupport.stream(renderMethod.instructions.spliterator(), false)
+                .anyMatch(insn -> insn instanceof MethodInsnNode call && call.owner.equals(inventoryScreen.name)
+                        && call.name.equals("renderStoreHud")));
+        var storeHud = inventoryScreen.methods.stream().filter(method -> method.name.equals("renderStoreHud")).findFirst().orElseThrow();
         boolean invokesStoreHud = false;
-        for (var insn : renderMethod.instructions) {
+        for (var insn : storeHud.instructions) {
             if (insn instanceof MethodInsnNode call
                     && "io/wifi/starrailexpress/client/gui/StoreRenderer".equals(call.owner)
                     && "renderHud".equals(call.name)) {

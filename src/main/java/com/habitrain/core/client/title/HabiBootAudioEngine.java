@@ -2,7 +2,6 @@ package com.habitrain.core.client.title;
 
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.client.config.ClientVisualPreferences;
-import com.habitrain.core.client.mixin.SoundManagerAccessor;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.sound.v1.FabricSoundInstance;
@@ -352,17 +351,14 @@ public final class HabiBootAudioEngine {
             return false;
         }
         try {
-            if (mc.getSoundManager() instanceof SoundManagerAccessor smAccess) {
-                SoundEngine engine = smAccess.habitrain$getSoundEngine();
-                if (engine instanceof HabiSoundEnginePrewarmAccess prewarmAccess) {
-                    boolean loaded = prewarmAccess.habitrain$prewarmForKineticBoot();
-                    if (loaded) {
-                        openAlObservedReady = true;
-                        lastOpenAlProbeNanos = 0L;
-                        tunnelPlayer.onOpenAlContextReady(true);
-                    }
-                    return loaded;
+            if (mc.getSoundManager().soundEngine instanceof HabiSoundEnginePrewarmAccess prewarmAccess) {
+                boolean loaded = prewarmAccess.habitrain$prewarmForKineticBoot();
+                if (loaded) {
+                    openAlObservedReady = true;
+                    lastOpenAlProbeNanos = 0L;
+                    tunnelPlayer.onOpenAlContextReady(true);
                 }
+                return loaded;
             }
         } catch (Throwable t) {
             HabiTrainCore.LOGGER.warn("[HabiBootAudio] Failed to pre-warm Minecraft OpenAL SoundEngine: {}", t.getMessage());
@@ -375,11 +371,8 @@ public final class HabiBootAudioEngine {
             return null;
         }
         try {
-            if (mc.getSoundManager() instanceof SoundManagerAccessor smAccess) {
-                SoundEngine engine = smAccess.habitrain$getSoundEngine();
-                if (engine instanceof HabiSoundEnginePrewarmAccess prewarmAccess) {
-                    return prewarmAccess.habitrain$isSoundEngineLoaded();
-                }
+            if (mc.getSoundManager().soundEngine instanceof HabiSoundEnginePrewarmAccess prewarmAccess) {
+                return prewarmAccess.habitrain$isSoundEngineLoaded();
             }
         } catch (Throwable ignored) {
         }
@@ -1991,11 +1984,8 @@ public final class HabiBootAudioEngine {
     private static void pumpOpenAlSoundEngine(@Nullable Minecraft mc) {
         if (mc == null || mc.getSoundManager() == null) return;
         try {
-            if (mc.getSoundManager() instanceof SoundManagerAccessor smAccess) {
-                SoundEngine engine = smAccess.habitrain$getSoundEngine();
-                if (engine instanceof HabiSoundEnginePrewarmAccess prewarmAccess) {
-                    prewarmAccess.habitrain$pumpOpenAlStreamTick();
-                }
+            if (mc.getSoundManager().soundEngine instanceof HabiSoundEnginePrewarmAccess prewarmAccess) {
+                prewarmAccess.habitrain$pumpOpenAlStreamTick();
             }
         } catch (Throwable ignored) {
         }

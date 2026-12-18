@@ -1,5 +1,6 @@
 package com.habitrain.core.internal;
 
+import com.habitrain.core.game.sre.role.HabiBoundItems;
 import com.habitrain.core.api.spi.CoreSpi;
 import com.habitrain.core.api.spi.RoleSpi;
 import com.habitrain.core.api.spi.TaskPoolCacheBridge;
@@ -38,6 +39,7 @@ public final class CoreSpiRegistrar {
     private CoreSpiRegistrar() {}
 
     public static void register() {
+        CoreSpi.installBoundItems(HabiBoundItems.INSTANCE);
         CoreSpi.installSreRuntime(SreRuntimeBridgeImpl.INSTANCE);
         CoreSpi.installExtraSlotReclaim(SreExtraSlotReclaimBridge.INSTANCE);
         CoreSpi.installTaskPoolCache(new TaskPoolCacheBridge() {

@@ -3,7 +3,6 @@ package com.habitrain.core.scene.client;
 import com.habitrain.core.api.scene.asset.SceneAssetDescriptor;
 import com.habitrain.core.api.client.scene.compat.SceneMaterialKey;
 import com.habitrain.core.api.scene.SceneInstanceAnchor;
-import com.habitrain.core.client.mixin.FrustumAccessor;
 import com.habitrain.core.api.scene.model.SceneInstance;
 import com.habitrain.core.api.scene.model.SceneInstanceBounds;
 import com.habitrain.core.api.scene.model.SceneProfile;
@@ -1375,7 +1374,7 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
         SceneInstanceBounds bounds = SceneMotionMath.calculateLinearInstanceBounds(
                 profile, mx + lx, my + ly, mz + lz);
         if (!bounds.isWithinDistance(camPos.x, camPos.y, camPos.z, maxDistance)) return;
-        if (frustum != null && !((FrustumAccessor) frustum).habitrain$cubeInFrustum(
+        if (frustum != null && !frustum.cubeInFrustum(
                 bounds.minX(), bounds.minY(), bounds.minZ(),
                 bounds.maxX(), bounds.maxY(), bounds.maxZ())) {
             return;
@@ -1565,7 +1564,7 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
                 batch.maxX(), batch.maxY(), batch.maxZ(),
                 camPos.x, camPos.y, camPos.z,
                 scratchWorldAabb);
-        return ((FrustumAccessor) frustum).habitrain$cubeInFrustum(
+        return frustum.cubeInFrustum(
                 scratchWorldAabb[0], scratchWorldAabb[1], scratchWorldAabb[2],
                 scratchWorldAabb[3], scratchWorldAabb[4], scratchWorldAabb[5]);
     }
@@ -1619,7 +1618,7 @@ public final class SceneRenderRuntime implements com.habitrain.core.api.spi.Scen
             SceneInstanceTransform transform = SceneOrbitMath.calculateInstanceTransform(profile, elapsedSeconds, i);
             SceneInstanceBounds bounds = SceneOrbitMath.calculateInstanceBounds(profile, transform);
             if (!bounds.isWithinDistance(camPos.x, camPos.y, camPos.z, maxDistance)) continue;
-            if (frustum != null && !((FrustumAccessor) frustum).habitrain$cubeInFrustum(
+            if (frustum != null && !frustum.cubeInFrustum(
                     bounds.minX(), bounds.minY(), bounds.minZ(),
                     bounds.maxX(), bounds.maxY(), bounds.maxZ())) {
                 continue;

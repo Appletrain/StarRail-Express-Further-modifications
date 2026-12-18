@@ -194,8 +194,8 @@ public final class ReplayForegroundWorld {
         float fov = fields.habitrain$fov(), oldFov = fields.habitrain$oldFov();
         oldCamera.setup(real, oldEntity == null ? body : oldEntity, !cameraType.isFirstPerson(), cameraType.isMirrored(), 1f);
         live = new Live(real, body, oldEntity, oldCamera, body.getEyePosition());
-        var particleExchange = (ReplayParticleState.Exchange)client.particleEngine;
-        particleExchange.habitrain$swap(particleState);
+        var particleExchange = client.particleEngine;
+        ReplayParticleState.swap(particleExchange, particleState);
         try {
             blackout = drawBlackout;
             if (drawBlackout) lightmap.habitrain$invalidateLightmap();
@@ -236,8 +236,11 @@ public final class ReplayForegroundWorld {
                 for (int step = 0; step < 8; step++) hands.tick();
             } else for (int step = lastHandTick; step < handTick; step++) hands.tick();
             if(camera.recorded!=null && camera.recorded.hands()!=null) {
-                var saved=camera.recorded.hands(); var target=(com.habitrain.core.client.mixin.ReplayHandHeights)hands;
-                target.habitrain$oldMain(saved.oldMain()); target.habitrain$main(saved.main()); target.habitrain$oldOff(saved.oldOff()); target.habitrain$off(saved.off());
+                var saved = camera.recorded.hands();
+                hands.oMainHandHeight = saved.oldMain();
+                hands.mainHandHeight = saved.main();
+                hands.oOffHandHeight = saved.oldOff();
+                hands.offHandHeight = saved.off();
                 pov.oAttackAnim=saved.oldSwing(); pov.attackAnim=saved.swing(); pov.swingingArm=saved.offSwing()?InteractionHand.OFF_HAND:InteractionHand.MAIN_HAND;
             }
             lastSubject = subject;
@@ -259,7 +262,7 @@ public final class ReplayForegroundWorld {
             boolean loaded = chunks.prepare(new ChunkPos(pov.blockPosition()), tick);
             if (loaded && lastBlockTick != handTick) {
                 int steps = lastBlockTick < 0 || handTick<=lastBlockTick ? 1 : Math.min(8,handTick-lastBlockTick);
-                for(int step=0;step<steps;step++) ((com.habitrain.core.client.mixin.ReplayBlockTickAccessor)level).habitrain$tickVisualBlocks();
+                for (int step = 0; step < steps; step++) level.tickBlockEntities();
                 lastBlockTick=handTick;
             }
             chunks.alignDoorAnimations();
@@ -299,7 +302,7 @@ public final class ReplayForegroundWorld {
             blackout = false;
             if (drawBlackout) lightmap.habitrain$invalidateLightmap();
             io.wifi.starrailexpress.client.SREClient.moodComponent=oldMood; filters=0; activeSkins=Map.of();
-            particleExchange.habitrain$swap(particleState);
+            ReplayParticleState.swap(particleExchange, particleState);
             renderedFov = 0;
             outlines = Map.of();
             client.level = real;

@@ -44,6 +44,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -2013,12 +2014,13 @@ public final class GameEndTransitionScreen extends Screen {
         if (source != null) {
             profile.getProperties().putAll(source.getGameProfile().getProperties());
         }
-        RemotePlayer created = new RemotePlayer(mc.level, profile) {
-            @Override
-            public boolean isModelPartShown(PlayerModelPart part) {
-                return true;
-            }
-        };
+        RemotePlayer created = new RemotePlayer(mc.level, profile);
+        // Enable every skin layer on the preview only, once the client world exists.
+        int layers = 0;
+        for (PlayerModelPart part : PlayerModelPart.values()) {
+            layers |= part.getMask();
+        }
+        created.getEntityData().set(Player.DATA_PLAYER_MODE_CUSTOMISATION, (byte) layers);
         MvpStillPose.apply(created);
         this.previewPlayers.put(id, created);
         return created;

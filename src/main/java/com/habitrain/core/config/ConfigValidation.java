@@ -55,6 +55,16 @@ public final class ConfigValidation {
                         || !global.getAsJsonPrimitive(key).isBoolean()))
                     throw new IllegalArgumentException(key + "必须是布尔值");
             }
+            if (global.has("blockedRoleNamespaces")) {
+                if (!global.get("blockedRoleNamespaces").isJsonArray())
+                    throw new IllegalArgumentException("blockedRoleNamespaces 必须是数组");
+                for (var entry : global.getAsJsonArray("blockedRoleNamespaces")) {
+                    if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString()
+                            || !entry.getAsString().matches("[a-z0-9_.-]+")) {
+                        throw new IllegalArgumentException("blockedRoleNamespaces 必须包含有效的命名空间");
+                    }
+                }
+            }
             if (global.has("shaderWhitelist") && !global.get("shaderWhitelist").isJsonArray())
                 throw new IllegalArgumentException("shaderWhitelist 必须是数组");
             if (global.has("shaderWhitelist")) for (var shader : global.getAsJsonArray("shaderWhitelist")) {

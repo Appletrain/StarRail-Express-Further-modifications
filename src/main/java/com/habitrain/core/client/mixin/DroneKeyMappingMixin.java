@@ -1,5 +1,7 @@
 package com.habitrain.core.client.mixin;
 
+import com.habitrain.core.api.client.input.ClientInputLockApi;
+import net.minecraft.client.Minecraft;
 import com.habitrain.core.client.drone.DroneOperatorClient;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -89,9 +91,34 @@ public abstract class DroneKeyMappingMixin {
         }
     }
 
+    @Unique
+    private boolean habitrain$hotbarLocked() {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null || client.options == null || client.player == null) return false;
+        KeyMapping self = (KeyMapping) (Object) this;
+        if (self.same(client.options.keySwapOffhand)) {
+            return ClientInputLockApi.isLocked(client.player, ClientInputLockApi.LOCK_HOTBAR_SWITCH);
+        }
+        for (var slot : client.options.keyHotbarSlots) {
+            if (self.same(slot)) return ClientInputLockApi.isLocked(client.player, ClientInputLockApi.LOCK_HOTBAR_SWITCH);
+        }
+        return false;
+    }
+
     @ModifyReturnValue(method = "isDown", at = @At("RETURN"))
     private boolean habitrain$suppressIsDownDuringFpv(boolean original) {
-        if (original && DroneOperatorClient.shouldSuppressVanillaKeyMapping()) {
+        if (original) {
+            Minecraft client = Minecraft.getInstance();
+            if (client != null && client.options != null && client.player != null) {
+                var keys = client.options;
+                Object key = this;
+                if ((key == keys.keyUp || key == keys.keyDown || key == keys.keyLeft || key == keys.keyRight || key == keys.keySprint)
+                        && ClientInputLockApi.isLocked(client.player, ClientInputLockApi.LOCK_MOVEMENT)) return false;
+                if (key == keys.keyJump && ClientInputLockApi.isLocked(client.player, ClientInputLockApi.LOCK_JUMP)) return false;
+                if (key == keys.keyShift && ClientInputLockApi.isLocked(client.player, ClientInputLockApi.LOCK_SNEAK)) return false;
+            }
+        }
+        if (original && (DroneOperatorClient.shouldSuppressVanillaKeyMapping() || habitrain$hotbarLocked())) {
             return false;
         }
         return original;
@@ -99,6 +126,10 @@ public abstract class DroneKeyMappingMixin {
 
     @ModifyReturnValue(method = "consumeClick", at = @At("RETURN"))
     private boolean habitrain$suppressConsumeClickDuringFpv(boolean original) {
+        if (original && habitrain$hotbarLocked()) {
+            this.clickCount = 0;
+            return false;
+        }
         if (DroneOperatorClient.shouldSuppressVanillaKeyMapping()) {
             this.clickCount = 0;
             this.isDown = false;
@@ -109,7 +140,7 @@ public abstract class DroneKeyMappingMixin {
 
     @ModifyReturnValue(method = "matches", at = @At("RETURN"))
     private boolean habitrain$suppressMatchesDuringFpv(boolean original) {
-        if (original && DroneOperatorClient.shouldSuppressVanillaKeyMapping()) {
+        if (original && (DroneOperatorClient.shouldSuppressVanillaKeyMapping() || habitrain$hotbarLocked())) {
             return false;
         }
         return original;

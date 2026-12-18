@@ -1,5 +1,6 @@
 package com.habitrain.core.client.gui;
 
+import io.wifi.starrailexpress.contract.client.NocturnalDesignTokens;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.gui.Font;
@@ -24,10 +25,10 @@ public final class NocturnalMotion {
      * 45-degree chamfered octagon inward by {@code inset} preserves 100% uniform perpendicular stroke
      * thickness along horizontal, vertical, and diagonal edges with zero corner bulge or pinch.
      */
-    public static final float CHAMFER_INSET_K = 2.0f - (float) Math.sqrt(2.0);
+    public static final float CHAMFER_INSET_K = NocturnalDesignTokens.CHAMFER_INSET_K;
 
     /** Minimum safe alpha channel threshold below which Minecraft's font renderer must not draw fading text. */
-    public static final int MIN_SAFE_TEXT_ALPHA = 8;
+    public static final int MIN_SAFE_TEXT_ALPHA = NocturnalDesignTokens.MIN_SAFE_FONT_ALPHA;
 
     // Default Midnight Morocco Leather & Dual-Line Antique Brass palette tokens
     public static final int LEATHER_TOP = 0xF4121C34;
@@ -617,108 +618,11 @@ public final class NocturnalMotion {
      * Second-order damped harmonic oscillator integrated in fixed {@code <= 2ms} ({@code 0.002f}s) RK4 substeps
      * for strict framerate invariance, continuous mid-flight target reversal, and {@code 0ms} snap under {@code F6}.
      */
-    public static final class Spring1D {
-        public static final float MAX_SUBSTEP_SEC = 0.002f;
-        public static final float MAX_FRAME_DT_SEC = 0.100f;
-        private static final float REST_POS_EPS = 1.0e-4f;
-        private static final float REST_VEL_EPS = 1.0e-3f;
+    public static final class Spring1D extends NocturnalDesignTokens.Spring1D {
+        public static final float MAX_DT_SEC = MAX_FRAME_DT_SEC;
 
-        private float pos;
-        private float vel;
-
-        public Spring1D() {
-            this(0.0f);
-        }
-
-        public float value() {
-            return this.pos;
-        }
-
-        public Spring1D(float initialPos) {
-            this.pos = Float.isFinite(initialPos) ? initialPos : 0.0f;
-            this.vel = 0.0f;
-        }
-
-        public float pos() {
-            return pos;
-        }
-
-        public float vel() {
-            return vel;
-        }
-
-        public void snap(float value) {
-            if (Float.isFinite(value)) {
-                this.pos = value;
-            }
-            this.vel = 0.0f;
-        }
-
-        public void impulse(float dv) {
-            if (Float.isFinite(dv)) {
-                this.vel += dv;
-            }
-        }
-
-        public boolean isAtRest(float target) {
-            return Math.abs(target - pos) <= REST_POS_EPS && Math.abs(vel) <= REST_VEL_EPS;
-        }
-
-        public float step(float target, float dtSec, float omega, float zeta, boolean lowMotion) {
-            if (!Float.isFinite(target)) {
-                return pos;
-            }
-            if (lowMotion || omega <= 0.0f) {
-                snap(target);
-                return pos;
-            }
-            if (!Float.isFinite(dtSec) || dtSec <= 0.0f) {
-                return pos;
-            }
-            float clampedDt = Math.min(dtSec, MAX_FRAME_DT_SEC);
-            float w = Math.max(0.001f, omega);
-            float z = Math.max(0.0f, zeta);
-            float w2 = w * w;
-            float twoZW = 2.0f * z * w;
-
-            int substeps = Math.max(1, (int) Math.ceil(clampedDt / MAX_SUBSTEP_SEC));
-            float h = clampedDt / substeps;
-
-            float x = this.pos;
-            float v = this.vel;
-            for (int i = 0; i < substeps; i++) {
-                // 4-stage RK4 over each <= 2ms substep for machine-precision framerate invariance
-                float k1x = v;
-                float k1v = w2 * (target - x) - twoZW * v;
-
-                float x2 = x + 0.5f * h * k1x;
-                float v2 = v + 0.5f * h * k1v;
-                float k2x = v2;
-                float k2v = w2 * (target - x2) - twoZW * v2;
-
-                float x3 = x + 0.5f * h * k2x;
-                float v3 = v + 0.5f * h * k2v;
-                float k3x = v3;
-                float k3v = w2 * (target - x3) - twoZW * v3;
-
-                float x4 = x + h * k3x;
-                float v4 = v + h * k3v;
-                float k4x = v4;
-                float k4v = w2 * (target - x4) - twoZW * v4;
-
-                x += (h / 6.0f) * (k1x + 2.0f * k2x + 2.0f * k3x + k4x);
-                v += (h / 6.0f) * (k1v + 2.0f * k2v + 2.0f * k3v + k4v);
-            }
-
-            if (Math.abs(target - x) <= REST_POS_EPS && Math.abs(v) <= REST_VEL_EPS) {
-                this.pos = target;
-                this.vel = 0.0f;
-            } else {
-                this.pos = x;
-                this.vel = v;
-            }
-            return this.pos;
-        }
+        public Spring1D() {}
+        public Spring1D(float initialPos) { super(initialPos); }
     }
 
     /**

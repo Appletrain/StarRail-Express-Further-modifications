@@ -10,7 +10,8 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -28,7 +29,7 @@ public abstract class WorldOpenFlowsMixin {
 
     @Shadow @Final private Minecraft minecraft;
 
-    @Redirect(
+    @WrapOperation(
             method = "loadWorldDataBlocking",
             at = @At(
                     value = "INVOKE",
@@ -40,13 +41,14 @@ public abstract class WorldOpenFlowsMixin {
             WorldLoader.WorldDataSupplier<D> worldDataSupplier,
             WorldLoader.ResultFactory<D, R> resultFactory,
             Executor backgroundExecutor,
-            Executor mainThreadExecutor
+            Executor mainThreadExecutor,
+            Operation<CompletableFuture<R>> original
     ) {
         if (!HabiLoadingFramePumper.shouldOffloadWorldLoader(this.minecraft)) {
-            return WorldLoader.load(initConfig, worldDataSupplier, resultFactory, backgroundExecutor, mainThreadExecutor);
+            return original.call(initConfig, worldDataSupplier, resultFactory, backgroundExecutor, mainThreadExecutor);
         }
         return CompletableFuture.supplyAsync(
-                () -> WorldLoader.load(initConfig, worldDataSupplier, resultFactory, backgroundExecutor, mainThreadExecutor),
+                () -> original.call(initConfig, worldDataSupplier, resultFactory, backgroundExecutor, mainThreadExecutor),
                 backgroundExecutor
         ).thenCompose(Function.identity());
     }

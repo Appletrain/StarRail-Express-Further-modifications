@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -77,11 +77,11 @@ public abstract class LoadingEventLoopMixin {
         this.habitrain$sliceTasksRun = 0;
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "runAllTasks",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/util/thread/BlockableEventLoop;pollTask()Z")
     )
-    private boolean habitrain$pollTaskWithinLoadingBudget(BlockableEventLoop<?> self) {
+    private boolean habitrain$pollTaskWithinLoadingBudget(BlockableEventLoop<?> self, Operation<Boolean> original) {
         long budget = this.habitrain$sliceBudgetNanos;
         if (budget > 0L && this.habitrain$sliceTasksRun > 0) {
             if ((System.nanoTime() - this.habitrain$sliceStartNanos) >= budget) {
@@ -89,30 +89,30 @@ public abstract class LoadingEventLoopMixin {
                 return false;
             }
         }
-        boolean ran = self.pollTask();
+        boolean ran = original.call(self);
         if (ran && budget > 0L) {
             this.habitrain$sliceTasksRun++;
         }
         return ran;
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "managedBlock",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/util/thread/BlockableEventLoop;pollTask()Z")
     )
-    private boolean habitrain$pollTaskAndPumpDuringManagedBlock(BlockableEventLoop<?> self) {
+    private boolean habitrain$pollTaskAndPumpDuringManagedBlock(BlockableEventLoop<?> self, Operation<Boolean> original) {
         HabiLoadingFramePumper.maybePumpManagedBlockFrame(self);
-        return self.pollTask();
+        return original.call(self);
     }
 
-    @Redirect(
+    @WrapOperation(
             method = "managedBlock",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/util/thread/BlockableEventLoop;waitForTasks()V")
     )
-    private void habitrain$waitOrPumpDuringManagedBlock(BlockableEventLoop<?> self) {
+    private void habitrain$waitOrPumpDuringManagedBlock(BlockableEventLoop<?> self, Operation<Void> original) {
         if (HabiLoadingFramePumper.maybePumpManagedBlockFrame(self)) {
             return;
         }
-        self.waitForTasks();
+        original.call(self);
     }
 }

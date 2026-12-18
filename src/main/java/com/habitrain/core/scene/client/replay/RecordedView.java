@@ -160,7 +160,7 @@ final class RecordedView {
     }
     void particles(ClientLevel level, ParticleEngine engine, int tick) throws IOException {
         if (particleTick == tick) return;
-        if (particleTick < 0 || particleTick > tick || tick - particleTick > 40) { ((ReplayParticleState.Exchange)engine).habitrain$clearVisuals(); particleTick = Math.max(-1,tick-40); }
+        if (particleTick < 0 || particleTick > tick || tick - particleTick > 40) { ReplayParticleState.clearVisuals(engine); particleTick = Math.max(-1,tick-40); }
         while (particleTick < tick) {
             particleTick++; engine.tick();
             for (var event : particles.getOrDefault(particleTick,List.of())) {

@@ -76,54 +76,21 @@ class ExerciseTaskBlocksTest {
     }
 
     @Test
-    void exerciseMixinsResolveExactUpstreamBytecodeTargets() throws Exception {
-        ClassNode scannerMixin = readClass("com/habitrain/core/game/sre/mixin/ExerciseMapScannerMixin");
-        MethodNode scannerHandler = scannerMixin.methods.stream()
-                .filter(m -> m.name.equals("habitrain$matchExerciseBlocks"))
-                .findFirst().orElseThrow();
-        AnnotationNode redirect = scannerHandler.visibleAnnotations.stream()
-                .filter(a -> a.desc.equals("Lorg/spongepowered/asm/mixin/injection/Redirect;"))
-                .findFirst().orElseThrow();
-        assertEquals(List.of("classifyState"), annotationValue(redirect, "method"));
-        assertEquals(1, annotationValue(redirect, "require"));
-        AnnotationNode at = (AnnotationNode) annotationValue(redirect, "at");
-        assertNotNull(at);
-        String targetInvoke = (String) annotationValue(at, "target");
-        int ordinal = (Integer) annotationValue(at, "ordinal");
-        assertEquals(3, ordinal);
-
-        ClassNode mapScanner = readClass("org/agmas/noellesroles/utils/MapScanner");
-        MethodNode classifyState = mapScanner.methods.stream()
-                .filter(m -> m.name.equals("classifyState"))
-                .findFirst().orElseThrow();
-        List<MethodInsnNode> isCalls = new ArrayList<>();
-        for (AbstractInsnNode insn : classifyState.instructions) {
-            if (insn instanceof MethodInsnNode call
-                    && ("L" + call.owner + ";" + call.name + call.desc).equals(targetInvoke)) {
-                isCalls.add(call);
+    void scanAndTickUseTheSameExerciseFloorPolicy() throws Exception {
+        var scanner = readClass("org/agmas/noellesroles/utils/MapScanner");
+        var task = readClass("io/wifi/starrailexpress/cca/SREPlayerTaskComponent$ExerciseTask");
+        for (var entry : java.util.Map.of(scanner, "classifyState", task, "tick").entrySet()) {
+            var method = entry.getKey().methods.stream().filter(m -> m.name.equals(entry.getValue()))
+                    .findFirst().orElseThrow();
+            int checks = 0;
+            for (var instruction : method.instructions) {
+                if (instruction instanceof MethodInsnNode call
+                        && call.owner.equals("io/wifi/starrailexpress/cca/SREPlayerTaskComponent")
+                        && call.name.equals("isExerciseFloor")
+                        && call.desc.equals("(Lnet/minecraft/world/level/block/Block;)Z")) checks++;
             }
+            assertEquals(1, checks, method.name);
         }
-        assertTrue(isCalls.size() > ordinal, "Expected at least " + (ordinal + 1) + " BlockState.is(Block) calls");
-        AbstractInsnNode prev = isCalls.get(ordinal).getPrevious();
-        FieldInsnNode blackConcreteLoad = assertInstanceOf(FieldInsnNode.class, prev);
-        assertEquals(Opcodes.GETSTATIC, blackConcreteLoad.getOpcode());
-        assertEquals("net/minecraft/world/level/block/Blocks", blackConcreteLoad.owner);
-        assertEquals("BLACK_CONCRETE", blackConcreteLoad.name);
-
-        ClassNode exerciseTask = readClass("io/wifi/starrailexpress/cca/SREPlayerTaskComponent$ExerciseTask");
-        MethodNode tick = exerciseTask.methods.stream()
-                .filter(m -> m.name.equals("tick"))
-                .findFirst().orElseThrow();
-        long getBlockCalls = 0;
-        for (AbstractInsnNode insn : tick.instructions) {
-            if (insn instanceof MethodInsnNode call
-                    && call.owner.equals("net/minecraft/world/level/block/state/BlockState")
-                    && call.name.equals("getBlock")
-                    && call.desc.equals("()Lnet/minecraft/world/level/block/Block;")) {
-                getBlockCalls++;
-            }
-        }
-        assertEquals(1L, getBlockCalls);
     }
 
     private static ClassNode readClass(String internalName) throws Exception {

@@ -1,0 +1,48 @@
+accessWidener v2 named
+
+# Source before execute-as and the replacement packet's immutable entry list.
+accessible field net/minecraft/commands/CommandSourceStack source Lnet/minecraft/commands/CommandSource;
+accessible field net/minecraft/network/protocol/game/ClientboundPlayerInfoUpdatePacket entries Ljava/util/List;
+mutable field net/minecraft/network/protocol/game/ClientboundPlayerInfoUpdatePacket entries Ljava/util/List;
+
+# Replay capture, interpolation and rendering.
+accessible field net/minecraft/client/renderer/ItemInHandRenderer mainHandHeight F
+accessible field net/minecraft/client/renderer/ItemInHandRenderer oMainHandHeight F
+accessible field net/minecraft/client/renderer/ItemInHandRenderer offHandHeight F
+accessible field net/minecraft/client/renderer/ItemInHandRenderer oOffHandHeight F
+accessible method net/minecraft/client/gui/GuiGraphics innerBlit (Lnet/minecraft/resources/ResourceLocation;IIIIIFFFFFFFF)V
+accessible method net/minecraft/world/level/Level tickBlockEntities ()V
+accessible method net/minecraft/client/renderer/culling/Frustum cubeInFrustum (DDDDDD)Z
+
+accessible field net/minecraft/client/sounds/SoundManager soundEngine Lnet/minecraft/client/sounds/SoundEngine;
+accessible field net/minecraft/world/entity/player/Player DATA_PLAYER_MODE_CUSTOMISATION Lnet/minecraft/network/syncher/EntityDataAccessor;
+
+# Keep world entry rendering and cancellation together in the common Screen adapter.
+accessible field net/minecraft/client/gui/screens/ProgressScreen header Lnet/minecraft/network/chat/Component;
+accessible field net/minecraft/client/gui/screens/ProgressScreen stage Lnet/minecraft/network/chat/Component;
+accessible field net/minecraft/client/gui/screens/ReceivingLevelScreen levelReceived Ljava/util/function/BooleanSupplier;
+accessible field net/minecraft/client/gui/screens/LevelLoadingScreen progressListener Lnet/minecraft/server/level/progress/StoringChunkProgressListener;
+accessible field net/minecraft/client/gui/screens/LevelLoadingScreen done Z
+accessible field net/minecraft/client/gui/screens/ConnectScreen status Lnet/minecraft/network/chat/Component;
+accessible field net/minecraft/client/gui/screens/ConnectScreen connection Lnet/minecraft/network/Connection;
+accessible field net/minecraft/client/gui/screens/ConnectScreen channelFuture Lio/netty/channel/ChannelFuture;
+accessible field net/minecraft/client/gui/screens/ConnectScreen aborted Z
+accessible field net/minecraft/client/gui/screens/ConnectScreen parent Lnet/minecraft/client/gui/screens/Screen;
+accessible field net/minecraft/client/gui/screens/ConnectScreen ABORT_CONNECTION Lnet/minecraft/network/chat/Component;
+accessible field net/minecraft/client/sounds/MusicManager currentMusic Lnet/minecraft/client/resources/sounds/SoundInstance;
+
+# Exchange particle collections by identity during replay rendering.
+accessible field net/minecraft/client/particle/ParticleEngine level Lnet/minecraft/client/multiplayer/ClientLevel;
+accessible field net/minecraft/client/particle/ParticleEngine particles Ljava/util/Map;
+mutable field net/minecraft/client/particle/ParticleEngine particles Ljava/util/Map;
+accessible field net/minecraft/client/particle/ParticleEngine trackingEmitters Ljava/util/Queue;
+mutable field net/minecraft/client/particle/ParticleEngine trackingEmitters Ljava/util/Queue;
+accessible field net/minecraft/client/particle/ParticleEngine particlesToAdd Ljava/util/Queue;
+mutable field net/minecraft/client/particle/ParticleEngine particlesToAdd Ljava/util/Queue;
+accessible field net/minecraft/client/particle/ParticleEngine trackedParticleCounts Lit/unimi/dsi/fastutil/objects/Object2IntOpenHashMap;
+mutable field net/minecraft/client/particle/ParticleEngine trackedParticleCounts Lit/unimi/dsi/fastutil/objects/Object2IntOpenHashMap;
+
+# Render the active reload from GameRenderer without replacing the installed overlay.
+accessible field net/minecraft/client/gui/screens/LoadingOverlay reload Lnet/minecraft/server/packs/resources/ReloadInstance;
+accessible field net/minecraft/client/gui/screens/LoadingOverlay onFinish Ljava/util/function/Consumer;
+accessible field net/minecraft/client/gui/screens/LoadingOverlay fadeIn Z

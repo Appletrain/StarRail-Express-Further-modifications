@@ -1,6 +1,7 @@
 package com.habitrain.core.game.sre.mixin;
 
 import com.google.gson.JsonParser;
+import com.habitrain.core.verification.NativeGuardVerifier;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
@@ -17,8 +18,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class SafetyMixinInjectionPointTest {
     @Test
     void requiredSafetyMixinsResolveTheirActualInstructionPoints() throws Exception {
-        int handlers = 0;
-        for (String config : List.of("habitrain_core.guards.mixins.json", "habitrain_core.rest_area.mixins.json")) {
+        int handlers = NativeGuardVerifier.verify(SafetyMixinInjectionPointTest::read);
+        var required = new java.util.HashSet<>(List.of("CoreLivingEntityAdapterMixin", "CorePlayerAdapterMixin",
+                "CoreServerPlayerAdapterMixin", "RestAreaPlayerInfoPacketMixin"));
+        for (String config : List.of("habitrain_core.mixins.json", "habitrain_core.rest_area.mixins.json")) {
             var loader = getClass().getClassLoader();
             try (var in = loader.getResourceAsStream(config)) {
                 assertNotNull(in, config);
@@ -27,6 +30,8 @@ class SafetyMixinInjectionPointTest {
                 assertTrue(json.getAsJsonObject("injectors").get("defaultRequire").getAsInt() >= 1, config);
                 String pkg = json.get("package").getAsString().replace('.', '/');
                 for (var entry : json.getAsJsonArray("mixins")) {
+                    if (!required.remove(entry.getAsString())) continue;
+                    int previous = handlers;
                     ClassNode mixin = read(pkg + "/" + entry.getAsString());
                     List<String> targets = targets(mixin);
                     assertFalse(targets.isEmpty(), mixin.name);
@@ -57,10 +62,45 @@ class SafetyMixinInjectionPointTest {
                             handlers++;
                         }
                     }
+                    assertTrue(handlers > previous, mixin.name + " contains no guards");
                 }
             }
         }
+        assertTrue(required.isEmpty(), required.toString());
         assertTrue(handlers >= 20, "No meaningful safety injection coverage: " + handlers);
+    }
+
+    @Test
+    void nativeGuardFollowsTheMovedBodyOnlyForAnExistingWrapperOfTheSameSignature() throws Exception {
+        var game = read("io/wifi/starrailexpress/game/GameUtils");
+        var body = game.methods.stream().filter(m -> m.name.equals("isPlayerSpectator")).findFirst().orElseThrow();
+        var wrapper = new MethodNode(body.access, body.name, body.desc, null, null);
+        body.access = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC;
+        body.name += "$mixinextras$wrapped$27";
+        game.methods.add(wrapper);
+        NativeGuardVerifier.Classes classes = name -> name.equals(game.name) ? game : read(name);
+        assertTrue(NativeGuardVerifier.verify(classes) > 0);
+        wrapper.desc = "()Z";
+        assertThrows(IllegalStateException.class, () -> NativeGuardVerifier.verify(classes));
+        wrapper.desc = body.desc;
+        body.name += "Unrelated";
+        assertThrows(IllegalStateException.class, () -> NativeGuardVerifier.verify(classes));
+    }
+
+    @Test
+    void standardRequestCannotMaskAMissingFiveArgumentKillGuard() throws Exception {
+        var game = read("io/wifi/starrailexpress/game/GameUtils");
+        for (var method : game.methods) {
+            if (!method.name.equals("killPlayer")) continue;
+            for (var insn : method.instructions) {
+                if (insn instanceof FieldInsnNode field && field.name.equals("BEFORE_KILL")) {
+                    field.name = "BEFORE_STANDARD_REQUEST";
+                }
+            }
+        }
+        var error = assertThrows(IllegalStateException.class, () ->
+                NativeGuardVerifier.verify(name -> name.equals(game.name) ? game : read(name)));
+        assertTrue(error.getMessage().contains("BEFORE_KILL"));
     }
 
     @Test

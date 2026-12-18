@@ -149,7 +149,7 @@ final class ReplayForegroundChunks {
     void alignDoorAnimations() {
         animating.entrySet().removeIf(entry -> {
             if (entry.getValue().isRemoved() || !loaded.contains(new ChunkPos(entry.getKey()))) return true;
-            ((com.habitrain.core.client.mixin.ReplayDoorAgeMixin) entry.getValue()).habitrain$visualAge(visualTick);
+            entry.getValue().setReplayAge(visualTick);
             return false;
         });
     }
@@ -164,7 +164,7 @@ final class ReplayForegroundChunks {
             var block = level.getBlockState(pos).getBlock();
             if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).toString().equals(key)) return;
             if (entity instanceof io.wifi.starrailexpress.content.block_entity.DoorBlockEntity door) {
-                ((com.habitrain.core.client.mixin.ReplayDoorAgeMixin)door).habitrain$visualAge(event.tick()); animating.put(pos,door);
+                door.setReplayAge(event.tick()); animating.put(pos,door);
             }
             level.blockEvent(pos,block,in.readInt(),in.readInt());
         }

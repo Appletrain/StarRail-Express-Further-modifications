@@ -6,7 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Pure isolated takeover runner for {@code RoleMethodDispatcherMixin} quest completion branches.
+ * Pure isolated takeover runner for {@code QuestRewardHooks} quest completion branches.
  *
  * <p>Callers cancel the upstream {@code RoleMethodDispatcher.callOnFinishQuest} BEFORE entering
  * {@link #execute} so once the first side effect runs, provider exceptions from

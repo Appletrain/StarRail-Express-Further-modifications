@@ -7,7 +7,6 @@ import net.fabricmc.api.Environment;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.util.Mth;
 
-import java.lang.reflect.Method;
 
 /**
  * Subtle 20% neutral-black screen-dimming backdrop for the in-game {@code LimitedInventoryScreen}.
@@ -76,109 +75,22 @@ public final class InGameInventoryBackdrop {
         RenderSystem.enableDepthTest();
     }
 
-    // ---- Optional forward-compatible dispatch for concurrent AppleInventoryCrewDocket hooks ----
-
-    private static volatile boolean docketHooksResolved;
-    private static Method docketOnScreenInit;
-    private static Method docketTick1;
-    private static Method docketTick0;
-    private static Method docketMouseDragged;
-    private static Method docketMouseReleased;
-
-    private static void resolveDocketHooks() {
-        if (docketHooksResolved) {
-            return;
-        }
-        synchronized (InGameInventoryBackdrop.class) {
-            if (docketHooksResolved) {
-                return;
-            }
-            for (Method m : AppleInventoryCrewDocket.class.getMethods()) {
-                Class<?>[] p = m.getParameterTypes();
-                switch (m.getName()) {
-                    case "onScreenInit" -> {
-                        if (p.length == 0) docketOnScreenInit = m;
-                    }
-                    case "tick" -> {
-                        if (p.length == 1 && p[0].isAssignableFrom(LimitedInventoryScreen.class)) {
-                            docketTick1 = m;
-                        } else if (p.length == 0) {
-                            docketTick0 = m;
-                        }
-                    }
-                    case "mouseDragged" -> {
-                        if (p.length == 5
-                                && p[0] == double.class && p[1] == double.class
-                                && p[2] == int.class
-                                && p[3] == double.class && p[4] == double.class) {
-                            docketMouseDragged = m;
-                        }
-                    }
-                    case "mouseReleased" -> {
-                        if (p.length == 3
-                                && p[0] == double.class && p[1] == double.class
-                                && p[2] == int.class) {
-                            docketMouseReleased = m;
-                        }
-                    }
-                    default -> {
-                    }
-                }
-            }
-            docketHooksResolved = true;
-        }
-    }
-
     public static void notifyDocketScreenInit(AppleInventoryCrewDocket docket) {
-        if (docket == null) return;
-        resolveDocketHooks();
-        if (docketOnScreenInit != null) {
-            try {
-                docketOnScreenInit.invoke(docket);
-            } catch (ReflectiveOperationException ignored) {
-            }
-        }
+        if (docket != null) docket.onScreenInit();
     }
 
     public static void notifyDocketTick(AppleInventoryCrewDocket docket, LimitedInventoryScreen screen) {
-        if (docket == null) return;
-        resolveDocketHooks();
-        try {
-            if (docketTick1 != null) {
-                docketTick1.invoke(docket, screen);
-            } else if (docketTick0 != null) {
-                docketTick0.invoke(docket);
-            }
-        } catch (ReflectiveOperationException ignored) {
-        }
+        if (docket != null) docket.tick(screen);
     }
 
     public static boolean notifyDocketMouseDragged(AppleInventoryCrewDocket docket,
                                                    double mouseX, double mouseY, int button,
                                                    double deltaX, double deltaY) {
-        if (docket == null) return false;
-        resolveDocketHooks();
-        if (docketMouseDragged != null) {
-            try {
-                Object res = docketMouseDragged.invoke(docket, mouseX, mouseY, button, deltaX, deltaY);
-                return res instanceof Boolean b && b;
-            } catch (ReflectiveOperationException ignored) {
-            }
-        }
-        return false;
+        return docket != null && docket.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
     }
 
     public static boolean notifyDocketMouseReleased(AppleInventoryCrewDocket docket,
                                                     double mouseX, double mouseY, int button) {
-        if (docket == null) return false;
-        resolveDocketHooks();
-        if (docketMouseReleased != null) {
-            try {
-                Object res = docketMouseReleased.invoke(docket, mouseX, mouseY, button);
-                return res instanceof Boolean b && b;
-            } catch (ReflectiveOperationException ignored) {
-            }
-        }
-        return false;
+        return docket != null && docket.mouseReleased(mouseX, mouseY, button);
     }
 }

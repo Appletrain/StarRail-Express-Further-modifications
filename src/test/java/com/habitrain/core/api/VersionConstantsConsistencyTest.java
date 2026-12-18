@@ -86,7 +86,7 @@ class VersionConstantsConsistencyTest {
     @Test
     void coreApiJavadocDocumentsTheCompatibilityProbe() throws Exception {
         String source = readProjectFile(
-                "src/main/java/com/habitrain/core/api/CoreApi.java");
+                "src/api/java/com/habitrain/core/api/CoreApi.java");
         assertTrue(source.contains("Class.forName"),
                 "CoreApi javadoc must show the Class.forName compatibility probe for older cores (audit A-14)");
         assertFalse(source.contains("com.habitrain.core.internal."),

@@ -38,7 +38,10 @@ public final class LustRestrictionService {
 
     private LustRestrictionService() {}
 
+    static final String SYNC_KEY = "habitrain_core:lust_identity_hidden";
+
     public static void init() {
+        io.wifi.starrailexpress.contract.combat.IdentityRestrictions.register(SYNC_KEY);
         OnPlayerDeath.EVENT.register((player, reason) -> onDeath(player));
         OnGameStarted.EVENT.register(LustRestrictionService::resetRound);
         OnGameEnd.EVENT.register((level, game) -> resetRound(level));
@@ -219,9 +222,8 @@ public final class LustRestrictionService {
 
     private static void setHidden(ServerPlayer player, boolean hidden, int owners) {
         var penalty = DeathPenaltyComponent.KEY.getNullable(player);
-        if (!(penalty instanceof LustIdentityRestriction lust)) return;
-        if (lust.habitrain$isLustIdentityHidden() == hidden) return;
-        lust.habitrain$setLustIdentityHidden(hidden);
+        if (penalty == null || penalty.identityRestrictions.includes(SYNC_KEY) == hidden) return;
+        penalty.identityRestrictions.set(SYNC_KEY, hidden);
         UUID playerId = player.getUUID();
         HabiTrainCore.LOGGER.info("[LustRestriction] player={}, match={}, hidden={}, effectiveLust={}, upstreamExpiry={}, camera={}, position={}",
                 playerId, playerId == null ? null : DEATH_MATCHES.get(playerId), hidden, owners,

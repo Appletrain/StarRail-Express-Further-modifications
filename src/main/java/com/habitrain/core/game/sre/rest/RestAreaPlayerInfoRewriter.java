@@ -1,6 +1,5 @@
 package com.habitrain.core.game.sre.rest;
 
-import com.habitrain.core.mixin.rest.RestAreaPlayerInfoPacketAccessor;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -89,7 +88,7 @@ public final class RestAreaPlayerInfoRewriter {
         }
         ClientboundPlayerInfoUpdatePacket copy = new ClientboundPlayerInfoUpdatePacket(
                 EnumSet.copyOf(infoPacket.actions()), List.of());
-        ((RestAreaPlayerInfoPacketAccessor) copy).habitrain$setEntries(List.copyOf(rewritten));
+        copy.entries = List.copyOf(rewritten);
         return copy;
     }
 }

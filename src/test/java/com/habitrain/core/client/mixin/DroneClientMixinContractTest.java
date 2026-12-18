@@ -28,48 +28,28 @@ import static org.junit.jupiter.api.Assertions.*;
 class DroneClientMixinContractTest {
 
     private static final List<String> DRONE_AND_PROP_CLIENT_MIXINS = List.of(
-            "DroneCameraMixin",
-            "DroneGameRendererMixin",
+            "CoreCameraAdapterMixin",
+            "CoreGameRendererAdapterMixin",
             "DroneInputConstantsMixin",
             "DroneInputMixin",
-            "DroneKeyboardHandlerMixin",
+            "CoreKeyboardHandlerAdapterMixin",
             "DroneKeyMappingMixin",
-            "DroneMinecraftKeyMixin",
-            "DroneMouseHandlerMixin",
-            "DroneGlowMixin",
-            "DroneTurnAndOutlineMixin",
-            "DronePlayerModelMixin",
-            "DronePlayerRendererMixin",
+            "CoreClientInputAndScreenAdapterMixin",
+            "CoreMouseHandlerAdapterMixin",
+            "CoreEntityAdapterMixin",
+            "CorePlayerModelAdapterMixin",
+            "CorePlayerRendererAdapterMixin",
             "DroneHeldItemLayerMixin",
             "DroneItemRendererMixin",
-            "DroneFirstPersonUnboxMixin",
-            "DroneHudSuppressMixin",
-            "DroneTimeAndStoreHudSuppressMixin",
-            "DroneMoodHudSuppressMixin",
-            "DroneMiniGameHudSuppressMixin",
-            "DroneCommonHudSuppressMixin",
-            "UnifiedSkillHudReadyShiftMixin",
-            "RolePropKnifeTargetMixin",
-            "RolePropGunTargetMixin",
-            "RolePropSniperTargetMixin"
+            "CoreItemInHandRendererAdapterMixin"
     );
 
     private static final List<String> UNIFIED_SERVER_MIXINS = List.of(
-            "BoundItemDropMixin",
-            "BoundItemContainerMixin",
-            "BoundItemTheftMixin",
+            "CoreServerPlayerAdapterMixin",
+            "CoreAbstractContainerMenuAdapterMixin",
             "DroneBatteryInventoryMixin",
-            "RoleBodyLockMovementMixin",
-            "RoleBodyLockDamageMixin",
-            "RoleBodyLockSkillMixin",
-            "RolePropKnifeMixin",
-            "RolePropGunMixin",
-            "RolePropOnceRevolverMixin",
-            "RolePropBatMixin",
-            "RolePropBanditGunMixin",
-            "RolePropSniperMixin",
-            "RolePropZeroOneFiveMixin",
-            "RolePropShortShotgunMixin"
+            "CoreServerGamePacketListenerImplAdapterMixin",
+            "CoreLivingEntityAdapterMixin"
     );
 
     @Test
@@ -98,6 +78,56 @@ class DroneClientMixinContractTest {
             }
         }
         assertTrue(hasPlaySoundInvoke, "ShortShotgunItem#releaseUsing must contain Level#playSound INVOKE target");
+    }
+
+    @Test
+    void rolePropHandlersUseSharedCombatContracts() throws Exception {
+        var listeners = readClass("com/habitrain/core/game/sre/role/RoleWeaponHooks");
+        Set<String> registrations = new HashSet<>();
+        for (var method : listeners.methods) for (var op : method.instructions) {
+            if (op instanceof FieldInsnNode field && field.owner.startsWith("io/wifi/starrailexpress/contract/combat/")) {
+                registrations.add(field.name);
+            }
+        }
+        assertTrue(registrations.containsAll(Set.of("EXTRA_TARGET", "BEFORE_MELEE_COMBAT", "BEFORE_GUN_FIRE",
+                "AFTER_GUN_FIRED", "THROWING_KNIFE_HIT", "PHASE_SECURITY_GUARD")));
+        for (String target : List.of("io/wifi/starrailexpress/content/item/RevolverItem",
+                "io/wifi/starrailexpress/content/item/SniperRifleItem", "io/wifi/starrailexpress/content/item/KnifeItem",
+                "org/agmas/noellesroles/content/item/OnceRevolverItem", "org/agmas/noellesroles/content/item/ZeroOneFiveGunItem",
+                "org/agmas/noellesroles/content/item/BanditRevolverItem")) {
+            int routes = 0;
+            for (var method : readClass(target).methods) for (var op : method.instructions) {
+                if (op instanceof MethodInsnNode call && call.name.equals("includeExtraTargets")) routes++;
+            }
+            assertEquals(1, routes, target);
+        }
+    }
+
+    @Test
+    void upstreamHudLayersConsultTheSharedGate() throws Exception {
+        String gate = "io/wifi/starrailexpress/contract/client/HudVisibilityGate";
+        Set<String> layers = new HashSet<>();
+        for (String target : List.of(
+                "io/wifi/starrailexpress/mixin/client/ui/InGameHudMixin",
+                "io/wifi/starrailexpress/client/gui/HudMoodRenderer",
+                "io/wifi/starrailexpress/client/gui/HudStoreRenderer",
+                "io/wifi/starrailexpress/client/gui/MiniGameHudRenderer",
+                "io/wifi/starrailexpress/client/gui/TimeRenderer",
+                "org/agmas/noellesroles/client/hud/CommonClientHudRenderer",
+                "org/agmas/noellesroles/client/hud/UnifiedSkillHud")) {
+            boolean gated = false;
+            for (var method : readClass(target).methods) {
+                for (var op : method.instructions) {
+                    if (op instanceof FieldInsnNode field && field.owner.equals(gate + "$Layer")) layers.add(field.name);
+                    if (op instanceof MethodInsnNode call && call.owner.equals(gate) && call.name.equals("suppressed")) {
+                        gated = true;
+                    }
+                }
+            }
+            assertTrue(gated, target);
+        }
+        assertTrue(layers.containsAll(Set.of("HOTBAR", "CROSSHAIR", "EFFECTS", "MOOD", "COINS",
+                "MINIGAME", "TIMER", "INFO_LINES", "SKILLS")), layers::toString);
     }
 
     private void verifyMixinGroup(String configResource, String arrayKey, List<String> expectedMixins) throws Exception {

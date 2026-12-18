@@ -1,5 +1,8 @@
 package com.habitrain.core.mixin.rest;
 
+import com.habitrain.core.game.sre.replay.GlobalMatchSoundRecorder;
+import net.minecraft.network.protocol.game.ClientboundSoundEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import com.habitrain.core.game.sre.rest.RestAreaPlayerInfoRewriter;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.protocol.Packet;
@@ -47,6 +50,22 @@ public abstract class RestAreaPlayerInfoPacketMixin {
             } finally {
                 habitrain$sendingRewrittenPlayerInfo = false;
             }
+        }
+    }
+
+    @Inject(method = "send(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketSendListener;)V",
+            at = @At("HEAD"))
+    private void habitrain$captureDirectSoundPacket(Packet<?> packet, @Nullable PacketSendListener listener, CallbackInfo ci) {
+        if (com.habitrain.core.game.sre.replay.MatchReplayRecorder.isRecordingVisuals()
+                && (packet instanceof net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundBlockEventPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket)
+                && (Object) this instanceof ServerGamePacketListenerImpl game) {
+            com.habitrain.core.game.sre.replay.MatchReplayRecorder.visualPacket(game.player, packet);
+        }
+        if (GlobalMatchSoundRecorder.isRecording()
+                && (packet instanceof ClientboundSoundPacket || packet instanceof ClientboundSoundEntityPacket)
+                && !GlobalMatchSoundRecorder.isSuppressingDirectPackets()
+                && (Object) this instanceof ServerGamePacketListenerImpl game) {
+            GlobalMatchSoundRecorder.onDirectSoundPacket(game.player, packet);
         }
     }
 }

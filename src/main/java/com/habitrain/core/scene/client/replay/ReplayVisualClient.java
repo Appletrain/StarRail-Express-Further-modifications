@@ -227,7 +227,7 @@ public final class ReplayVisualClient {
         var pos = camera.getPosition();
         var mood=io.wifi.starrailexpress.client.SREClient.moodComponent;
         int filters=(mood!=null && mood.isLowerThanDepressed()?1:0) | (io.wifi.starrailexpress.client.SREClient.getLooseEndPenalty()?2:0);
-        var renderer=(com.habitrain.core.client.mixin.ReplayHandHeights)client.gameRenderer.itemInHandRenderer;
+        var renderer = client.gameRenderer.itemInHandRenderer;
         float fov = opticalFov > 0 ? opticalFov : client.options.fov().get();
         fov = Float.isFinite(fov) ? Math.clamp(fov, 1f, 179f) : 70f;
         CAMERA_SCRATCH.reset();
@@ -239,8 +239,8 @@ public final class ReplayVisualClient {
                     client.player.isSpectator(), client.options.hideGui,
                     filters,
                     true,
-                    unit(renderer.habitrain$oldMain()), unit(renderer.habitrain$main()),
-                    unit(renderer.habitrain$oldOff()), unit(renderer.habitrain$off()),
+                    unit(renderer.oMainHandHeight), unit(renderer.mainHandHeight),
+                    unit(renderer.oOffHandHeight), unit(renderer.offHandHeight),
                     unit(client.player.oAttackAnim), unit(client.player.attackAnim),
                     client.player.swingingArm == net.minecraft.world.InteractionHand.OFF_HAND
             );
@@ -278,7 +278,7 @@ public final class ReplayVisualClient {
                     case 2 -> graphics.fill(x, y, xx, yy, draw.color());
                     case 3 -> {
                         var uv = draw.uv(); int color = draw.color();
-                        ((com.habitrain.core.client.mixin.ReplayHudTextureAccessor)graphics).habitrain$drawTexture(ResourceLocation.parse(draw.text()), x, xx, y, yy, 0, uv[0], uv[1], uv[2], uv[3], (color >> 16 & 255)/255f, (color >> 8 & 255)/255f, (color & 255)/255f, (color >>> 24)/255f);
+                        graphics.innerBlit(ResourceLocation.parse(draw.text()), x, xx, y, yy, 0, uv[0], uv[1], uv[2], uv[3], (color >> 16 & 255)/255f, (color >> 8 & 255)/255f, (color & 255)/255f, (color >>> 24)/255f);
                     }
                     case 4 -> graphics.blitSprite(ResourceLocation.parse(draw.text()), x, y, xx-x, yy-y);
                 }

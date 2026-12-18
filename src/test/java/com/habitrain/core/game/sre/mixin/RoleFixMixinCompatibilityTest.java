@@ -15,8 +15,11 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -40,21 +43,9 @@ class RoleFixMixinCompatibilityTest {
 
     @ParameterizedTest
     @CsvSource({
-            "EnvyDeathLootMixin, io/wifi/starrailexpress/api/GameMode",
-            "EnvyGunDropMixin, io/wifi/starrailexpress/util/BrokenGunDropUtils",
             "GreedPouchInsertMixin, net/minecraft/world/item/BundleItem",
-            "SlothSleepHitboxMixin, net/minecraft/world/entity/player/Player",
-            "SlothMinigameTaskMixin, io/wifi/starrailexpress/cca/SREPlayerMinigameTaskComponent",
-            "WrathMeleeAttackMixin, net/minecraft/server/network/ServerGamePacketListenerImpl",
-            "WrathMeleeDamageMixin, net/minecraft/world/entity/player/Player",
-            "WrathNunchuckHitMixin, io/wifi/starrailexpress/network/original/NunchuckHitPayload",
-            "SwiftWindPsychoMixin, io/wifi/starrailexpress/cca/SREPlayerPsychoComponent",
-            "GenerateTaskMixin, io/wifi/starrailexpress/cca/SREPlayerTaskComponent",
-            "RoleShopHookMixin, io/wifi/starrailexpress/cca/SREPlayerShopComponent",
-            "LustDeathEventsMixin, org/agmas/noellesroles/init/events/NRDeathEvents",
-            "LustDeathPenaltyMixin, org/agmas/noellesroles/component/DeathPenaltyComponent",
-            "LustRevivalMixin, io/wifi/starrailexpress/game/GameUtils",
-            "RefugeeRestorationMixin, pro/fazeclan/river/stupid_express/modifier/refugee/cca/PlayerStatsBeforeRefugee"
+            "CorePlayerAdapterMixin, net/minecraft/world/entity/player/Player",
+            "CoreServerGamePacketListenerImplAdapterMixin, net/minecraft/server/network/ServerGamePacketListenerImpl"
     })
     void injectionSignaturesMatchActualMinecraftAndSre(String mixinName, String targetName) throws Exception {
         ClassNode mixin = read("com/habitrain/core/game/sre/mixin/" + mixinName);
@@ -107,39 +98,44 @@ class RoleFixMixinCompatibilityTest {
                 .count();
         assertEquals(1, totalCostWrites, "tryBuy should have one success-path total_cost write");
 
-        ClassNode mixin = read("com/habitrain/core/game/sre/mixin/RoleShopHookMixin");
-        var handler = mixin.methods.stream()
-                .filter(method -> "habitrain$v2CapturePurchaseSuccess".equals(method.name))
-                .findFirst()
-                .orElseThrow();
-        AnnotationNode inject = handler.visibleAnnotations.stream()
-                .filter(annotation -> "Lorg/spongepowered/asm/mixin/injection/Inject;".equals(annotation.desc))
-                .findFirst()
-                .orElseThrow();
-        @SuppressWarnings("unchecked")
-        List<AnnotationNode> atValues = (List<AnnotationNode>) value(inject, "at");
-        assertNotNull(atValues);
-        assertEquals(1, atValues.size());
-        AnnotationNode at = atValues.getFirst();
-        assertEquals("FIELD", value(at, "value"));
-        assertEquals("L" + owner + ";total_cost:I", value(at, "target"));
-        assertEquals(Opcodes.PUTFIELD, value(at, "opcode"));
-        assertEquals(1, value(inject, "require"));
-        Object shift = value(at, "shift");
-        assertInstanceOf(String[].class, shift);
-        assertEquals("AFTER", ((String[]) shift)[1]);
+        var order = new ArrayList<String>();
+        for (var instruction : tryBuy.instructions) {
+            if (instruction instanceof FieldInsnNode field) {
+                if (field.getOpcode() == Opcodes.PUTFIELD && field.name.equals("total_cost")) order.add(field.name);
+                if (field.owner.endsWith("/EconomyEvents")) order.add(field.name);
+            }
+        }
+        assertEquals(List.of("BEFORE_SHOP_PURCHASE", "ALLOW_PURCHASE", "total_cost", "PURCHASE_COMMITTED"), order);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "util/BrokenGunDropUtils, ALLOW_BROKEN_GUN_DROP, 1",
+            "cca/SREPlayerMinigameTaskComponent, ALLOW_MINIGAME, 2",
+            "cca/SREPlayerPsychoComponent, GRANT_ITEM, 1",
+            "cca/SREPlayerPsychoComponent, STARTED, 1",
+            "cca/SREPlayerPsychoComponent, STOPPED, 1",
+            "cca/SREPlayerPsychoComponent, SHOULD_STOP, 1",
+            "api/RoleSkill, ALLOW_SKILL_USE, 1",
+            "cca/SREPlayerShopComponent, BALANCE_COMMITTED, 1",
+            "cca/SREPlayerShopComponent, MODIFY_BALANCE_MUTATION, 1"
+    })
+    void authoritativeEventsHaveExactlyOneDispatchPerEntry(String target, String event, int count) throws Exception {
+        var node = read("io/wifi/starrailexpress/" + target);
+        int matched = 0;
+        for (var method : node.methods) for (var instruction : method.instructions) {
+            if (instruction instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETSTATIC
+                    && field.owner.startsWith("io/wifi/starrailexpress/contract/") && field.name.equals(event)) matched++;
+        }
+        assertEquals(count, matched, event);
     }
 
     @Test
     void allConfiguredMixinsAreRequiredAndResolveTargetsInBytecode() throws Exception {
-        String[] configs = {
-                "/habitrain_core.mixins.json",
-                "/habitrain_core.guards.mixins.json",
-                "/habitrain_core.rest_area.mixins.json",
-                "/habitrain_core.client.mixins.json"
-        };
-        int totalMixinsChecked = 0;
-        for (String configPath : configs) {
+        Set<String> configured = new HashSet<>();
+        for (JsonElement config : readJson("/fabric.mod.json").getAsJsonArray("mixins")) {
+            String configPath = "/" + (config.isJsonObject()
+                    ? config.getAsJsonObject().get("config").getAsString() : config.getAsString());
             JsonObject json = readJson(configPath);
             assertTrue(json.has("required") && json.get("required").getAsBoolean(),
                     configPath + " must set top-level \"required\": true");
@@ -154,11 +150,29 @@ class RoleFixMixinCompatibilityTest {
                     List<ClassNode> targets = new ArrayList<>();
                     for (String targetName : targetNames) targets.add(read(targetName));
                     verifyInjectorSelectorsExist(configPath + ":" + relName, mixin, targets);
-                    totalMixinsChecked++;
+                    assertTrue(configured.add(mixin.name), configPath + " duplicate @Mixin " + mixin.name);
                 }
             }
         }
-        assertTrue(totalMixinsChecked >= 120, "Expected to verify all configured Mixin classes, got " + totalMixinsChecked);
+        assertFalse(configured.isEmpty(), "fabric.mod.json must declare Core mixins");
+        // Scan the entire main output, including unregistered @Mixin classes outside known packages.
+        Path main = Path.of(com.habitrain.core.HabiTrainCore.class.getProtectionDomain()
+                .getCodeSource().getLocation().toURI());
+        Set<String> compiled = new HashSet<>();
+        try (var files = Files.walk(main)) {
+            for (Path file : files.filter(path -> path.toString().endsWith(".class")).toList()) {
+                ClassNode node = new ClassNode();
+                new ClassReader(Files.readAllBytes(file)).accept(node,
+                        ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                if (isMixin(node.visibleAnnotations) || isMixin(node.invisibleAnnotations)) compiled.add(node.name);
+            }
+        }
+        assertEquals(compiled, configured, "Every compiled @Mixin must be configured and verified exactly once");
+    }
+
+    private static boolean isMixin(List<AnnotationNode> annotations) {
+        return annotations != null && annotations.stream()
+                .anyMatch(ann -> "Lorg/spongepowered/asm/mixin/Mixin;".equals(ann.desc));
     }
 
     @SuppressWarnings("unchecked")

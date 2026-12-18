@@ -55,10 +55,26 @@ public final class ProductionMixinVerifier {
         if (matching != 1) throw new IllegalStateException("Runtime must contain exactly one copy of the current release JAR");
         List<String> missing = new ArrayList<>();
         int checked = 0;
-        var lifecycleMixins = java.util.Set.of("MapManagerTaskIndexMixin", "MapScannerMixin", "MapScannerCacheBroadcastMixin",
-                "SRETrueStartGameMixin", "SreMatchFinalizationMixin");
+        // Native methods without remaining Mixins have no .mixin.out file. Validate the installed
+        // remapped class, preferring post-transform evidence where the runtime exported it.
+        int nativeChecks = 0;
+        for (Path file : installed) {
+            try (var jar = new ZipFile(file.toFile())) {
+                if (jar.getEntry("io/wifi/starrailexpress/game/GameUtils.class") == null) continue;
+                if (nativeChecks != 0) throw new IllegalStateException("Duplicate StarRailExpress classes");
+                nativeChecks = NativeGuardVerifier.verify(name -> {
+                    var entry = jar.getEntry(name + ".class");
+                    if (entry == null) throw new IllegalStateException("Missing SRE guard owner " + name);
+                    Path transformed = exportRoot.resolve(name + ".class");
+                    if (Files.isRegularFile(transformed)) return read(Files.readAllBytes(transformed));
+                    try (var input = jar.getInputStream(entry)) { return read(input.readAllBytes()); }
+                });
+            }
+        }
+        if (nativeChecks == 0) throw new IllegalStateException("Missing remapped StarRailExpress guard classes");
+        var attackGuards = java.util.Set.of("CoreLivingEntityAdapterMixin", "CorePlayerAdapterMixin", "CoreServerPlayerAdapterMixin");
         try (var jar = new ZipFile(release.toFile())) {
-            for (String config : List.of("habitrain_core.guards.mixins.json", "habitrain_core.rest_area.mixins.json", "habitrain_core.mixins.json")) {
+            for (String config : List.of("habitrain_core.rest_area.mixins.json", "habitrain_core.mixins.json")) {
                 var entry = jar.getEntry(config);
                 if (entry == null) throw new IllegalStateException("Missing required config: " + config);
                 try (var input = jar.getInputStream(entry)) {
@@ -68,8 +84,8 @@ public final class ProductionMixinVerifier {
                     var names = new java.util.HashSet<String>();
                     json.getAsJsonArray("mixins").forEach(name -> names.add(name.getAsString()));
                     if (config.equals("habitrain_core.mixins.json")) {
-                        if (!names.containsAll(lifecycleMixins)) throw new IllegalStateException("Missing required task-index or match-lifecycle mixins");
-                        names.retainAll(lifecycleMixins);
+                        if (!names.containsAll(attackGuards)) throw new IllegalStateException("Missing required rest-area combat guards");
+                        names.retainAll(attackGuards);
                     }
                     for (String name : names.stream().sorted().toList()) {
                         var mixinEntry = jar.getEntry(pkg + "/" + name + ".class");
@@ -104,7 +120,7 @@ public final class ProductionMixinVerifier {
         }
         if (!missing.isEmpty()) throw new IllegalStateException("Production Mixin evidence incomplete:\n" + String.join("\n", missing));
         if (checked == 0) throw new IllegalStateException("No handlers verified");
-        System.out.println("Verified " + checked + " handlers in post-Mixin production exports. Gameplay behavior still requires scenario acceptance.");
+        System.out.println("Verified " + nativeChecks + " native hooks and " + checked + " handlers in post-Mixin production exports. Gameplay behavior still requires scenario acceptance.");
     }
 
     static void checkDedicatedCompatibility(List<JsonObject> metadata) {

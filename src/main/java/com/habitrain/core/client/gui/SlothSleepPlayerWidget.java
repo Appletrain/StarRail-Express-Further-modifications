@@ -17,9 +17,17 @@ public final class SlothSleepPlayerWidget extends Button {
     private final SlothSleepRosterPayload.Entry entry;
 
     public SlothSleepPlayerWidget(int x, int y, SlothSleepRosterPayload.Entry entry) {
+        this(x, y, entry, () -> select(entry.playerId()));
+    }
+
+    public static void select(java.util.UUID target) {
+        PayloadSenders.sendSlothSleepTarget(target);
+    }
+
+    public SlothSleepPlayerWidget(int x, int y, SlothSleepRosterPayload.Entry entry, Runnable selectTarget) {
         super(x, y, 16, 16, Component.literal(entry.playerName()), button -> {
+            selectTarget.run();
             button.active = false;
-            PayloadSenders.sendSlothSleepTarget(entry.playerId());
         }, DEFAULT_NARRATION);
         this.entry = entry;
         setTooltip(Tooltip.create(Component.translatable(

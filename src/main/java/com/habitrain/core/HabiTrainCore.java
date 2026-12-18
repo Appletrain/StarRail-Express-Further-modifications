@@ -56,6 +56,7 @@ public class HabiTrainCore implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        io.wifi.starrailexpress.api.RoundRules.install(new com.habitrain.core.game.sre.CoreRoundRules());
         LOGGER.info("哈比列车核心 (HabiTrain Core) {} 初始化中...",
                 net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer(MOD_ID)
                         .orElseThrow().getMetadata().getVersion().getFriendlyString());
@@ -82,6 +83,19 @@ public class HabiTrainCore implements ModInitializer {
         // 由 CoreRoleExtensionProvider 经 role_extensions entrypoint 注册，并回填
         // HabiRoles.CRIME_SCAPEGOAT，供 HabiRoleEvents.init() 读取。
         com.habitrain.core.role.extension.RoleExtensionRegistry.init();
+        com.habitrain.core.role.extension.RoleExtensionServiceImpl.install();
+        com.habitrain.core.game.sre.match.MatchLifecycleHooks.register();
+        io.wifi.starrailexpress.api.GameMode.registerDeathScope(new com.habitrain.core.game.sre.role.sins.EnvyDeathLoot());
+        io.wifi.starrailexpress.contract.combat.ItemCooldownModifierApi.MODIFY_CHARGE_DURATION.register(
+                (player, item, ticks) -> item instanceof io.wifi.starrailexpress.content.item.KnifeItem
+                        && player != null && com.habitrain.core.game.sre.role.HabiRoleItems.playerHasBouquet(player)
+                        ? ticks + 6 : ticks);
+        io.wifi.starrailexpress.cca.SREPlayerTaskComponent.setInteractionDurationScale(
+                com.habitrain.core.game.sre.modifier.virtue.TaskTimeVirtues::interactTimeMultiplier);
+        io.wifi.starrailexpress.cca.SREPlayerMinigameTaskComponent.setAssignmentPolicy(
+                new com.habitrain.core.game.sre.task.CoreMinigameAssignment());
+        io.wifi.starrailexpress.cca.SREPlayerTaskComponent.installGenerationPolicy(
+                new com.habitrain.core.game.sre.task.CoreTaskGeneration());
         // Core bootstrap owns the scope; provider construction/callbacks suspend it at their boundary.
         com.habitrain.core.internal.CoreLifecycleScope.run(() ->
                 com.habitrain.core.api.role.v2.RoleExtensionApi.instance().loadProviders());
@@ -222,6 +236,8 @@ public class HabiTrainCore implements ModInitializer {
         com.habitrain.core.game.sre.role.HabiRoles.init();
         // 七美德修饰符（须在 HabiRoles 之后；慷慨只关联上游，不重复注册）
         com.habitrain.core.game.sre.modifier.HabiModifiers.init();
+        com.habitrain.core.game.sre.role.RoleCommerceHooks.register();
+        com.habitrain.core.game.sre.role.RoleWeaponHooks.register();
         // 装配 SRE 游戏状态提供者到 TaskManager（解除对 SRE 具体类的编译依赖）
         TaskManager.getInstance().setGameStateProvider(SREGameStateProvider.INSTANCE);
         // 按角色能力填充警长/杀手商店目录（canUseKiller=杀手商店, isVigilanteTeam=警长商店）
@@ -237,6 +253,7 @@ public class HabiTrainCore implements ModInitializer {
         // 5b. 环境控制器（对局开始/结束应用 lobby/match/post-match 天气与时间）
         EnvironmentController.registerEvents();
         com.habitrain.core.game.sre.mode.RepairModeManager.registerEvents();
+        com.habitrain.core.game.sre.replay.ReplayTelemetry.register();
         com.habitrain.core.game.sre.replay.ReplayBoardService.register();
         com.habitrain.core.game.sre.replay.ReplayArchiveService.register();
         com.habitrain.core.game.sre.task.CustomTaskBlockScanner.register();

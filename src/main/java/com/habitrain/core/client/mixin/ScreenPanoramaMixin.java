@@ -1,7 +1,8 @@
 package com.habitrain.core.client.mixin;
 
 import com.habitrain.core.client.title.HabiBootSession;
-import com.habitrain.core.client.title.HabiConnectScreenAbort;
+import com.habitrain.core.client.title.WorldEntryScreens;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import com.habitrain.core.client.title.HabiKineticUiController;
 import com.habitrain.core.client.title.HabiWorldEntrySession;
 import net.fabricmc.api.EnvType;
@@ -26,6 +27,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Environment(EnvType.CLIENT)
 @Mixin(Screen.class)
 public abstract class ScreenPanoramaMixin {
+
+    @Inject(method = "renderWithTooltip", at = @At("HEAD"), cancellable = true)
+    private void habitrain$worldEntry(GuiGraphics graphics, int x, int y, float delta, CallbackInfo ci) {
+        if (WorldEntryScreens.render((Screen) (Object) this, x, y)) ci.cancel();
+    }
 
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void habitrain$renderWorldEntryGenericMessage(GuiGraphics graphics, int mouseX, int mouseY, float delta, CallbackInfo ci) {
@@ -59,8 +65,8 @@ public abstract class ScreenPanoramaMixin {
             cir.setReturnValue(true);
             return;
         }
-        if (keyCode == GLFW.GLFW_KEY_ESCAPE && screen instanceof HabiConnectScreenAbort abortable) {
-            abortable.habitrain$abortConnect();
+        if (keyCode == GLFW.GLFW_KEY_ESCAPE && screen instanceof ConnectScreen connect) {
+            WorldEntryScreens.abort(connect);
             cir.setReturnValue(true);
         }
     }

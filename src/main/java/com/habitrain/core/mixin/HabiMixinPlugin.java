@@ -93,7 +93,7 @@ public class HabiMixinPlugin implements IMixinConfigPlugin, IMixinErrorHandler {
         if (mixin != null) return mixin.getClassName().startsWith("com.habitrain.core.");
         // Prepare failures can precede construction of IMixinInfo.
         return config != null && Set.of("habitrain_core.mixins.json", "habitrain_core.client.mixins.json",
-                "habitrain_core.guards.mixins.json", "habitrain_core.rest_area.mixins.json").contains(config.getName());
+                "habitrain_core.rest_area.mixins.json").contains(config.getName());
     }
 
     private static String mixinName(IMixinInfo mixin) {

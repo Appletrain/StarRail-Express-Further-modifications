@@ -199,4 +199,13 @@ public final class RoleForceServiceImpl implements RoleForceApi {
         }
         return holders.size() < maximum;
     }
+
+    @Override
+    public boolean applyReservation(ServerPlayer player, RoleKey role) {
+        if (role == null || !isOnline(player)) return false;
+        SRERole resolved = resolve(role);
+        if (resolved == null) return false;
+        Harpymodloader.addToForcedRoles(resolved, player);
+        return true;
+    }
 }

@@ -27,8 +27,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SwiftWindPsychoSoundTest {
     @Test void soundBroadcastsGloballyOnlyAfterSuccessfulFrenzyAndRoleChecks() throws Exception {
-        var method = method("com/habitrain/core/game/sre/mixin/SwiftWindPsychoMixin", "habitrain$refreshSkills");
-        JumpInsnNode successGuard = null;
+        var start = method("io/wifi/starrailexpress/cca/SREPlayerPsychoComponent", "startPsycho_time");
+        int activated = -1, notified = -1;
+        for (var insn : start.instructions) {
+            if (insn instanceof MethodInsnNode call && call.name.equals("setPsychosActive")) activated = start.instructions.indexOf(insn);
+            if (insn instanceof FieldInsnNode field && field.name.equals("STARTED")) {
+                notified = start.instructions.indexOf(insn);
+                assertEquals("io/wifi/starrailexpress/contract/combat/PsychoEvents", field.owner);
+            }
+        }
+        assertTrue(activated > 0 && activated < notified);
+        var method = method("com/habitrain/core/game/sre/role/RoleWeaponHooks", "refreshSkills");
         JumpInsnNode roleGuard = null;
         boolean iteratedServerPlayers = false;
         boolean usedMasterSource = false;
@@ -48,7 +57,6 @@ class SwiftWindPsychoSoundTest {
                 broadcastVolume = f;
             }
             if (!(instruction instanceof MethodInsnNode call)) continue;
-            if (call.name.equals("getReturnValueZ")) successGuard = (JumpInsnNode) nextOpcode(call);
             if (call.name.equals("isHabiRole")) roleGuard = (JumpInsnNode) nextOpcode(call);
             if (call.name.equals("players") && call.owner.equals("net/minecraft/server/level/ServerLevel")) {
                 iteratedServerPlayers = true;
@@ -58,12 +66,9 @@ class SwiftWindPsychoSoundTest {
             }
             if (call.name.equals("playNotifySound")) {
                 notifySounds++;
-                assertNotNull(successGuard);
                 assertNotNull(roleGuard);
-                assertEquals(Opcodes.IFEQ, successGuard.getOpcode());
                 assertEquals(Opcodes.IFEQ, roleGuard.getOpcode());
-                assertSame(successGuard.label, roleGuard.label);
-                assertTrue(method.instructions.indexOf(call) < method.instructions.indexOf(successGuard.label));
+                assertTrue(method.instructions.indexOf(call) < method.instructions.indexOf(roleGuard.label));
             }
         }
         assertEquals(0, positionalSounds, "Swift Wind psycho sound must broadcast globally, not positionally");

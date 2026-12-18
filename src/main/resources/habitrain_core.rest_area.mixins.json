@@ -1,14 +1,12 @@
 {
-  "required": true,
-  "package": "com.habitrain.core.mixin.rest",
-  "compatibilityLevel": "JAVA_21",
-  "plugin": "com.habitrain.core.mixin.HabiMixinPlugin",
-  "mixins": [
-    "RestAreaServerPlayerMixin",
-    "RestAreaPlayerInfoPacketAccessor",
-    "RestAreaPlayerInfoPacketMixin"
-  ],
-  "injectors": {
-    "defaultRequire": 1
-  }
+    "required": true,
+    "package": "com.habitrain.core.mixin.rest",
+    "compatibilityLevel": "JAVA_21",
+    "plugin": "com.habitrain.core.mixin.HabiMixinPlugin",
+    "mixins": [
+        "RestAreaPlayerInfoPacketMixin"
+    ],
+    "injectors": {
+        "defaultRequire": 1
+    }
 }

@@ -102,7 +102,7 @@ class ApiLayerDependencyGuardTest {
 
     @Test
     void apiSpiPackageIsTheOnlyBridgeToImplementation() throws Exception {
-        Path spi = Path.of("src/main/java/com/habitrain/core/api/spi");
+        Path spi = Path.of("src/api/java/com/habitrain/core/api/spi");
         for (String name : new String[]{"CoreSpi", "CoreLifecycle", "SreRuntimeBridge", "TaskPoolCacheBridge",
                 "ExtraSlotReclaimBridge", "SceneInstanceBridge", "SceneRuntimeBridge", "SceneAssetBridge",
                 "SceneCaptureBridge", "SceneConfigBridge", "SceneClientBridge", "MenuGateBridge",
@@ -116,7 +116,7 @@ class ApiLayerDependencyGuardTest {
     @Test
     void apiPackageExposesNoPublicTestHooks() throws Exception {
         List<String> offenders = new ArrayList<>();
-        try (var paths = Files.walk(Path.of("src/main/java/com/habitrain/core/api"))) {
+        try (var paths = Files.walk(Path.of("src/api/java/com/habitrain/core/api"))) {
             for (Path source : paths.filter(p -> p.toString().endsWith(".java")).toList()) {
                 String text = Files.readString(source, StandardCharsets.UTF_8);
                 for (String hook : new String[]{"unfreezeForTests", "resetTickGuards", "clearForTests"}) {

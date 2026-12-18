@@ -17,10 +17,16 @@ public final class DollTailorPlayerWidget extends Button {
     private final DollTailorStatePayload.Entry entry;
     private int lastProgress = -1;
     public DollTailorPlayerWidget(int x, int y, DollTailorStatePayload.Entry entry) {
-        super(x - 5, y - 5, 26, 26, Component.literal(entry.name()), button -> {
-            if (!DollTailorClient.casting() && ClientPlayNetworking.canSend(DollTailorActionPayload.TYPE))
-                ClientPlayNetworking.send(new DollTailorActionPayload(entry.id()));
-        }, DEFAULT_NARRATION);
+        this(x, y, entry, () -> select(entry.id()));
+    }
+
+    public static void select(java.util.UUID target) {
+        if (!DollTailorClient.casting() && ClientPlayNetworking.canSend(DollTailorActionPayload.TYPE))
+            ClientPlayNetworking.send(new DollTailorActionPayload(target));
+    }
+
+    public DollTailorPlayerWidget(int x, int y, DollTailorStatePayload.Entry entry, Runnable selectTarget) {
+        super(x - 5, y - 5, 26, 26, Component.literal(entry.name()), button -> selectTarget.run(), DEFAULT_NARRATION);
         this.entry = entry;
     }
     @Override protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float delta) {

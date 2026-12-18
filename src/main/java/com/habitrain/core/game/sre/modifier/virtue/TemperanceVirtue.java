@@ -23,7 +23,7 @@ import java.util.Map;
 /**
  * 节制：同商店条目重复购买价 = max(原价×50%, 上次×90%)。
  * 叠价顺序：基础 → 节制 → DynamicShop。
- * 通过 {@link com.habitrain.core.game.sre.mixin.TemperanceShopMixin} 改写 tryBuy 扣费，
+ * 通过 {@link com.habitrain.core.game.sre.role.RoleCommerceHooks} 改写 tryBuy 扣费，
  * 并通过 {@link TemperanceStateSyncPayload} 向客户端同步条目级上次基础价。
  */
 public final class TemperanceVirtue {
@@ -60,7 +60,7 @@ public final class TemperanceVirtue {
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> clearAll());
 
-        HabiTrainCore.LOGGER.info("[TemperanceVirtue] ModifierRemoved + round lifecycle clear + shop mixin quote ready");
+        HabiTrainCore.LOGGER.info("[TemperanceVirtue] ModifierRemoved + round lifecycle clear + shop event quote ready");
     }
 
     public static boolean hasTemperance(Player player) {
