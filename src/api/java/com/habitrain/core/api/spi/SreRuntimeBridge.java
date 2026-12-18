@@ -3,6 +3,8 @@ package com.habitrain.core.api.spi;
 
 import com.habitrain.core.api.GameMode;
 import com.habitrain.core.api.match.MatchPhase;
+import com.habitrain.core.api.match.MatchRoundId;
+import com.habitrain.core.api.match.MatchStage;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
@@ -32,6 +34,9 @@ public interface SreRuntimeBridge {
     default boolean reserveMatch(ServerLevel level) { return true; }
     default void releaseMatch(ServerLevel level) {}
     default void matchStarted(ServerLevel level) {}
+    default Optional<MatchRoundId> matchRound(ServerLevel level) { return Optional.empty(); }
+    default MatchStage matchStage(ServerLevel level) { return MatchStage.UNKNOWN; }
+    default long assignmentSequence(ServerPlayer player) { return 0L; }
 
     /**
      * 该维度是否已被 SRE 对局占用（STARTING / RUNNING，或状态读取失败）。

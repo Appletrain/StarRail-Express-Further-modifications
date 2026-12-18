@@ -2,6 +2,8 @@ package com.habitrain.core.api.spi;
 
 import com.habitrain.core.api.GameMode;
 import com.habitrain.core.api.match.MatchPhase;
+import com.habitrain.core.api.match.MatchRoundId;
+import com.habitrain.core.api.match.MatchStage;
 import io.wifi.starrailexpress.api.SRERole;
 import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerLevel;
@@ -353,6 +355,44 @@ public final class CoreSpi {
             rethrowIfFatal(t);
             LOGGER.debug("SreRuntimeBridge.resolveActiveForPlayer failed", t);
             return Optional.empty();
+        }
+    }
+
+    public static Optional<MatchRoundId> matchRound(@Nullable ServerLevel level) {
+        SreRuntimeBridge bridge = sreRuntime;
+        if (level == null || bridge == null) return Optional.empty();
+        try {
+            var round = bridge.matchRound(level);
+            return round == null ? Optional.empty() : round;
+        } catch (Throwable t) {
+            rethrowIfFatal(t);
+            LOGGER.debug("SreRuntimeBridge.matchRound failed", t);
+            return Optional.empty();
+        }
+    }
+
+    public static MatchStage matchStage(@Nullable ServerLevel level) {
+        SreRuntimeBridge bridge = sreRuntime;
+        if (level == null || bridge == null) return MatchStage.UNKNOWN;
+        try {
+            MatchStage stage = bridge.matchStage(level);
+            return stage == null ? MatchStage.UNKNOWN : stage;
+        } catch (Throwable t) {
+            rethrowIfFatal(t);
+            LOGGER.debug("SreRuntimeBridge.matchStage failed", t);
+            return MatchStage.UNKNOWN;
+        }
+    }
+
+    public static long assignmentSequence(ServerPlayer player) {
+        SreRuntimeBridge bridge = sreRuntime;
+        if (player == null || bridge == null) return 0L;
+        try {
+            return bridge.assignmentSequence(player);
+        } catch (Throwable t) {
+            rethrowIfFatal(t);
+            LOGGER.debug("SreRuntimeBridge.assignmentSequence failed", t);
+            return 0L;
         }
     }
 

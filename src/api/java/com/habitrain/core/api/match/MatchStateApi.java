@@ -5,8 +5,11 @@ import com.habitrain.core.api.GameModeIds;
 import com.habitrain.core.api.GameModeRegistry;
 import com.habitrain.core.api.spi.CoreSpi;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
+
+import java.util.Optional;
 
 /**
  * Public match-phase / mode-id queries. Do not use {@link GameMode#isActive}
@@ -16,6 +19,26 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class MatchStateApi {
     private MatchStateApi() {}
+
+    /** Server thread only. Empty in the lobby, outside the owning dimension or on read failure. */
+    public static Optional<MatchRoundId> round(@Nullable ServerLevel level) {
+        return CoreSpi.matchRound(level);
+    }
+
+    /** Reservation stage. The existing phase query retains its native game status semantics. */
+    public static MatchStage stage(@Nullable ServerLevel level) {
+        return CoreSpi.matchStage(level);
+    }
+
+    /** Empty unless the player currently has a role in the reserved round's dimension. */
+    public static Optional<MatchAssignment> assignment(@Nullable ServerPlayer player) {
+        if (player == null || !player.serverLevel().getServer().isSameThread()) return Optional.empty();
+        return round(player.serverLevel()).flatMap(round -> {
+            long sequence = CoreSpi.assignmentSequence(player);
+            return sequence <= 0L ? Optional.empty()
+                    : Optional.of(new MatchAssignment(round, player.getUUID(), sequence));
+        });
+    }
 
     public static MatchPhase phase(@Nullable Level level) {
         return CoreSpi.matchPhase(level);

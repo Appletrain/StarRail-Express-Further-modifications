@@ -219,10 +219,10 @@ public final class ModeMapVoteOrchestrator {
                 "",
                 options,
                 duration,
-                result -> onModeResolved(level, result)
+                result -> onModeResolved(level, session, result)
         );
         if (!started) {
-            com.habitrain.core.game.sre.match.ServerMatchContext.GATE.releaseVote(com.habitrain.core.game.sre.match.ServerMatchContext.dimension(level));
+            ServerMatchContext.GATE.releaseVote(session.reservation);
             SESSIONS.remove(level.dimension(), session);
             return fail(level, "选项投票层拒绝发起模式投票（可能已存在 active 投票）");
         }
@@ -250,9 +250,9 @@ public final class ModeMapVoteOrchestrator {
         return reason != null ? reason : "";
     }
 
-    private static void onModeResolved(ServerLevel level, VoteResult result) {
-        Session session = SESSIONS.get(level.dimension());
-        if (session == null || session.phase != Phase.MODE_VOTING) {
+    private static void onModeResolved(ServerLevel level, Session session, VoteResult result) {
+        if (SESSIONS.get(level.dimension()) != session || session.phase != Phase.MODE_VOTING
+                || !ServerMatchContext.GATE.snapshot().equals(session.reservation)) {
             return;
         }
 
@@ -389,7 +389,7 @@ public final class ModeMapVoteOrchestrator {
                 "",
                 mapOptions,
                 duration,
-                mapResult -> onMapResolved(level, mapResult)
+                mapResult -> onMapResolved(level, session, mapResult)
         );
         if (!started) {
             LOGGER.warn("[ModeMapVote] failed to start map vote after mode={}", winnerId);
@@ -420,7 +420,8 @@ public final class ModeMapVoteOrchestrator {
         };
         java.util.function.BiConsumer<Map<String, com.habitrain.core.network.MapVoteProfilePayload.MapProfile>, Throwable> onLoaded = (profiles, error) -> {
             if (server == null || server.isStopped()) return;
-            if (SESSIONS.get(level.dimension()) != session || session.phase != Phase.MAP_VOTING) {
+            if (SESSIONS.get(level.dimension()) != session || session.phase != Phase.MAP_VOTING
+                    || !ServerMatchContext.GATE.snapshot().equals(session.reservation)) {
                 return;
             }
             if (error != null) {
@@ -441,9 +442,9 @@ public final class ModeMapVoteOrchestrator {
         return true;
     }
 
-    private static void onMapResolved(ServerLevel level, VoteResult result) {
-        Session session = SESSIONS.get(level.dimension());
-        if (session == null || session.phase != Phase.MAP_VOTING) {
+    private static void onMapResolved(ServerLevel level, Session session, VoteResult result) {
+        if (SESSIONS.get(level.dimension()) != session || session.phase != Phase.MAP_VOTING
+                || !ServerMatchContext.GATE.snapshot().equals(session.reservation)) {
             return;
         }
 

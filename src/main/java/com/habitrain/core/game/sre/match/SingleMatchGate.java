@@ -1,11 +1,19 @@
 package com.habitrain.core.game.sre.match;
 
+import com.habitrain.core.api.match.MatchRoundId;
+
+import java.util.Optional;
 import java.util.UUID;
 
 /** One round per server instance, including voting and loading before SRE becomes ACTIVE. */
 public final class SingleMatchGate {
     public enum Phase { LOBBY, VOTING, LOADING, STARTING, RUNNING, SETTLING, CLEANUP }
-    public record Snapshot(UUID serverId, long roundId, String dimension, Phase phase) {}
+    public record Snapshot(UUID serverId, long roundId, String dimension, Phase phase) {
+        public Optional<MatchRoundId> round(String requestedDimension) {
+            return phase == Phase.LOBBY || !dimension.equals(requestedDimension) ? Optional.empty()
+                    : Optional.of(new MatchRoundId(serverId, roundId, dimension));
+        }
+    }
     private UUID serverId = UUID.randomUUID();
     private long sequence;
     private Snapshot snapshot = new Snapshot(serverId, 0, "", Phase.LOBBY);

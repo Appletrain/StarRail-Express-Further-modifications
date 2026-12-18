@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.role;
 
+import com.habitrain.core.api.match.MatchRoundId;
+import com.habitrain.core.api.match.MatchStateApi;
 import com.habitrain.core.game.sre.role.shop.AppleShopReconnectStore;
 import com.habitrain.core.game.sre.role.sins.component.GreedReconnectStore;
 import com.habitrain.core.game.sre.role.sins.component.SlothComponent;
@@ -10,6 +12,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.UUID;
@@ -20,7 +24,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * stale player state / bound items left over from a previous round.
  */
 public final class HabiRoundSession {
-    private static final Map<ResourceKey<Level>, String> ROUND_IDS = new ConcurrentHashMap<>();
+    private static final Logger LOGGER = LoggerFactory.getLogger(HabiRoundSession.class);
+    private record Session(String token, @Nullable MatchRoundId round) {}
+    private static final Map<ResourceKey<Level>, Session> ROUND_IDS = new ConcurrentHashMap<>();
 
     private HabiRoundSession() {}
 
@@ -35,9 +41,14 @@ public final class HabiRoundSession {
 
     static String beginRound(ResourceKey<Level> dimension, @Nullable ServerLevel level) {
         if (dimension == null) return null;
+        MatchRoundId round = MatchStateApi.round(level).orElse(null);
+        Session existing = ROUND_IDS.get(dimension);
+        if (round != null && existing != null && round.equals(existing.round())) {
+            return existing.token(); // A lazy read during startup already allocated this round.
+        }
         clearDimensionSnapshots(dimension, level);
         String next = UUID.randomUUID().toString();
-        ROUND_IDS.put(dimension, next);
+        ROUND_IDS.put(dimension, new Session(next, round));
         return next;
     }
 
@@ -46,19 +57,29 @@ public final class HabiRoundSession {
         if (level == null) return null;
         ResourceKey<Level> dim = level.dimension();
         if (dim == null) return null;
-        String existing = ROUND_IDS.get(dim);
+        Session existing = ROUND_IDS.get(dim);
+        MatchRoundId round = MatchStateApi.round(level).orElse(null);
         if (existing != null) {
-            return existing;
+            if (round != null && existing.round() == null) {
+                ROUND_IDS.replace(dim, existing, new Session(existing.token(), round));
+            } else if (round != null && !round.equals(existing.round())) {
+                LOGGER.warn("Reconnect session mismatch in {} (previous={}, current={})", dim,
+                        existing.round(), round);
+                // Do not clear reconnect stores on a failed read or during an unconfirmed vote.
+                return isRoundActiveSafe(level) ? beginRound(dim, level) : null;
+            }
+            return existing.token();
         }
         if (isRoundActiveSafe(level)) {
-            return ROUND_IDS.computeIfAbsent(dim, ignored -> UUID.randomUUID().toString());
+            return ROUND_IDS.computeIfAbsent(dim, ignored -> new Session(UUID.randomUUID().toString(), round)).token();
         }
         return null;
     }
 
     /** Peeks the current round ID without consulting world components. */
     public static @Nullable String peekRoundId(@Nullable ResourceKey<Level> dimension) {
-        return dimension == null ? null : ROUND_IDS.get(dimension);
+        Session existing = dimension == null ? null : ROUND_IDS.get(dimension);
+        return existing == null ? null : existing.token();
     }
 
     /** Ends the round in {@code level} and discards its reconnect snapshots. */

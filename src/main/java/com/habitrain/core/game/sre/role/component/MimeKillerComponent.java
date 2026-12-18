@@ -1,6 +1,8 @@
 package com.habitrain.core.game.sre.role.component;
 
 import com.habitrain.core.HabiTrainCore;
+import com.habitrain.core.api.match.MatchAssignment;
+import com.habitrain.core.api.match.MatchStateApi;
 import com.habitrain.core.game.sre.role.HabiRoles;
 import com.habitrain.core.game.sre.role.sins.ServerAimTargeting;
 import io.wifi.starrailexpress.api.RoleComponent;
@@ -44,7 +46,8 @@ public final class MimeKillerComponent implements RoleComponent, ServerTickingCo
     private final Player player;
     private int psychoDiscount;
     private int plotThinkBuys;
-    private final Map<UUID, Integer> rootedTicks = new HashMap<>();
+    private record Root(MatchAssignment owner, MatchAssignment target, int remaining, long muteUntil) {}
+    private final Map<UUID, Root> rootedTicks = new HashMap<>();
 
     /**
      * 服务端隐藏尸体倒计时。渲染侧以实体 {@link Entity#isInvisible()} 为准（会同步到客户端）；
@@ -272,6 +275,10 @@ public final class MimeKillerComponent implements RoleComponent, ServerTickingCo
 
         ServerPlayer target = resolveTarget(self, ctx.target());
         if (target == null || target.getUUID().equals(self.getUUID())) return false;
+        var ownerAssignment = MatchStateApi.assignment(self).orElse(null);
+        var targetAssignment = MatchStateApi.assignment(target).orElse(null);
+        if (ownerAssignment == null || targetAssignment == null || !ownerAssignment.isRunningFor(self)
+                || !targetAssignment.isRunningFor(target)) return false;
 
         int ticks = MIME_DURATION_SECONDS * 20;
         target.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, ticks, 255, false, false, true));
@@ -281,7 +288,8 @@ public final class MimeKillerComponent implements RoleComponent, ServerTickingCo
         MUTED_UNTIL.put(target.getUUID(), now + ticks);
 
         try {
-            KEY.maybeGet(self).ifPresent(comp -> comp.rootedTicks.put(target.getUUID(), ticks));
+            KEY.maybeGet(self).ifPresent(comp -> comp.rootedTicks.put(target.getUUID(),
+                    new Root(ownerAssignment, targetAssignment, ticks, now + ticks)));
         } catch (Throwable ignored) {}
         return true;
     }
@@ -295,27 +303,37 @@ public final class MimeKillerComponent implements RoleComponent, ServerTickingCo
         if (player.level().isClientSide) return;
         lastKnownGameTime = player.level().getGameTime();
         if (rootedTicks.isEmpty()) return;
-        Iterator<Map.Entry<UUID, Integer>> it = rootedTicks.entrySet().iterator();
+        if (!(player instanceof ServerPlayer owner)) return;
+        var server = owner.serverLevel().getServer();
+        Iterator<Map.Entry<UUID, Root>> it = rootedTicks.entrySet().iterator();
         while (it.hasNext()) {
-            Map.Entry<UUID, Integer> e = it.next();
+            Map.Entry<UUID, Root> e = it.next();
             UUID targetId = e.getKey();
-            int left = e.getValue() - 1;
-            Player t = player.level().getPlayerByUUID(targetId);
-            if (t instanceof ServerPlayer sp && ServerAimTargeting.isAliveParticipant(sp) && left > 0) {
+            Root root = e.getValue();
+            int left = root.remaining() - 1;
+            ServerPlayer sp = server.getPlayerList().getPlayer(targetId);
+            if (server.getPlayerList().getPlayer(owner.getUUID()) != owner
+                    || !root.owner().isRunningFor(owner) || !root.target().isRunningFor(sp)) {
+                it.remove();
+                continue;
+            }
+            if (ServerAimTargeting.isAliveParticipant(sp) && left > 0) {
                 sp.setDeltaMovement(0, Math.min(0, sp.getDeltaMovement().y), 0);
                 sp.hurtMarked = true;
                 if (left % 5 == 0) {
                     sp.teleportTo(sp.getX(), sp.getY(), sp.getZ());
                 }
-                e.setValue(left);
+                e.setValue(new Root(root.owner(), root.target(), left, root.muteUntil()));
             } else {
                 it.remove();
-                if (!(t instanceof ServerPlayer sp) || !ServerAimTargeting.isAliveParticipant(sp)) {
-                    MUTED_UNTIL.remove(targetId);
-                    if (t != null) {
-                        t.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
-                        t.removeEffect(MobEffects.JUMP);
-                    }
+                if (!ServerAimTargeting.isAliveParticipant(sp)) {
+                    root.target().executeIfRunning(server, live -> {
+                        Long until = MUTED_UNTIL.get(targetId);
+                        if (until != null && until != root.muteUntil()) return;
+                        MUTED_UNTIL.remove(targetId, root.muteUntil());
+                        live.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
+                        live.removeEffect(MobEffects.JUMP);
+                    });
                 }
             }
         }

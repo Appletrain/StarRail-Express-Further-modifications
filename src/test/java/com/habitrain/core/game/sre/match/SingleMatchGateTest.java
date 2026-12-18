@@ -4,6 +4,29 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SingleMatchGateTest {
+    @Test void publicIdentitySurvivesHandoffsButNeverLobbyOrRestart() {
+        var gate = new SingleMatchGate();
+        assertTrue(gate.snapshot().round("a").isEmpty());
+        assertTrue(gate.vote("a"));
+        var first = gate.snapshot().round("a").orElseThrow();
+        assertTrue(gate.snapshot().round("b").isEmpty());
+        assertTrue(gate.load("a"));
+        assertEquals(first, gate.snapshot().round("a").orElseThrow());
+        assertTrue(gate.start("a"));
+        assertEquals(first, gate.snapshot().round("a").orElseThrow());
+        gate.transition("a", SingleMatchGate.Phase.RUNNING);
+        assertEquals(first, gate.snapshot().round("a").orElseThrow());
+        gate.transition("a", SingleMatchGate.Phase.SETTLING);
+        assertEquals(first, gate.snapshot().round("a").orElseThrow());
+        gate.release("a");
+        assertTrue(gate.snapshot().round("a").isEmpty());
+        assertTrue(gate.vote("a"));
+        assertNotEquals(first, gate.snapshot().round("a").orElseThrow());
+        gate.reset();
+        assertTrue(gate.vote("a"));
+        assertNotEquals(first.serverId(), gate.snapshot().round("a").orElseThrow().serverId());
+    }
+
     @Test void cancellationTokenCannotReleaseAReplacementVote() {
         SingleMatchGate gate = new SingleMatchGate();
         assertTrue(gate.vote("a"));

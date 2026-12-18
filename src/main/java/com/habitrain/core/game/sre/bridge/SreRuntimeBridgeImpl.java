@@ -6,6 +6,10 @@ import com.habitrain.core.game.sre.mode.ActiveModeForPlayer;
 import com.habitrain.core.game.sre.mode.SREModeStartAdapter;
 import com.habitrain.core.api.GameMode;
 import com.habitrain.core.api.match.MatchPhase;
+import com.habitrain.core.api.match.MatchRoundId;
+import com.habitrain.core.api.match.MatchStage;
+import com.habitrain.core.game.sre.match.ServerMatchContext;
+import io.wifi.starrailexpress.cca.SRERoleWorldComponent;
 import com.habitrain.core.api.spi.SreRuntimeBridge;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -56,6 +60,23 @@ public final class SreRuntimeBridgeImpl implements SreRuntimeBridge {
     @Override
     public Optional<GameMode> resolveActiveForPlayer(ServerPlayer player) {
         return ActiveModeForPlayer.resolve(player);
+    }
+
+    @Override
+    public Optional<MatchRoundId> matchRound(ServerLevel level) {
+        return ServerMatchContext.GATE.snapshot().round(ServerMatchContext.dimension(level));
+    }
+
+    @Override
+    public MatchStage matchStage(ServerLevel level) {
+        var snapshot = ServerMatchContext.GATE.snapshot();
+        return snapshot.dimension().equals(ServerMatchContext.dimension(level))
+                ? MatchStage.valueOf(snapshot.phase().name()) : MatchStage.LOBBY;
+    }
+
+    @Override
+    public long assignmentSequence(ServerPlayer player) {
+        return SRERoleWorldComponent.KEY.get(player.serverLevel()).assignmentSequence(player.getUUID());
     }
 
     @Override
