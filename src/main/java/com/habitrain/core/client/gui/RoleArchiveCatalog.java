@@ -1,5 +1,7 @@
 package com.habitrain.core.client.gui;
 
+import com.habitrain.core.api.role.v2.client.RoleArchiveVisibility;
+
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import io.wifi.starrailexpress.api.AreasSettings;
 import io.wifi.starrailexpress.api.SRERole;
@@ -197,10 +199,15 @@ public final class RoleArchiveCatalog {
         }
     }
 
+    static boolean visible(@Nullable SRERole role) {
+        return role != null && (role.identifier() == null || RoleArchiveVisibility.isVisible(role.identifier()));
+    }
+
     public @Nullable Object normalizeEntry(@Nullable Object entry) {
         if (entry instanceof SRERole role) {
+            if (!visible(role)) return null;
             SRERole resolved = SreRoleResolver.resolve(role);
-            return resolved != null ? resolved : role;
+            return resolved == null ? role : visible(resolved) ? resolved : null;
         }
         return entry;
     }
@@ -245,7 +252,7 @@ public final class RoleArchiveCatalog {
     }
 
     public void setPinnedVisibleRole(@Nullable SRERole role) {
-        this.pinnedVisibleRole = role;
+        this.pinnedVisibleRole = visible(role) ? role : null;
     }
 
     public boolean hasActiveFilters() {
@@ -321,7 +328,7 @@ public final class RoleArchiveCatalog {
         Set<Object> seen = new LinkedHashSet<>();
 
         for (SRERole role : availableRoles) {
-            if (!matchesRoleMode(mc, role) || shouldHideOrphanRole(mc, role)) continue;
+            if (!visible(role) || !matchesRoleMode(mc, role) || shouldHideOrphanRole(mc, role)) continue;
             String name = RoleUtils.getRoleName(role).getString();
             String id = role.identifier() != null ? role.identifier().toString() : "";
             if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(role)) {

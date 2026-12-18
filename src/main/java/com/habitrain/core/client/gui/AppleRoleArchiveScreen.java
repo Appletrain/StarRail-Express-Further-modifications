@@ -446,8 +446,9 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         super(Component.translatable("screen.habitrain_core.role_archive.title"));
         this.parent = request != null ? request.parent() : null;
         this.hasExplicitTarget = request != null
-                && (request.initialRole() != null || request.initialModifier() != null);
+                && (RoleArchiveCatalog.visible(request.initialRole()) || request.initialModifier() != null);
         SRERole spectatorRole = RoleArchiveSpectatorTarget.resolve(request);
+        if (!RoleArchiveCatalog.visible(spectatorRole)) spectatorRole = null;
         this.inspectedTargetRole = spectatorRole;
         catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
         if (spectatorRole != null) {
@@ -540,7 +541,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         computeLayout();
         if (!initialStageResolved) {
             initialStageResolved = true;
-            boolean hasFocusedRole = liveRole != null || matchedInspectedTarget;
+            boolean hasFocusedRole = RoleArchiveCatalog.visible(liveRole) || matchedInspectedTarget;
             boolean gameOrPostRound = RoleArchiveCatalog.isGameRunning()
                     || io.wifi.starrailexpress.client.gui.RoundTextRenderer.endTime > 0;
             boolean fromManifest = parent instanceof ApplePassengerManifestScreen;
@@ -832,6 +833,10 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         recomputeListScrollBounds();
         if (selectedEntry != null) {
             selectedEntry = catalog.normalizeEntry(selectedEntry);
+            if (selectedEntry == null) {
+                displayedDetailEntry = null;
+                clearPreviousDossierSnapshot();
+            }
             if (!catalog.filteredEntries().contains(selectedEntry)) {
                 selectEntry(catalog.filteredEntries().isEmpty() ? null : catalog.filteredEntries().getFirst(), false, false);
                 return;
