@@ -50,6 +50,16 @@ class TaskAssignmentAndCleanupTest {
     }
 
     @Test
+    void rejectedRoleChoiceIsRemovedBeforeReselecting() {
+        var pool = List.<Map.Entry<Object, Float>>of(Map.entry("EAT", 1f), Map.entry("addon:task", 1f));
+        var attempted = new java.util.ArrayList<>();
+        assertEquals("EAT", TaskSelector.selectAccepted(pool, () -> { throw new AssertionError(); },
+                key -> { attempted.add(key); return "EAT".equals(key) ? key : null; },
+                remaining -> remaining.size() - 1));
+        assertEquals(List.of("addon:task", "EAT"), attempted);
+    }
+
+    @Test
     void parallelCleanupPreservesReplacementUnderSameTypeKey() {
         Object old = new Object();
         Object next = new Object();
