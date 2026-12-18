@@ -3,24 +3,37 @@ package com.habitrain.core.game.sre.role.sins.component;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 /** Server-owned death cycles for one round. Entity replacement and rest visits do not reset them. */
 final class LustRestrictionState {
-    private record Death(long generation, boolean exempt) {}
+    private record Death(long number, boolean dead, boolean exempt) {}
     private final Map<UUID, Death> deaths = new ConcurrentHashMap<>();
-    private final AtomicLong generation = new AtomicLong();
+    private long recoveredDeaths;
+    private long repairedFlags;
+
+    void recoveredDeath() { recoveredDeaths++; }
+    void repairedFlag() { repairedFlags++; }
+    long recoveredDeaths() { return recoveredDeaths; }
+    long repairedFlags() { return repairedFlags; }
 
     void died(UUID player) {
         if (player == null) return;
-        deaths.computeIfAbsent(player, ignored -> new Death(generation.incrementAndGet(), false));
+        deaths.compute(player, (ignored, death) -> death != null && death.dead() ? death
+                : new Death(death == null ? 1 : death.number() + 1, true, false));
     }
 
-    boolean isDead(UUID player) { return player != null && deaths.containsKey(player); }
+    long deathNumber(UUID player) {
+        Death death = player == null ? null : deaths.get(player);
+        return death != null && death.dead() ? death.number() : 0;
+    }
+
+    boolean isDead(UUID player) { return deathNumber(player) != 0; }
 
     boolean exempt(UUID player) {
         if (player == null) return false;
-        return deaths.computeIfPresent(player, (ignored, death) -> new Death(death.generation(), true)) != null;
+        Death current = deaths.computeIfPresent(player, (ignored, death) -> death.dead()
+                ? new Death(death.number(), true, true) : death);
+        return current != null && current.exempt();
     }
 
     boolean isExempt(UUID player) {
@@ -34,6 +47,6 @@ final class LustRestrictionState {
     }
 
     void revived(UUID player) {
-        if (player != null) deaths.remove(player);
+        if (player != null) deaths.computeIfPresent(player, (ignored, death) -> new Death(death.number(), false, false));
     }
 }

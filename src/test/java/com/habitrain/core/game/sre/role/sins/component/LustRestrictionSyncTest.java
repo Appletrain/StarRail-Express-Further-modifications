@@ -15,6 +15,31 @@ class LustRestrictionSyncTest {
         Fixture() { IdentityRestrictions.register(SOURCE); }
     }
 
+    @Test void aReplacementEntityKeepsThisDeathsExemptionUntilRevival() {
+        var round = new LustRestrictionState();
+        var player = java.util.UUID.randomUUID();
+        round.died(player);
+        var first = new Fixture();
+        first.flags.set(SOURCE, round.hidden(player, true), round.deathNumber(player));
+        assertTrue(first.flags.includes(SOURCE));
+        assertTrue(round.exempt(player));
+        first.flags.set(SOURCE, round.hidden(player, true), round.deathNumber(player));
+        assertTrue(first.flags.hidden(true), "the upstream penalty still applies");
+        var replacement = new Fixture();
+        round.died(player);
+        replacement.flags.set(SOURCE, round.hidden(player, true), round.deathNumber(player));
+        assertFalse(replacement.flags.hidden(false));
+        assertEquals(0, replacement.syncs);
+        round.revived(player);
+        round.died(player);
+        for (int owners : new int[]{2, 1, 0}) {
+            replacement.flags.set(SOURCE, round.hidden(player, owners > 0), round.deathNumber(player));
+            assertEquals(owners > 0, replacement.flags.hidden(false));
+            assertTrue(replacement.flags.hidden(true));
+        }
+        assertEquals(2, replacement.syncs);
+    }
+
     @Test void unchangedReconciliationSendsNoRepeatedPackets() {
         var server = new Fixture();
         server.flags.set(SOURCE, true);

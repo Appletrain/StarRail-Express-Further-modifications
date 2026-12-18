@@ -47,6 +47,35 @@ class LustRestrictionStateTest {
         assertFalse(round.hidden(VICTIM, true));
     }
 
+    @Test void deathNumbersArePerVictimAndOnlyAdvanceAfterRevival() {
+        var round = new LustRestrictionState();
+        round.died(VICTIM);
+        round.exempt(VICTIM);
+        round.died(OTHER);
+        round.died(VICTIM);
+        assertEquals(1, round.deathNumber(VICTIM));
+        assertEquals(1, round.deathNumber(OTHER));
+        assertTrue(round.isExempt(VICTIM));
+        round.revived(VICTIM);
+        round.revived(VICTIM);
+        assertEquals(0, round.deathNumber(VICTIM));
+        assertFalse(round.exempt(VICTIM));
+        round.died(VICTIM);
+        assertEquals(2, round.deathNumber(VICTIM));
+        assertFalse(round.isExempt(VICTIM));
+        assertTrue(round.hidden(VICTIM, true));
+    }
+
+    @Test void rejudgingAtARestDestinationKeepsTheOriginalMatchesExemption() {
+        LustRestrictionService.recordDeath(Level.NETHER, VICTIM);
+        assertTrue(LustRestrictionService.markExemptId(VICTIM));
+        LustRestrictionService.recordDeath(Level.OVERWORLD, VICTIM);
+        assertTrue(LustRestrictionService.isExemptId(VICTIM));
+        assertTrue(LustRestrictionService.clearDeathOnRevival(VICTIM));
+        LustRestrictionService.recordDeath(Level.NETHER, VICTIM);
+        assertFalse(LustRestrictionService.isExemptId(VICTIM));
+    }
+
     @Test void genuineRevivalInvalidatesExemptionBeforeNextDeath() {
         var round = new LustRestrictionState();
         round.died(VICTIM);

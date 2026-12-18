@@ -9,9 +9,9 @@ import io.wifi.starrailexpress.event.OnGameEnd;
 import io.wifi.starrailexpress.event.OnGameStarted;
 import io.wifi.starrailexpress.event.OnPlayerDeath;
 import io.wifi.starrailexpress.game.GameUtils;
-import io.wifi.starrailexpress.api.SREGameModes;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -19,10 +19,11 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import org.agmas.harpymodloader.events.ModdedRoleAssigned;
+import org.agmas.harpymodloader.events.ModdedRoleRemoved;
 import org.agmas.noellesroles.component.DeathPenaltyComponent;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -49,16 +50,32 @@ public final class LustRestrictionService {
             ROUNDS.clear();
             DEATH_MATCHES.clear();
         });
-        // Observe source changes every tick, but write/sync only when the derived flag changes.
-        // END_SERVER_TICK also covers role changes, disconnects and dimension/rest transfers.
+        // The event projection is checked against the full scan every tick, including silent role changes.
         ServerTickEvents.END_SERVER_TICK.register(LustRestrictionService::reconcile);
-        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+        ModdedRoleAssigned.EVENT.register((player, role) -> refresh(player.serverLevel(), null));
+        ModdedRoleRemoved.EVENT.register((player, role) -> {
+            if (role == SevenSins.LUST && player instanceof ServerPlayer serverPlayer) {
+                refresh(serverPlayer.serverLevel(), null);
+            }
+        });
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            ServerPlayer leaving = handler.player;
+            // The disconnect event can run while the departing player is still in both player lists.
+            refresh(leaving.serverLevel(), leaving);
+        });
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayer player = handler.player;
             if (com.habitrain.core.internal.FakePlayerGuards.isFakePlayer(player)) {
                 return;
             }
-            if (player != null && !DEATH_MATCHES.containsKey(player.getUUID())) {
+            var match = DEATH_MATCHES.get(player.getUUID());
+            if (match == null) {
                 setHidden(player, false, 0);
+                refresh(player.serverLevel(), null);
+            } else {
+                ServerLevel level = server.getLevel(match);
+                if (level != null) refresh(level, null);
+                else setHidden(player, false, 0);
             }
         });
     }
@@ -75,8 +92,10 @@ public final class LustRestrictionService {
 
     static void recordDeath(@Nullable ResourceKey<Level> dimension, @Nullable UUID playerId) {
         if (dimension == null || playerId == null) return;
-        ROUNDS.computeIfAbsent(dimension, ignored -> new LustRestrictionState()).died(playerId);
-        DEATH_MATCHES.put(playerId, dimension);
+        // Spectator checks during a rest transfer must not move an existing death to the lobby.
+        if (DEATH_MATCHES.putIfAbsent(playerId, dimension) == null) {
+            ROUNDS.computeIfAbsent(dimension, ignored -> new LustRestrictionState()).died(playerId);
+        }
     }
 
     static boolean isConfirmedDeadId(@Nullable UUID playerId) {
@@ -127,14 +146,21 @@ public final class LustRestrictionService {
         if (player == null || !(player.level() instanceof ServerLevel level) || !active(level)
                 || SREGameWorldComponent.KEY.get(level).getRole(player) == null) return;
         recordDeath(level.dimension(), player.getUUID());
+        refresh(level, null);
     }
 
     /** Re-judging spectators must not create a new death or discard an existing exemption. */
     public static void onPenaltyHandled(Level level, List<? extends Player> victims) {
         if (!(level instanceof ServerLevel match) || !active(match)) return;
         for (Player victim : victims) {
-            if (!victim.isCreative() && GameUtils.isPlayerEliminated(victim)) onDeath(victim);
+            if (eliminatedParticipant(match, victim)) recordDeath(match.dimension(), victim.getUUID());
         }
+        refresh(match, null);
+    }
+
+    private static boolean eliminatedParticipant(ServerLevel match, Player player) {
+        return player.level() == match && !player.isCreative() && GameUtils.isPlayerEliminated(player)
+                && SREGameWorldComponent.KEY.get(match).getRole(player) != null;
     }
 
     /** Called only by actual revival paths, never by init/clear, login or rest occupancy. */
@@ -142,12 +168,17 @@ public final class LustRestrictionService {
         if (player == null || !player.isAlive() || player.isSpectator() || player.isCreative()
                 || EliminatedRestAreaService.isEnteringRest(player)
                 || EliminatedRestAreaService.isResting(player)) return;
-        clearDeathOnRevival(player.getUUID());
+        boolean revived = clearDeathOnRevival(player.getUUID());
         setHidden(player, false, 0);
+        if (revived) refresh(player.serverLevel(), null);
     }
 
     private static void resetRound(ServerLevel level) {
-        ROUNDS.remove(level.dimension());
+        var state = ROUNDS.remove(level.dimension());
+        if (state != null) {
+            HabiTrainCore.LOGGER.info("[LustRestriction] match={}, recoveredDeaths={}, repairedFlags={}",
+                    level.dimension(), state.recoveredDeaths(), state.repairedFlags());
+        }
         Set<UUID> reset = new HashSet<>();
         DEATH_MATCHES.entrySet().removeIf(entry -> {
             if (!entry.getValue().equals(level.dimension())) return false;
@@ -155,7 +186,29 @@ public final class LustRestrictionService {
             return true;
         });
         for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
-            if (reset.contains(player.getUUID()) || player.level() == level) setHidden(player, false, 0);
+            if (reset.contains(player.getUUID()) || player.level() == level && !isConfirmedDead(player)) {
+                setHidden(player, false, 0);
+            }
+        }
+    }
+
+    private static void refresh(ServerLevel level, @Nullable ServerPlayer leaving) {
+        if (ROUNDS.containsKey(level.dimension()) && active(level)) project(level, leaving, false);
+    }
+
+    private static void project(ServerLevel level, @Nullable ServerPlayer leaving, boolean scan) {
+        var state = roundState(level.dimension());
+        if (state == null) return;
+        int count = 0;
+        for (ServerPlayer player : level.players()) {
+            if (player != leaving && isEffectiveLust(level, player)) count++;
+        }
+        // Look up the original match, even for a replacement entity or someone in the rest dimension.
+        for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
+            UUID id = player.getUUID();
+            if (player == leaving || !level.dimension().equals(DEATH_MATCHES.get(id))) continue;
+            boolean changed = setHidden(player, state.hidden(id, count > 0), count);
+            if (scan && changed) state.repairedFlag();
         }
     }
 
@@ -164,48 +217,45 @@ public final class LustRestrictionService {
             ROUNDS.keySet().removeIf(dimension -> server.getLevel(dimension) == null);
         }
         if (!DEATH_MATCHES.isEmpty()) {
-            DEATH_MATCHES.values().removeIf(dimension -> server.getLevel(dimension) == null);
+            DEATH_MATCHES.entrySet().removeIf(entry -> {
+                if (server.getLevel(entry.getValue()) != null) return false;
+                var player = server.getPlayerList().getPlayer(entry.getKey());
+                if (player != null) setHidden(player, false, 0);
+                return true;
+            });
         }
-        Map<ResourceKey<Level>, Integer> owners = null;
         for (ServerLevel level : server.getAllLevels()) {
             if (!active(level)) {
                 if (ROUNDS.containsKey(level.dimension())) resetRound(level);
                 continue;
             }
             // Covers joining an existing match and death paths that did not emit OnPlayerDeath.
-            List<ServerPlayer> levelPlayers = level.players();
-            onPenaltyHandled(level, levelPlayers);
-            int count = 0;
-            for (ServerPlayer player : levelPlayers) {
-                if (isEffectiveLust(level, player)) count++;
+            for (ServerPlayer player : level.players()) {
+                if (!isConfirmedDeadId(player.getUUID()) && eliminatedParticipant(level, player)) {
+                    recordDeath(level.dimension(), player.getUUID());
+                    ROUNDS.get(level.dimension()).recoveredDeath();
+                }
             }
-            if (owners == null) owners = new HashMap<>(4);
-            owners.put(level.dimension(), count);
-        }
-        if (DEATH_MATCHES.isEmpty()) {
-            return;
-        }
-        // Offline deaths stay in the round table. Reconnected entities receive the same death's flag.
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            var match = DEATH_MATCHES.get(player.getUUID());
-            if (match == null) continue;
-            var state = roundState(match);
-            int count = owners == null ? 0 : owners.getOrDefault(match, 0);
-            setHidden(player, state != null && state.hidden(player.getUUID(), count > 0), count);
+            project(level, null, true);
         }
     }
 
     /** Invoked exclusively by the successful existing penalty-stop command branch. */
     public static void adminExempt(DeathPenaltyComponent penalty) {
         if (penalty == null || !(penalty.getPlayer() instanceof ServerPlayer player)) return;
-        if (!isConfirmedDead(player) && !player.isCreative() && GameUtils.isPlayerEliminated(player)) onDeath(player);
+        // Ignore a stale command against an old entity or a penalty slot removed by a revival.
+        if (DeathPenaltyComponent.KEY.peek(player) != penalty
+                || player.serverLevel().getServer().getPlayerList().getPlayer(player.getUUID()) != player) return;
         UUID playerId = player.getUUID();
+        ServerLevel level = player.serverLevel();
+        if (!isConfirmedDead(player) && active(level) && eliminatedParticipant(level, player)) {
+            recordDeath(level.dimension(), playerId);
+        }
         if (markExemptId(playerId)) {
+            // The upstream command syncs its own fields. Only a changed Lust flag needs another update.
             setHidden(player, false, 0);
-            // Also send the current upstream fields if the Lust flag was already clear.
-            penalty.sync();
             HabiTrainCore.LOGGER.info("[LustRestriction] admin exemption: player={}, match={}, upstreamExpiry={}, camera={}, position={}",
-                    playerId, playerId == null ? null : DEATH_MATCHES.get(playerId), penalty.penaltyExpiry,
+                    playerId, DEATH_MATCHES.get(playerId), penalty.penaltyExpiry,
                     penalty.limitCameraUUID, penalty.limitPos);
         }
     }
@@ -214,24 +264,37 @@ public final class LustRestrictionService {
         if (player == null || !isExemptId(player.getUUID())) {
             return Component.translatable("message.habitrain_core.sin_lust.admin_not_eliminated");
         }
-        var penalty = DeathPenaltyComponent.KEY.get(player);
-        return Component.translatable(penalty.penaltyExpiry != 0 || penalty.limitCameraUUID != null || penalty.limitPos != null
+        var penalty = DeathPenaltyComponent.KEY.peek(player);
+        return Component.translatable(penalty != null && (penalty.identityRestrictions.hidden(penalty.penaltyExpiry != 0)
+                || penalty.limitCameraUUID != null || penalty.limitPos != null)
                 ? "message.habitrain_core.sin_lust.admin_other_restrictions"
                 : "message.habitrain_core.sin_lust.admin_exempt");
     }
 
-    private static void setHidden(ServerPlayer player, boolean hidden, int owners) {
-        var penalty = DeathPenaltyComponent.KEY.getNullable(player);
-        if (penalty == null || penalty.identityRestrictions.includes(SYNC_KEY) == hidden) return;
-        penalty.identityRestrictions.set(SYNC_KEY, hidden);
+    private static boolean setHidden(ServerPlayer player, boolean hidden, int owners) {
+        var penalty = DeathPenaltyComponent.KEY.peek(player);
+        if (penalty == null) {
+            if (!hidden) return false;
+            // A reconnect can have no upstream penalty slot at all. Allocate only for a positive write.
+            penalty = DeathPenaltyComponent.KEY.getOrCreate(player);
+        }
         UUID playerId = player.getUUID();
-        HabiTrainCore.LOGGER.info("[LustRestriction] player={}, match={}, hidden={}, effectiveLust={}, upstreamExpiry={}, camera={}, position={}",
-                playerId, playerId == null ? null : DEATH_MATCHES.get(playerId), hidden, owners,
+        var match = DEATH_MATCHES.get(playerId);
+        var state = roundState(match);
+        long number = state == null ? 0 : state.deathNumber(playerId);
+        var flags = penalty.identityRestrictions;
+        boolean changed = flags.includes(SYNC_KEY) != hidden;
+        if (!changed && (!hidden || flags.deathNumber(SYNC_KEY) == number)) return false;
+        flags.set(SYNC_KEY, hidden, number);
+        if (!changed) return false;
+        HabiTrainCore.LOGGER.info("[LustRestriction] source={}, death={}, player={}, match={}, hidden={}, effectiveLust={}, upstreamExpiry={}, camera={}, position={}",
+                SYNC_KEY, number, playerId, match, hidden, owners,
                 penalty.penaltyExpiry, penalty.limitCameraUUID, penalty.limitPos);
         if (hidden || penalty.penaltyExpiry == 0) {
             player.sendSystemMessage(Component.translatable(hidden
                     ? "message.habitrain_core.sin_lust.death_hidden"
                     : "message.habitrain_core.sin_lust.death_unhidden"));
         }
+        return true;
     }
 }
