@@ -15,6 +15,8 @@ import com.habitrain.core.api.role.v2.state.ResetCause;
 import com.habitrain.core.api.role.v2.state.RoleStateApi;
 import com.habitrain.core.role.behavior.RoleEventDispatcher;
 import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.event.RoleChangeGuard;
+import io.wifi.starrailexpress.event.RoleChangeGuard.Operation;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -249,12 +251,25 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
         return resolver.apply(key);
     }
 
+    // Core commits directly through the game component. Only the terminal overload checks the request.
+    private @Nullable RoleChangeResult preflight(ServerPlayer player, @Nullable RoleKey target,
+                                                  Operation operation, RoleChangeCause cause) {
+        if (player == null || (target == null && operation != Operation.REMOVE)) return null;
+        RoleKey previous = currentRoleLookup.apply(player);
+        String denial = RoleChangeGuard.BEFORE_CHANGE.invoker().denial(new RoleChangeGuard.Request(player,
+                previous == null ? null : previous.location(), target == null ? null : target.location(),
+                operation, cause.name()));
+        return denial == null ? null : new RoleChangeResult(false, denial, target, cause, "SAFETY_CHECK");
+    }
+
     @Override
     public RoleChangeResult assign(ServerPlayer player, RoleKey role, RoleChangeOptions options) {
         RoleKey canonical = canonicalize(role);
         if (options == null) {
             return new RoleChangeResult(false, "options are required", canonical, RoleChangeCause.ASSIGN, "VALIDATE");
         }
+        var denial = preflight(player, canonical, Operation.ASSIGN, RoleChangeCause.ASSIGN);
+        if (denial != null) return denial;
         UUID playerId = player == null ? null : player.getUUID();
         if (playerId != null && !inFlightPlayers.add(playerId)) {
             LOGGER.warn("Rejected reentrant role assign for player {} -> {}", playerId, canonical);
@@ -283,10 +298,13 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
     @Override
     public RoleChangeResult transform(ServerPlayer player, RoleKey role, RoleChangeCause cause,
                                       RoleChangeOptions options) {
+        if (cause == null) cause = RoleChangeCause.CONVERSION;
         RoleKey canonical = canonicalize(role);
         if (options == null) {
             return new RoleChangeResult(false, "options are required", canonical, cause, "VALIDATE");
         }
+        var denial = preflight(player, canonical, Operation.TRANSFORM, cause);
+        if (denial != null) return denial;
         if (cause == RoleChangeCause.FORCED_RANDOM && player != null && canonical != null) {
             ForcedRandomRoleChangePolicy.Assessment assessment =
                     ForcedRandomRoleChangePolicy.assess(player);
@@ -318,6 +336,9 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
 
     @Override
     public RoleChangeResult remove(ServerPlayer player, RoleChangeCause cause) {
+        if (cause == null) cause = RoleChangeCause.REMOVE;
+        var denial = preflight(player, null, Operation.REMOVE, cause);
+        if (denial != null) return denial;
         UUID playerId = player == null ? null : player.getUUID();
         if (playerId != null && !inFlightPlayers.add(playerId)) {
             LOGGER.warn("Rejected reentrant role remove for player {}", playerId);

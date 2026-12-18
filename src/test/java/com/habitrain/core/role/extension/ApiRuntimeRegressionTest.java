@@ -22,6 +22,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import io.wifi.starrailexpress.event.RoleChangeGuard;
+import com.habitrain.core.role.change.RoleChangeServiceImpl;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -44,6 +46,34 @@ class ApiRuntimeRegressionTest {
     private RoleActionServiceImpl actions;
 
     @BeforeAll static void bootstrap() { SharedConstants.tryDetectVersion(); Bootstrap.bootStrap(); }
+
+    @Test void guardRejectsBeforeTransactionAndOnlyChecksEachRequestOnce() throws Exception {
+        var player = allocate(ServerPlayer.class);
+        var previous = RoleKey.of("test", "locked");
+        var service = new RoleChangeServiceImpl();
+        service.setCurrentRoleLookup(p -> previous);
+        service.setResolver(key -> fail("guard must run before mutation"));
+        var requests = new java.util.ArrayList<RoleChangeGuard.Request>();
+        RoleChangeGuard.BEFORE_CHANGE.register(request -> {
+            if (request.player() != player) return null;
+            requests.add(request);
+            return "locked";
+        });
+        var results = java.util.List.of(service.assign(player, ROLE, RoleChangeOptions.defaults()),
+                service.transform(player, ROLE, RoleChangeCause.CONVERSION),
+                service.remove(player, RoleChangeCause.REMOVE));
+        for (var result : results) {
+            assertFalse(result.success());
+            assertEquals("SAFETY_CHECK", result.phase());
+            assertEquals("locked", result.message());
+        }
+        assertEquals(java.util.List.of(RoleChangeGuard.Operation.ASSIGN, RoleChangeGuard.Operation.TRANSFORM,
+                RoleChangeGuard.Operation.REMOVE), requests.stream().map(RoleChangeGuard.Request::operation).toList());
+        assertTrue(requests.stream().allMatch(r -> previous.location().equals(r.previous())));
+        assertEquals(ROLE.location(), requests.get(0).target());
+        assertEquals("CONVERSION", requests.get(1).reason());
+        assertNull(requests.get(2).target());
+    }
     @BeforeEach void prepare() {
         registrySnapshot = RoleExtensionRegistry.INSTANCE.snapshotForTransaction(false);
         actions = (RoleActionServiceImpl) RoleActionApi.instance();
