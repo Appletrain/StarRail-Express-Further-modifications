@@ -23,8 +23,6 @@ import org.jetbrains.annotations.Nullable;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.lang.reflect.Field;
-import java.util.Map;
 
 /**
  * Round 06 client-side 3-Act physical electrical blackout choreography controller, IGN/Bayer
@@ -87,10 +85,6 @@ public final class BlackoutChoreographyController {
 
     /** Shared live runtime session driven by {@code ClientLifecycleHandler} and {@code HudRegistrar}. */
     public static final Session RUNTIME = new Session();
-
-    @Nullable
-    private static Field statusBarMapField;
-    private static boolean statusBarFieldProbed;
 
     private BlackoutChoreographyController() {
     }
@@ -921,7 +915,7 @@ public final class BlackoutChoreographyController {
         int plaqueX = (screenW - plaqueW) / 2;
 
         int plaqueY = computeTelegraphPlaqueY(
-                TrainHudChrome.resolveStatusBarStartY(mc), activeStatusBarsPixelOffset(), vis, lowMotion);
+                TrainHudChrome.resolveStatusBarStartY(mc), StatusBarHUD.getInstance().reservedHeight(), vis, lowMotion);
         if (plaqueY + plaqueH <= 0) {
             return;
         }
@@ -1032,25 +1026,6 @@ public final class BlackoutChoreographyController {
         // Bottom-left & bottom-right horizontal shoulder ticks
         geo.rect(x + 3.5f, y + h - inset - t, x + 3.5f + arm, y + h - inset, argb);
         geo.rect(x + w - 3.5f - arm, y + h - inset - t, x + w - 3.5f, y + h - inset, argb);
-    }
-
-    private static int activeStatusBarsPixelOffset() {
-        try {
-            if (!statusBarFieldProbed) {
-                statusBarFieldProbed = true;
-                Field f = StatusBarHUD.class.getDeclaredField("statusBars");
-                f.setAccessible(true);
-                statusBarMapField = f;
-            }
-            if (statusBarMapField != null) {
-                Object val = statusBarMapField.get(StatusBarHUD.getInstance());
-                if (val instanceof Map<?, ?> map && !map.isEmpty()) {
-                    return map.size() * 17;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return 0;
     }
 
     private static float interleavedGradientNoise(int gx, int gy) {

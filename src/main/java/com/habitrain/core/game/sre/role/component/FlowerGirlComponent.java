@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.role.component;
 
+import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
+
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.game.sre.role.HabiRoleItems;
 import com.habitrain.core.game.sre.role.HabiRoles;
@@ -182,7 +184,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
         // 金币
         try {
             SREPlayerShopComponent shop = SREPlayerShopComponent.KEY.get(flowerGirl);
-            if (shop != null) shop.addToBalance(GOLD_REWARD);
+            if (shop != null) shop.award(GOLD_REWARD, LedgerCategory.MODIFIER_EFFECT);
         } catch (Throwable ignored) {}
         // 透视轮廓 60s
         int durationTicks = GLOW_SECONDS * 20;

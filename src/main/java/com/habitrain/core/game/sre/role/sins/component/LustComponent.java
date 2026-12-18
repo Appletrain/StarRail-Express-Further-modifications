@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.role.sins.component;
 
+import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
+
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.game.sre.modifier.HabiModifiers;
 import com.habitrain.core.game.sre.role.HabiRoles;
@@ -200,7 +202,7 @@ public final class LustComponent implements RoleComponent, ServerTickingComponen
         grants.forEach((id, amount) -> {
             Player target = self.serverLevel().getPlayerByUUID(id);
             if (target != null && amount > 0) {
-                SREPlayerShopComponent.KEY.get(target).addToBalance(amount);
+                SREPlayerShopComponent.KEY.get(target).award(amount, LedgerCategory.MODIFIER_EFFECT);
                 target.displayClientMessage(Component.translatable(
                         "message.habitrain_core.sin_lust.received", amount), true);
             }

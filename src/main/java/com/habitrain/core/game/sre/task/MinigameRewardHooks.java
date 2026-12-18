@@ -38,9 +38,7 @@ final class MinigameRewardHooks {
 
             if (entry.hasGoldReward && !HabiRoles.isHabiRole(player, HabiRoles.MIME_KILLER)) {
                 SREPlayerShopComponent.KEY.maybeGet(player).ifPresent(shop -> {
-                    try (var ignored = shop.classify(LedgerCategory.MINIGAME_REWARD)) {
-                        shop.addToBalance(entry.goldReward);
-                    }
+                    shop.award(entry.goldReward, LedgerCategory.MINIGAME_REWARD);
                     LOGGER.info("[MinigameReward] 自定义金币奖励: {} 给 {} (小游戏={})",
                             entry.goldReward, player.getName().getString(), minigameId);
                 });

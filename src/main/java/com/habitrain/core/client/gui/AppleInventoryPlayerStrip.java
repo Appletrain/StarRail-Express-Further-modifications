@@ -12,6 +12,7 @@ import com.habitrain.core.network.DollTailorStatePayload;
 import com.habitrain.core.network.SlothSleepRosterPayload;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.wifi.starrailexpress.api.CoinDisplayApi;
+import io.wifi.starrailexpress.contract.client.PlayerSeat;
 import io.wifi.starrailexpress.cca.SREAbilityPlayerComponent;
 import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
 import io.wifi.starrailexpress.client.SREClient;
@@ -65,7 +66,6 @@ import org.agmas.noellesroles.init.ModItems;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -74,7 +74,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 「星夜快车 · 乘员坐席滑轨」（Star-Night Express · Horizontal Crew Seat Rail）.
@@ -130,8 +129,6 @@ public final class AppleInventoryPlayerStrip {
     private static final int PLAQUE_MARKED_BOT = 0xFF102433;
     private static final int PLAQUE_MUTED_TOP = 0xFF141A28;
     private static final int PLAQUE_MUTED_BOT = 0xFF0E121D;
-
-    private static final Map<Class<?>, ClassMeta> CLASS_META_CACHE = new ConcurrentHashMap<>();
 
     /**
      * Pure-function layout record for headless unit verification and runtime rendering.
@@ -342,19 +339,13 @@ public final class AppleInventoryPlayerStrip {
         return false;
     }
 
-    /**
-     * Universal zero-coupling check for external role target buttons (covers {@code noellesroles},
-     * {@code habitrain-core}, {@code habi-role-port}, {@code paths-role}, {@code xiaoyu}, and future addons).
-     */
+    /** The widget opts into the strip. A field name alone cannot identify a target. */
     public static boolean isAdoptableTargetButton(@Nullable Button btn) {
         if (btn == null || isLegacyPaginationButton(btn)) {
             return false;
         }
-        if (isDirectKnownRoleWidget(btn) || InventoryShopLayoutAccess.getCustomSeatState(btn) != null) {
-            return true;
-        }
-        ClassMeta meta = inspectClass(btn.getClass());
-        return meta.isRoleTargetCandidate();
+        return btn instanceof PlayerSeat || isDirectKnownRoleWidget(btn)
+                || InventoryShopLayoutAccess.getCustomSeatState(btn) != null;
     }
 
     private static boolean isDirectKnownRoleWidget(Button btn) {
@@ -1567,8 +1558,8 @@ public final class AppleInventoryPlayerStrip {
         }
 
         // 2. Native habitrain-core role widgets
-        if (widget instanceof LustCharmPlayerWidget) {
-            LustComponent.CharmEntry entry = readTypedField(widget, LustComponent.CharmEntry.class);
+        if (widget instanceof LustCharmPlayerWidget seat) {
+            LustComponent.CharmEntry entry = seat.entry();
             if (entry != null) {
                 ResourceLocation skin = skinFromUuid(mc, entry.id());
                 var state = self != null ? LustComponent.KEY.get(self) : null;
@@ -1585,8 +1576,8 @@ public final class AppleInventoryPlayerStrip {
                 return new SeatPresentation(skin, null, entry.name(), kind, tag, hover, dead || onCd, -1.0f);
             }
         }
-        if (widget instanceof SlothSleepPlayerWidget) {
-            SlothSleepRosterPayload.Entry entry = readTypedField(widget, SlothSleepRosterPayload.Entry.class);
+        if (widget instanceof SlothSleepPlayerWidget seat) {
+            SlothSleepRosterPayload.Entry entry = seat.entry();
             if (entry != null) {
                 ResourceLocation skin = skinFromUuid(mc, entry.playerId());
                 Component hover = Component.translatable("screen.habitrain_core.sin_sloth.click_target", entry.playerName());
@@ -1594,8 +1585,8 @@ public final class AppleInventoryPlayerStrip {
                         SeatBadgeKind.NONE, null, hover, !widget.active, -1.0f);
             }
         }
-        if (widget instanceof DollTailorPlayerWidget) {
-            DollTailorStatePayload.Entry entry = readTypedField(widget, DollTailorStatePayload.Entry.class);
+        if (widget instanceof DollTailorPlayerWidget seat) {
+            DollTailorStatePayload.Entry entry = seat.entry();
             if (entry != null) {
                 ResourceLocation skin = skinFromUuid(mc, entry.id());
                 int progress = DollTailorClient.observed(entry.id());
@@ -1625,14 +1616,14 @@ public final class AppleInventoryPlayerStrip {
             int ticks = mComp != null ? mComp.getMorphTicks() : 0;
             boolean safe = self.hasEffect(ModEffects.SAFE_TIME);
             int cdSec = ticks < 0 ? (-ticks / 20) : 0;
-            return buildPlayerInfoSeat(mw.disguiseTarget, readDisplayText(mw),
+            return buildPlayerInfoSeat(mw.disguiseTarget, mw.seatLabel(),
                     false, false, cdSec, 0, ticks != 0 || safe, null);
         }
         if (widget instanceof SilencerPlayerWidget sw && self != null) {
             SilencerPlayerComponent comp = SilencerPlayerComponent.KEY.getNullable(self);
             int cdSec = comp != null && comp.skillCooldownTicks < 0 ? (-comp.skillCooldownTicks / 20) : 0;
             boolean dimmed = comp == null || comp.skillCooldownTicks != 0 || comp.phase != 0;
-            return buildPlayerInfoSeat(sw.skillTarget, readDisplayText(sw),
+            return buildPlayerInfoSeat(sw.skillTarget, sw.seatLabel(),
                     false, false, cdSec, 0, dimmed, null);
         }
         if (widget instanceof SwapperPlayerWidget swp && self != null) {
@@ -1641,7 +1632,7 @@ public final class AppleInventoryPlayerStrip {
             boolean pickedFirst = SwapperPlayerWidget.playerChoiceOne != null
                     && SwapperPlayerWidget.playerChoiceOne.equals(swp.disguiseTarget.getProfile().getId());
             boolean dimmed = (ab != null && ab.cooldown > 0) || self.hasEffect(ModEffects.SAFE_TIME);
-            return buildPlayerInfoSeat(swp.disguiseTarget, readDisplayText(swp),
+            return buildPlayerInfoSeat(swp.disguiseTarget, swp.seatLabel(),
                     false, pickedFirst, cdSec, 0, dimmed, null);
         }
         if (widget instanceof VoodooPlayerWidget vw && self != null) {
@@ -1659,7 +1650,7 @@ public final class AppleInventoryPlayerStrip {
             int cdSec = ab != null && ab.cooldown > 0 ? ab.cooldown / 20 : 0;
             boolean selected = vc != null && vc.target != null && vc.target.equals(lw.targetUUID);
             boolean dimmed = (ab != null && ab.cooldown > 0) || self.hasEffect(ModEffects.SAFE_TIME);
-            return buildPlayerInfoSeat(lw.targetPlayer, readDisplayText(lw),
+            return buildPlayerInfoSeat(lw.targetPlayer, lw.seatLabel(),
                     false, selected, cdSec, 0, dimmed, null);
         }
         if (widget instanceof BodymakerPlayerWidget bw && self != null) {
@@ -1676,27 +1667,27 @@ public final class AppleInventoryPlayerStrip {
                     possessed, false, 0, 0, self.hasEffect(ModEffects.SAFE_TIME), null);
         }
         if (widget instanceof ExamplerPlayerWidget ew && self != null) {
-            PlayerInfo target = readTypedField(ew, PlayerInfo.class);
+            PlayerInfo target = ew.seatInfo();
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.get(self);
             SREPlayerShopComponent shop = SREPlayerShopComponent.KEY.get(self);
             int cdSec = ab.cooldown > 0 ? ab.cooldown / 20 : 0;
             int deficit = shop.balance < 100 ? (100 - shop.balance) : 0;
             boolean dimmed = cdSec > 0 || deficit > 0 || self.hasEffect(ModEffects.SAFE_TIME);
-            return buildPlayerInfoSeat(target, readDisplayText(ew),
+            return buildPlayerInfoSeat(target, ew.seatLabel(),
                     false, false, cdSec, CoinDisplayApi.isMasked(self) ? 0 : deficit, dimmed, null);
         }
         if (widget instanceof ManipulatorPlayerWidget mpw && self != null) {
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.get(self);
             int cdSec = ab.cooldown > 0 ? ab.cooldown / 20 : 0;
             boolean dimmed = cdSec > 0 || self.hasEffect(ModEffects.SAFE_TIME);
-            return buildPlayerInfoSeat(mpw.targetPlayer, readDisplayText(mpw),
+            return buildPlayerInfoSeat(mpw.targetPlayer, mpw.seatLabel(),
                     false, false, cdSec, 0, dimmed, null);
         }
         if (widget instanceof PartyKillerPlayerWidget pkw && self != null) {
             SREAbilityPlayerComponent ab = SREAbilityPlayerComponent.KEY.get(self);
             int cdSec = ab.cooldown > 0 ? ab.cooldown / 20 : 0;
             boolean dimmed = !ab.canUseAbility() || self.hasEffect(ModEffects.SAFE_TIME);
-            return buildPlayerInfoSeat(pkw.targetInfo, readDisplayText(pkw),
+            return buildPlayerInfoSeat(pkw.targetInfo, pkw.seatLabel(),
                     false, false, cdSec, 0, dimmed, null);
         }
         if (widget instanceof ShikieikiPlayerWidget skw && self != null) {
@@ -1706,7 +1697,7 @@ public final class AppleInventoryPlayerStrip {
             boolean alive = skw.targetPlayer != null && skw.targetPlayer.getGameMode() == GameType.ADVENTURE
                     && !ClientRestingPlayersState.isResting(skw.targetUUID);
             boolean dimmed = !alive || cdSec > 0 || self.hasEffect(ModEffects.SAFE_TIME);
-            return buildPlayerInfoSeat(skw.targetPlayer, readDisplayText(skw),
+            return buildPlayerInfoSeat(skw.targetPlayer, skw.seatLabel(),
                     false, selected, cdSec, 0, dimmed, null);
         }
         if (widget instanceof WarlockDomainWidget wdw && self != null) {
@@ -1736,17 +1727,17 @@ public final class AppleInventoryPlayerStrip {
 
         // 4. Universal Addon Widget Inspection (habi-role-port, paths-role, xiaoyu, and future mods)
         CustomSeatState custom = InventoryShopLayoutAccess.getCustomSeatState(widget);
-        ClassMeta meta = inspectClass(widget.getClass());
-        PlayerInfo info = meta.readPlayerInfo(widget);
+        PlayerSeat seat = widget instanceof PlayerSeat model ? model : null;
+        PlayerInfo info = seat == null ? null : seat.seatInfo();
         if (info == null) {
-            UUID uuid = meta.readUuid(widget);
+            UUID uuid = seat == null ? null : seat.seatId();
             if (uuid != null && mc.getConnection() != null) {
                 info = mc.getConnection().getPlayerInfo(uuid);
             }
         }
-        Player entity = meta.readPlayer(widget);
-        ItemStack stack = meta.readItemStack(widget);
-        Component displayText = meta.readDisplayText(widget);
+        Player entity = seat == null ? null : seat.seatEntity();
+        ItemStack stack = seat == null ? null : seat.seatIcon();
+        Component displayText = seat == null ? null : seat.seatLabel();
 
         ResourceLocation skin = info != null ? info.getSkin().texture()
                 : (entity instanceof AbstractClientPlayer acp ? acp.getSkin().texture() : null);
@@ -1869,116 +1860,6 @@ public final class AppleInventoryPlayerStrip {
     private static ResourceLocation skinFromUuid(Minecraft mc, UUID uuid) {
         PlayerInfo info = mc.getConnection() != null ? mc.getConnection().getPlayerInfo(uuid) : null;
         return (info != null ? info.getSkin() : DefaultPlayerSkin.get(uuid)).texture();
-    }
-
-    private static @Nullable Component readDisplayText(Object widget) {
-        return inspectClass(widget.getClass()).readDisplayText(widget);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T> @Nullable T readTypedField(Object instance, Class<T> fieldType) {
-        for (Class<?> c = instance.getClass(); c != null && c != Button.class && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (fieldType.isAssignableFrom(f.getType())) {
-                    try {
-                        f.setAccessible(true);
-                        return (T) f.get(instance);
-                    } catch (ReflectiveOperationException | RuntimeException ignored) {
-                        return null;
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    private static ClassMeta inspectClass(Class<?> clazz) {
-        return CLASS_META_CACHE.computeIfAbsent(clazz, AppleInventoryPlayerStrip::buildClassMeta);
-    }
-
-    private static ClassMeta buildClassMeta(Class<?> clazz) {
-        Field playerInfoField = null;
-        Field playerField = null;
-        Field uuidField = null;
-        Field itemStackField = null;
-        Field displayTextField = null;
-
-        for (Class<?> c = clazz; c != null && c != Button.class && c != Object.class; c = c.getSuperclass()) {
-            for (Field f : c.getDeclaredFields()) {
-                if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
-                    continue;
-                }
-                Class<?> t = f.getType();
-                if (playerInfoField == null && PlayerInfo.class.isAssignableFrom(t)) {
-                    f.setAccessible(true);
-                    playerInfoField = f;
-                } else if (playerField == null && Player.class.isAssignableFrom(t)) {
-                    f.setAccessible(true);
-                    playerField = f;
-                } else if (uuidField == null && UUID.class.isAssignableFrom(t)) {
-                    f.setAccessible(true);
-                    uuidField = f;
-                } else if (itemStackField == null && ItemStack.class.isAssignableFrom(t)) {
-                    f.setAccessible(true);
-                    itemStackField = f;
-                } else if (displayTextField == null && Component.class.isAssignableFrom(t)
-                        && f.getName().toLowerCase(java.util.Locale.ROOT).contains("display")) {
-                    f.setAccessible(true);
-                    displayTextField = f;
-                }
-            }
-        }
-        String name = clazz.getName();
-        boolean nameMatches = name.contains("Player") || name.contains("Head") || name.contains(".widget.");
-        return new ClassMeta(playerInfoField, playerField, uuidField, itemStackField, displayTextField, nameMatches);
-    }
-
-    private record ClassMeta(
-            @Nullable Field playerInfoField,
-            @Nullable Field playerField,
-            @Nullable Field uuidField,
-            @Nullable Field itemStackField,
-            @Nullable Field displayTextField,
-            boolean nameMatches
-    ) {
-        boolean isRoleTargetCandidate() {
-            return playerInfoField != null
-                    || playerField != null
-                    || (uuidField != null && nameMatches)
-                    || (itemStackField != null && nameMatches);
-        }
-
-        @Nullable PlayerInfo readPlayerInfo(Object target) {
-            return readField(playerInfoField, target, PlayerInfo.class);
-        }
-
-        @Nullable Player readPlayer(Object target) {
-            return readField(playerField, target, Player.class);
-        }
-
-        @Nullable UUID readUuid(Object target) {
-            return readField(uuidField, target, UUID.class);
-        }
-
-        @Nullable ItemStack readItemStack(Object target) {
-            return readField(itemStackField, target, ItemStack.class);
-        }
-
-        @Nullable Component readDisplayText(Object target) {
-            return readField(displayTextField, target, Component.class);
-        }
-
-        private static <T> @Nullable T readField(@Nullable Field f, Object instance, Class<T> type) {
-            if (f == null) {
-                return null;
-            }
-            try {
-                Object val = f.get(instance);
-                return type.isInstance(val) ? type.cast(val) : null;
-            } catch (IllegalAccessException | RuntimeException ignored) {
-                return null;
-            }
-        }
     }
 
     /**

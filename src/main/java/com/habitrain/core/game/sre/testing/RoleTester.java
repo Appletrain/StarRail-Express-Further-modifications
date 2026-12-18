@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.testing;
 
+import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
+
 import com.habitrain.core.api.menu.MenuGateApi;
 import com.habitrain.core.api.role.v2.RoleCatalogApi;
 import com.habitrain.core.api.role.v2.RoleChangeApi;
@@ -94,7 +96,7 @@ public final class RoleTester {
                 else feedback(admin, "failed");
                 return;
             }
-            case COINS -> SREPlayerShopComponent.KEY.get(target).addToBalance(1000);
+            case COINS -> SREPlayerShopComponent.KEY.get(target).award(1000, LedgerCategory.MODIFIER_EFFECT);
             case HEAL -> target.setHealth(target.getMaxHealth());
             case SHOP -> clearShop(target);
             case ITEMS -> clearItems(target);

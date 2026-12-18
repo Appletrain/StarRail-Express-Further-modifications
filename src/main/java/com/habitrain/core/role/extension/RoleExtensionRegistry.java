@@ -148,14 +148,7 @@ public final class RoleExtensionRegistry {
         if (TMMRoles.getRole(id) != null) {
             throw new IllegalArgumentException("Role id already exists in TMMRoles: " + id);
         }
-        SRERole role = ManagedSRERole.compile(def);
-        // Record before TMMRoles so the legacy-scan mixin skips this ADD.
-        managedRoles.put(id, role);
-        addedDefinitions.put(id, def);
-        TMMRoles.registerRole(role);
-        tmmAccessible = true;
-        LOGGER.info("Registered ADD role {}", id);
-        return role;
+        return registerAdd(ManagedSRERole.compile(def), def);
     }
 
     /**
@@ -173,9 +166,11 @@ public final class RoleExtensionRegistry {
         if (managedRoles.containsKey(id)) {
             throw new IllegalArgumentException("ADD role already registered: " + id);
         }
+        if (!role.registerAs(definition.key().location())) {
+            throw new IllegalArgumentException("Role namespace disabled: " + id);
+        }
         managedRoles.put(id, role);
         addedDefinitions.put(id, definition);
-        TMMRoles.registerRole(role);
         tmmAccessible = true;
         LOGGER.info("Registered ADD role {}", id);
         return role;
@@ -572,8 +567,7 @@ public final class RoleExtensionRegistry {
         // is reachable, not only after some ADD already touched it.
         for (ManagedSRERole role : pendingTmmRegisters) {
             if (TMMRoles.getRole(role.identifier()) == null) {
-                TMMRoles.registerRole(role);
-                tmmAccessible = true;
+                if (role.registerAs(role.identifier())) tmmAccessible = true;
             }
         }
     }

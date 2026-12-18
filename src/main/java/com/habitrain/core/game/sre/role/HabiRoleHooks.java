@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.role;
 
+import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
+
 import io.wifi.starrailexpress.game.GameConstants;
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.api.role.v2.RoleChangeApi;
@@ -218,7 +220,7 @@ public final class HabiRoleHooks {
                         try {
                             SREPlayerShopComponent shop = SREPlayerShopComponent.KEY.get(player);
                             if (shop != null) {
-                                shop.setBalance(SwiftWindComponent.STARTING_BALANCE);
+                                shop.replaceBalance(SwiftWindComponent.STARTING_BALANCE, LedgerCategory.MODIFIER_EFFECT);
                             }
                         } catch (Throwable t) {
                             HabiTrainCore.LOGGER.warn("[HabiRoleHooks] failed to set swift wind balance", t);
@@ -332,7 +334,7 @@ public final class HabiRoleHooks {
             try {
                 SREPlayerShopComponent shop = SREPlayerShopComponent.KEY.get(victim);
                 if (shop != null && shop.balance < 100) {
-                    shop.setBalance(100);
+                    shop.replaceBalance(100, LedgerCategory.MODIFIER_EFFECT);
                 }
             } catch (Throwable ignored) {}
             HabiTrainCore.LOGGER.info("[Scapegoat] {} converted to {} after death in knife window",

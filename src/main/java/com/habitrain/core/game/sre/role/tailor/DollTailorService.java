@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.role.tailor;
 
+import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
+
 import com.habitrain.core.api.match.replay.LastMatchReplay.Kind;
 import com.habitrain.core.game.sre.replay.MatchReplayRecorder;
 import com.habitrain.core.HabiTrainCore;
@@ -159,7 +161,7 @@ public final class DollTailorService {
         state.doll = doll;
         if (!self.serverLevel().addFreshEntity(doll)) { state.doll = null; return false; }
         self.serverLevel().getChunkSource().addRegionTicket(DOLL_TICKET, new ChunkPos(doll.blockPosition()), 2, doll.getUUID());
-        shop.setBalance(shop.balance - DollTailorRules.PRICE);
+        shop.replaceBalance(shop.balance - DollTailorRules.PRICE, LedgerCategory.MODIFIER_EFFECT);
         self.stopUsingItem();
         state.anchor = self.position(); state.yaw = self.getYRot();
         self.connection.teleport(self.getX(), self.getY(), self.getZ(), state.yaw, 45F);

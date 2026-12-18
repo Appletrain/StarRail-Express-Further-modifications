@@ -41,7 +41,9 @@ abstract class SreRoleCatalog implements RoleCatalog {
         RoleCatalogBridgeSpi.installBridge((RoleExtensionServiceImpl)
                 com.habitrain.core.api.role.v2.RoleExtensionApi.instance());
         // Initializers that ran before Core could not report their registrations to the listener.
-        TMMRoles.ROLES.keySet().forEach(id -> LegacyRoleScan.INSTANCE.record(id, "pre-bootstrap"));
+        TMMRoles.ROLES.forEach((id, role) -> {
+            if (!role.registeredNatively()) LegacyRoleScan.INSTANCE.record(id, "pre-bootstrap");
+        });
         PlayerRuleEvents.ALLOW_TARGET.register((actor, target, interaction) -> {
             var role = SREGameWorldComponent.KEY.get(target.level()).getRole(target);
             return role == null || !MechanicIds.isImmune(target, role.identifier(), switch (interaction) {
@@ -57,8 +59,12 @@ abstract class SreRoleCatalog implements RoleCatalog {
         });
     }
 
+    @Override public boolean allowNativeRole(ResourceLocation roleId) {
+        return !ConfigManager.getInstance().blocksLegacyRoleNamespace(roleId.getNamespace());
+    }
+
     @Override public boolean onLegacyRoleRegisterAttempt(ResourceLocation roleId) {
-        if (roleId != null && ConfigManager.getInstance().blocksLegacyRoleNamespace(roleId.getNamespace())) return false;
+        if (roleId != null && !allowNativeRole(roleId)) return false;
         String source = StackWalker.getInstance().walk(stream -> stream
                 .filter(frame -> !frame.getClassName().equals(SreRoleCatalog.class.getName()))
                 .filter(frame -> !frame.getClassName().equals(RoleExtensionServiceImpl.class.getName()))

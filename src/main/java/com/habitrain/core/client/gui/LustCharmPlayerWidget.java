@@ -15,6 +15,8 @@ import net.minecraft.network.chat.Component;
 /** Existing backpack player tiles, with selected and dead states. */
 public final class LustCharmPlayerWidget extends Button {
     private final LustComponent.CharmEntry entry;
+
+    public LustComponent.CharmEntry entry() { return entry; }
     private final boolean selected;
 
     public LustCharmPlayerWidget(int x, int y, LustComponent.CharmEntry entry) {

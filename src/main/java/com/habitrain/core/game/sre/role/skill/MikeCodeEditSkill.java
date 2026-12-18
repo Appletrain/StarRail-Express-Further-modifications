@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.role.skill;
 
+import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
+
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.api.role.v2.RoleChangeApi;
 import com.habitrain.core.api.role.v2.RoleChangeCause;
@@ -100,7 +102,7 @@ public final class MikeCodeEditSkill {
         }
 
         // 校验通过后再扣费 / 改职
-        shop.addToBalance(-COST);
+        shop.award(-COST, LedgerCategory.MODIFIER_EFFECT);
         // 先备份并清空旧职业背包与游标物品，避免 transform 内的 onAssigned 发放物被二次清空覆盖；
         // 若 transform 失败则从快照完整回滚旧物品并退还金币（ROLE-SRE-14）。
         List<ItemStack> invBackup = snapshotInventory(target);
@@ -120,7 +122,7 @@ public final class MikeCodeEditSkill {
             restoreInventory(target, invBackup, carriedBackup);
             // 尽量退款，避免吞金
             try {
-                shop.addToBalance(COST);
+                shop.award(COST, LedgerCategory.MODIFIER_EFFECT);
             } catch (Throwable ignored) {}
             self.displayClientMessage(Component.translatable("message.habitrain_core.code_edit.failed"), true);
             return false;
@@ -128,7 +130,7 @@ public final class MikeCodeEditSkill {
         if (!changeResult.success()) {
             restoreInventory(target, invBackup, carriedBackup);
             try {
-                shop.addToBalance(COST);
+                shop.award(COST, LedgerCategory.MODIFIER_EFFECT);
             } catch (Throwable ignored) {}
             HabiTrainCore.LOGGER.warn("[Mike] changeRole rejected for {}: {} phase={}",
                     target.getName().getString(), changeResult.message(), changeResult.phase());

@@ -15,6 +15,8 @@ import net.minecraft.network.chat.Component;
 /** Small cloth-backed portrait, with individual stitches marking a completed pattern. */
 public final class DollTailorPlayerWidget extends Button {
     private final DollTailorStatePayload.Entry entry;
+
+    public DollTailorStatePayload.Entry entry() { return entry; }
     private int lastProgress = -1;
     public DollTailorPlayerWidget(int x, int y, DollTailorStatePayload.Entry entry) {
         this(x, y, entry, () -> select(entry.id()));

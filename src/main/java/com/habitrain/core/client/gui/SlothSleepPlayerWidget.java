@@ -16,6 +16,8 @@ import net.minecraft.network.chat.Component;
 public final class SlothSleepPlayerWidget extends Button {
     private final SlothSleepRosterPayload.Entry entry;
 
+    public SlothSleepRosterPayload.Entry entry() { return entry; }
+
     public SlothSleepPlayerWidget(int x, int y, SlothSleepRosterPayload.Entry entry) {
         this(x, y, entry, () -> select(entry.playerId()));
     }

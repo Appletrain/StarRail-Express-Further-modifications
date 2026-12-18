@@ -144,9 +144,7 @@ public final class QuestRewardHooks {
         if (role.isInnocent() || role.isNeutrals()) {
             int actualReward = (int) ((config.goldReward + streakBonus) * rewardMultiplier);
             SREPlayerShopComponent.KEY.maybeGet(player).ifPresent(shop -> {
-                try (var ignored = shop.classify(LedgerCategory.QUEST_REWARD)) {
-                    shop.addToBalance(actualReward);
-                }
+                shop.award(actualReward, LedgerCategory.QUEST_REWARD);
                 LOGGER.info("[Reward] 自定义金币奖励 (替换SRE基础): {} (并列={}, 连击加成={}) 给 {}",
                         actualReward, isParallelTask, streakBonus, player.getName().getString());
             });
@@ -158,9 +156,7 @@ public final class QuestRewardHooks {
                     SRERole aRole = RoleMethodDispatcher.getCurrentRole(a);
                     if (aRole != null && aRole.canUseKiller() && !aRole.isNeutrals() && !aRole.isInnocent()) {
                         SREPlayerShopComponent.KEY.maybeGet(a).ifPresent(shop -> {
-                            try (var ignored = shop.classify(LedgerCategory.QUEST_REWARD)) {
-                                shop.addToBalance(killerGain);
-                            }
+                            shop.award(killerGain, LedgerCategory.QUEST_REWARD);
                         });
                     }
                 });
