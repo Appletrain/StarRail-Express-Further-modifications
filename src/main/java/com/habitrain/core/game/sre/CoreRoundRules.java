@@ -1,5 +1,6 @@
 package com.habitrain.core.game.sre;
 
+import com.habitrain.core.api.match.MatchStateApi;
 import com.habitrain.core.config.BlackoutGlobalCooldownRules;
 import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.game.sre.mode.KnifeDurabilityToggleService;
@@ -20,6 +21,12 @@ import java.util.UUID;
 
 public final class CoreRoundRules implements RoundRules {
     private static final long INTRO_PROFILE_COOLDOWN_MS = 3_000L;
+
+    @Override public ModifierRound modifierRound(ServerLevel level) {
+        return MatchStateApi.round(level)
+                .map(id -> new ModifierRound(id.serverId(), id.roundId(), id.dimension()))
+                .orElse(null);
+    }
 
     @Override public void filterModifiers(CompoundTag tag, ServerPlayer recipient) {
         PrivateModifierSync.filter(tag, recipient);
