@@ -38,6 +38,11 @@ public interface RoleExtensionRegistrar {
      */
     SRERole add(RoleDefinition definition);
 
+    /** Stage a declarative ADD without requiring the native return type on the provider classpath. */
+    default void declare(RoleDefinition definition) {
+        add(definition);
+    }
+
     /**
      * Registers a reversible {@code MODIFY} patch on an existing role.
      *

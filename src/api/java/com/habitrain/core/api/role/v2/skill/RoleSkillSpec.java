@@ -2,9 +2,11 @@ package com.habitrain.core.api.role.v2.skill;
 
 import io.wifi.starrailexpress.api.RoleSkill;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
+import java.util.function.Predicate;
 
 /**
  * Declarative handle for one unified skill: a stable id plus the optional
@@ -22,6 +24,14 @@ public record RoleSkillSpec(ResourceLocation id, @Nullable RoleSkill.Definition 
             throw new IllegalArgumentException(
                     "RoleSkillSpec id " + id + " does not match definition id " + definition.id());
         }
+    }
+
+    /** HUD-visible, self-announced press skill. Only a successful cast starts the cooldown. */
+    public static RoleSkillSpec self(ResourceLocation id, String nameKey, int cooldownSeconds,
+                                     boolean shifted, Predicate<ServerPlayer> cast) {
+        Objects.requireNonNull(cast, "cast");
+        return of(RoleSkill.skill(id, nameKey, ctx -> cast.test(ctx.player()))
+                .announceToSelf().showOnHud(true).shifted(shifted).cooldownSeconds(cooldownSeconds).build());
     }
 
     /** Id-only spec for merge tests and remove-matching patches. */

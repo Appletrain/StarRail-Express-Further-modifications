@@ -68,6 +68,11 @@ public final class RoleDefinition {
 
     /** Capture the fully configured SRE subclass before committing it to the role catalog. */
     public static RoleDefinition fromRole(SRERole role) {
+        return builderFromRole(role).build();
+    }
+
+    /** Preserve the native factory and spawn defaults while declaring skills in the same ADD. */
+    public static Builder builderFromRole(SRERole role) {
         return builder(role.identifier())
                 .presentation(RolePresentation.builder().color(role.getColor()).moodType(role.getMoodType()).build())
                 .faction(RoleFactionProfile.builder().innocent(role.isInnocent()).killer(role.canUseKiller())
@@ -79,7 +84,7 @@ public final class RoleDefinition {
                         .maxPlayerCount(role.defaultEnableMaxPlayerCount).build())
                 .compatibility(RoleCompatibilityProfile.builder().build())
                 .maxSprintTime(Math.max(0, role.getMaxSprintTime())).canSeeTime(role.canSeeTime())
-                .roleFactory(definition -> role).build();
+                .roleFactory(definition -> role);
     }
 
     public static Builder builder(RoleKey key) {

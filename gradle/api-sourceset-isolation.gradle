@@ -31,6 +31,35 @@ def mappedApi = tasks.register("remapApiJar", remapApiTaskType) {
 }
 
 tasks.named("assemble") { dependsOn(mappedApi) }
+
+// Compile an external consumer without the native role API, SRE dev jar or Core implementation.
+def example = tasks.register("compileRoleExample", JavaCompile) {
+    source(fileTree("src/roleExample/java") { include "**/*.java" })
+    classpath = sourceSets.api.output + sourceSets.api.compileClasspath.filter {
+        !it.name.contains("star_rail_express")
+    }
+    destinationDirectory.set(layout.buildDirectory.dir("role-example"))
+    options.release.set(21)
+    options.encoding = "UTF-8"
+    options.compilerArgs.add("-proc:none")
+}
+def verifyExample = tasks.register("verifyRoleExample") {
+    dependsOn(example, tasks.named("remapJar"), mappedApi)
+    doLast {
+        if (!example.get().destinationDirectory.file("example/MinimalRole.class").get().asFile.isFile()) {
+            throw new GradleException("Missing minimal role example")
+        }
+        [tasks.named("remapJar"), mappedApi].each { task ->
+            new java.util.jar.JarFile(task.get().archiveFile.get().asFile).withCloseable { jar ->
+                if (jar.entries().any { it.name.startsWith("example/MinimalRole") }) {
+                    throw new GradleException("Test role leaked into "+jar.name)
+                }
+            }
+        }
+    }
+}
+tasks.named("check") { dependsOn(verifyExample) }
+
 def purity = tasks.register("verifyApiSourcePurity") {
     group = "verification"
     inputs.files(sourceSets.api.allJava)

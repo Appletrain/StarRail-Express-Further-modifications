@@ -9,6 +9,9 @@ import com.habitrain.core.api.role.v2.definition.RolePresentation;
 import com.habitrain.core.api.role.v2.definition.RoleReplacement;
 import com.habitrain.core.api.role.v2.definition.RoleSpawnProfile;
 import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
+import com.habitrain.core.api.role.v2.state.RoleStateApi;
+import com.habitrain.core.api.role.v2.state.RoleStateSpec;
+import com.habitrain.core.role.state.RoleStateServiceImpl;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.habitrain.core.role.catalog.RoleCatalogImpl;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
@@ -109,6 +112,34 @@ class ReplacementRoleBootstrapTest {
         registry.restoreTransactionSnapshot(before);
         RoleExtensionConfigService.INSTANCE.resetForTests();
         RoleSnapshotManager.INSTANCE.clear();
+    }
+
+    @Test
+    void failedFactoryCommitCannotPublishRoleStateOrSkills() {
+        var service = (RoleStateServiceImpl) RoleStateApi.instance();
+        var beforeState = service.snapshotForTransaction();
+        var skillId = ResourceLocation.parse(PROVIDER + ":rollback_skill");
+        var key = RoleKey.of(REPLACEMENT);
+        var duplicate = RoleStateSpec.of(PROVIDER, "occupied", Integer.class).role(key).build();
+        try {
+            var original = service.register(duplicate);
+            var tx = registry.begin(PROVIDER);
+            var role = new NormalRole(REPLACEMENT, 0xff6464c8, false, true, SRERole.MoodType.FAKE, 20, true);
+            var skill = RoleSkillSpec.self(skillId, "test.rollback", 60, false, player -> true);
+            new ScopedRoleExtensionRegistrar(tx).declare(RoleDefinition.builderFromRole(role).skill(skill).build());
+            var staged = tx.state(RoleStateSpec.of(PROVIDER, "fresh", Integer.class).role(key).build());
+            tx.state(duplicate); // Fails after the role and first state have been written.
+            var failure = assertThrows(IllegalArgumentException.class, tx::commit);
+            assertTrue(failure.getMessage().contains("Duplicate role state"), failure::getMessage);
+            registry.registerDeclaredSkills();
+            assertNull(TMMRoles.ROLES.get(REPLACEMENT));
+            assertNull(service.spec(staged));
+            assertSame(duplicate, service.spec(original));
+            assertTrue(RoleSkill.getDefinitions(role).isEmpty());
+            assertTrue(RoleSkill.getSkillEntry(skillId).isEmpty());
+        } finally {
+            service.restoreTransactionSnapshot(beforeState);
+        }
     }
 
     @Test
