@@ -167,13 +167,13 @@ class SwiftWindPsychoSoundTest {
     }
 
     @Test void clientSoundMixinsAreRegisteredAndMatchMinecraftTargets() throws Exception {
-        try (var stream = getClass().getResourceAsStream("/habitrain_core.client.mixins.json")) {
+        try (var stream = getClass().getResourceAsStream("/starrailexpress.mixins.json")) {
             assertNotNull(stream);
             JsonObject config = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
             Set<String> clientMixins = new HashSet<>();
             config.getAsJsonArray("client").forEach(el -> clientMixins.add(el.getAsString()));
-            assertTrue(clientMixins.contains("SwiftWindPsychoSoundBufferMixin"));
-            assertTrue(clientMixins.contains("SwiftWindPsychoClientSoundMixin"));
+            assertTrue(clientMixins.contains("client.PositionalStereoSoundBufferMixin"));
+            assertTrue(clientMixins.contains("client.WorldUpdateMixin"));
         }
 
         var bufferTarget = method("net/minecraft/client/sounds/SoundBufferLibrary", "getCompleteBuffer");

@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Fixed, non-persistent store for {@link com.habitrain.core.api.role.v2.state.StateScope#ROUND}
+ * Fixed, non-persistent store for {@link com.habitrain.core.api.role.v3.state.StateScope#ROUND}
  * role state (fix-doc §10.2). A round lives in a world; slots are keyed by the
  * world-qualified {@link StateSlotKey#encode()} string. Cleared at round end.
  */

@@ -28,7 +28,7 @@ import java.util.Map;
 import java.util.function.Supplier;
 
 /**
- * Server-authoritative v2 role-extension config (fix-doc §13.1).
+ * Server-authoritative v3 role-extension config (fix-doc §13.1).
  *
  * <p>Persisted to the independent, versioned file {@code config/habitrain_role_v2.json}
  * so OP-only toggles are not overridable through the client-mergeable main config

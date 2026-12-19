@@ -132,7 +132,7 @@ public final class EliminatedRestAreaService {
                 }
             }
         });
-        com.habitrain.core.api.role.v2.SkillTargetGuardApi.registerServerGuard((caster, targetUuid) -> {
+        com.habitrain.core.api.role.v3.SkillTargetGuardApi.registerServerGuard((caster, targetUuid) -> {
             if (targetUuid == null) return false;
             if (RESTING_MATCH_LEVELS.containsKey(targetUuid)
                     || com.habitrain.core.game.sre.mode.RepairModeManager.isRepairer(targetUuid)) {

@@ -4,7 +4,7 @@ import com.habitrain.core.game.sre.role.SreRoleRefreshService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 
-/** Refreshes open role-book and selection screens after a v2 snapshot update. */
+/** Refreshes open role-book and selection screens after a v3 snapshot update. */
 public final class RoleRefreshDispatcher {
     private RoleRefreshDispatcher() {}
 

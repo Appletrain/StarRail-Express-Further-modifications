@@ -1,7 +1,7 @@
 package com.habitrain.core.client.role;
 
-import com.habitrain.core.api.role.v2.RoleExtensionApi;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
+import com.habitrain.core.api.role.v3.RoleExtensionApi;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
 import com.habitrain.core.role.config.ClientManifest;
 import com.habitrain.core.role.config.RoleHandshakeMatcher;
 import com.habitrain.core.role.config.RoleHandshakeResult;

@@ -71,17 +71,14 @@ public class HabiTrainCore implements ModInitializer {
         com.habitrain.core.role.capability.RoleVoiceAdapterBinding.markCoreReady();
         // Mod 菜单访问门控（独立文件 config/habitrain_menu_gate.json，服务端权威）
         com.habitrain.core.config.MenuGateService.load();
-        // 角色扩展 v2 配置（独立版本化文件 config/habitrain_role_v2.json，服务端权威）
+        // 角色扩展 v3 配置（独立版本化文件 config/habitrain_role_v2.json，服务端权威）
         com.habitrain.core.role.config.RoleExtensionConfigService.INSTANCE.load();
         com.habitrain.core.game.sre.mode.KnifeDurabilityToggleService.register();
         // 2. 注册内置 GameMode（SRE 经典谋杀 + 6 个恢复的附属模式桥接代理，须在 SERVER_STARTED freeze 前）
         //    构造 SREMurderMode 时会通过 SREGameModeBase 的单次初始化注册原版任务镜像与语音事件
         GameModeRegistry.register(MOD_ID, "sre:murder", new SREMurderMode());
         SREBridgedGameMode.registerRestoredModes(MOD_ID);
-        // 投稿职业注册进 TMMRoles（须在对局开始前）
-        // 角色扩展平台（v2 ADD）必须先于 HabiRoles.init()：迁移角色 crime_scapegoat
-        // 由 CoreRoleExtensionProvider 经 role_extensions entrypoint 注册，并回填
-        // HabiRoles.CRIME_SCAPEGOAT，供 HabiRoleEvents.init() 读取。
+        // sre:role_bootstrap 在 HabiRoles.init() 前绑定内置角色行为。
         com.habitrain.core.role.extension.RoleExtensionRegistry.init();
         com.habitrain.core.role.extension.RoleExtensionServiceImpl.install();
         com.habitrain.core.game.sre.match.MatchLifecycleHooks.register();
@@ -98,7 +95,8 @@ public class HabiTrainCore implements ModInitializer {
                 new com.habitrain.core.game.sre.task.CoreTaskGeneration());
         // Core bootstrap owns the scope; provider construction/callbacks suspend it at their boundary.
         com.habitrain.core.internal.CoreLifecycleScope.run(() ->
-                com.habitrain.core.api.role.v2.RoleExtensionApi.instance().loadProviders());
+                ((com.habitrain.core.role.extension.RoleExtensionServiceImpl)
+                        com.habitrain.core.api.role.v3.RoleExtensionApi.instance()).bootstrap());
         // MODIFY relation patches are linked only when a compiled lobby/round
         // snapshot is activated. Resolve keys through the catalog at that
         // materialization point, never while the pending snapshot is compiled.
@@ -107,16 +105,16 @@ public class HabiTrainCore implements ModInitializer {
         // 中央受管事件 dispatcher：注册全局监听器并绑定快照来源。
         com.habitrain.core.role.behavior.RoleHookRegistry.init();
         com.habitrain.core.role.behavior.RoleEventDispatcher.INSTANCE
-                .setSnapshotProvider(com.habitrain.core.api.role.v2.RoleCatalogApi.instance()::snapshot);
+                .setSnapshotProvider(com.habitrain.core.api.role.v3.RoleCatalogApi.instance()::snapshot);
         com.habitrain.core.role.behavior.RoleEventDispatcher.INSTANCE
                 .setHookGates(com.habitrain.core.role.behavior.RuntimeHookGates.INSTANCE);
         com.habitrain.core.role.behavior.RoleEventDispatcher.INSTANCE.registerGlobalListeners();
         com.habitrain.core.role.capability.RoleChatCapabilityHooks.init();
-        // 角色状态 v2：绑定 CCA 持久 store + 按 SyncPolicy 推送（Phase E，fix-doc §10）。
+        // 角色状态 v3：绑定 CCA 持久 store + 按 SyncPolicy 推送（Phase E，fix-doc §10）。
         {
             com.habitrain.core.role.state.RoleStateServiceImpl stateSvc =
                     (com.habitrain.core.role.state.RoleStateServiceImpl)
-                            com.habitrain.core.api.role.v2.state.RoleStateApi.instance();
+                            com.habitrain.core.api.role.v3.state.RoleStateApi.instance();
             stateSvc.setStore(new com.habitrain.core.role.state.CcaRoleStateStore());
             stateSvc.syncService().setRecipients(new com.habitrain.core.role.state.RoleStateSyncService.RecipientProvider() {
                 @Override
@@ -206,15 +204,15 @@ public class HabiTrainCore implements ModInitializer {
         }
         // 角色变更服务：绑定 canonical 角色解析器到目录。
         ((com.habitrain.core.role.change.RoleChangeServiceImpl)
-                com.habitrain.core.api.role.v2.RoleChangeApi.instance())
+                com.habitrain.core.api.role.v3.RoleChangeApi.instance())
                 .setResolver(com.habitrain.core.role.change.RoleChangeServiceImpl::resolveViaCatalog);
         ((com.habitrain.core.role.action.RoleActionServiceImpl)
-                com.habitrain.core.api.role.v2.action.RoleActionApi.instance())
+                com.habitrain.core.api.role.v3.action.RoleActionApi.instance())
                 .setS2cSender((player, id, payload) -> net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking
                         .send(player, new com.habitrain.core.network.RoleActionS2CPayload(id, 0, true,
-                                com.habitrain.core.api.role.v2.action.RoleActionResult.OK, payload, true)));
+                                com.habitrain.core.api.role.v3.action.RoleActionResult.OK, payload, true)));
         ((com.habitrain.core.role.action.RoleActionServiceImpl)
-                com.habitrain.core.api.role.v2.action.RoleActionApi.instance())
+                com.habitrain.core.api.role.v3.action.RoleActionApi.instance())
                 .setResultSender((player, id, sequence, ok, reason, payload) -> {
                     if (ok && player != null && id != null) {
                         com.habitrain.core.game.sre.replay.MatchReplayRecorder.recordSkillEvent(
@@ -229,7 +227,7 @@ public class HabiTrainCore implements ModInitializer {
         // 角色动作握手门控（audit P1-4）：服务端权威决定该玩家能否执行角色动作；
         // 未完成 §14.2 握手（缺 provider / API 不兼容 / 定义 hash 不一致）一律拒绝。
         ((com.habitrain.core.role.action.RoleActionServiceImpl)
-                com.habitrain.core.api.role.v2.action.RoleActionApi.instance())
+                com.habitrain.core.api.role.v3.action.RoleActionApi.instance())
                 .setHandshakeGate(player -> player == null ? null
                         : com.habitrain.core.role.config.RoleHandshakeGate.INSTANCE
                                 .blockReason(player.getUUID()));

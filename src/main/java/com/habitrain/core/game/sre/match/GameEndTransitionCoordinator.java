@@ -237,8 +237,8 @@ public final class GameEndTransitionCoordinator {
             if (game != null && game.getGameMode() != null && game.getGameMode().identifier != null) {
                 modeId = game.getGameMode().identifier.toString();
             }
-            if (game != null && game.getRoles() != null) {
-                for (Map.Entry<UUID, SRERole> entry : game.getRoles().entrySet()) {
+            if (game != null) {
+                for (Map.Entry<UUID, SRERole> entry : game.roleView().entrySet()) {
                     SRERole role = entry.getValue();
                     if (entry.getKey() == null || role == null) continue;
                     roleTypes.put(entry.getKey(), role.getRoleType());

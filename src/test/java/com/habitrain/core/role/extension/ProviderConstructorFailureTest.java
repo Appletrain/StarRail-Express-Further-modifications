@@ -1,6 +1,6 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleExtensionEntrypoint;
+import com.habitrain.core.api.role.v3.RoleBehaviorBootstrap;
 import com.habitrain.core.internal.CoreLifecycleTestSupport;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.impl.ModContainerImpl;
@@ -39,7 +39,7 @@ public class ProviderConstructorFailureTest {
             default -> null;
         });
         Object healthy = Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{entryType}, (p, m, a) -> switch (m.getName()) {
-            case "getOrCreate" -> (RoleExtensionEntrypoint) registrar -> nextProviderCalls.incrementAndGet();
+            case "getOrCreate" -> (RoleBehaviorBootstrap) registrar -> nextProviderCalls.incrementAndGet();
             case "isOptional" -> false;
             case "getModContainer" -> mod;
             case "getDefinition" -> "audit.HealthyProvider";
@@ -52,15 +52,15 @@ public class ProviderConstructorFailureTest {
         var mapField = EntrypointStorage.class.getDeclaredField("entryMap");
         mapField.setAccessible(true);
         var entries = (Map<String, List<Object>>) mapField.get(storage);
-        String key = "habitrain:role_extensions";
+        String key = "sre:role_bootstrap";
         var previous = entries.put(key, List.of(broken, healthy));
-        var registrySnapshot = RoleExtensionRegistry.INSTANCE.snapshotForTransaction(false);
+        var registrySnapshot = RoleExtensionRegistry.INSTANCE.snapshotForTransaction();
         try {
             var service = new RoleExtensionServiceImpl();
-            assertDoesNotThrow(() -> CoreLifecycleTestSupport.run(service::loadProviders));
+            assertDoesNotThrow(() -> CoreLifecycleTestSupport.run(service::bootstrap));
             assertEquals(1, attempts.get(), "failed entrypoint must never be reconstructed for logging");
             assertEquals(1, nextProviderCalls.get());
-            CoreLifecycleTestSupport.run(service::loadProviders);
+            CoreLifecycleTestSupport.run(service::bootstrap);
             assertEquals(1, nextProviderCalls.get(), "loading remains idempotent");
         } finally {
             if (previous == null) entries.remove(key); else entries.put(key, previous);

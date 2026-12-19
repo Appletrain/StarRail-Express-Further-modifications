@@ -4,7 +4,7 @@ import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.api.match.MatchEvents;
 import com.habitrain.core.api.match.MatchPhase;
 import com.habitrain.core.api.match.MatchStateApi;
-import com.habitrain.core.api.role.v2.behavior.*;
+import com.habitrain.core.api.role.v3.behavior.*;
 import com.habitrain.core.game.sre.role.HabiRoles;
 import com.habitrain.core.network.IdiotEffectPayload;
 import io.wifi.starrailexpress.game.GameUtils;
@@ -165,7 +165,7 @@ public final class IdiotService {
     }
 
     private static void affect(ServerPlayer owner, ServerPlayer target) {
-        if (com.habitrain.core.api.role.v2.SkillTargetGuardApi.isServerTargetBlocked(owner, target.getUUID())) return;
+        if (com.habitrain.core.api.role.v3.SkillTargetGuardApi.isServerTargetBlocked(owner, target.getUUID())) return;
         long tick = now(target);
         if (tick < PROTECTION.getOrDefault(target.getUUID(), 0L)) return;
         PROTECTION.put(target.getUUID(), tick + IdiotRules.HIT_PROTECTION_TICKS);

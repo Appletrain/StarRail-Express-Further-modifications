@@ -1,15 +1,15 @@
 package com.habitrain.core.role.extension;
 
 import com.habitrain.core.api.WinResult;
-import com.habitrain.core.api.role.v2.CompiledModifyOverlay;
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.EffectiveRoleProfile;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
-import com.habitrain.core.api.role.v2.behavior.RoleWinCheckContext;
+import com.habitrain.core.api.role.v3.CompiledModifyOverlay;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.EffectiveRoleProfile;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
+import com.habitrain.core.api.role.v3.behavior.RoleWinCheckContext;
 import io.wifi.starrailexpress.api.NormalRole;
 import io.wifi.starrailexpress.api.SRERole;
 import net.minecraft.resources.ResourceLocation;
@@ -74,12 +74,12 @@ class RoleOverlayAndWinRegressionTest {
         RoleRuntimeOverlayApplier.applyModifiesAndReturn(replacement, List.of(winPatch));
 
         // Candidate list puts snapshot effective replacement first and un-overlaid original as fallback
-        List<RoleV2WinHookSupport.CandidateRole> candidates = List.of(
-                new RoleV2WinHookSupport.CandidateRole(replacement, overlay),
-                new RoleV2WinHookSupport.CandidateRole(original, null)
+        List<RoleWinHookSupport.CandidateRole> candidates = List.of(
+                new RoleWinHookSupport.CandidateRole(replacement, overlay),
+                new RoleWinHookSupport.CandidateRole(original, null)
         );
 
-        RoleV2WinHookSupport.V2WinCheck hit = RoleV2WinHookSupport.evaluateCandidates(
+        RoleWinHookSupport.WinCheck hit = RoleWinHookSupport.evaluateCandidates(
                 candidates,
                 canonicalId::equals,
                 role -> new RoleWinCheckContext(null, role, true, false)

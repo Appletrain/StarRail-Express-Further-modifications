@@ -1,7 +1,7 @@
 package com.habitrain.core.game.sre.role;
 
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.definition.RoleReplacement;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.definition.RoleReplacement;
 import com.habitrain.core.role.catalog.MapRoleLookup;
 import com.habitrain.core.role.catalog.RawRoleLookup;
 import com.habitrain.core.role.catalog.TmmRoleLookup;
@@ -39,53 +39,53 @@ public final class SreRoleResolver {
     public static @Nullable SRERole resolve(@Nullable SRERole role, RawRoleLookup lookup) {
         if (role == null || role.identifier() == null) return role;
 
-        SRERole v2 = resolveV2(role.identifier(), role, lookup);
-        if (v2 != null) {
-            return v2;
+        SRERole v3 = resolveManaged(role.identifier(), role, lookup);
+        if (v3 != null) {
+            return v3;
         }
 
         ResourceLocation targetId = RoleExtensionRegistry.INSTANCE.getReplacements().stream()
-                .filter(r -> r.identity() == com.habitrain.core.api.role.v2.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS)
+                .filter(r -> r.identity() == com.habitrain.core.api.role.v3.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS)
                 .filter(r -> r.replacement().key().location().equals(role.identifier()))
                 .map(r -> r.target().location()).findFirst().orElse(null);
         if (targetId != null) {
             SRERole baseline = lookup.find(targetId);
-            SRERole active = resolveV2(targetId, baseline, lookup);
-            return active != null ? active : (baseline == null ? role : applyV2Modify(baseline));
+            SRERole active = resolveManaged(targetId, baseline, lookup);
+            return active != null ? active : (baseline == null ? role : applyManagedModify(baseline));
         }
-        return applyV2Modify(role);
+        return applyManagedModify(role);
     }
 
     /**
-     * Resolves a v2 REPLACE / ALIAS / MODIFY overlay. Returns {@code null} when
-     * the id is not owned by the v2 registry so the caller can retain the upstream baseline.
+     * Resolves a v3 REPLACE / ALIAS / MODIFY overlay. Returns {@code null} when
+     * the id is not owned by the v3 registry so the caller can retain the upstream baseline.
      */
-    public static @Nullable SRERole resolveV2(ResourceLocation id) {
-        return resolveV2(id, null, TmmRoleLookup.INSTANCE);
+    public static @Nullable SRERole resolveManaged(ResourceLocation id) {
+        return resolveManaged(id, null, TmmRoleLookup.INSTANCE);
     }
 
     /**
      * {@code held} is the role object the caller already has in hand (usually the
-     * very role being resolved). A v2 MODIFY re-uses it instead of re-fetching
+     * very role being resolved). A v3 MODIFY re-uses it instead of re-fetching
      * from {@code TMMRoles}, so a bare unit test that never bootstrapped the game
      * stays safe; {@code TMMRoles} is only consulted when an {@code ADD} already
      * initialized it.
      */
-    public static @Nullable SRERole resolveV2(ResourceLocation id, @Nullable SRERole held) {
-        return resolveV2(id, held, TmmRoleLookup.INSTANCE);
+    public static @Nullable SRERole resolveManaged(ResourceLocation id, @Nullable SRERole held) {
+        return resolveManaged(id, held, TmmRoleLookup.INSTANCE);
     }
 
-    /** {@link #resolveV2(ResourceLocation, SRERole)} against an injected lookup. */
-    public static @Nullable SRERole resolveV2(ResourceLocation id, @Nullable SRERole held, RawRoleLookup lookup) {
+    /** {@link #resolveManaged(ResourceLocation, SRERole)} against an injected lookup. */
+    public static @Nullable SRERole resolveManaged(ResourceLocation id, @Nullable SRERole held, RawRoleLookup lookup) {
         if (id == null) {
             return null;
         }
         // Once a lobby/round snapshot is published it is the sole authority for
-        // v2 alias/replace/modify resolution.  Reading the live registry here
+        // v3 alias/replace/modify resolution.  Reading the live registry here
         // would make a NEXT_ROUND config edit change the current game.
         var snapshot = RoleSnapshotManager.INSTANCE.current();
         if (snapshot != null) {
-            var effective = snapshot.find(com.habitrain.core.api.role.v2.RoleKey.of(id)).orElse(null);
+            var effective = snapshot.find(com.habitrain.core.api.role.v3.RoleKey.of(id)).orElse(null);
             if (effective == null) {
                 return null;
             }
@@ -153,13 +153,13 @@ public final class SreRoleResolver {
                 && held.identifier().equals(canonical)) ? held : null;
     }
 
-    private static SRERole applyV2Modify(SRERole role) {
+    private static SRERole applyManagedModify(SRERole role) {
         if (role == null || role.identifier() == null) {
             return role;
         }
         var snapshot = RoleSnapshotManager.INSTANCE.current();
         if (snapshot != null) {
-            return snapshot.find(com.habitrain.core.api.role.v2.RoleKey.of(role.identifier()))
+            return snapshot.find(com.habitrain.core.api.role.v3.RoleKey.of(role.identifier()))
                     .map(EffectiveRole::role).orElse(role);
         }
         if (!RoleExtensionRegistry.INSTANCE.isModified(role.identifier())) {
@@ -264,11 +264,11 @@ public final class SreRoleResolver {
             ResourceLocation id = ResourceLocation.tryParse(stored);
             if (id == null) return null;
             SRERole exact = lookup.find(id);
-            SRERole effective = resolveV2(id, exact, lookup);
+            SRERole effective = resolveManaged(id, exact, lookup);
             return effective != null ? effective : (exact == null ? null : resolve(exact, lookup));
         }
 
-        // Upstream saves store paths only. Follow active v2 redirects first.
+        // Upstream saves store paths only. Follow active v3 redirects first.
         var snapshot = RoleSnapshotManager.INSTANCE.current();
         List<ResourceLocation> redirects = new ArrayList<>();
         if (snapshot != null) {
@@ -280,7 +280,7 @@ public final class SreRoleResolver {
         redirects.sort(Comparator.comparing(ResourceLocation::toString));
         for (ResourceLocation id : redirects) {
             if (id.getPath().equals(stored)) {
-                SRERole resolved = resolveV2(id, lookup.find(id), lookup);
+                SRERole resolved = resolveManaged(id, lookup.find(id), lookup);
                 if (resolved != null && isVisible(resolved)) return resolved;
             }
         }

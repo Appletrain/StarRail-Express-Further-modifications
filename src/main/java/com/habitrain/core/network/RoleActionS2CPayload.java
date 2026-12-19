@@ -10,7 +10,7 @@ import net.minecraft.resources.ResourceLocation;
 import io.netty.handler.codec.DecoderException;
 
 /**
- * Multiplex S2C payload for every v2 {@link com.habitrain.core.api.role.v2.action.RoleActionSpec}.
+ * Multiplex S2C payload for every v3 {@link com.habitrain.core.api.role.v3.action.RoleActionSpec}.
  *
  * <p>Used both as the result/correction of a client-predicted C2S action
  * ({@code sequence} echoes the request, {@code push} is {@code false}) and as
@@ -29,7 +29,7 @@ public record RoleActionS2CPayload(
     public static final Type<RoleActionS2CPayload> TYPE =
             new Type<>(HabiTrainCore.id("role_action_s2c"));
 
-    private static final int MAX_PAYLOAD_BYTES = com.habitrain.core.api.role.v2.action.RoleActionSpec.MAX_PAYLOAD_BYTES;
+    private static final int MAX_PAYLOAD_BYTES = com.habitrain.core.api.role.v3.action.RoleActionSpec.MAX_PAYLOAD_BYTES;
 
     public static final StreamCodec<FriendlyByteBuf, RoleActionS2CPayload> CODEC =
             StreamCodec.ofMember(RoleActionS2CPayload::write, RoleActionS2CPayload::new);

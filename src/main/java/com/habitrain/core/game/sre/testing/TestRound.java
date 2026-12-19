@@ -2,7 +2,7 @@ package com.habitrain.core.game.sre.testing;
 
 import com.habitrain.core.game.sre.match.ServerMatchContext;
 import com.habitrain.core.game.sre.match.SingleMatchGate;
-import io.wifi.starrailexpress.SRE;
+import io.wifi.starrailexpress.api.role.RoleRuntime;
 import io.wifi.starrailexpress.api.GameMode;
 import io.wifi.starrailexpress.api.PlayerParticipationFilter;
 import io.wifi.starrailexpress.api.SREGameModes;
@@ -36,7 +36,7 @@ public final class TestRound extends SREMurderGameMode {
 
     public static boolean start(ServerLevel level) {
         var game = SREGameWorldComponent.KEY.get(level);
-        if (SRE.isLobby || GameUtils.isStartingGame || game.getGameStatus() != GameStatus.INACTIVE
+        if (RoleRuntime.inLobby() || GameUtils.isStartingGame || game.getGameStatus() != GameStatus.INACTIVE
                 || ServerMatchContext.GATE.snapshot().phase() != SingleMatchGate.Phase.LOBBY) return false;
         var participation = ParticipationComponent.KEY.get(level);
         var roster = level.players().stream().filter(p -> !PlayerParticipationFilter.isExcluded(p))

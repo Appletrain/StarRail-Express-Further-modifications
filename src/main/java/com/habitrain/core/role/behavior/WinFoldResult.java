@@ -1,9 +1,9 @@
 package com.habitrain.core.role.behavior;
 
 import com.habitrain.core.api.WinResult;
-import com.habitrain.core.api.role.v2.behavior.Decision;
-import com.habitrain.core.api.role.v2.behavior.WinPatch;
-import com.habitrain.core.api.role.v2.behavior.WinPatchOp;
+import com.habitrain.core.api.role.v3.behavior.Decision;
+import com.habitrain.core.api.role.v3.behavior.WinPatch;
+import com.habitrain.core.api.role.v3.behavior.WinPatchOp;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -12,11 +12,11 @@ import org.jetbrains.annotations.Nullable;
  *
  * <p>Fold order (G10 P1.4):
  * <ol>
- *   <li>v2 {@code RoleWinHooks.allowGameEnd} — {@link Decision#DENY} blocks the proposed end</li>
- *   <li>v2 {@code RoleWinHooks.evaluateWin}</li>
- *   <li>v2 {@code RolePatch.winConditionHook},
+ *   <li>v3 {@code RoleWinHooks.allowGameEnd} — {@link Decision#DENY} blocks the proposed end</li>
+ *   <li>v3 {@code RoleWinHooks.evaluateWin}</li>
+ *   <li>v3 {@code RolePatch.winConditionHook},
  *       as overlay input only — never a second Fabric listener. Skipped on
- *       DENY, and never overwrites a v2 patch that already declares winners.</li>
+ *       DENY, and never overwrites a v3 patch that already declares winners.</li>
  * </ol>
  *
  * <p>Both chains call {@link RoleEventDispatcher#foldWin}; the declarative patch is
@@ -41,13 +41,13 @@ public record WinFoldResult(Decision gate, WinPatch patch) {
         }
         String reason = patch.reason() != null ? patch.reason()
                 : (patch.customId() != null ? patch.customId()
-                : (patch.faction() != null ? patch.faction() : "v2 win"));
+                : (patch.faction() != null ? patch.faction() : "v3 win"));
         return new WinResult(patch.winners(), reason);
     }
 
     /**
-     * Merges a declarative RolePatch overlay onto the v2 {@code evaluateWin} accumulator.
-     * DENY skips the overlay. A v2 patch that already declares winners is kept.
+     * Merges a declarative RolePatch overlay onto the v3 {@code evaluateWin} accumulator.
+     * DENY skips the overlay. A v3 patch that already declares winners is kept.
      */
     public static WinPatch overlayPatch(Decision gate, @Nullable WinPatch hooks, @Nullable WinPatch declarative) {
         WinPatch acc = hooks == null ? WinPatch.noChange() : hooks;

@@ -1,7 +1,7 @@
 package com.habitrain.core.client.role;
 
 import com.google.gson.JsonParser;
-import com.habitrain.core.api.role.v2.state.*;
+import com.habitrain.core.api.role.v3.state.*;
 import com.mojang.serialization.JsonOps;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.UUID;
 
-import static com.habitrain.core.api.role.v2.state.RoleStateClientValue.Status.*;
+import static com.habitrain.core.api.role.v3.state.RoleStateClientValue.Status.*;
 
 @Environment(EnvType.CLIENT)
 public final class RoleStateClientService implements RoleStateClientApi {

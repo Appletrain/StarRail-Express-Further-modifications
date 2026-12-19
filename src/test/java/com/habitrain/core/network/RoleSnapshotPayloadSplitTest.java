@@ -1,10 +1,10 @@
 package com.habitrain.core.network;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
 import com.habitrain.core.role.config.RoleSnapshotService;
 import com.habitrain.core.role.extension.EntryStatus;

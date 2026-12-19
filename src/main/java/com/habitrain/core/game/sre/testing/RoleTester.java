@@ -3,11 +3,11 @@ package com.habitrain.core.game.sre.testing;
 import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
 
 import com.habitrain.core.api.menu.MenuGateApi;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
-import com.habitrain.core.api.role.v2.RoleChangeApi;
-import com.habitrain.core.api.role.v2.RoleChangeOptions;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.action.RoleActionApi;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleChangeApi;
+import com.habitrain.core.api.role.v3.RoleChangeOptions;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.action.RoleActionApi;
 import com.habitrain.core.game.sre.role.shop.SnakeFruitService;
 import com.habitrain.core.network.RoleTesterPackets;
 import com.habitrain.core.role.action.RoleActionServiceImpl;
@@ -88,7 +88,7 @@ public final class RoleTester {
                     feedback(admin, "unavailable");
                     return;
                 }
-                com.habitrain.core.api.role.v2.RoleChangeResult result;
+                com.habitrain.core.api.role.v3.RoleChangeResult result;
                 try (var tool = new Backpack(target, true)) {
                     result = RoleChangeApi.instance().assign(target, key, RoleChangeOptions.silent().withReinitialize());
                 }

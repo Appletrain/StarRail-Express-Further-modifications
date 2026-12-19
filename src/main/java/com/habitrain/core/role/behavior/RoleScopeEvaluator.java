@@ -1,7 +1,7 @@
 package com.habitrain.core.role.behavior;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.behavior.RoleScope;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.behavior.RoleScope;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
@@ -18,7 +18,7 @@ import org.jetbrains.annotations.Nullable;
  * {@code ROUND_PRESENT} requires the role in the round snapshot;
  * {@code GLOBAL_WHILE_ENABLED} requires both a present role and the dedicated
  * global-hook gate. The latter keeps globally scoped behavior under the same
- * server-authoritative configuration as every other v2 declaration.
+ * server-authoritative configuration as every other v3 declaration.
  */
 public final class RoleScopeEvaluator {
 
@@ -52,7 +52,7 @@ public final class RoleScopeEvaluator {
     /** Snapshot-aware variant used by the live dispatcher. */
     public static boolean evaluate(RoleScope scope, RoleKey role, @Nullable ServerLevel level,
                                    @Nullable HookGates gates,
-                                   @Nullable com.habitrain.core.api.role.v2.RoleSnapshot snapshot) {
+                                   @Nullable com.habitrain.core.api.role.v3.RoleSnapshot snapshot) {
         if (scope == RoleScope.GLOBAL_WHILE_ENABLED && snapshot != null) {
             return gates != null && gates.presentInRound(role, level) && snapshot.allowGlobalHooks();
         }

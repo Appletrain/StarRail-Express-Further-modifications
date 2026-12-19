@@ -1,6 +1,7 @@
 package com.habitrain.core.game.sre.role;
 
 import com.habitrain.core.HabiTrainCore;
+import com.habitrain.core.role.rules.FlowerGifts;
 import com.habitrain.core.game.sre.role.component.MimeKillerComponent;
 import com.habitrain.core.game.sre.role.shop.SnakeFruitService;
 import com.habitrain.core.game.sre.role.sins.SevenSins;
@@ -109,13 +110,13 @@ public final class HabiRoleShops {
 
     public static List<ShopEntry> flowerGirlShop() {
         List<ShopEntry> shop = new ArrayList<>();
-        shop.add(new ShopEntry(HabiRoleItems.createBouquet(1), 200, ShopEntry.Type.TOOL) {
+        shop.add(new ShopEntry(HabiRoleItems.createBouquet(1), FlowerGifts.BOUQUET_PRICE, ShopEntry.Type.TOOL) {
             @Override
             public boolean onBuy(@NotNull Player player) {
                 return io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(player, HabiRoleItems.createBouquet(1));
             }
         });
-        shop.add(new ShopEntry(HabiRoleItems.createPepperSpray(), 150, ShopEntry.Type.TOOL) {
+        shop.add(new ShopEntry(HabiRoleItems.createPepperSpray(), FlowerGifts.SPRAY_PRICE, ShopEntry.Type.TOOL) {
             @Override
             public boolean onBuy(@NotNull Player player) {
                 return io.wifi.starrailexpress.util.SREItemUtils.insertStackInFreeSlot(player, HabiRoleItems.createPepperSpray());

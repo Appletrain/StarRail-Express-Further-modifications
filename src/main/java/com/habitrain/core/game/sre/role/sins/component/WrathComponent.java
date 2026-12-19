@@ -4,7 +4,7 @@ import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.game.sre.role.HabiRoles;
 import com.habitrain.core.game.sre.role.HabiRoundSession;
 import com.habitrain.core.game.sre.role.sins.SevenSins;
-import io.wifi.starrailexpress.SRE;
+import io.wifi.starrailexpress.api.role.RoleRuntime;
 import io.wifi.starrailexpress.api.RoleComponent;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
@@ -32,7 +32,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import org.agmas.harpymodloader.commands.RoleCountManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.ladysnake.cca.api.v3.component.ComponentKey;
@@ -136,7 +135,7 @@ public final class WrathComponent implements RoleComponent, ServerTickingCompone
         int participants = Math.max(0, GameUtils.getParticipatingPlayerCount(level));
         int killerCount;
         try {
-            killerCount = RoleCountManager.getKillerCount(participants);
+            killerCount = RoleRuntime.killerCount(participants);
         } catch (Throwable t) {
             killerCount = participants / 6;
         }
@@ -254,8 +253,8 @@ public final class WrathComponent implements RoleComponent, ServerTickingCompone
                 smallDoor.open(state, level, door, lowerPos);
             }
             door.blast();
-            if (SRE.REPLAY_MANAGER != null) {
-                SRE.REPLAY_MANAGER.recordDoorPry(self.getUUID(), lowerPos);
+            if (RoleRuntime.replay() != null) {
+                RoleRuntime.replay().recordDoorPry(self.getUUID(), lowerPos);
             }
             self.displayClientMessage(
                     Component.translatable("message.habitrain_core.sin_wrath.door_pry"), true);
@@ -265,6 +264,7 @@ public final class WrathComponent implements RoleComponent, ServerTickingCompone
 
     public static boolean canPryDoorWithBat(Player self, BlockPos pos) {
         return self != null && pos != null && isMeleeImmune(self)
+                && io.wifi.starrailexpress.api.registry.RoleEquipment.canBreakDoors(self)
                 && !SlothComponent.isSleepingSloth(self)
                 && self.getMainHandItem().is(io.wifi.starrailexpress.index.TMMItems.BAT)
                 && self.level().getBlockState(pos).getBlock() instanceof SmallDoorBlock;

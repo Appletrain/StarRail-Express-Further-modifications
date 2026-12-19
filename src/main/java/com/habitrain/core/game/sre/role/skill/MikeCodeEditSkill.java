@@ -3,18 +3,18 @@ package com.habitrain.core.game.sre.role.skill;
 import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
 
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.api.role.v2.RoleChangeApi;
-import com.habitrain.core.api.role.v2.RoleChangeCause;
-import com.habitrain.core.api.role.v2.RoleChangeOptions;
-import com.habitrain.core.api.role.v2.RoleChangeResult;
-import com.habitrain.core.api.role.v2.RoleKey;
+import com.habitrain.core.api.role.v3.RoleChangeApi;
+import com.habitrain.core.api.role.v3.RoleChangeCause;
+import com.habitrain.core.api.role.v3.RoleChangeOptions;
+import com.habitrain.core.api.role.v3.RoleChangeResult;
+import com.habitrain.core.api.role.v3.RoleKey;
 import com.habitrain.core.game.sre.role.HabiRoles;
 import com.habitrain.core.game.sre.role.NecromancerReviveSupport;
 import com.habitrain.core.game.sre.role.SreRolePoolFilter;
 import com.habitrain.core.game.sre.role.sins.ServerAimTargeting;
 import com.habitrain.core.game.sre.role.sins.SevenSins;
 import com.habitrain.core.role.change.ForcedRandomRoleChangePolicy;
-import io.wifi.starrailexpress.SRE;
+import io.wifi.starrailexpress.api.role.RoleRuntime;
 import io.wifi.starrailexpress.api.RoleSkill;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.replay.GameReplayUtils;
@@ -194,11 +194,11 @@ public final class MikeCodeEditSkill {
                     oldRoleName,
                     newRoleName
             );
-            SRE.REPLAY_MANAGER.recordCustomEvent(msg);
+            RoleRuntime.replay().recordCustomEvent(msg);
         } catch (Throwable t) {
             HabiTrainCore.LOGGER.warn("[Mike] failed to record custom replay event", t);
             try {
-                SRE.REPLAY_MANAGER.recordCustomEvent(Component.literal(
+                RoleRuntime.replay().recordCustomEvent(Component.literal(
                         "§b" + caster.getName().getString()
                                 + " 将 " + target.getName().getString()
                                 + " 的职业从 " + roleDisplayName(oldRole)
@@ -214,7 +214,7 @@ public final class MikeCodeEditSkill {
             return Component.literal("unknown");
         }
         try {
-            return SRE.REPLAY_MANAGER.getPlayerName(player.getUUID()).copy();
+            return RoleRuntime.replay().getPlayerName(player.getUUID()).copy();
         } catch (Throwable ignored) {
             return player.getName().copy();
         }

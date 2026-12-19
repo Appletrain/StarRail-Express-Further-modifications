@@ -35,7 +35,7 @@ public class LootHelper {
                                                     com.habitrain.core.api.TaskInstance task) {
         try {
             var gameWorld = SREGameWorldComponent.KEY.get(player.level());
-            var roles = gameWorld.getRoles();
+            var roles = gameWorld.roleView();
             var role = roles.get(player.getUUID());
             if (role == null) {
                 LOGGER.warn("玩家没有角色数据，无法发放背包奖励");

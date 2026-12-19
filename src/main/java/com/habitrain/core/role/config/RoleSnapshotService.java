@@ -1,13 +1,13 @@
 package com.habitrain.core.role.config;
 
-import com.habitrain.core.api.role.v2.RoleSnapshot;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
 import com.habitrain.core.network.RoleSnapshotPayload;
 import com.habitrain.core.network.RoleSnapshotPayload.EntryRow;
 import com.habitrain.core.role.extension.ManagedRoleEntry;
 import com.habitrain.core.role.extension.RoleExtensionCompiler;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;

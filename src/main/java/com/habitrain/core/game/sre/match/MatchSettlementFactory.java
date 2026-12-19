@@ -4,10 +4,10 @@ import com.habitrain.core.api.GameModeIds;
 import com.habitrain.core.api.match.MatchSettlement;
 import com.habitrain.core.api.match.MatchWinFaction;
 import com.habitrain.core.api.match.MatchWinKind;
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
 import com.habitrain.core.game.sre.mode.RepairModeManager;
 import com.habitrain.core.game.sre.role.sins.SevenSins;
 import com.habitrain.core.game.sre.role.sins.component.LustComponent;
@@ -190,7 +190,7 @@ public final class MatchSettlementFactory {
 
         if (game != null) {
             try {
-                Map<UUID, SRERole> roles = game.getRoles();
+                Map<UUID, SRERole> roles = game.roleView();
                 if (roles != null) {
                     for (Map.Entry<UUID, SRERole> entry : roles.entrySet()) {
                         UUID id = entry.getKey();

@@ -1,11 +1,11 @@
 package com.habitrain.core.game.sre.role.drone;
 
-import com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RoleFactionProfile;
-import com.habitrain.core.api.role.v2.definition.RolePresentation;
-import com.habitrain.core.api.role.v2.definition.RoleSpawnProfile;
-import com.habitrain.core.api.role.v2.definition.RoleVisibilityProfile;
+import com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RoleFactionProfile;
+import com.habitrain.core.api.role.v3.definition.RolePresentation;
+import com.habitrain.core.api.role.v3.definition.RoleSpawnProfile;
+import com.habitrain.core.api.role.v3.definition.RoleVisibilityProfile;
 import com.habitrain.core.role.extension.ManagedSRERole;
 import io.wifi.starrailexpress.api.SRERole;
 import net.minecraft.resources.ResourceLocation;

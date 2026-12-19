@@ -1,8 +1,8 @@
 package com.habitrain.core.role.capability;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.capability.RoleVoicePolicy;
-import com.habitrain.core.api.role.v2.capability.VoiceDecision;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.capability.RoleVoicePolicy;
+import com.habitrain.core.api.role.v3.capability.VoiceDecision;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;

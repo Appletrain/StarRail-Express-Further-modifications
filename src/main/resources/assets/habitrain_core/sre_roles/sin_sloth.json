@@ -1,0 +1,10 @@
+{
+  "theme": {
+    "primary_color": "#64648C"
+  },
+  "localization": {
+    "name_key": "role.habitrain_core.sin_sloth.name",
+    "intro_key": "role.habitrain_core.sin_sloth.intro",
+    "announcement_key": "announcement.sre.role.habitrain_core.sin_sloth"
+  }
+}

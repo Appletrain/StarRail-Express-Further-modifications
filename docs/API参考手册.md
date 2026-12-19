@@ -1,11 +1,13 @@
 # 哈比列车核心 API 参考手册
 
+> 角色接入使用 [角色注册表 v3](role-registry-v3.md)。以下 Java 示例只展示行为绑定。每个新增 ID 还需要同名的数据包与客户端资源文件。可直接参考 [完整示例](../src/roleExample)。
+
 > HabiTrain Core 当前工作树 · Minecraft 1.21.1 · Fabric · Java 21
-> 当前版本统一见 [版本来源与安装依赖](版本与安装依赖.md)；公开 API `2.3`，角色扩展 API `2.0`。标注 2.0.11 的变更章节与旧示例是历史说明。
+> 当前版本统一见 [版本来源与安装依赖](版本与安装依赖.md)；公开 API `2.5`，角色扩展 API `3.0`。标注 2.0.11 的变更章节与旧示例是历史说明。
 > 公开根包：`com.habitrain.core.api`
 > 文档日期：2026-09-20
 
-本手册用于快速查接口和契约。角色扩展的端到端示例、限制和排障见 [角色扩展 API v2 使用教程](角色扩展API-v2使用教程.md)。
+本手册用于快速查接口和契约。角色扩展的端到端示例、限制和排障见 [角色扩展 API v3 使用教程](role-behavior-v3.md)。
 
 ## 1. 公开边界与生命周期
 
@@ -15,7 +17,7 @@
 |---|---|
 | `com.habitrain.core.api` | 顶层入口：`CoreApi`、任务、游戏模式、投票、`ItemReclaimHelper` 等 |
 | `com.habitrain.core.api.scene` | 移动场景 v2 门面与公开值对象 |
-| `com.habitrain.core.api.role.v2` | 完整角色扩展 v2（preview / experimental） |
+| `com.habitrain.core.api.role.v3` | 完整角色扩展 v3（preview / experimental） |
 | `com.habitrain.core.api.match` | 对局阶段、结算与事件 |
 | `com.habitrain.core.api.menu` | 服务端 ModMenu 门控查询 |
 | `com.habitrain.core.api.client` | 客户端专用查询（`api.client.menu`、`api.client.scene`） |
@@ -24,14 +26,14 @@
 
 > **依赖边界**：`CcaRoleStateStore`、`ForcedRandomRoleChangePolicy`、`MenuGateService` / `MenuAccessGuard` 是 Core 内部实现，下游不得引用。公开签名中的 `SRERole`、`RoleSkill` 可以使用，但与固定 SRE 成品及其二进制版本绑定，不属于独立于 SRE 的兼容承诺。不要直接修改 `TMMRoles` 注册表或绕过有效角色目录。
 
-任务和模式在初始化期注册，并在服务端启动阶段冻结。v2 通用与客户端声明分别通过 Fabric entrypoint 注册：
+任务和模式在初始化期注册，并在服务端启动阶段冻结。v3 通用与客户端声明分别通过 Fabric entrypoint 注册：
 
 ```text
-habitrain:role_extensions
-habitrain:role_client_extensions
+sre:role_bootstrap
+sre:role_client_bootstrap
 ```
 
-v2 provider 的一次 `register(...)` 是事务：抛异常时该 provider 整批回滚。所有 ID、entryKey 和翻译键应稳定且非本地化。
+v3 provider 的一次 `register(...)` 是事务：抛异常时该 provider 整批回滚。所有 ID、entryKey 和翻译键应稳定且非本地化。
 
 注册表的 `freeze()` 只能在 habitrain_core 自身 bootstrap 的生命周期作用域内生效：公开层只提供只读判定 `com.habitrain.core.api.spi.CoreLifecycle.isActive()`，驱动作用域的实现类已移到 `com.habitrain.core.internal.CoreLifecycleScope` 并移出公开 API（2.0.10 时它还是 `api.spi.CoreLifecycleScope`，下游可借它绕过冻结）。这是被强制执行的——`TaskRegistry` / `GameModeRegistry` 在作用域外调用 `freeze()` 不会生效。
 
@@ -178,50 +180,44 @@ void cancel(ServerLevel level);
 ### 4.4 `CoreApi`
 
 ```java
-CoreApi.apiVersion();        // "2.3"
-CoreApi.roleApiVersion();    // "2.0"
+CoreApi.apiVersion();        // "2.5"
+CoreApi.roleApiVersion();    // "3.0"
 CoreApi.supports("scene.instances");   // 未知能力键 fail-closed 返回 false
 CoreApi.capabilities();                // 全部已知能力键（只读 Set）
 ```
 
-这是**机器可读**的版本 / 能力入口，替代「靠 mod 版本号猜能力」：同一个 API 大版本内只有语义变更才递增 `apiVersion()`，纯修 bug 不递增。已知能力键：`role.v2`、`role.v2.override`、`match.settlement`、`match.events`、`match.state`、`menu.gate`、`vote.option`、`vote.mode_map`、`scene.motion`、`scene.instances`、`task.registry`、`gamemode.registry`。
+这是**机器可读**的版本 / 能力入口，替代「靠 mod 版本号猜能力」：同一个 API 大版本内只有语义变更才递增 `apiVersion()`，纯修 bug 不递增。已知能力键：`role.v3`、`role.v3.override`、`match.settlement`、`match.events`、`match.state`、`menu.gate`、`vote.option`、`vote.mode_map`、`scene.motion`、`scene.instances`、`task.registry`、`gamemode.registry`。
 
 同一份信息也写进 `fabric.mod.json` 的 `custom` 段，供构建期 / 无代码检测：
 
 ```json
 "custom": {
-  "habitrain_core:api_version": "2.3",
-  "habitrain_core:role_api": "2.0"
+  "habitrain_core:api_version": "2.5",
+  "habitrain_core:role_api": "3.0"
 }
 ```
 
 
 ## 5. 角色 API 包与升级边界
 
-角色扩展仅提供 `com.habitrain.core.api.role.v2`。角色覆盖 API v1、注册与运行引擎、v1/v2 翻译和冲突桥、`RoleSpi` 的 v1 装配槽及 Mod Menu 的“角色覆盖”页均已移除。
+[角色注册表 V3](role-registry-v3.md) 是唯一接入方式。Core 角色类型都位于 `com.habitrain.core.api.role.v3`。旧包没有二进制兼容层，已有模组必须重新编译。
 
-- 职业书：`api.role.v2.book.RoleBookContent` / `RoleBookPage`。
-- 动态属性回调：`api.role.v2.patch`。
-- 声明式胜利回调上下文：`api.role.v2.behavior.RoleWinCheckContext`。
+## 6. 角色扩展 v3 注册端口
 
-旧包名不保留转发类或二进制兼容桥。使用旧类型的附属模组（包括早期 v2 提供者）必须更新 import 并重新编译。旧主配置中的 `roleOverrides` 段被忽略，之后保存不会再输出；v2 继续使用独立的 `config/habitrain_role_v2.json`。
-
-## 6. 角色扩展 v2 注册端口
-
-### 6.1 `RoleExtensionEntrypoint`
+### 6.1 `RoleBehaviorBootstrap`
 
 ```java
-void register(RoleExtensionRegistrar registrar);
+void register(RoleBindings registrar);
 default boolean requiresClient(); // 默认 false
 ```
 
-只有回调参数 `registrar` 能写入注册表。`RoleExtensionApi.instance().registrar()` 的写方法全部抛异常。
+只有当前 `sre:role_bootstrap` 回调提供的 `RoleBindings` 可以提交行为。
 
-### 6.2 `RoleExtensionRegistrar`
+### 6.2 `RoleBindings`
 
 | 方法 | 操作 |
 |---|---|
-| `SRERole add(RoleDefinition)` | ADD 新角色 |
+| `SRERole bind(RoleDefinition)` | 绑定数据包角色行为 |
 | `void modify(RolePatch)` | MODIFY 现有 canonical 角色 |
 | `void replace(RoleReplacement)` | REPLACE 目标 |
 | `void alias(RoleAlias)` | ALIAS 旧 ID |
@@ -281,13 +277,13 @@ default boolean requiresClient(); // 默认 false
 |---|---|
 | `KEEP_CANONICAL_ID` | replacement 定义 ID 等于 target；保留 canonical ID，但不保留原 Java 对象 |
 | `NEW_ID_WITH_ALIAS` | replacement 使用 provider 自有新 ID，旧 target 自动成为 alias |
-| `PRESERVE_TARGET_ID` | `KEEP_CANONICAL_ID` 的弃用别名 |
+| `KEEP_CANONICAL_ID` | `KEEP_CANONICAL_ID` 的弃用别名 |
 
 必须保留原 Java 对象、CCA 或上游 `==` 比较时使用 MODIFY。
 
 `RoleAlias(from,to)` 只迁移 ID，不改行为；alias 环、悬空目标和独占冲突会被诊断。
 
-## 7. v2 行为端口
+## 7. v3 行为端口
 
 ### 7.1 `RoleHooks`
 
@@ -316,7 +312,7 @@ default boolean requiresClient(); // 默认 false
 
 `noChange`、`addWinners`、`removeWinners`、`replaceWinners`、`declareFaction`、`declareCustom`。结算锁定后只在 `afterWinnersFinalized` 做奖励/统计，不再修改赢家。
 
-## 8. v2 运行时端口
+## 8. v3 运行时端口
 
 ### 8.1 `RoleCatalogApi`
 
@@ -393,9 +389,9 @@ WORLD/PERMANENT persistence 或非 NONE sync 必须提供 `Codec<T>`。声明 `d
 | **失败语义** | `CoreSpi` 提供保守的默认桥接，未装配时按各接口返回空集合、false、null 等；`CoreLifecycle.isActive()` 未装配时为 false。`RoleSpi` 的必需角色服务未装配时抛 `IllegalStateException`，经 API 静态 holder 首次访问还可能包装为 `ExceptionInInitializerError`。角色服务必须在 Core 初始化后访问。客户端桥的 `*OrNull()` 探针返回 null，客户端 API 的 `instance()` 则在未装配时抛异常 |
 | **依赖方向** | `internal` 装配各实现包的桥接；字节码测试禁止 `api.**` 反向依赖 `task` / `game` / `role` / `scene` 等实现包 |
 
-## 9. v2 客户端端口
+## 9. v3 客户端端口
 
-所有注册使用 `habitrain:role_client_extensions` 回调参数 `RoleClientExtensionRegistrar`：
+所有注册使用 `sre:role_client_bootstrap` 回调参数 `RoleClientBindings`：
 
 | 方法 | 类型 |
 |---|---|
@@ -406,7 +402,7 @@ WORLD/PERMANENT persistence 或非 NONE sync 必须提供 `Codec<T>`。声明 `d
 | `nameRender(RoleNameRenderRule)` | NAMEPLATE hide/color 已消费；其他 phase 预留 |
 | `screen(RoleScreenSpec)` | PLAYER_PICK/CONFIRM/LIST 声明；由 provider 触发 stock screen |
 
-`RoleClientExtensionApi` 是只读查询门面，旧写形方法会抛异常。不要让 common/server 类加载 `Minecraft` 客户端类型。
+`RoleClientExtensionApi` 是只读查询门面。不要让 common/server 类加载 `Minecraft` 客户端类型。
 
 2.0.25 / 公开 API 2.3 新增的客户端入口（仅物理客户端）：
 
@@ -417,13 +413,13 @@ WORLD/PERMANENT persistence 或非 NONE sync 必须提供 `Codec<T>`。声明 `d
 | `RoleStateClientApi.instance().read(key, scope, world, owner)` | 只读已提交的客户端同步镜像，用本地已注册 Codec 解码；PLAYER 只按 owner，WORLD/ROUND 只按 world；不读取服务端内存 |
 | `RoleStateClientValue` | PRESENT（包括显式 null）、MISSING、UNKNOWN_SCHEMA、SCHEMA_MISMATCH、DECODE_FAILED；删除/断线后为 MISSING，重连后随全量同步恢复。版本必须一致，读取不做客户端迁移；每次解码产生独立值 |
 
-完整调用示例见[角色扩展教程的客户端状态章节](角色扩展API-v2使用教程.md#84-客户端读取同步状态)及 stock screen 章节。
+完整调用示例见[角色扩展教程的客户端状态章节](role-behavior-v3.md#84-客户端读取同步状态)及 stock screen 章节。
 
-## 10. v2 配置、快照与命令
+## 10. v3 配置、快照与命令
 配置文件：`config/habitrain_role_v2.json`。门控顺序：全局 → provider → entry。
 
 - 大厅修改：立即成为 lobby snapshot。
-- 对局中 v2 配置修改：编译为 pending；下一局边界提升为 lobby 并激活。本局 gameplay（hooks、受管 action、HUD/直觉/皮肤）继续使用 round snapshot，不跟 pending。
+- 对局中 v3 配置修改：编译为 pending；下一局边界提升为 lobby 并激活。本局 gameplay（hooks、受管 action、HUD/直觉/皮肤）继续使用 round snapshot，不跟 pending。
 - Mod Menu 与 `/habitrain roleapi snapshot` 诊断可以同时显示 pending 与 live。
 - 不要把「对局中修改绝不破坏当前对局」写成覆盖全部 API 的保证。
 
@@ -519,13 +515,13 @@ v1 的 `SceneMotionApi` 保留且行为不变。
 
 ## 12. 关键红线
 
-1. 不用内部实现类 `TMMRoles.registerRole()` 注册 v2 ADD/REPLACE；让 Core 管理一次性编译与可见性。
+1. 角色表为只读视图，新增 ID 通过角色数据文件发布。
 2. 不直接遍历内部实现 `TMMRoles.ROLES`；使用 `RoleCatalogApi`。
 3. 不直接修改角色 Map 转职；局中转换使用 `RoleChangeApi`。`OnGamePlayerRolesConfirm` 只用于开局确认阶段的分配改写（抽奖自选 / 职业卡），不是局中 transform。
 4. 不为可由 hooks 表达的行为注册永久全局监听器。
 5. 不直接调用只读 `registrar()` 或客户端全局写形方法。
 6. 不在 action handler 里重新解析已声明的结构化目标；使用 `RoleActionContext.target()`。
-7. 不把 v2 preview 能力宣传为已经完成真实双端验收。
+7. 不把 v3 preview 能力宣传为已经完成真实双端验收。
 8. 不把 `muteReceive`、非 NAMEPLATE 名称渲染或完整视觉 HUD 当成稳定消费能力。
 9. 不在服务端主线程之外调用 `SceneApi` 的写操作（注册表突变与发包都是同步的）。
 10. 不把 API 实例当持久数据用；重启即清空，请在启动/开局时重新注册。
@@ -538,14 +534,14 @@ v1 的 `SceneMotionApi` 保留且行为不变。
 
 | 类族 | 包 |
 |---|---|
-| 定义/补丁 | `role.v2.definition` |
-| 受管行为 | `role.v2.behavior` |
-| 状态 | `role.v2.state` |
-| 动作 | `role.v2.action` |
-| 客户端声明 | `role.v2.client` |
-| 语音/聊天 | `role.v2.capability` |
-| 技能补丁 | `role.v2.skill` |
-| 职业书补丁 | `role.v2.book` |
+| 定义/补丁 | `role.v3.definition` |
+| 受管行为 | `role.v3.behavior` |
+| 状态 | `role.v3.state` |
+| 动作 | `role.v3.action` |
+| 客户端声明 | `role.v3.client` |
+| 语音/聊天 | `role.v3.capability` |
+| 技能补丁 | `role.v3.skill` |
+| 职业书补丁 | `role.v3.book` |
 | 实现层桥接 | `api.spi` |
 | 对局阶段/结算/事件 | `api.match` |
 | 服务端门控 | `api.menu` |
@@ -578,4 +574,4 @@ v1 的 `SceneMotionApi` 保留且行为不变。
 | `RoleCapabilityApi` / `RoleActionClientApi` 细节 | `bindAdapter` 是无归属公开写入口（冻结后不应再写）；`clear()` 保留 push 监听器；隔离组在断线与对局结束时清空 |
 | 停电阵营与历史读取方式 | `com.habitrain.core.game.blackout.BlackoutRoleManager` 不存在；改读 `MatchSettlement.factions()` / `factionOfOrEmpty(...)` 与 `RoleCatalogApi` |
 
-接口变更时，应同时更新本手册、`README.md`、`docs/使用教程.md`、`docs/移动场景API使用教程.md`、角色扩展 v2 教程以及工作区角色扩展 skill。
+接口变更时，应同时更新本手册、`README.md`、`docs/使用教程.md`、`docs/移动场景API使用教程.md`、角色扩展 v3 教程以及工作区角色扩展 skill。

@@ -1,9 +1,9 @@
 package com.habitrain.core.role.client;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.client.InstinctDecision;
-import com.habitrain.core.api.role.v2.client.InstinctPhase;
-import com.habitrain.core.api.role.v2.client.RoleInstinctRule;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.client.InstinctDecision;
+import com.habitrain.core.api.role.v3.client.InstinctPhase;
+import com.habitrain.core.api.role.v3.client.RoleInstinctRule;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.List;

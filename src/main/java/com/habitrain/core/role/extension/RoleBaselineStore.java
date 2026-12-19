@@ -1,18 +1,16 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.definition.RoleRelationProfile;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.definition.RoleRelationProfile;
 import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.api.role.RoleRelations;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -23,9 +21,8 @@ import java.util.function.Function;
  */
 public final class RoleBaselineStore {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger("RoleBaselineStore");
     private static final IdentityHashMap<SRERole, RoleBaseline> BASELINES = new IdentityHashMap<>();
-    private static final IdentityHashMap<SRERole, RelationSnapshot> RELATION_SNAPSHOTS = new IdentityHashMap<>();
+    private static final IdentityHashMap<SRERole, RoleRelations> RELATION_SNAPSHOTS = new IdentityHashMap<>();
 
     /**
      * The process-wide unified-skill backend, shared by the snapshot compiler
@@ -48,7 +45,7 @@ public final class RoleBaselineStore {
     }
 
     /**
-     * Captures the relation graph before a v2 relation write. Upstream relation
+     * Captures the relation graph before a v3 relation write. Upstream relation
      * setters mutate both ends (occupationed, opposing, related), so restoring
      * only the target role would leave reverse references behind. This captures
      * the target plus every resolved counterpart that the relation profile can
@@ -59,14 +56,15 @@ public final class RoleBaselineStore {
         if (self == null || profile == null) {
             return;
         }
-        captureRelation(self);
-        for (SRERole existing : self.occupationRoles) {
+        var current = RoleRelations.capture(self);
+        RELATION_SNAPSHOTS.putIfAbsent(self, current);
+        for (SRERole existing : current.occupation()) {
             if (existing != null) captureRelation(existing);
         }
-        for (SRERole existing : self.opposingRoles) {
+        for (SRERole existing : current.opposing()) {
             if (existing != null) captureRelation(existing);
         }
-        for (SRERole existing : self.relatedRoles) {
+        for (SRERole existing : current.related()) {
             if (existing != null) captureRelation(existing);
         }
         if (resolve == null) {
@@ -96,26 +94,11 @@ public final class RoleBaselineStore {
         if (role == null || RELATION_SNAPSHOTS.containsKey(role)) {
             return;
         }
-        RELATION_SNAPSHOTS.put(role, new RelationSnapshot(
-                new ArrayList<>(role.occupationRoles),
-                new HashSet<>(role.occupationedRoles),
-                new HashSet<>(role.opposingRoles),
-                new HashSet<>(role.relatedRoles)));
+        RELATION_SNAPSHOTS.put(role, RoleRelations.capture(role));
     }
 
     private static synchronized void restoreRelations() {
-        for (var e : RELATION_SNAPSHOTS.entrySet()) {
-            SRERole role = e.getKey();
-            RelationSnapshot snap = e.getValue();
-            role.occupationRoles.clear();
-            role.occupationRoles.addAll(snap.occupationRoles());
-            role.occupationedRoles.clear();
-            role.occupationedRoles.addAll(snap.occupationedRoles());
-            role.opposingRoles.clear();
-            role.opposingRoles.addAll(snap.opposingRoles());
-            role.relatedRoles.clear();
-            role.relatedRoles.addAll(snap.relatedRoles());
-        }
+        RELATION_SNAPSHOTS.values().forEach(RoleRelations::restore);
     }
 
     /**
@@ -132,7 +115,7 @@ public final class RoleBaselineStore {
 
     /**
      * Captures a pristine baseline now for every non-null role with an id.
-     * Called before the first v2 overlay activation (snapshot compile entry),
+     * Called before the first v3 overlay activation (snapshot compile entry),
      * so a role that is mutated later always has an immutable baseline.
      */
     public static synchronized void captureAll(Collection<? extends SRERole> roles) {
@@ -156,15 +139,14 @@ public final class RoleBaselineStore {
         if (existing != null) {
             return existing;
         }
-        List<io.wifi.starrailexpress.api.RoleSkill.Definition> skills = List.of();
-        if (skillBackend != null) {
-            try {
-                skills = skillBackend.definitions(role.identifier());
-            } catch (Throwable t) {
-                LOGGER.debug("Skill baseline unavailable for {}: {}", role.identifier(), t.toString());
-            }
-        }
-        RoleBaseline baseline = new RoleBaseline(
+        var baseline = captureNow(role, skillBackend);
+        BASELINES.put(role, baseline);
+        return baseline;
+    }
+
+    private static RoleBaseline captureNow(SRERole role, RoleRuntimeOverlayApplier.SkillBackend skillBackend) {
+        var skills = skillBackend == null ? null : skillBackend.definitions(role.identifier());
+        return new RoleBaseline(
                 role,
                 role.defaultMaxCount,
                 role.defaultEnableChance,
@@ -192,13 +174,45 @@ public final class RoleBaselineStore {
                 role.getOccupiedRoleCount(),
                 role.getSpecialMapRole(),
                 new HashSet<>(role.getFlags()),
-                new ArrayList<>(role.occupationRoles),
-                new HashSet<>(role.occupationedRoles),
-                new HashSet<>(role.opposingRoles),
-                new HashSet<>(role.relatedRoles),
+                RoleRelations.capture(role),
                 skills == null ? List.of() : skills);
-        BASELINES.put(role, baseline);
-        return baseline;
+    }
+
+    /** A transition can touch both ends of a relation and roles absent from the new snapshot. */
+    static synchronized void transition(com.habitrain.core.api.role.v3.RoleSnapshot snapshot, Runnable activate) {
+        var backend = skillBackend();
+        var roles = java.util.Collections.newSetFromMap(new IdentityHashMap<SRERole, Boolean>());
+        roles.addAll(BASELINES.keySet());
+        roles.addAll(RELATION_SNAPSHOTS.keySet());
+        for (var effective : snapshot.effectiveRoles()) {
+            if (effective.role() != null) roles.add(effective.role());
+        }
+        var undo = new ArrayList<Runnable>(roles.size());
+        for (var role : roles) {
+            var previous = captureNow(role, backend);
+            var defaults = role.checkpointPackDefaults();
+            var overlay = RoleOverlayAccessor.currentOverlay(role);
+            undo.add(() -> {
+                try {
+                    restore(role, backend, previous);
+                } finally {
+                    defaults.run();
+                    if (overlay != null) RoleOverlayAccessor.set(role, overlay);
+                }
+            });
+        }
+        try {
+            activate.run();
+        } catch (RuntimeException | Error failure) {
+            RoleOverlayAccessor.clear();
+            for (var restore : undo) {
+                try { restore.run(); }
+                catch (RuntimeException | Error rollback) {
+                    if (rollback != failure) failure.addSuppressed(rollback);
+                }
+            }
+            throw failure;
+        }
     }
 
     /** The captured baseline, or {@code null} if this object was never captured. */
@@ -212,6 +226,10 @@ public final class RoleBaselineStore {
         if (baseline == null || role != baseline.role()) {
             return;
         }
+        restore(role, skillBackend, baseline);
+    }
+
+    private static void restore(SRERole role, RoleRuntimeOverlayApplier.SkillBackend skillBackend, RoleBaseline baseline) {
         if (role.defaultMaxCount != baseline.defaultMaxCount()) {
             role.setDefaultMax(baseline.defaultMaxCount());
         }
@@ -257,17 +275,9 @@ public final class RoleBaselineStore {
         // no residual rotation/mafia/other-mode visibility state.
         role.getFlags().clear();
         role.getFlags().addAll(baseline.flags());
-        resetRelations(role);
-        addAll(role.occupationRoles, baseline.occupationRoles());
-        role.occupationedRoles.addAll(baseline.occupationedRoles());
-        role.opposingRoles.addAll(baseline.opposingRoles());
-        role.relatedRoles.addAll(baseline.relatedRoles());
-        if (skillBackend != null) {
-            try {
-                skillBackend.replace(role.identifier(), baseline.skills());
-            } catch (Throwable t) {
-                LOGGER.debug("Skill baseline restore unavailable for {}: {}", role.identifier(), t.toString());
-            }
+        baseline.relations().restoreBaseline();
+        if (skillBackend != null && !baseline.skills().equals(skillBackend.definitions(role.identifier()))) {
+            skillBackend.replace(role.identifier(), baseline.skills());
         }
     }
 
@@ -285,25 +295,4 @@ public final class RoleBaselineStore {
         RELATION_SNAPSHOTS.clear();
         skillBackendOverride = null;
     }
-
-    private static void resetRelations(SRERole role) {
-        role.occupationRoles.clear();
-        role.occupationedRoles.clear();
-        role.opposingRoles.clear();
-        role.relatedRoles.clear();
-    }
-
-    private static void addAll(List<SRERole> target, List<SRERole> source) {
-        for (SRERole r : source) {
-            if (r != null && !target.contains(r)) {
-                target.add(r);
-            }
-        }
-    }
-
-    private record RelationSnapshot(
-            List<SRERole> occupationRoles,
-            Set<SRERole> occupationedRoles,
-            Set<SRERole> opposingRoles,
-            Set<SRERole> relatedRoles) {}
 }

@@ -46,7 +46,7 @@ class RemovedModePackagingTest {
                 "client/VoteKeyHandler", "game/sre/mode/ForcedReadyJoinGate",
                 "internal/CoreSpiRegistrar", "api/spi/CoreSpi",
                 "role/change/RoleChangeServiceImpl",
-                "role/extension/RoleV2WinHookSupport", "game/sre/role/SreRoleAssignmentEffects"}) {
+                "role/extension/RoleWinHookSupport", "game/sre/role/SreRoleAssignmentEffects"}) {
             try (var stream = getClass().getResourceAsStream(root + retained + ".class")) {
                 assertNotNull(stream, retained);
                 // JVM symbolic references retain internal class names in the constant pool.

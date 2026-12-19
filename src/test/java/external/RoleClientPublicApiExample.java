@@ -1,10 +1,10 @@
 package external;
 
-import com.habitrain.core.api.role.v2.RoleExtensionRegistrar;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.action.*;
-import com.habitrain.core.api.role.v2.client.*;
-import com.habitrain.core.api.role.v2.state.*;
+import com.habitrain.core.api.role.v3.RoleBindings;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.action.*;
+import com.habitrain.core.api.role.v3.client.*;
+import com.habitrain.core.api.role.v3.state.*;
 import com.mojang.serialization.Codec;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -28,7 +28,7 @@ public final class RoleClientPublicApiExample {
     private static final ResourceLocation SCREEN = ResourceLocation.fromNamespaceAndPath(MOD, "picker");
 
     /** Call inside the common provider for its already-declared ADD/MODIFY role. */
-    public static RoleStateKey<Integer> registerCommon(RoleExtensionRegistrar registrar, RoleKey role) {
+    public static RoleStateKey<Integer> registerCommon(RoleBindings registrar, RoleKey role) {
         var charges = registrar.state(RoleStateSpec.of(MOD, "charges", Integer.class).role(role)
                 .codec(Codec.INT).sync(SyncPolicy.OWNER).defaultValue(() -> 0).build());
         registrar.action(RoleActionSpec.of(PICK).role(role).targetDecoder(ActionTargetCodec.PLAYER_UUID)
@@ -49,9 +49,9 @@ public final class RoleClientPublicApiExample {
         RoleKey role = RoleKey.of(MOD, "scout");
         List<RoleStateSpec<?>> registeredStates = new ArrayList<>();
         List<RoleActionSpec> registeredActions = new ArrayList<>();
-        RoleExtensionRegistrar registrar = (RoleExtensionRegistrar) Proxy.newProxyInstance(
-                RoleExtensionRegistrar.class.getClassLoader(),
-                new Class<?>[]{RoleExtensionRegistrar.class},
+        RoleBindings registrar = (RoleBindings) Proxy.newProxyInstance(
+                RoleBindings.class.getClassLoader(),
+                new Class<?>[]{RoleBindings.class},
                 (proxy, method, args) -> {
                     if ("state".equals(method.getName()) && args != null && args.length == 1) {
                         RoleStateSpec<Object> spec = (RoleStateSpec<Object>) args[0];
@@ -79,7 +79,7 @@ public final class RoleClientPublicApiExample {
     /** Keep this class in the provider's client entrypoint; requiresClient() returns true. */
     @Environment(EnvType.CLIENT)
     public static final class Client {
-        public static void register(RoleClientExtensionRegistrar registrar, RoleStateKey<Integer> charges,
+        public static void register(RoleClientBindings registrar, RoleStateKey<Integer> charges,
                                     String serverEntryKey, Consumer<Integer> drawCharges) {
             registrar.screen(RoleScreenSpec.of(MOD, "picker").role(charges.role()).entryKey(serverEntryKey)
                     .kind(RoleScreenKind.PLAYER_PICK).titleKey("screen.example_mod.picker").build());

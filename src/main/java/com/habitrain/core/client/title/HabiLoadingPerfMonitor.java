@@ -90,7 +90,8 @@ public final class HabiLoadingPerfMonitor {
             List<PhaseSummary> phases,
             List<SpikeSample> topSpikes,
             List<SlowTaskSample> topSlowTasks,
-            String atlasSummary
+            String atlasSummary,
+            String prewarmAtlasSummary
     ) {}
 
     private static final int MAX_RECORDED_FRAMES = 32_768;
@@ -104,7 +105,8 @@ public final class HabiLoadingPerfMonitor {
 
     private final Object lock = new Object();
     private final Map<SessionKind, ActiveSession> activeSessions = new EnumMap<>(SessionKind.class);
-    private final Map<String, AtlasStats> atlasStats = new LinkedHashMap<>();
+    // Work completed outside a session belongs only to the next report, never to every later join.
+    private final Map<String, AtlasStats> prewarm = new LinkedHashMap<>();
     private volatile boolean anyActiveSession;
 
     private HabiLoadingPerfMonitor() {}
@@ -116,7 +118,9 @@ public final class HabiLoadingPerfMonitor {
     public void beginSession(SessionKind kind, String label) {
         if (kind == null) return;
         synchronized (lock) {
-            activeSessions.put(kind, new ActiveSession(kind, label == null ? kind.name() : label, System.nanoTime()));
+            activeSessions.put(kind, new ActiveSession(kind, label == null ? kind.name() : label,
+                    System.nanoTime(), formatAtlasSummary(prewarm)));
+            prewarm.clear();
             anyActiveSession = !activeSessions.isEmpty();
         }
     }
@@ -167,10 +171,10 @@ public final class HabiLoadingPerfMonitor {
         if (atlasName == null || tier == null) return;
         String key = atlasName + "." + tier;
         synchronized (lock) {
-            AtlasStats st = atlasStats.computeIfAbsent(key, AtlasStats::new);
-            st.cpuMs += Math.max(0.0, cpuMs);
-            st.cpuAsync = async;
-            st.cpuRuns++;
+            if (activeSessions.isEmpty()) prewarm.computeIfAbsent(key, AtlasStats::new).bake(cpuMs, async);
+            for (ActiveSession session : activeSessions.values()) {
+                session.atlasStats.computeIfAbsent(key, AtlasStats::new).bake(cpuMs, async);
+            }
         }
         HabiTrainCore.LOGGER.info(
                 "[HabiLoadPerf] Atlas CPU bake: {}.{} took {} ms ({})",
@@ -182,11 +186,12 @@ public final class HabiLoadingPerfMonitor {
         if (atlasName == null || tier == null) return;
         String key = atlasName + "." + tier;
         synchronized (lock) {
-            AtlasStats st = atlasStats.computeIfAbsent(key, AtlasStats::new);
-            st.uploadedTextures += Math.max(0, textureCount);
-            st.uploadMs += Math.max(0.0, uploadMs);
-            st.syncWaitMs += Math.max(0.0, syncWaitMs);
-            st.uploadBatches++;
+            if (activeSessions.isEmpty()) {
+                prewarm.computeIfAbsent(key, AtlasStats::new).upload(textureCount, uploadMs, syncWaitMs);
+            }
+            for (ActiveSession session : activeSessions.values()) {
+                session.atlasStats.computeIfAbsent(key, AtlasStats::new).upload(textureCount, uploadMs, syncWaitMs);
+            }
         }
     }
 
@@ -269,7 +274,7 @@ public final class HabiLoadingPerfMonitor {
             ActiveSession s = activeSessions.remove(kind);
             anyActiveSession = !activeSessions.isEmpty();
             if (s == null) return null;
-            report = s.buildReport(nowNanos, reason == null ? "completed" : reason, formatAtlasSummaryLocked());
+            report = s.buildReport(nowNanos, reason == null ? "completed" : reason, formatAtlasSummary(s.atlasStats));
         }
         if (emitLog && report.frames() > 0) {
             logReport(report);
@@ -280,7 +285,7 @@ public final class HabiLoadingPerfMonitor {
     void resetForTest() {
         synchronized (lock) {
             activeSessions.clear();
-            atlasStats.clear();
+            prewarm.clear();
             anyActiveSession = false;
         }
     }
@@ -294,7 +299,7 @@ public final class HabiLoadingPerfMonitor {
         return s.length() > 48 ? s.substring(0, 48) : s;
     }
 
-    private String formatAtlasSummaryLocked() {
+    private static String formatAtlasSummary(Map<String, AtlasStats> atlasStats) {
         if (atlasStats.isEmpty()) return "none";
         StringBuilder sb = new StringBuilder();
         for (AtlasStats st : atlasStats.values()) {
@@ -353,6 +358,7 @@ public final class HabiLoadingPerfMonitor {
                         + "  SelfRender  : frame0={}ms avg={}ms MAX={}ms | atlasUpload={}ms | drawCalls avg={} MAX={} | textMiss={}({}ms)\n"
                         + "  Pump        : sliceYields={} | managedBlock={} | worldSpin={} | atlasUpload={} | shaderReload={} | sleepSaved={}ms\n"
                         + "  Phases      : {}\n"
+                        + "  Prewarm     : {}\n"
                         + "  Atlas       : {}\n"
                         + "  TopSpikes   : {}\n"
                         + "  SlowTasks   : {}",
@@ -366,7 +372,7 @@ public final class HabiLoadingPerfMonitor {
                 r.taskSliceYields(), r.managedBlockPumps(), r.worldLoadSpinPumps(),
                 r.atlasUploadPumps(), r.shaderReloadPumps(), r.worldLoadSleepSavedMs(),
                 phaseLine.isEmpty() ? "none" : phaseLine,
-                r.atlasSummary(),
+                r.prewarmAtlasSummary(), r.atlasSummary(),
                 spikesLine.isEmpty() ? "none" : spikesLine,
                 slowLine.isEmpty() ? "none" : slowLine
         );
@@ -394,6 +400,19 @@ public final class HabiLoadingPerfMonitor {
 
         AtlasStats(String key) {
             this.key = key;
+        }
+
+        void bake(double ms, boolean async) {
+            cpuMs += Math.max(0.0, ms);
+            cpuAsync = async;
+            cpuRuns++;
+        }
+
+        void upload(int textures, double ms, double waitMs) {
+            uploadedTextures += Math.max(0, textures);
+            uploadMs += Math.max(0.0, ms);
+            syncWaitMs += Math.max(0.0, waitMs);
+            uploadBatches++;
         }
     }
 
@@ -444,6 +463,8 @@ public final class HabiLoadingPerfMonitor {
         final SessionKind kind;
         final String label;
         final long startNanos;
+        final Map<String, AtlasStats> atlasStats = new LinkedHashMap<>();
+        final String prewarmAtlasSummary;
         long firstFrameNanos = -1L;
         long lastFrameNanos = -1L;
 
@@ -490,7 +511,8 @@ public final class HabiLoadingPerfMonitor {
             }
         }
 
-        ActiveSession(SessionKind kind, String label, long startNanos) {
+        ActiveSession(SessionKind kind, String label, long startNanos, String prewarmAtlasSummary) {
+            this.prewarmAtlasSummary = prewarmAtlasSummary;
             this.kind = kind;
             this.label = label;
             this.startNanos = startNanos;
@@ -579,7 +601,7 @@ public final class HabiLoadingPerfMonitor {
                     dynamicTextMisses, dynamicTextBakeMs,
                     taskSliceYields, managedBlockPumps, worldLoadSpinPumps,
                     atlasUploadPumps, shaderReloadPumps, worldLoadSleepSavedMs,
-                    List.copyOf(phases), List.copyOf(topSpikes), List.copyOf(topSlowTasks), atlasSummary
+                    List.copyOf(phases), List.copyOf(topSpikes), List.copyOf(topSlowTasks), atlasSummary, prewarmAtlasSummary
             );
         }
     }

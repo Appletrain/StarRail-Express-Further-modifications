@@ -72,12 +72,12 @@ public final class LifecycleEventsRegistrar {
             com.habitrain.core.scene.server.SceneCaptureService.getInstance().start();
         com.habitrain.core.scene.server.SceneStagingService.getInstance().start();
             ConfigManager.getInstance().loadIfChanged();
-            // CORE-08：单机集成服切换存档或开服前手动改盘时，重新加载门控与角色扩展 v2 配置（文件未变更时跳过重复解析）
+            // CORE-08：单机集成服切换存档或开服前手动改盘时，重新加载门控与角色扩展 v3 配置（文件未变更时跳过重复解析）
             MenuGateService.loadIfChanged();
             RoleExtensionConfigService.INSTANCE.loadIfChanged();
             ConfigManager.getInstance().setServer(server);
             ConfigManager.getInstance().applyMinigameEnforcement(server);
-            // 角色状态 v2：绑定实时 server 引用供 CCA store 与状态同步解析
+            // 角色状态 v3：绑定实时 server 引用供 CCA store 与状态同步解析
             com.habitrain.core.role.state.RuntimeRoleServer.INSTANCE.bind(server);
             com.habitrain.core.task.TaskManager.getInstance().bindWorldStore(
                     server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT));
@@ -153,13 +153,13 @@ public final class LifecycleEventsRegistrar {
         // 提取为独立方法后必须在此注册，否则整个 JOIN 同步链路静默失效。
         registerJoinHandler();
         org.agmas.harpymodloader.events.GameInitializeEvent.EVENT.register((level, game, players) ->
-                com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi.clearRound());
+                com.habitrain.core.api.role.v3.RoleAssignmentProtectionApi.clearRound());
         io.wifi.starrailexpress.event.OnGameStarted.EVENT.register(level ->
-                com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi.clearRound());
+                com.habitrain.core.api.role.v3.RoleAssignmentProtectionApi.clearRound());
         io.wifi.starrailexpress.event.OnGameTrueStarted.EVENT.register(level ->
-                com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi.clearRound());
+                com.habitrain.core.api.role.v3.RoleAssignmentProtectionApi.clearRound());
         io.wifi.starrailexpress.event.OnGameEnd.EVENT.register((level, game) ->
-                com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi.clearRound());
+                com.habitrain.core.api.role.v3.RoleAssignmentProtectionApi.clearRound());
     }
 
     /** 审核 S-02 / CORE-02 / CORE-07：{@code SERVER_STOPPING} 的实际清理逻辑（注册处已包 try/catch）。 */
@@ -222,9 +222,9 @@ public final class LifecycleEventsRegistrar {
         cleanup.run("role snapshot archive", RoleSnapshotArchive.INSTANCE::clear);
         cleanup.run("role runtime overlays", com.habitrain.core.role.extension.RoleRuntimeOverlayApplier::serverStop);
         cleanup.run("role state", () -> ((com.habitrain.core.role.state.RoleStateServiceImpl)
-                com.habitrain.core.api.role.v2.state.RoleStateApi.instance()).serverStop());
+                com.habitrain.core.api.role.v3.state.RoleStateApi.instance()).serverStop());
         cleanup.run("role action windows", () -> {
-            if (com.habitrain.core.api.role.v2.action.RoleActionApi.instance()
+            if (com.habitrain.core.api.role.v3.action.RoleActionApi.instance()
                     instanceof com.habitrain.core.role.action.RoleActionServiceImpl actionSvc && server != null) {
                 for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                     actionSvc.onPlayerDisconnect(p.getUUID());
@@ -232,7 +232,7 @@ public final class LifecycleEventsRegistrar {
             }
         });
         cleanup.run("round reconnect state", com.habitrain.core.game.sre.role.HabiRoundSession::clearAll);
-        cleanup.run("role assignment protection", com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi::clearRound);
+        cleanup.run("role assignment protection", com.habitrain.core.api.role.v3.RoleAssignmentProtectionApi::clearRound);
         cleanup.run("sloth sleeping", com.habitrain.core.game.sre.role.sins.component.SlothComponent::clearRuntimeState);
         cleanup.run("role handshake gate", com.habitrain.core.role.config.RoleHandshakeGate.INSTANCE::clearAll);
         cleanup.run("role server reference", com.habitrain.core.role.state.RuntimeRoleServer.INSTANCE::unbind);
@@ -317,12 +317,12 @@ public final class LifecycleEventsRegistrar {
                 } else {
                     com.habitrain.core.network.RoleManifestPayload.sendTo(player);
                 }
-                // 角色状态 v2 全量同步（audit P0-2）：在 manifest/snapshot 之后推送
+                // 角色状态 v3 全量同步（audit P0-2）：在 manifest/snapshot 之后推送
                 // 该玩家有权接收的所有当前 slot（OWNER/OWNER_AND_TRACKING/ALL，
                 // NONE/SERVER_ONLY 由 syncService 过滤），否则迟加入/重连玩家只能
                 // 等到下一次状态变化才看到正确值。
                 ((com.habitrain.core.role.state.RoleStateServiceImpl)
-                        com.habitrain.core.api.role.v2.state.RoleStateApi.instance())
+                        com.habitrain.core.api.role.v3.state.RoleStateApi.instance())
                         .sendCurrentStateTo(player.getUUID());
             } catch (Exception e) {
                 LOGGER.debug("Role manifest/snapshot/state send on JOIN skipped", e);
@@ -392,7 +392,7 @@ public final class LifecycleEventsRegistrar {
                 LOGGER.debug("role-state dimension resync skipped", t);
             }
         });
-        // 角色状态 v2：观战镜头变化重同步。
+        // 角色状态 v3：观战镜头变化重同步。
         // 维度变化已由 AFTER_PLAYER_CHANGE_WORLD 处理。PENDING_ROLE_STATE +
         // EntityTrackingEvents 负责旁观者 tracking 边沿。
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -464,12 +464,12 @@ public final class LifecycleEventsRegistrar {
                 ServerLevel voteLevel = OptionVoteManager.resolveActiveVoteLevel(player);
                 if (voteLevel != null) OptionVoteManager.onVoterDisconnected(voteLevel, player.getUUID());
             });
-            cleanup.run("role force queue", () -> com.habitrain.core.api.role.v2.RoleForceApi.instance().clear(player.getUUID()));
+            cleanup.run("role force queue", () -> com.habitrain.core.api.role.v3.RoleForceApi.instance().clear(player.getUUID()));
             cleanup.run("role actions", () -> ((com.habitrain.core.role.action.RoleActionServiceImpl)
-                    com.habitrain.core.api.role.v2.action.RoleActionApi.instance()).onPlayerDisconnect(player.getUUID()));
+                    com.habitrain.core.api.role.v3.action.RoleActionApi.instance()).onPlayerDisconnect(player.getUUID()));
             cleanup.run("role capabilities", () -> {
                 com.habitrain.core.role.capability.ServerVoicePermissions.remove(player.getUUID());
-                if (com.habitrain.core.api.role.v2.capability.RoleCapabilityApi.instance()
+                if (com.habitrain.core.api.role.v3.capability.RoleCapabilityApi.instance()
                         instanceof com.habitrain.core.role.capability.RoleCapabilityServiceImpl caps) {
                     caps.onPlayerDisconnect(player.getUUID());
                 }
@@ -569,7 +569,7 @@ public final class LifecycleEventsRegistrar {
             var observer = server == null ? null : server.getPlayerList().getPlayer(playerId);
             if (observer != null) org.agmas.harpymodloader.component.WorldModifierComponent.KEY.syncWith(observer, (org.ladysnake.cca.api.v3.component.ComponentProvider) (Object) observer.level());
             ((com.habitrain.core.role.state.RoleStateServiceImpl)
-                    com.habitrain.core.api.role.v2.state.RoleStateApi.instance())
+                    com.habitrain.core.api.role.v3.state.RoleStateApi.instance())
                     .sendCurrentStateTo(playerId);
         } catch (Throwable t) {
             com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);

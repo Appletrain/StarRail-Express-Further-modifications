@@ -1,14 +1,15 @@
 package com.habitrain.core.role.action;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
-import com.habitrain.core.api.role.v2.action.RoleActionApi;
-import com.habitrain.core.api.role.v2.action.RoleActionContext;
-import com.habitrain.core.api.role.v2.action.RoleActionDirection;
-import com.habitrain.core.api.role.v2.action.RoleActionHandler;
-import com.habitrain.core.api.role.v2.action.RoleActionResult;
-import com.habitrain.core.api.role.v2.action.RoleActionSpec;
-import com.habitrain.core.api.role.v2.action.RoleActionTarget;
+import com.habitrain.core.role.extension.ProviderRegistrationTransaction;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.api.role.v3.action.RoleActionApi;
+import com.habitrain.core.api.role.v3.action.RoleActionContext;
+import com.habitrain.core.api.role.v3.action.RoleActionDirection;
+import com.habitrain.core.api.role.v3.action.RoleActionHandler;
+import com.habitrain.core.api.role.v3.action.RoleActionResult;
+import com.habitrain.core.api.role.v3.action.RoleActionSpec;
+import com.habitrain.core.api.role.v3.action.RoleActionTarget;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
 import com.habitrain.core.role.extension.ManagedDeclaration;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
@@ -166,18 +167,6 @@ public final class RoleActionServiceImpl implements RoleActionApi {
     }
 
     /**
-     * Convenience registration seam for unit tests and legacy internal callers:
-     * owns the declaration under its own id (provider = id namespace, entry id
-     * = the id itself). Production providers MUST register through
-     * {@code ProviderRegistrationTransaction} so provider-scoped gating and
-     * rollback apply; this path is not part of the public {@link RoleActionApi}.
-     */
-    public synchronized RoleActionSpec register(RoleActionSpec spec) {
-        Objects.requireNonNull(spec, "spec");
-        return registerManaged(spec.id().getNamespace(), spec.id().toString(), spec);
-    }
-
-    /**
      * Registers an action schema under its provider ownership. Called by
      * {@code ProviderRegistrationTransaction.commit}; unit tests use it as the
      * direct registration seam. Not part of the public {@link RoleActionApi}
@@ -187,7 +176,8 @@ public final class RoleActionServiceImpl implements RoleActionApi {
      * @throws IllegalStateException if the registry is frozen
      * @throws IllegalArgumentException on duplicate id or missing fields
      */
-    public synchronized RoleActionSpec registerManaged(String providerId, String entryId, RoleActionSpec spec) {
+    public synchronized RoleActionSpec registerManaged(ProviderRegistrationTransaction transaction, String entryId, RoleActionSpec spec) {
+        String providerId = transaction.providerId();
         Objects.requireNonNull(spec, "spec");
         if (frozen) {
             throw new IllegalStateException("Role action registry is frozen");
@@ -707,7 +697,7 @@ public final class RoleActionServiceImpl implements RoleActionApi {
                 return null;
             }
             try {
-                return com.habitrain.core.api.role.v2.RoleCatalogApi.instance().canonicalize(role.identifier());
+                return com.habitrain.core.api.role.v3.RoleCatalogApi.instance().canonicalize(role.identifier());
             } catch (Throwable ignored) {
                 return RoleKey.of(role.identifier());
             }

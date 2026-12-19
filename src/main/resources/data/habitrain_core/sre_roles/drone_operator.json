@@ -1,0 +1,52 @@
+{
+  "faction": "starrailexpress:killer",
+  "spawn": {
+    "max_count": 1
+  },
+  "skills": [
+    {
+      "slot": "primary_g",
+      "handler": "habitrain_core:drone_operator_link",
+      "cooldown_ticks": 0,
+      "initial_charges": -1,
+      "show_on_hud": true
+    }
+  ],
+  "components": {
+    "starrailexpress:container_policy": {
+      "custom_slot_handler": "habitrain_core:equipment"
+    },
+    "starrailexpress:shop_catalog": {
+      "entries": [
+        {
+          "item": "minecraft:recovery_compass",
+          "cost": 150
+        },
+        {
+          "item": "minecraft:echo_shard",
+          "cost": 100
+        },
+        {
+          "item": "trainmurdermystery:firecracker",
+          "cost": 50
+        },
+        {
+          "item": "noellesroles:fake_knife",
+          "cost": 60
+        },
+        {
+          "item": "trainmurdermystery:lockpick",
+          "cost": 90
+        },
+        {
+          "item": "noellesroles:smoke_grenade",
+          "cost": 100
+        },
+        {
+          "item": "minecraft:honey_bottle",
+          "cost": 120
+        }
+      ]
+    }
+  }
+}

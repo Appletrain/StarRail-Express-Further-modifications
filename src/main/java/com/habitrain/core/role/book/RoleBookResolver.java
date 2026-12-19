@@ -1,11 +1,11 @@
 package com.habitrain.core.role.book;
 
-import com.habitrain.core.api.role.v2.book.RoleBookPage;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.book.RoleBookPatch;
-import com.habitrain.core.api.role.v2.book.RoleBookView;
-import com.habitrain.core.api.role.v2.definition.ListOp;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.book.RoleBookPage;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.book.RoleBookPatch;
+import com.habitrain.core.api.role.v3.book.RoleBookView;
+import com.habitrain.core.api.role.v3.definition.ListOp;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 import com.habitrain.core.role.extension.ManagedSRERole;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import io.wifi.starrailexpress.api.SRERole;
@@ -16,7 +16,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 /**
- * Resolves the v2 role-book view for a surfaced role id.
+ * Resolves the v3 role-book view for a surfaced role id.
  *
  * <p>ADD content (if any) is the baseline. {@code MODIFY} patches targeting
  * the same id are folded in registration order. {@link ListOp#REPLACE_ALL}
@@ -24,11 +24,11 @@ import java.util.List;
  */
 public final class RoleBookResolver {
 
-    private static final java.util.Map<com.habitrain.core.api.role.v2.RoleSnapshot,
+    private static final java.util.Map<com.habitrain.core.api.role.v3.RoleSnapshot,
             java.util.Map<ResourceLocation, RoleBookView>> FROZEN_BOOKS = new java.util.WeakHashMap<>();
 
     /** Captures book content at compilation, alongside the effective role profile. */
-    public static synchronized void freeze(com.habitrain.core.api.role.v2.RoleSnapshot snapshot) {
+    public static synchronized void freeze(com.habitrain.core.api.role.v3.RoleSnapshot snapshot) {
         java.util.Map<ResourceLocation, RoleBookView> books = new java.util.LinkedHashMap<>();
         for (var effective : snapshot.effectiveRoles()) {
             books.put(effective.key().location(), resolveUnfrozen(effective.key().location(), snapshot));
@@ -53,7 +53,7 @@ public final class RoleBookResolver {
     }
 
     private static RoleBookView resolveUnfrozen(ResourceLocation roleId,
-            @Nullable com.habitrain.core.api.role.v2.RoleSnapshot snapshot) {
+            @Nullable com.habitrain.core.api.role.v3.RoleSnapshot snapshot) {
         RoleExtensionRegistry registry = RoleExtensionRegistry.INSTANCE;
         ResourceLocation canonicalId = roleId;
         if (snapshot != null) {
@@ -70,13 +70,13 @@ public final class RoleBookResolver {
         SRERole managed = null;
         if (snapshot != null) {
             managed = snapshot.find(RoleKey.of(canonicalId))
-                    .map(com.habitrain.core.api.role.v2.EffectiveRole::role)
+                    .map(com.habitrain.core.api.role.v3.EffectiveRole::role)
                     .orElse(null);
         }
         if (managed == null) {
             managed = registry.getManagedRole(canonicalId);
         }
-        com.habitrain.core.api.role.v2.definition.RoleReplacement activeReplacement = null;
+        com.habitrain.core.api.role.v3.definition.RoleReplacement activeReplacement = null;
         if (!(managed instanceof ManagedSRERole)) {
             activeReplacement = registry.replacementFor(canonicalId);
             if (activeReplacement == null && !canonicalId.equals(roleId)) {
@@ -85,7 +85,7 @@ public final class RoleBookResolver {
             if (activeReplacement != null) {
                 managed = registry.compiledReplacement(activeReplacement);
             } else {
-                for (com.habitrain.core.api.role.v2.definition.RoleReplacement repl : registry.activeReplacements()) {
+                for (com.habitrain.core.api.role.v3.definition.RoleReplacement repl : registry.activeReplacements()) {
                     ManagedSRERole compiled = registry.compiledReplacement(repl);
                     if (compiled != null && canonicalId.equals(compiled.identifier())) {
                         activeReplacement = repl;
@@ -135,7 +135,7 @@ public final class RoleBookResolver {
     private static boolean isManagedRoleEnabled(
             ManagedSRERole managed,
             ResourceLocation roleId,
-            @Nullable com.habitrain.core.api.role.v2.RoleSnapshot snapshot) {
+            @Nullable com.habitrain.core.api.role.v3.RoleSnapshot snapshot) {
         if (managed == null || roleId == null) {
             return false;
         }
@@ -153,18 +153,18 @@ public final class RoleBookResolver {
     /** Remote clients fold declarations using the server's frozen active entry ids. */
     public static RoleBookView resolveForEntries(ResourceLocation roleId, java.util.Set<String> activeEntries) {
         if (roleId == null) return RoleBookView.none();
-        var entries = RoleExtensionRegistry.INSTANCE.v2Entries(java.util.Set.of()).stream()
+        var entries = RoleExtensionRegistry.INSTANCE.managedEntries(java.util.Set.of()).stream()
                 .filter(e -> activeEntries.contains(e.entryId())).toList();
         java.util.Map<ResourceLocation, ResourceLocation> redirects = new java.util.LinkedHashMap<>();
-        java.util.Map<ResourceLocation, com.habitrain.core.api.role.v2.definition.RoleDefinition> definitions =
+        java.util.Map<ResourceLocation, com.habitrain.core.api.role.v3.definition.RoleDefinition> definitions =
                 new java.util.LinkedHashMap<>();
         java.util.Map<ResourceLocation, ResourceLocation> replacements = new java.util.LinkedHashMap<>();
         for (var entry : entries) {
-            if (entry.declaration() instanceof com.habitrain.core.api.role.v2.definition.RoleAlias alias) {
+            if (entry.declaration() instanceof com.habitrain.core.api.role.v3.definition.RoleAlias alias) {
                 redirects.put(alias.from().location(), alias.to().location());
-            } else if (entry.declaration() instanceof com.habitrain.core.api.role.v2.definition.RoleReplacement replacement) {
+            } else if (entry.declaration() instanceof com.habitrain.core.api.role.v3.definition.RoleReplacement replacement) {
                 var target = replacement.target().location();
-                var surfaced = replacement.identity() == com.habitrain.core.api.role.v2.definition.ReplacementIdentity.KEEP_CANONICAL_ID
+                var surfaced = replacement.identity() == com.habitrain.core.api.role.v3.definition.ReplacementIdentity.KEEP_CANONICAL_ID
                         ? target : replacement.replacement().key().location();
                 definitions.put(surfaced, replacement.replacement());
                 replacements.put(target, surfaced);

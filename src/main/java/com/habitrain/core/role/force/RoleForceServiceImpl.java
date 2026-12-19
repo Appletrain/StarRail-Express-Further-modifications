@@ -1,10 +1,10 @@
 package com.habitrain.core.role.force;
 
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
-import com.habitrain.core.api.role.v2.RoleFaction;
-import com.habitrain.core.api.role.v2.RoleForceApi;
-import com.habitrain.core.api.role.v2.RoleKey;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleFaction;
+import com.habitrain.core.api.role.v3.RoleForceApi;
+import com.habitrain.core.api.role.v3.RoleKey;
 import io.wifi.starrailexpress.api.SRERole;
 import net.minecraft.server.level.ServerPlayer;
 import org.agmas.harpymodloader.Harpymodloader;
@@ -164,7 +164,7 @@ public final class RoleForceServiceImpl implements RoleForceApi {
             }
         }
         return !sre.getFlags().contains(
-                com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+                com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
     }
 
     private static SRERole resolve(RoleKey role) {

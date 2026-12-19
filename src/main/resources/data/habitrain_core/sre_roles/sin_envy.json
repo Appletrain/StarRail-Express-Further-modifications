@@ -1,0 +1,28 @@
+{
+  "faction": "starrailexpress:killer",
+  "spawn": {
+    "max_count": 1
+  },
+  "components": {
+    "starrailexpress:shop_catalog": {
+      "entries": [
+        {
+          "item": "trainmurdermystery:knife",
+          "cost": 120
+        },
+        {
+          "item": "trainmurdermystery:revolver",
+          "cost": 285
+        },
+        {
+          "item": "trainmurdermystery:lockpick",
+          "cost": 150
+        },
+        {
+          "item": "trainmurdermystery:blackout",
+          "cost": 150
+        }
+      ]
+    }
+  }
+}

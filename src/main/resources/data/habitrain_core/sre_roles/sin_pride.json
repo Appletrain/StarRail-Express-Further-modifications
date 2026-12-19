@@ -1,0 +1,28 @@
+{
+  "faction": "starrailexpress:loose_end",
+  "spawn": {
+    "max_count": 1
+  },
+  "components": {
+    "starrailexpress:shop_catalog": {
+      "entries": [
+        {
+          "item": "trainmurdermystery:knife",
+          "cost": 50
+        },
+        {
+          "item": "trainmurdermystery:grenade",
+          "cost": 200
+        },
+        {
+          "item": "trainmurdermystery:psycho_mode",
+          "cost": 300
+        },
+        {
+          "item": "trainmurdermystery:lockpick",
+          "cost": 100
+        }
+      ]
+    }
+  }
+}

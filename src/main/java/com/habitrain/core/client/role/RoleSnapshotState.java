@@ -1,6 +1,6 @@
 package com.habitrain.core.client.role;
 
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
 import com.habitrain.core.network.RoleSnapshotPayload;
 import com.habitrain.core.role.client.RoleClientExtensionRegistry;
 import net.fabricmc.api.EnvType;
@@ -67,7 +67,7 @@ public final class RoleSnapshotState {
         return last;
     }
 
-    public com.habitrain.core.api.role.v2.book.RoleBookView resolveBook(net.minecraft.resources.ResourceLocation role) {
+    public com.habitrain.core.api.role.v3.book.RoleBookView resolveBook(net.minecraft.resources.ResourceLocation role) {
         RoleSnapshotPayload payload = last;
         if (payload == null) return com.habitrain.core.role.book.RoleBookResolver.resolve(role);
         Set<String> entries = new LinkedHashSet<>();

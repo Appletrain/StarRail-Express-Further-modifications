@@ -1,20 +1,17 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
-import com.habitrain.core.api.role.v2.definition.RoleAlias;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
-import com.habitrain.core.api.role.v2.definition.RoleReplacement;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
+import com.habitrain.core.api.role.v3.definition.RoleAlias;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
+import com.habitrain.core.api.role.v3.definition.RoleReplacement;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
-import io.wifi.starrailexpress.api.RoleComponent;
 import io.wifi.starrailexpress.api.SRERole;
-import io.wifi.starrailexpress.api.SparseRoleSlotKey;
 import io.wifi.starrailexpress.api.TMMRoles;
+import io.wifi.starrailexpress.api.registry.RolePackView;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.resources.ResourceLocation;
-import org.ladysnake.cca.api.v3.component.ComponentKey;
-import org.ladysnake.cca.api.v3.component.sync.AutoSyncedComponent;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,7 +28,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Registration registry for the v2 role extension model ({@code ADD},
+ * Registration registry for the v3 role extension model ({@code ADD},
  * {@code MODIFY}, {@code REPLACE}, {@code ALIAS}).
  *
  * <p>Collects definitions during the registration phase (before the registry is
@@ -116,10 +113,10 @@ public final class RoleExtensionRegistry {
     /**
      * Opens a provider-scoped registration transaction. All declarations are
      * staged and validated inside the transaction; nothing is written to this
-     * registry or to {@code TMMRoles} until {@code commit()}. A throwing provider
+     * registry or to {@code TMMRoles} until {@code commit(context)}. A throwing provider
      * rolls the transaction back with zero leakage.
      */
-    public synchronized ProviderRegistrationTransaction begin(String providerId) {
+    synchronized ProviderRegistrationTransaction begin(String providerId) {
         if (frozen) {
             throw new IllegalStateException("Role extension registry is frozen");
         }
@@ -130,34 +127,7 @@ public final class RoleExtensionRegistry {
     // ADD
     // ------------------------------------------------------------------
 
-    /**
-     * Validates, compiles and registers an {@code ADD} role. Runtime-only path:
-     * touches {@code TMMRoles}, so it must not be called from a bare unit test.
-     *
-     * @return the compiled, registered {@link ManagedSRERole}
-     */
-    public synchronized SRERole add(RoleDefinition def) {
-        if (frozen) {
-            throw new IllegalStateException("Role extension registry is frozen");
-        }
-        ResourceLocation id = def.key().location();
-        validateNamespace(id);
-        if (managedRoles.containsKey(id)) {
-            throw new IllegalArgumentException("ADD role already registered: " + id);
-        }
-        if (TMMRoles.getRole(id) != null) {
-            throw new IllegalArgumentException("Role id already exists in TMMRoles: " + id);
-        }
-        return registerAdd(ManagedSRERole.compile(def), def);
-    }
-
-    /**
-     * Registers an already-compiled {@link SRERole} produced by a provider
-     * transaction. The transaction pre-validates ownership, duplicates and
-     * {@code TMMRoles} collisions, so this is the single physical write.
-     * The same instance is stored and registered so object identity
-     * ({@code HabiRoles.X == TMMRoles.getRole(id)}) is preserved.
-     */
+    /** Retain the compiled behavior. SRE alone publishes the matching pack entry. */
     synchronized SRERole registerAdd(SRERole role, RoleDefinition definition) {
         ResourceLocation id = role.identifier();
         if (frozen) {
@@ -166,7 +136,7 @@ public final class RoleExtensionRegistry {
         if (managedRoles.containsKey(id)) {
             throw new IllegalArgumentException("ADD role already registered: " + id);
         }
-        if (!role.registerAs(definition.key().location())) {
+        if (com.habitrain.core.config.ConfigManager.getInstance().blocksLegacyRoleNamespace(id.getNamespace())) {
             throw new IllegalArgumentException("Role namespace disabled: " + id);
         }
         managedRoles.put(id, role);
@@ -176,27 +146,16 @@ public final class RoleExtensionRegistry {
         return role;
     }
 
-    /**
-     * Captures the mutable registration tables before a provider transaction
-     * commits.  The transaction restores this snapshot if any later declaration
-     * (including hooks/state/action/capability) fails, so no partial provider
-     * definition is exposed to the next provider.
-     */
-    synchronized RegistrationSnapshot snapshotForTransaction() {
-        return snapshotForTransaction(tmmAccessible);
+    private static Map<ResourceLocation, List<String>> copyClaims(Map<ResourceLocation, List<String>> claims) {
+        var copy = new LinkedHashMap<ResourceLocation, List<String>>();
+        claims.forEach((id, owners) -> copy.put(id, new ArrayList<>(owners)));
+        return copy;
     }
 
-    /**
-     * Captures the mutable registration tables before a provider transaction
-     * commits. {@code captureTmm} must be true whenever the transaction can
-     * physically write to {@code TMMRoles} (ADD or NEW_ID_WITH_ALIAS REPLACE),
-     * even if this is the first time the upstream table is touched. A
-     * hooks/state/action-only transaction must not initialize TMMRoles (which
-     * requires the Minecraft bootstrap), and it never mutates TMMRoles anyway,
-     * so there is nothing to restore.
-     */
-    synchronized RegistrationSnapshot snapshotForTransaction(boolean captureTmm) {
-        boolean capture = captureTmm || tmmAccessible;
+    /** Own only Core declarations. SRE owns behavior bindings and its native component caches. */
+    synchronized RegistrationSnapshot snapshotForTransaction() {
+        var cache = new LinkedHashMap<ResourceLocation, Map<RoleReplacement, ManagedSRERole>>();
+        replacementCompileCache.forEach((id, entries) -> cache.put(id, new LinkedHashMap<>(entries)));
         return new RegistrationSnapshot(
                 new LinkedHashMap<>(managedRoles),
                 new LinkedHashMap<>(addedDefinitions),
@@ -204,19 +163,15 @@ public final class RoleExtensionRegistry {
                 new ArrayList<>(patches),
                 new ArrayList<>(replacements),
                 new ArrayList<>(aliases),
-                new LinkedHashMap<>(replacementByTarget),
+                copyClaims(replacementByTarget),
                 new HashSet<>(registeredEntryIds),
                 new ArrayList<>(compiledEntries),
                 new LinkedHashMap<>(aliasSourceOwners),
-                new LinkedHashMap<>(aliasSourcesByFrom),
+                copyClaims(aliasSourcesByFrom),
                 new LinkedHashSet<>(providers),
                 new LinkedHashSet<>(requiredClientProviders),
                 frozen,
-                tmmAccessible,
-                capture ? new LinkedHashMap<>(TMMRoles.ROLES) : null,
-                capture ? new ArrayList<>(TMMRoles.CACHE.MAFIA_ROLES) : null,
-                capture ? new ArrayList<>(TMMRoles.COMPONENT_KEYS) : null,
-                capture ? new ArrayList<>(TMMRoles.SPARSE_SLOT_KEYS) : null);
+                tmmAccessible, cache);
     }
 
     /** Restores a snapshot captured by {@link #snapshotForTransaction()}. */
@@ -224,26 +179,9 @@ public final class RoleExtensionRegistry {
         if (snapshot == null) {
             return;
         }
-        // TMMRoles has no unregister API.  Capture and restore every mutable
-        // table it maintains rather than trying to infer derived-cache entries
-        // from the managed role set (which would accidentally remove upstream
-        // component keys too).
-        if (snapshot.tmmRoles() != null) {
-            TMMRoles.ROLES.clear();
-            TMMRoles.ROLES.putAll(snapshot.tmmRoles());
-        }
-        if (snapshot.mafiaRoles() != null) {
-            TMMRoles.CACHE.MAFIA_ROLES.clear();
-            TMMRoles.CACHE.MAFIA_ROLES.addAll(snapshot.mafiaRoles());
-        }
-        if (snapshot.componentKeys() != null) {
-            TMMRoles.COMPONENT_KEYS.clear();
-            TMMRoles.COMPONENT_KEYS.addAll(snapshot.componentKeys());
-        }
-        if (snapshot.sparseSlotKeys() != null) {
-            TMMRoles.SPARSE_SLOT_KEYS.clear();
-            TMMRoles.SPARSE_SLOT_KEYS.addAll(snapshot.sparseSlotKeys());
-        }
+        replacementCompileCache.clear();
+        snapshot.replacementCache().forEach((id, entries) -> replacementCompileCache.put(id, new LinkedHashMap<>(entries)));
+        derivedResolutionCache = null;
         this.managedRoles = new LinkedHashMap<>(snapshot.managedRoles());
         this.addedDefinitions.clear();
         this.addedDefinitions.putAll(snapshot.addedDefinitions());
@@ -257,9 +195,9 @@ public final class RoleExtensionRegistry {
         this.aliasSourceOwners.clear();
         this.aliasSourceOwners.putAll(snapshot.aliasSourceOwners());
         this.aliasSourcesByFrom.clear();
-        this.aliasSourcesByFrom.putAll(snapshot.aliasSourcesByFrom());
+        this.aliasSourcesByFrom.putAll(copyClaims(snapshot.aliasSourcesByFrom()));
         this.replacementByTarget.clear();
-        this.replacementByTarget.putAll(snapshot.replacementByTarget());
+        this.replacementByTarget.putAll(copyClaims(snapshot.replacementByTarget()));
         this.registeredEntryIds.clear();
         this.registeredEntryIds.addAll(snapshot.registeredEntryIds());
         this.providers.clear();
@@ -279,7 +217,7 @@ public final class RoleExtensionRegistry {
      * Registers a reversible {@code MODIFY} patch. The provider mod id is captured
      * by the registrar from the entrypoint.
      */
-    public synchronized void modify(String provider, RolePatch patch) {
+    synchronized void modify(String provider, RolePatch patch) {
         if (frozen) {
             throw new IllegalStateException("Role extension registry is frozen");
         }
@@ -305,7 +243,7 @@ public final class RoleExtensionRegistry {
      * enabled or an administrator picks a {@code <target>#replace} winner, and
      * no unrelated declaration from the provider transaction is rolled back.
      */
-    public synchronized void replace(String provider, RoleReplacement replacement) {
+    synchronized void replace(String provider, RoleReplacement replacement) {
         if (frozen) {
             throw new IllegalStateException("Role extension registry is frozen");
         }
@@ -336,7 +274,7 @@ public final class RoleExtensionRegistry {
      * Registers an {@code ALIAS} redirecting an old id to a canonical id. The
      * canonical ({@code to}) id must live in the provider's namespace.
      */
-    public synchronized void alias(String provider, RoleAlias alias) {
+    synchronized void alias(String provider, RoleAlias alias) {
         if (frozen) {
             throw new IllegalStateException("Role extension registry is frozen");
         }
@@ -381,7 +319,7 @@ public final class RoleExtensionRegistry {
         // all relation writes so ADD/REPLACE/MODIFY relations follow the current
         // effective snapshot and are restored/reapplied in a fixed order.
         registerDeclaredSkills();
-        // Compiled v2 diagnostic view; failures here must not break server start.
+        // Compiled v3 diagnostic view; failures here must not break server start.
         recomputeCompiledEntries();
         // Report (never throw on) MODIFY/REPLACE targets that resolve to no role.
         warnDanglingTargets();
@@ -391,7 +329,7 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * Recomputes the compiled v2 entry view and the compiled replacement
+     * Recomputes the compiled v3 entry view and the compiled replacement
      * surfaces. Called at freeze and again after any {@code roleExtensionsV2}
      * config change so DISABLED/CONFLICT statuses and the REPLACE winner
      * (audit P2-1) reflect the live toggles without a server restart.
@@ -408,19 +346,25 @@ public final class RoleExtensionRegistry {
         try {
             this.compiledEntries = RoleConflictAnalyzer.analyze();
         } catch (RuntimeException e) {
-            LOGGER.error("Role conflict analysis failed; falling back to v2-only entries", e);
-            this.compiledEntries = v2Entries();
+            LOGGER.error("Role conflict analysis failed; falling back to managed entries", e);
+            this.compiledEntries = managedEntries();
         }
     }
 
+    /** Catalog publication must succeed as a unit. Diagnostic fallbacks are for bootstrap only. */
+    synchronized void recompileForPublication() {
+        compileReplacements();
+        this.compiledEntries = RoleConflictAnalyzer.analyze();
+    }
+
     /**
-     * The compiled v2 entry view. Frozen: the cached compile (refreshed by
+     * The compiled v3 entry view. Frozen: the cached compile (refreshed by
      * {@link #recomputeCompiledEntries()} after a config change). Pre-freeze:
-     * the live v2-only view so diagnostics always reflect current registrations
+     * the live v3-only view so diagnostics always reflect current registrations
      */
     public List<ManagedRoleEntry<?>> getCompiledEntries() {
         if (!frozen) {
-            return v2Entries();
+            return managedEntries();
         }
         return compiledEntries;
     }
@@ -442,7 +386,7 @@ public final class RoleExtensionRegistry {
     /**
      * Returns diagnostic strings for MODIFY/REPLACE declarations whose target
      * does not resolve to any known role id. REPLACE targets must pre-exist
-     * ({@code preExistingIds}: upstream + v2 ADD); MODIFY targets may also point
+     * ({@code preExistingIds}: upstream + v3 ADD); MODIFY targets may also point
      * at a compiled replacement id ({@code liveIds} = pre-existing + compiled).
      * Diagnostic-only: a dangling target simply never applies.
      */
@@ -516,10 +460,21 @@ public final class RoleExtensionRegistry {
         return reachable;
     }
 
-    private void compileReplacements() {
+    /** SRE needs the behavior before it can validate and publish the replacement's data file. */
+    ManagedSRERole replacementBehavior(RoleReplacement replacement) {
+        return replacementCompileCache
+                .computeIfAbsent(replacement.target().location(), ignored -> new LinkedHashMap<>())
+                .computeIfAbsent(replacement, RoleExtensionCompiler::compileReplacement);
+    }
+
+    void retainBehavior(RoleReplacement replacement, ManagedSRERole role) {
+        replacementCompileCache.computeIfAbsent(replacement.target().location(), ignored -> new LinkedHashMap<>())
+                .put(replacement, role);
+    }
+
+    void compileReplacements() {
         Map<ResourceLocation, ManagedSRERole> compiled = new LinkedHashMap<>();
         Set<ResourceLocation> claimed = new HashSet<>(managedRoles.keySet());
-        List<ManagedSRERole> pendingTmmRegisters = new ArrayList<>();
         boolean tmmReachableNow = canTouchTmmRoles();
         for (ManagedReplacement mr : replacements) {
             // Audit P2-1: only the effective winner per target compiles a surface
@@ -529,20 +484,10 @@ public final class RoleExtensionRegistry {
                 continue;
             }
             RoleReplacement replacement = mr.replacement();
-            ResourceLocation target = replacement.target().location();
-            // Reuse the instance compiled for this exact source so recomputes never
-            // fork the role id into two live objects (audit S2).
-            ManagedSRERole role = replacementCompileCache
-                    .getOrDefault(target, Map.of())
-                    .get(replacement);
-            if (role == null) {
-                role = RoleExtensionCompiler.compileReplacement(replacement);
-                replacementCompileCache
-                        .computeIfAbsent(target, k -> new LinkedHashMap<>())
-                        .put(replacement, role);
-            }
+            // The effective catalog must reuse the object handed to SRE during discovery.
+            ManagedSRERole role = replacementBehavior(replacement);
             ResourceLocation rid = role.identifier();
-            if (replacement.identity() == com.habitrain.core.api.role.v2.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS) {
+            if (replacement.identity() == com.habitrain.core.api.role.v3.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS) {
                 if (!claimed.add(rid) || compiled.containsKey(rid)) {
                     throw new IllegalStateException(
                             "NEW_ID_WITH_ALIAS replacement id collides with an existing role: " + rid);
@@ -553,9 +498,6 @@ public final class RoleExtensionRegistry {
                         throw new IllegalStateException(
                                 "NEW_ID_WITH_ALIAS replacement id already exists in TMMRoles: " + rid);
                     }
-                    if (existing == null) {
-                        pendingTmmRegisters.add(role);
-                    }
                 }
             }
             compiled.put(rid, role);
@@ -563,13 +505,6 @@ public final class RoleExtensionRegistry {
         // Publish the fully built map only after every entry validated: a failure
         // mid-loop must leave the previous compile intact (audit M2).
         this.compiledReplacements = compiled;
-        // Audit L12: register NEW_ID_WITH_ALIAS roles whenever the upstream table
-        // is reachable, not only after some ADD already touched it.
-        for (ManagedSRERole role : pendingTmmRegisters) {
-            if (TMMRoles.getRole(role.identifier()) == null) {
-                if (role.registerAs(role.identifier())) tmmAccessible = true;
-            }
-        }
     }
 
     /**
@@ -655,12 +590,12 @@ public final class RoleExtensionRegistry {
     }
 
     private static void registerSkills(ResourceLocation roleId,
-                                       java.util.List<com.habitrain.core.api.role.v2.skill.RoleSkillSpec> skills) {
+                                       java.util.List<com.habitrain.core.api.role.v3.skill.RoleSkillSpec> skills) {
         if (roleId == null || skills == null || skills.isEmpty()) {
             return;
         }
         io.wifi.starrailexpress.api.RoleSkill.Definition[] defs = skills.stream()
-                .map(com.habitrain.core.api.role.v2.skill.RoleSkillSpec::definition)
+                .map(com.habitrain.core.api.role.v3.skill.RoleSkillSpec::definition)
                 .filter(java.util.Objects::nonNull)
                 .toArray(io.wifi.starrailexpress.api.RoleSkill.Definition[]::new);
         if (defs.length == 0) {
@@ -687,11 +622,11 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * Zero-allocation structural + config revision fingerprint covering all v2
+     * Zero-allocation structural + config revision fingerprint covering all v3
      * declarations (including direct reflection mutations in unit tests).
      */
     public long declarationFingerprint() {
-        long h = 31L + managedRoles.size();
+        long h = 31L + managedRoles.size() + RolePackView.current().revision();
         for (SRERole managed : managedRoles.values()) {
             h = h * 31L + System.identityHashCode(managed);
         }
@@ -732,16 +667,18 @@ public final class RoleExtensionRegistry {
     }
 
     private DerivedResolutionCache computeDerivedResolutionCache(long fp) {
+        var packs = RolePackView.current();
         Map<ResourceLocation, List<ManagedReplacement>> enabledReplByTarget = new LinkedHashMap<>();
         Set<ResourceLocation> newIdReplacementRoleIds = new HashSet<>();
         for (int i = 0, n = replacements.size(); i < n; i++) {
             ManagedReplacement mr = replacements.get(i);
             RoleReplacement repl = mr.replacement();
-            if (repl.identity() == com.habitrain.core.api.role.v2.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS) {
+            if (repl.identity() == com.habitrain.core.api.role.v3.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS) {
                 newIdReplacementRoleIds.add(repl.replacement().key().location());
             }
             ResourceLocation target = repl.target().location();
-            if (target == null || (isAdded(target) && !isAddedActive(target))) {
+            if (target == null || !packs.available(target) || !packs.available(repl.replacement().key().location())
+                    || (isAdded(target) && !isAddedActive(target))) {
                 continue;
             }
             if (RoleExtensionConfigService.INSTANCE.gateFor(mr.provider(), entryId(mr.provider(), repl))
@@ -776,7 +713,7 @@ public final class RoleExtensionRegistry {
             RoleReplacement repl = mr.replacement();
             if (effectiveReplacements.get(repl.target().location()) == mr) {
                 activeReplList.add(repl);
-                if (repl.identity() == com.habitrain.core.api.role.v2.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS) {
+                if (repl.identity() == com.habitrain.core.api.role.v3.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS) {
                     newIdReplaceTargets.add(repl.target().location());
                 }
             }
@@ -838,7 +775,7 @@ public final class RoleExtensionRegistry {
             aliasMap.put(ma.alias().from().location(), ma.alias().to().location());
         }
         for (RoleReplacement repl : activeReplList) {
-            if (repl.identity() == com.habitrain.core.api.role.v2.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS) {
+            if (repl.identity() == com.habitrain.core.api.role.v3.definition.ReplacementIdentity.NEW_ID_WITH_ALIAS) {
                 aliasMap.putIfAbsent(repl.target().location(), repl.replacement().key().location());
             }
         }
@@ -897,7 +834,7 @@ public final class RoleExtensionRegistry {
     // Resolution helpers (used by the catalog)
     // ------------------------------------------------------------------
 
-    /** Whether the given id was added through the v2 {@code ADD} model. */
+    /** Whether the given id was added through the v3 {@code ADD} model. */
     public boolean isAdded(ResourceLocation id) {
         return managedRoles.containsKey(id);
     }
@@ -917,14 +854,14 @@ public final class RoleExtensionRegistry {
         return managedRoles.get(id);
     }
 
-    /** Whether the given id is the target of an active v2 {@code REPLACE}. */
+    /** Whether the given id is the target of an active v3 {@code REPLACE}. */
     public boolean isReplaced(ResourceLocation id) {
         return replacementFor(id) != null;
     }
 
     /**
      * Whether the given id is the {@code NEW_ID_WITH_ALIAS} (or
-     * {@code PRESERVE_TARGET_ID}) replacement role surfaced by a compiled v2
+     * {@code KEEP_CANONICAL_ID}) replacement role surfaced by a compiled v3
      * {@code REPLACE}. Distinct from {@link #isReplaced}, which asks about the
      * hidden <em>target</em>: a replacement id is not itself a replaced target.
      */
@@ -953,7 +890,7 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * The effective v2 {@code REPLACE} for a target under the audit P2-1
+     * The effective v3 {@code REPLACE} for a target under the audit P2-1
      * conflict model, or {@code null} when none may activate:
      * <ul>
      *   <li>exactly one config-enabled candidate → that candidate;</li>
@@ -970,7 +907,7 @@ public final class RoleExtensionRegistry {
         return derivedCache().effectiveReplacements().get(target);
     }
 
-    /** The effective v2 {@code REPLACE} declaration owning the target, or {@code null}. */
+    /** The effective v3 {@code REPLACE} declaration owning the target, or {@code null}. */
     public @Nullable RoleReplacement replacementFor(ResourceLocation target) {
         ManagedReplacement effective = effectiveReplacementFor(target);
         return effective == null ? null : effective.replacement();
@@ -981,13 +918,13 @@ public final class RoleExtensionRegistry {
         return compiledReplacements.get(replacement.replacement().key().location());
     }
 
-    /** Whether the given id has at least one active v2 {@code MODIFY} patch. */
+    /** Whether the given id has at least one active v3 {@code MODIFY} patch. */
     public boolean isModified(ResourceLocation id) {
         return !patchesFor(id).isEmpty();
     }
 
     /**
-     * The v2 {@code MODIFY} patches targeting the given id, sorted by priority,
+     * The v3 {@code MODIFY} patches targeting the given id, sorted by priority,
      * provider mod id, then entryKey (stable application order).
      */
     public List<RolePatch> patchesFor(ResourceLocation id) {
@@ -1002,13 +939,13 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * The {@code MODIFY} patches enabled by the v2 config (fix-doc §13.1),
+     * The {@code MODIFY} patches enabled by the v3 config (fix-doc §13.1),
      * paired with their core entryId for conflict-winner resolution. Same
      * ordering as {@link #patchesFor}; disabled providers/entries are excluded.
      */
     public List<ConfiguredPatch> configuredPatchesFor(ResourceLocation id) {
         List<ConfiguredPatch> out = new ArrayList<>();
-        Set<String> conflicts = RoleConflictAnalyzer.conflictingV2ModifyEntryIds(id);
+        Set<String> conflicts = RoleConflictAnalyzer.conflictingModifyEntryIds(id);
         for (ManagedPatch mp : patches) {
             RolePatch patch = mp.patch();
             if (!patch.target().location().equals(id)) {
@@ -1040,23 +977,23 @@ public final class RoleExtensionRegistry {
 
     /** Whether any config-enabled {@code MODIFY} patch targets the id. */
     public boolean isActiveModified(ResourceLocation id) {
-        // Keep this aligned with the compiler: an unresolved v2-v2 conflict
+        // Keep this aligned with the compiler: an unresolved v3-v3 conflict
         // is excluded from the effective target overlay.
         return !configuredPatchesFor(id).isEmpty();
     }
 
-    /** Whether an active (config-enabled) v2 {@code REPLACE} owns the target. */
+    /** Whether an active (config-enabled) v3 {@code REPLACE} owns the target. */
     public boolean isActiveReplaced(ResourceLocation id) {
         return replacementFor(id) != null && isReplacementActive(id);
     }
 
-    /** Whether the effective v2 {@code REPLACE} for {@code target} is active (audit P2-1). */
+    /** Whether the effective v3 {@code REPLACE} for {@code target} is active (audit P2-1). */
     public boolean isReplacementActive(ResourceLocation target) {
         return effectiveReplacementFor(target) != null;
     }
 
     /**
-     * Whether {@code id} is the surfaced role of the effective compiled v2
+     * Whether {@code id} is the surfaced role of the effective compiled v3
      * {@code REPLACE}. A disabled or conflicted replacement leaves its raw id
      * (and the hidden target) visible in the effective view.
      */
@@ -1071,9 +1008,9 @@ public final class RoleExtensionRegistry {
         return false;
     }
 
-    /** Whether a v2 {@code ADD} role exists and its config gate is enabled. */
+    /** Whether a v3 {@code ADD} role exists and its config gate is enabled. */
     public boolean isAddedActive(ResourceLocation id) {
-        return managedRoles.containsKey(id)
+        return RolePackView.current().available(id) && managedRoles.containsKey(id)
                 && RoleExtensionConfigService.INSTANCE.gateFor(id.getNamespace(), id.toString())
                 == RoleExtensionConfigService.EntryGate.ENABLED;
     }
@@ -1100,7 +1037,7 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * The effective v2 {@code REPLACE} operations (audit P2-1): only the winner
+     * The effective v3 {@code REPLACE} operations (audit P2-1): only the winner
      * (or the single enabled candidate) per target surfaces in snapshots; an
      * unresolved multi-candidate conflict surfaces nothing.
      */
@@ -1109,7 +1046,7 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * The effective v2 {@code ALIAS} entries: config-enabled and not part of an
+     * The effective v3 {@code ALIAS} entries: config-enabled and not part of an
      * unresolved duplicate-source conflict (audit P0-3). Snapshot compilation
      * and diagnostics must only ever see this deterministic set.
      */
@@ -1130,7 +1067,7 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * Applies the active v2 {@code MODIFY} patches to a role, returning the
+     * Applies the active v3 {@code MODIFY} patches to a role, returning the
      * ORIGINAL object with its public spawn fields materialized and the folded
      * values registered in the overlay accessor (fix-doc §5.1).
      */
@@ -1139,7 +1076,7 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * Resolves an id through the v2 {@code ALIAS} chain to its canonical id, or
+     * Resolves an id through the v3 {@code ALIAS} chain to its canonical id, or
      * {@code null} if the id is not an alias source.
      */
     public @Nullable ResourceLocation resolveAlias(ResourceLocation id) {
@@ -1178,7 +1115,7 @@ public final class RoleExtensionRegistry {
         return aliases.stream().map(ManagedAlias::alias).toList();
     }
 
-    /** The set of provider mod ids that registered v2 entries. */
+    /** The set of provider mod ids that registered v3 entries. */
     public Set<String> getProviders() {
         Set<String> providers = new LinkedHashSet<>();
         for (ResourceLocation id : managedRoles.keySet()) {
@@ -1227,27 +1164,27 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * Shells every registered v2 declaration into the unified
+     * Shells every registered v3 declaration into the unified
      * {@link ManagedRoleEntry} shape (fix-doc §4.2), including the provider mod
-     * id captured at registration. Status reflects the live v2 config
+     * id captured at registration. Status reflects the live v3 config
      * (fix-doc §13.1): structural invalidity (dangling MODIFY/REPLACE target,
      * missing ALIAS destination) reports {@code INVALID} first, then the
      * global/provider/entry gate reports {@code ACTIVE}/{@code DISABLED}.
      */
-    public List<ManagedRoleEntry<?>> v2Entries() {
-        return v2Entries(knownRoleIds(), preExistingRoleIds());
+    public List<ManagedRoleEntry<?>> managedEntries() {
+        return managedEntries(knownRoleIds(), preExistingRoleIds());
     }
 
     /** Pure compile/client path: use the supplied raw catalog without initializing TMMRoles. */
-    public List<ManagedRoleEntry<?>> v2Entries(java.util.Collection<ResourceLocation> rawRoleIds) {
+    public List<ManagedRoleEntry<?>> managedEntries(java.util.Collection<ResourceLocation> rawRoleIds) {
         Set<ResourceLocation> preExisting = new HashSet<>(rawRoleIds);
         preExisting.addAll(managedRoles.keySet());
         Set<ResourceLocation> known = new HashSet<>(preExisting);
         known.addAll(compiledReplacements.keySet());
-        return v2Entries(known, preExisting);
+        return managedEntries(known, preExisting);
     }
 
-    private List<ManagedRoleEntry<?>> v2Entries(Set<ResourceLocation> known, Set<ResourceLocation> preExisting) {
+    private List<ManagedRoleEntry<?>> managedEntries(Set<ResourceLocation> known, Set<ResourceLocation> preExisting) {
         List<ManagedRoleEntry<?>> out = new ArrayList<>();
         for (ResourceLocation id : managedRoles.keySet()) {
             out.add(configured(
@@ -1258,7 +1195,7 @@ public final class RoleExtensionRegistry {
                     RoleKey.of(id),
                     PatchPriority.NORMAL,
                     managedRoles.get(id),
-                    "v2 ADD"));
+                    "v3 ADD"));
         }
         for (ManagedPatch mp : patches) {
             RolePatch patch = mp.patch();
@@ -1270,11 +1207,11 @@ public final class RoleExtensionRegistry {
                     patch.target(),
                     patch.priority(),
                     patch,
-                    "v2 MODIFY");
+                    "v3 MODIFY");
             ResourceLocation target = patch.target().location();
             if (!known.contains(target)) {
                 entry = entry.withStatus(EntryStatus.INVALID,
-                        "v2 MODIFY target " + target + " does not exist (provider " + mp.provider() + ")");
+                        "v3 MODIFY target " + target + " does not exist (provider " + mp.provider() + ")");
             }
             out.add(entry);
         }
@@ -1290,13 +1227,13 @@ public final class RoleExtensionRegistry {
                     replacement.target(),
                     PatchPriority.NORMAL,
                     replacement,
-                    "v2 REPLACE");
+                    "v3 REPLACE");
             if (!preExisting.contains(target)) {
                 entry = entry.withStatus(EntryStatus.INVALID,
-                        "v2 REPLACE target " + target + " does not exist (provider " + mr.provider() + ")");
+                        "v3 REPLACE target " + target + " does not exist (provider " + mr.provider() + ")");
             } else if (isAdded(target) && !isAddedActive(target)) {
                 entry = entry.withStatus(EntryStatus.DISABLED,
-                        "v2 REPLACE target " + target + " is a disabled ADD role");
+                        "v3 REPLACE target " + target + " is a disabled ADD role");
             } else {
                 long enabled = replacements.stream()
                         .filter(m -> m.replacement().target().location().equals(target))
@@ -1308,7 +1245,7 @@ public final class RoleExtensionRegistry {
                     String winner = RoleExtensionConfigService.INSTANCE.winnerFor(target, "replace");
                     if (winner == null || !winner.equals(entry.entryId())) {
                         entry = entry.withStatus(EntryStatus.CONFLICT,
-                                "v2 REPLACE target " + target + " is claimed by multiple declarations; "
+                                "v3 REPLACE target " + target + " is claimed by multiple declarations; "
                                         + "configure a <target>#replace winner");
                     }
                 }
@@ -1327,16 +1264,16 @@ public final class RoleExtensionRegistry {
                     alias.to(),
                     PatchPriority.NORMAL,
                     alias,
-                    "v2 ALIAS");
+                    "v3 ALIAS");
             if (aliasConflicts.contains(entryId)) {
                 entry = entry.withStatus(EntryStatus.CONFLICT,
-                        "v2 ALIAS source " + alias.from().location()
+                        "v3 ALIAS source " + alias.from().location()
                                 + " is claimed by multiple declarations; configure a conflict winner");
             } else if (!known.contains(alias.to().location())) {
                 // A missing `from` is legal (migrating a retired id); a missing
                 // destination can never resolve, so it is structurally invalid.
                 entry = entry.withStatus(EntryStatus.INVALID,
-                        "v2 ALIAS destination " + alias.to().location()
+                        "v3 ALIAS destination " + alias.to().location()
                                 + " does not exist (provider " + ma.provider() + ")");
             }
             out.add(entry);
@@ -1345,7 +1282,7 @@ public final class RoleExtensionRegistry {
     }
 
     /**
-     * Every role id the current process knows: v2 ADD roles, compiled v2
+     * Every role id the current process knows: v3 ADD roles, compiled v3
      * REPLACE surfaces, and the upstream {@code TMMRoles} registry (bootstrap-
      * safe for bare unit-test JVMs). Drives the INVALID diagnostics.
      */
@@ -1360,7 +1297,7 @@ public final class RoleExtensionRegistry {
         return known;
     }
 
-    /** Ids that must pre-exist for REPLACE: upstream roles + v2 ADD. */
+    /** Ids that must pre-exist for REPLACE: upstream roles + v3 ADD. */
     public Set<ResourceLocation> preExistingRoleIds() {
         Set<ResourceLocation> preExisting = new HashSet<>(managedRoles.keySet());
         try {
@@ -1371,7 +1308,7 @@ public final class RoleExtensionRegistry {
         return preExisting;
     }
 
-    /** Applies the live config gate to a v2 entry shell. */
+    /** Applies the live config gate to a v3 entry shell. */
     private static <T> ManagedRoleEntry<T> configured(String entryId, String providerId, String entryKey,
                                                       RoleOperation op, RoleKey target, PatchPriority priority,
                                                       T declaration, String baseMessage) {
@@ -1400,7 +1337,7 @@ public final class RoleExtensionRegistry {
         ResourceLocation target = replacement.target().location();
         ResourceLocation replacementId = replacement.replacement().key().location();
         switch (replacement.identity()) {
-            case KEEP_CANONICAL_ID, PRESERVE_TARGET_ID -> {
+            case KEEP_CANONICAL_ID -> {
                 if (!target.equals(replacementId)) {
                     throw new IllegalArgumentException(
                             "KEEP_CANONICAL_ID replacement must use the target id " + target
@@ -1461,7 +1398,7 @@ public final class RoleExtensionRegistry {
     private record ManagedPatch(String provider, RolePatch patch) {}
     private record ManagedReplacement(String provider, RoleReplacement replacement) {}
     private record ManagedAlias(String provider, RoleAlias alias) {}
-    public record RoleRelationLink(SRERole role, com.habitrain.core.api.role.v2.definition.RoleRelationProfile profile) {}
+    public record RoleRelationLink(SRERole role, com.habitrain.core.api.role.v3.definition.RoleRelationProfile profile) {}
 
     record RegistrationSnapshot(
             Map<ResourceLocation, SRERole> managedRoles,
@@ -1479,8 +1416,5 @@ public final class RoleExtensionRegistry {
             Set<String> requiredClientProviders,
             boolean frozen,
             boolean tmmAccessible,
-            @Nullable Map<ResourceLocation, SRERole> tmmRoles,
-            @Nullable List<SRERole> mafiaRoles,
-            @Nullable List<ComponentKey<? extends RoleComponent>> componentKeys,
-            @Nullable List<SparseRoleSlotKey<? extends AutoSyncedComponent>> sparseSlotKeys) {}
+            Map<ResourceLocation, Map<RoleReplacement, ManagedSRERole>> replacementCache) {}
 }

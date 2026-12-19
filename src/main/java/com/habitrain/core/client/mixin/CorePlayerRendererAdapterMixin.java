@@ -1,6 +1,5 @@
 package com.habitrain.core.client.mixin;
 
-import com.habitrain.core.client.drone.DroneOperatorEquipmentLayer;
 import com.habitrain.core.client.gui.SpatialInventoryController;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
@@ -20,11 +19,6 @@ public abstract class CorePlayerRendererAdapterMixin extends LivingEntityRendere
 
     protected CorePlayerRendererAdapterMixin(EntityRendererProvider.Context context, PlayerModel<AbstractClientPlayer> model, float shadowRadius) {
         super(context, model, shadowRadius);
-    }
-
-    @Inject(method = "<init>(Lnet/minecraft/client/renderer/entity/EntityRendererProvider$Context;Z)V", at = @At("TAIL"))
-    private void habitrain$addDroneOperatorLayer(EntityRendererProvider.Context context, boolean useSlimModel, CallbackInfo ci) {
-        this.addLayer(new DroneOperatorEquipmentLayer(this));
     }
 
     @Inject(method = "setupRotations(Lnet/minecraft/client/player/AbstractClientPlayer;Lcom/mojang/blaze3d/vertex/PoseStack;FFFF)V",

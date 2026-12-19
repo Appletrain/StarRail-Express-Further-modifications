@@ -1,6 +1,8 @@
 package com.habitrain.core.client.mixin;
 
 import com.habitrain.core.client.title.HabiReloadProgressAccess;
+import com.habitrain.core.client.title.HabiReloadTimings;
+import com.mojang.blaze3d.systems.RenderSystem;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
@@ -14,6 +16,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.List;
@@ -31,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public abstract class SimpleReloadInstanceMixin implements HabiReloadProgressAccess {
 
     @Shadow @Final protected CompletableFuture<Unit> allPreparations;
+    @Shadow protected CompletableFuture<?> allDone;
     @Shadow @Final Set<PreparableReloadListener> preparingListeners;
     @Shadow @Final private int listenerCount;
     @Shadow private int startedReloads;
@@ -40,6 +44,16 @@ public abstract class SimpleReloadInstanceMixin implements HabiReloadProgressAcc
 
     @Unique
     private List<PreparableReloadListener> habitrain$allListeners = List.of();
+
+    @Unique private HabiReloadTimings habitrain$timings;
+
+    @ModifyArg(method = "<init>", index = 2, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/server/packs/resources/SimpleReloadInstance$StateFactory;create(Lnet/minecraft/server/packs/resources/PreparableReloadListener$PreparationBarrier;Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/server/packs/resources/PreparableReloadListener;Ljava/util/concurrent/Executor;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;"))
+    private PreparableReloadListener habitrain$timeListener(PreparableReloadListener listener) {
+        if (!HabiReloadTimings.ENABLED || !RenderSystem.isOnRenderThread()) return listener;
+        if (habitrain$timings == null) habitrain$timings = new HabiReloadTimings();
+        return habitrain$timings.trace(listener);
+    }
 
     @Inject(method = "<init>", at = @At("TAIL"))
     private void habitrain$captureListeners(
@@ -51,6 +65,7 @@ public abstract class SimpleReloadInstanceMixin implements HabiReloadProgressAcc
             CompletableFuture<Unit> initialTask,
             CallbackInfo ci) {
         this.habitrain$allListeners = listeners == null ? List.of() : List.copyOf(listeners);
+        if (habitrain$timings != null) habitrain$timings.observe(allDone);
     }
 
     @Override

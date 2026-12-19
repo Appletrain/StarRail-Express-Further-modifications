@@ -1,7 +1,11 @@
 package com.habitrain.core.role.snapshot;
 
-import com.habitrain.core.api.role.v2.RoleSnapshot;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
 import com.habitrain.core.role.extension.RoleRuntimeOverlayApplier;
+import com.habitrain.core.role.config.RoleManifestService;
+import io.wifi.starrailexpress.api.registry.RolePacks;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -9,9 +13,9 @@ import org.slf4j.LoggerFactory;
 /**
  * Holds the compiled role snapshots and drives {@code NEXT_ROUND} activation.
  *
- * <p>Three slots: {@code lobby} (the prepared snapshot for the next round),
- * {@code round} (the snapshot fixed at round start — never changed mid-round) and
- * {@code pending} (a snapshot queued from a mid-round config change). {@link #current()}
+ * <p>Four slots: {@code lobby} prepares the next round, {@code round} is fixed at start,
+ * {@code settlement} retains the ended round and {@code pending} holds a queued
+ * configuration change. {@link #current()}
  * returns the round snapshot while a round is live, the just-ended settlement
  * snapshot until pending is promoted, otherwise the lobby snapshot.
  * {@link #lastEnded()} exposes the settlement slot for settlement readers.
@@ -29,6 +33,7 @@ public final class RoleSnapshotManager {
     /** Held after {@link #endRound()} so settlement still reads the ended catalog. */
     private volatile @Nullable RoleSnapshot settlement;
     private boolean activatePendingScheduled;
+    private volatile long catalogRevision;
 
     private RoleSnapshotManager() {}
 
@@ -38,21 +43,36 @@ public final class RoleSnapshotManager {
             queuePending(snapshot);
             return;
         }
+        RoleRuntimeOverlayApplier.activate(snapshot);
+        RoleSnapshotArchive.INSTANCE.put(snapshot);
+        this.catalogRevision = RolePacks.revision();
         this.lobby = snapshot;
         this.pending = null;
-        RoleSnapshotArchive.INSTANCE.put(snapshot);
-        RoleRuntimeOverlayApplier.activate(snapshot);
         LOGGER.info("Lobby snapshot set: {}", snapshot.id());
+    }
+
+    public long catalogRevision() { return catalogRevision; }
+
+    public void sendSnapshot(ServerPlayer player, CustomPacketPayload payload) {
+        RolePacks.sendSnapshot(player, payload);
+    }
+
+    /** When retrying an uncommitted pack, compile against that candidate, never the old lobby. */
+    public boolean retryCatalogIfPending() {
+        if (round != null || settlement != null || !RolePacks.hasPending()) return false;
+        RolePacks.promote();
+        return true;
     }
 
     /** Fixes the round snapshot from the current lobby (called at round start). */
     public synchronized void beginRound() {
+        if (round != null) return;
         activatePendingScheduled = false;
-        activatePending();
+        boolean promoted = promoteBoundary();
         this.settlement = null;
         this.round = lobby;
-        com.habitrain.core.role.config.RoleManifestService.clearRoundManifest();
-        RoleRuntimeOverlayApplier.activate(round);
+        if (promoted) RoleManifestService.clearRoundManifest();
+        RoleManifestService.freezeRoundManifestIfNeeded();
         LOGGER.info("Round snapshot fixed: {}", round == null ? "none" : round.id());
     }
 
@@ -67,13 +87,30 @@ public final class RoleSnapshotManager {
 
     /** Promotes the pending snapshot to the lobby (called at the next round boundary). */
     public synchronized void activatePending() {
+        promoteBoundary();
+    }
+
+    private boolean promoteBoundary() {
+        if (round != null) return false;
+        var previous = settlement;
         this.settlement = null;
-        com.habitrain.core.role.config.RoleManifestService.clearRoundManifest();
-        if (pending != null) {
-            this.lobby = pending;
-            this.pending = null;
-            RoleRuntimeOverlayApplier.activate(lobby);
-            LOGGER.info("Pending snapshot activated as lobby: {}", lobby.id());
+        try {
+            if (RolePacks.hasPending()) {
+                // The candidate rebuild includes the latest config. Never activate a
+                // pending snapshot compiled against the previous native catalog first.
+                if (!RolePacks.promoteForBoundary()) {
+                    settlement = previous;
+                    return false;
+                }
+            } else if (pending != null) {
+                setLobby(pending);
+            }
+            RoleManifestService.clearRoundManifest();
+            return true;
+        } catch (RuntimeException failure) {
+            settlement = previous;
+            LOGGER.error("Keeping the previous lobby after role activation failure", failure);
+            return false;
         }
     }
 
@@ -94,8 +131,7 @@ public final class RoleSnapshotManager {
             return false;
         }
         activatePendingScheduled = false;
-        activatePending();
-        return true;
+        return promoteBoundary();
     }
 
     /** Clears the round snapshot (called at round end). */
@@ -136,6 +172,7 @@ public final class RoleSnapshotManager {
     /** Clears every slot. Used by unit tests so a leftover lobby cannot leak. */
     public synchronized void clear() {
         this.lobby = null;
+        this.catalogRevision = 0;
         this.round = null;
         this.pending = null;
         this.settlement = null;

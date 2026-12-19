@@ -1,8 +1,8 @@
 package com.habitrain.core.client.role;
 
-import com.habitrain.core.api.role.v2.client.RoleScreenKind;
-import com.habitrain.core.api.role.v2.client.RoleScreenOption;
-import com.habitrain.core.api.role.v2.client.RoleScreenResult;
+import com.habitrain.core.api.role.v3.client.RoleScreenKind;
+import com.habitrain.core.api.role.v3.client.RoleScreenOption;
+import com.habitrain.core.api.role.v3.client.RoleScreenResult;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.GuiGeo;
 import com.habitrain.core.client.gui.NocturnalMotion;
@@ -46,7 +46,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
- * 「星夜快车 · 乘务调度卷宗」风格化的 Role v2 通用单选/列表/确认弹窗（无翻页按钮，连续滚轮与键盘无障碍操作，
+ * 「星夜快车 · 乘务调度卷宗」风格化的 Role v3 通用单选/列表/确认弹窗（无翻页按钮，连续滚轮与键盘无障碍操作，
  * 搭载 {@link NocturnalMotion.PanelTransition} 28ms 错峰入场与 135ms 利落收合过渡）。
  */
 @Environment(EnvType.CLIENT)

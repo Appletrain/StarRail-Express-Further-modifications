@@ -4,18 +4,18 @@ import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
 
 import io.wifi.starrailexpress.game.GameConstants;
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.api.role.v2.RoleChangeApi;
-import com.habitrain.core.api.role.v2.RoleChangeCause;
-import com.habitrain.core.api.role.v2.RoleChangeResult;
-import com.habitrain.core.api.role.v2.RoleExtensionRegistrar;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.behavior.Decision;
-import com.habitrain.core.api.role.v2.behavior.RoleCombatHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleHookContext;
-import com.habitrain.core.api.role.v2.behavior.RoleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleLifecycleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleMeetingHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleInteractionHooks;
+import com.habitrain.core.api.role.v3.RoleChangeApi;
+import com.habitrain.core.api.role.v3.RoleChangeCause;
+import com.habitrain.core.api.role.v3.RoleChangeResult;
+import com.habitrain.core.api.role.v3.RoleBindings;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.behavior.Decision;
+import com.habitrain.core.api.role.v3.behavior.RoleCombatHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleHookContext;
+import com.habitrain.core.api.role.v3.behavior.RoleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleLifecycleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleMeetingHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleInteractionHooks;
 import com.habitrain.core.game.sre.role.shop.SnakeFruitService;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -39,8 +39,8 @@ import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * v2 managed hooks for habitrain_core's own roles. Registered through the
- * provider-scoped {@link RoleExtensionRegistrar} handed to
+ * v3 managed hooks for habitrain_core's own roles. Registered through the
+ * provider-scoped {@link RoleBindings} handed to
  * {@link com.habitrain.core.role.extension.CoreRoleExtensionProvider} (audit
  * P1-1: no process-global write path), so the central dispatcher owns the
  * global listeners and the provider transaction owns identity/rollback;
@@ -51,7 +51,7 @@ public final class HabiRoleHooks {
 
     private HabiRoleHooks() {}
 
-    public static void registerWith(RoleExtensionRegistrar registrar) {
+    public static void registerWith(RoleBindings registrar) {
         if (registrar == null) {
             throw new IllegalArgumentException("registrar must not be null");
         }

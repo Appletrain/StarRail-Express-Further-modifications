@@ -1,9 +1,9 @@
 package com.habitrain.core.role.snapshot;
 
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;

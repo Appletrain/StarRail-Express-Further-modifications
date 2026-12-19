@@ -1,8 +1,8 @@
 package com.habitrain.core.role.behavior;
 
-import com.habitrain.core.api.role.v2.behavior.Decision;
-import com.habitrain.core.api.role.v2.behavior.WinPatch;
-import com.habitrain.core.api.role.v2.behavior.WinPatchOp;
+import com.habitrain.core.api.role.v3.behavior.Decision;
+import com.habitrain.core.api.role.v3.behavior.WinPatch;
+import com.habitrain.core.api.role.v3.behavior.WinPatchOp;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

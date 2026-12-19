@@ -33,7 +33,7 @@ import static com.habitrain.core.scene.client.replay.ReplayPalette.*;
  * fallback for unknown/third-party roles and items.
  *
  * <p>Covers SRE core, habitrain_core (Seven Sins, Recon Drone, Idiot, Doll Tailor, Mime Killer,
- * Flower Girl, Swift Wind, Role API v2), {@code noellesroles}, {@code stupid_express},
+ * Flower Girl, Swift Wind, Role API v3), {@code noellesroles}, {@code stupid_express},
  * {@code harpymodloader}, and {@code tacz}. Any unmatched skill/item automatically triggers the
  * 3-layer Star-Night Brass astrolabe fallback + {@link ReplaySkillFallbackHud} tactical toast.</p>
  */

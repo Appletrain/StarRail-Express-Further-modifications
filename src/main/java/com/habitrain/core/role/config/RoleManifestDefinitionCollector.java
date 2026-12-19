@@ -1,25 +1,27 @@
 package com.habitrain.core.role.config;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.action.RoleActionApi;
-import com.habitrain.core.api.role.v2.action.RoleActionSpec;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityApi;
-import com.habitrain.core.api.role.v2.capability.RoleChatPolicy;
-import com.habitrain.core.api.role.v2.capability.RoleVoicePolicy;
-import com.habitrain.core.api.role.v2.definition.RoleAlias;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
-import com.habitrain.core.api.role.v2.definition.RoleReplacement;
-import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
-import com.habitrain.core.api.role.v2.state.RoleStateApi;
-import com.habitrain.core.api.role.v2.state.RoleStateSpec;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.action.RoleActionApi;
+import com.habitrain.core.api.role.v3.action.RoleActionSpec;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityApi;
+import com.habitrain.core.api.role.v3.capability.RoleChatPolicy;
+import com.habitrain.core.api.role.v3.capability.RoleVoicePolicy;
+import com.habitrain.core.api.role.v3.definition.RoleAlias;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
+import com.habitrain.core.api.role.v3.definition.RoleReplacement;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
+import com.habitrain.core.api.role.v3.state.RoleStateApi;
+import com.habitrain.core.api.role.v3.state.RoleStateSpec;
 import com.habitrain.core.role.behavior.RoleHookRegistry;
 import com.habitrain.core.role.extension.ManagedRoleEntry;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
+import net.fabricmc.loader.api.FabricLoader;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /**
  * Collects the canonical rows behind the §14.2 definition hash (audit P1-4).
@@ -53,7 +55,7 @@ final class RoleManifestDefinitionCollector {
 
     static List<String> canonicalRows() {
         List<String> rows = new ArrayList<>();
-        for (ManagedRoleEntry<?> entry : RoleExtensionRegistry.INSTANCE.v2Entries(java.util.Set.of())) {
+        for (ManagedRoleEntry<?> entry : RoleExtensionRegistry.INSTANCE.managedEntries(java.util.Set.of())) {
             rows.add(entryRow(entry));
         }
         for (var byRole : RoleHookRegistry.INSTANCE.entryView().values()) {
@@ -74,9 +76,9 @@ final class RoleManifestDefinitionCollector {
         }
         for (RoleStateSpec<?> spec : RoleStateApi.instance().specs()) {
             rows.add("state=" + spec.id() + ":" + spec.role() + ":" + spec.scope() + ":"
-                    + spec.persistence() + ":" + spec.sync() + ":" + spec.resetOn() + ":"
+                    + spec.persistence() + ":" + spec.sync() + ":" + spec.resetOn().stream().map(Enum::name).sorted().toList() + ":"
                     + spec.dataVersion() + ":" + spec.maxSerializedBytes() + ":"
-                    + spec.type().getName());
+                    + stateTypeName(spec.type(), RoleManifestDefinitionCollector::intermediaryName));
         }
         for (RoleVoicePolicy policy : RoleCapabilityApi.instance().voices()) {
             rows.add("voice=" + policy.id() + ":" + policy.role() + ":"
@@ -89,6 +91,27 @@ final class RoleManifestDefinitionCollector {
                     + policy.muteSend() + ":" + policy.muteReceive());
         }
         return rows;
+    }
+
+    // Keep the shipped v4 spelling even when the peer runs in Loom's named namespace.
+    // Fabric maps binary class names, not the array descriptors returned by Class.getName().
+    static String stateTypeName(Class<?> type, UnaryOperator<String> toIntermediary) {
+        Class<?> element = type;
+        int dimensions = 0;
+        while (element.isArray()) {
+            element = element.componentType();
+            dimensions++;
+        }
+        String name = element.getName();
+        if (!name.startsWith("net.minecraft.")) return type.getName();
+        String mapped = toIntermediary.apply(name);
+        return dimensions == 0 ? mapped : "[".repeat(dimensions) + "L" + mapped + ";";
+    }
+
+    private static String intermediaryName(String name) {
+        var resolver = FabricLoader.getInstance().getMappingResolver();
+        return "intermediary".equals(resolver.getCurrentRuntimeNamespace())
+                ? name : resolver.unmapClassName("intermediary", name);
     }
 
     private static String entryRow(ManagedRoleEntry<?> entry) {
@@ -280,7 +303,7 @@ final class RoleManifestDefinitionCollector {
                 var definition = spec.definition();
                 ids.add(definition.id() + ":" + definition.nameKey() + ":"
                         + definition.cooldownTicks() + ":" + definition.maxCharges() + ":" + definition.continuous()
-                        + ":" + definition.holdIntervalTicks() + ":" + definition.noCastCCA() + ":" + definition.announceInfo()
+                        + ":" + definition.holdIntervalTicks() + ":" + definition.noCastCCA() + ":" + definition.announcementMode()
                         + ":" + definition.toggleable() + ":" + definition.shifted() + ":" + definition.modeSwitch()
                         + ":" + definition.showOnHud() + ":" + definition.withTarget());
             } else if (spec.id() != null) {
@@ -319,7 +342,7 @@ final class RoleManifestDefinitionCollector {
         return value.toString();
     }
 
-    private static String relationDescriptor(com.habitrain.core.api.role.v2.definition.RoleRelationProfile rel) {
+    private static String relationDescriptor(com.habitrain.core.api.role.v3.definition.RoleRelationProfile rel) {
         if (rel == null) {
             return "none";
         }

@@ -1,10 +1,11 @@
 package com.habitrain.core.role.extension;
+import com.habitrain.core.api.role.v3.RoleBindings;
 
 import io.wifi.starrailexpress.contract.match.GameLifecycleEvents.FinalizationScope;
 import com.habitrain.core.api.*;
-import com.habitrain.core.api.role.v2.*;
-import com.habitrain.core.api.role.v2.action.*;
-import com.habitrain.core.api.role.v2.behavior.*;
+import com.habitrain.core.api.role.v3.*;
+import com.habitrain.core.api.role.v3.action.*;
+import com.habitrain.core.api.role.v3.behavior.*;
 import com.habitrain.core.game.sre.match.MatchEventBridge;
 import com.habitrain.core.game.sre.match.ServerMatchContext;
 import com.habitrain.core.game.sre.match.SingleMatchGate;
@@ -75,7 +76,7 @@ class ApiRuntimeRegressionTest {
         assertNull(requests.get(2).target());
     }
     @BeforeEach void prepare() {
-        registrySnapshot = RoleExtensionRegistry.INSTANCE.snapshotForTransaction(false);
+        registrySnapshot = RoleExtensionRegistry.INSTANCE.snapshotForTransaction();
         actions = (RoleActionServiceImpl) RoleActionApi.instance();
         actions.clear(true);
         RoleHookRegistry.INSTANCE.clear();
@@ -100,14 +101,14 @@ class ApiRuntimeRegressionTest {
 
     @ParameterizedTest @EnumSource(RoleActionDirection.class)
     void publicRegistrationRealCompilerAndBothNetworkDirectionsKeepRoundGates(RoleActionDirection direction) throws Exception {
-        var tx = RoleExtensionRegistry.INSTANCE.begin(PROVIDER);
-        RoleExtensionRegistrar registrar = new ScopedRoleExtensionRegistrar(tx);
+        var tx = RoleTestBindings.begin(PROVIDER);
+        RoleBindings registrar = new ScopedRoleBindings(tx);
         var id = ResourceLocation.parse(PROVIDER + ":action");
         AtomicInteger handled = new AtomicInteger();
         registrar.action(RoleActionSpec.of(id).role(ROLE).direction(direction).ratePerSecond(100)
                 .handler(ctx -> { handled.incrementAndGet(); return RoleActionResult.success(); }).build());
         registrar.hooks(ROLE, RoleHooks.builder().lifecycle(new RoleLifecycleHooks() {}).build());
-        tx.commit();
+        RoleTestBindings.commit(tx);
         ServerPlayer player = allocate(ServerPlayer.class);
         player.setUUID(UUID.randomUUID());
         actions.setCurrentRoleLookup(p -> ROLE);
@@ -557,12 +558,12 @@ class ApiRuntimeRegressionTest {
 
     private static String definitionHash(ItemStack item) throws Exception {
         var key = RoleKey.of("audit_provider", "hash_template");
-        var definition = com.habitrain.core.api.role.v2.definition.RoleDefinition.builder(key)
-                .presentation(com.habitrain.core.api.role.v2.definition.RolePresentation.builder().build())
-                .faction(com.habitrain.core.api.role.v2.definition.RoleFactionProfile.builder().innocent().build())
-                .spawn(com.habitrain.core.api.role.v2.definition.RoleSpawnProfile.builder().build())
-                .compatibility(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.builder().build())
-                .inventory(com.habitrain.core.api.role.v2.definition.RoleInventoryProfile.builder().item(item).build())
+        var definition = com.habitrain.core.api.role.v3.definition.RoleDefinition.builder(key)
+                .presentation(com.habitrain.core.api.role.v3.definition.RolePresentation.builder().build())
+                .faction(com.habitrain.core.api.role.v3.definition.RoleFactionProfile.builder().innocent().build())
+                .spawn(com.habitrain.core.api.role.v3.definition.RoleSpawnProfile.builder().build())
+                .compatibility(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.builder().build())
+                .inventory(com.habitrain.core.api.role.v3.definition.RoleInventoryProfile.builder().item(item).build())
                 .maxSprintTime(20).build();
         var managedField = RoleExtensionRegistry.class.getDeclaredField("managedRoles");
         managedField.setAccessible(true);

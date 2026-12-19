@@ -1,0 +1,10 @@
+{
+  "theme": {
+    "primary_color": "#C83296"
+  },
+  "localization": {
+    "name_key": "role.habitrain_core.sin_lust.name",
+    "intro_key": "role.habitrain_core.sin_lust.intro",
+    "announcement_key": "announcement.sre.role.habitrain_core.sin_lust"
+  }
+}

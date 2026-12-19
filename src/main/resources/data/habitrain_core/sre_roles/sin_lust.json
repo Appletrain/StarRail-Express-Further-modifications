@@ -1,0 +1,34 @@
+{
+  "faction": "starrailexpress:loose_end",
+  "spawn": {
+    "min_players": 24,
+    "max_count": 1
+  },
+  "skills": [
+    {
+      "slot": "primary_g",
+      "handler": "habitrain_core:sin_lust_coin_gift",
+      "cooldown_ticks": 1800,
+      "initial_charges": -1,
+      "show_on_hud": true
+    }
+  ],
+  "components": {
+    "starrailexpress:shop_catalog": {
+      "entries": [
+        {
+          "item": "minecraft:blaze_powder",
+          "cost": 100
+        },
+        {
+          "item": "noellesroles:hallucination_bottle",
+          "cost": 350
+        },
+        {
+          "item": "minecraft:potion",
+          "cost": 150
+        }
+      ]
+    }
+  }
+}

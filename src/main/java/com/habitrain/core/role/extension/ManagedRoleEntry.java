@@ -1,9 +1,9 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
 
-/** A registered v2 declaration and its compiled diagnostic status. */
+/** A registered v3 declaration and its compiled diagnostic status. */
 public record ManagedRoleEntry<T>(
         String entryId,
         String providerId,

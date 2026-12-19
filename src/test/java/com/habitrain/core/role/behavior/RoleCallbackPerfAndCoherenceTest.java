@@ -1,13 +1,15 @@
 package com.habitrain.core.role.behavior;
 
-import com.habitrain.core.api.role.v2.HookPerfEntry;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.behavior.RoleHookContext;
-import com.habitrain.core.api.role.v2.behavior.RoleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleLifecycleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleScope;
-import com.habitrain.core.api.role.v2.behavior.RoleTickHooks;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
+import com.habitrain.core.role.extension.RoleTestBindings;
+
+import com.habitrain.core.api.role.v3.HookPerfEntry;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.behavior.RoleHookContext;
+import com.habitrain.core.api.role.v3.behavior.RoleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleLifecycleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleScope;
+import com.habitrain.core.api.role.v3.behavior.RoleTickHooks;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
 import com.habitrain.core.role.diag.RoleDiagnosticsCommands;
 import io.wifi.starrailexpress.util.CollisionRuntimeCache;
 import net.minecraft.server.MinecraftServer;
@@ -113,13 +115,13 @@ class RoleCallbackPerfAndCoherenceTest {
         AtomicInteger callsA = new AtomicInteger();
         AtomicInteger callsB = new AtomicInteger();
 
-        RoleHookRegistry.INSTANCE.register(ROLE_A, RoleScope.HOLDER, "habitrain_core", "fast_hook",
+        RoleTestBindings.hook(ROLE_A, RoleScope.HOLDER, "habitrain_core", "fast_hook",
                 PatchPriority.NORMAL, RoleHooks.builder().lifecycle(new RoleLifecycleHooks() {
                     @Override public void onAssigned(ServerPlayer player, RoleHookContext ctx) {
                         callsA.incrementAndGet();
                     }
                 }).build());
-        RoleHookRegistry.INSTANCE.register(ROLE_B, RoleScope.HOLDER, "habitrain_core", "heavier_hook",
+        RoleTestBindings.hook(ROLE_B, RoleScope.HOLDER, "habitrain_core", "heavier_hook",
                 PatchPriority.NORMAL, RoleHooks.builder().lifecycle(new RoleLifecycleHooks() {
                     @Override public void onAssigned(ServerPlayer player, RoleHookContext ctx) {
                         callsB.incrementAndGet();
@@ -169,14 +171,14 @@ class RoleCallbackPerfAndCoherenceTest {
             }
         });
 
-        RoleHookRegistry.INSTANCE.register(ROLE_A, RoleScope.HOLDER, "habitrain_core", "every_tick",
+        RoleTestBindings.hook(ROLE_A, RoleScope.HOLDER, "habitrain_core", "every_tick",
                 PatchPriority.NORMAL, RoleHooks.builder().tick(new RoleTickHooks() {
                     @Override public int tickInterval() { return 1; }
                     @Override public void onServerTick(MinecraftServer server, RoleHookContext ctx) {
                         everyTickHits.incrementAndGet();
                     }
                 }).build());
-        RoleHookRegistry.INSTANCE.register(ROLE_B, RoleScope.HOLDER, "habitrain_core", "every_5_ticks",
+        RoleTestBindings.hook(ROLE_B, RoleScope.HOLDER, "habitrain_core", "every_5_ticks",
                 PatchPriority.NORMAL, RoleHooks.builder().tick(new RoleTickHooks() {
                     @Override public int tickInterval() { return 5; }
                     @Override public void onServerTick(MinecraftServer server, RoleHookContext ctx) {

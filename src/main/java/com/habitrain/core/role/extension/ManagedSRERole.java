@@ -1,17 +1,17 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.book.RoleBookContent;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RoleEconomyProfile;
-import com.habitrain.core.api.role.v2.definition.RoleFactionProfile;
-import com.habitrain.core.api.role.v2.definition.RoleInventoryProfile;
-import com.habitrain.core.api.role.v2.definition.RolePresentation;
-import com.habitrain.core.api.role.v2.definition.RoleRelationProfile;
-import com.habitrain.core.api.role.v2.definition.RoleSpawnProfile;
-import com.habitrain.core.api.role.v2.definition.RoleVisibilityProfile;
-import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
+import com.habitrain.core.api.role.v3.book.RoleBookContent;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RoleEconomyProfile;
+import com.habitrain.core.api.role.v3.definition.RoleFactionProfile;
+import com.habitrain.core.api.role.v3.definition.RoleInventoryProfile;
+import com.habitrain.core.api.role.v3.definition.RolePresentation;
+import com.habitrain.core.api.role.v3.definition.RoleRelationProfile;
+import com.habitrain.core.api.role.v3.definition.RoleSpawnProfile;
+import com.habitrain.core.api.role.v3.definition.RoleVisibilityProfile;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
 import io.wifi.starrailexpress.api.NormalRole;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.util.ShopEntry;
@@ -24,7 +24,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.List;
 
 /**
- * Generic, data-driven {@code SRERole} produced by the v2 {@code ADD} model.
+ * Generic, data-driven {@code SRERole} produced by the v3 {@code ADD} model.
  *
  * <p>A {@code ManagedSRERole} is compiled from a declarative {@link RoleDefinition}
  * so ordinary providers no longer subclass {@code NormalRole} or override

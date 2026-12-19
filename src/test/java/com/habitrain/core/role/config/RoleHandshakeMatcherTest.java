@@ -1,8 +1,8 @@
 package com.habitrain.core.role.config;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 import com.habitrain.core.role.extension.EntryStatus;
 import com.habitrain.core.role.extension.ManagedRoleEntry;
 import com.habitrain.core.role.extension.RoleOperation;

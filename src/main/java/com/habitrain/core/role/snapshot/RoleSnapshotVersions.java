@@ -1,11 +1,11 @@
 package com.habitrain.core.role.snapshot;
 
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
 
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Monotonic generations for published v2 role snapshots.
+ * Monotonic generations for published v3 role snapshots.
  *
  * <p>Every published compile ({@code publishSnapshotAfterRebuild}) consumes a
  * unique id so mid-round hot-reloads cannot overwrite an archived round in

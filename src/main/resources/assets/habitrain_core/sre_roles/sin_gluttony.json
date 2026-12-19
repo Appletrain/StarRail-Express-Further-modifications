@@ -1,0 +1,10 @@
+{
+  "theme": {
+    "primary_color": "#8C5A32"
+  },
+  "localization": {
+    "name_key": "role.habitrain_core.sin_gluttony.name",
+    "intro_key": "role.habitrain_core.sin_gluttony.intro",
+    "announcement_key": "announcement.sre.role.habitrain_core.sin_gluttony"
+  }
+}

@@ -30,36 +30,35 @@ class DroneClientMixinContractTest {
     private static final List<String> DRONE_AND_PROP_CLIENT_MIXINS = List.of(
             "CoreCameraAdapterMixin",
             "CoreGameRendererAdapterMixin",
-            "DroneInputConstantsMixin",
-            "DroneInputMixin",
             "CoreKeyboardHandlerAdapterMixin",
-            "DroneKeyMappingMixin",
             "CoreClientInputAndScreenAdapterMixin",
             "CoreMouseHandlerAdapterMixin",
-            "CoreEntityAdapterMixin",
             "CorePlayerModelAdapterMixin",
             "CorePlayerRendererAdapterMixin",
-            "DroneHeldItemLayerMixin",
-            "DroneItemRendererMixin",
             "CoreItemInHandRendererAdapterMixin"
     );
 
     private static final List<String> UNIFIED_SERVER_MIXINS = List.of(
             "CoreServerPlayerAdapterMixin",
-            "CoreAbstractContainerMenuAdapterMixin",
-            "DroneBatteryInventoryMixin",
-            "CoreServerGamePacketListenerImplAdapterMixin",
             "CoreLivingEntityAdapterMixin"
     );
 
     @Test
     void droneAndRolePropClientMixinsAreRegisteredAndResolveAllTargetsAndShadows() throws Exception {
         verifyMixinGroup("habitrain_core.client.mixins.json", "client", DRONE_AND_PROP_CLIENT_MIXINS);
+        verifyMixinGroup("starrailexpress.mixins.json", "client", List.of("client.RawKeyboardMixin",
+                "client.SreKeybindAdapterMixin", "client.PlayerHeldItemLayerMixin", "client.ItemModelMixin",
+                "client.EntityInteractionMixin", "entity.player.LocalPlayerMixin",
+                "client.CameraPositionMixin", "client.EntityViewMixin", "client.ItemInHandRendererMixin",
+                "client.MinecraftClientMixin", "client.GameRendererMixin",
+                "input.KeyboardHandlerMixin", "input.MouseHandlerMixin"));
     }
 
     @Test
     void unifiedServerBoundLockAndPropMixinsAreRegisteredAndResolveAllTargetsAndInvokePoints() throws Exception {
         verifyMixinGroup("habitrain_core.mixins.json", "mixins", UNIFIED_SERVER_MIXINS);
+        verifyMixinGroup("starrailexpress.mixins.json", "mixins", List.of("entity.player.PlayerInventoryRulesMixin",
+                "inventory.ContainerClickMixin", "item.BundleItemMixin"));
 
         // Explicitly verify ShortShotgunItem#releaseUsing contains the exact Level.playSound INVOKE target
         ClassNode shotgunClass = readClass("org/agmas/noellesroles/content/item/ShortShotgunItem");
@@ -144,7 +143,7 @@ class DroneClientMixinContractTest {
 
         for (String name : expectedMixins) {
             assertTrue(configured.contains(name), "Missing from " + configResource + ": " + name);
-            ClassNode mixin = readClass(pkg + "/" + name);
+            ClassNode mixin = readClass(pkg + "/" + name.replace('.', '/'));
             List<String> targets = extractTargets(mixin);
             assertFalse(targets.isEmpty(), "No @Mixin target on " + name);
 

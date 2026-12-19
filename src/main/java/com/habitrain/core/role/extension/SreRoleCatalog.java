@@ -1,17 +1,16 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.MechanicIds;
+import com.habitrain.core.api.role.v3.MechanicIds;
 import io.wifi.starrailexpress.contract.match.PlayerRuleEvents;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.SkillTargetGuardApi;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
-import com.habitrain.core.api.role.v2.client.RoleSkinKind;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.SkillTargetGuardApi;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
+import com.habitrain.core.api.role.v3.client.RoleSkinKind;
 import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.habitrain.core.internal.FailurePolicy;
 import com.habitrain.core.role.client.RoleClientExtensionRegistry;
-import com.habitrain.core.role.legacy.LegacyRoleScan;
 import com.habitrain.core.role.state.RuntimeRoleServer;
 import io.wifi.starrailexpress.api.RoleCatalog;
 import io.wifi.starrailexpress.api.SRERole;
@@ -25,7 +24,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import org.agmas.harpymodloader.commands.RoleCountManager;
+import io.wifi.starrailexpress.api.role.RoleRuntime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,11 +38,7 @@ abstract class SreRoleCatalog implements RoleCatalog {
 
     public static void install() {
         RoleCatalogBridgeSpi.installBridge((RoleExtensionServiceImpl)
-                com.habitrain.core.api.role.v2.RoleExtensionApi.instance());
-        // Initializers that ran before Core could not report their registrations to the listener.
-        TMMRoles.ROLES.forEach((id, role) -> {
-            if (!role.registeredNatively()) LegacyRoleScan.INSTANCE.record(id, "pre-bootstrap");
-        });
+                com.habitrain.core.api.role.v3.RoleExtensionApi.instance());
         PlayerRuleEvents.ALLOW_TARGET.register((actor, target, interaction) -> {
             var role = SREGameWorldComponent.KEY.get(target.level()).getRole(target);
             return role == null || !MechanicIds.isImmune(target, role.identifier(), switch (interaction) {
@@ -57,22 +52,6 @@ abstract class SreRoleCatalog implements RoleCatalog {
                     : SkillTargetGuardApi.isServerTargetBlocked(ctx.actor(), ctx.targetUuid());
             return blocked ? new TargetVerdict.Blocked(null) : TargetVerdict.ALLOWED;
         });
-    }
-
-    @Override public boolean allowNativeRole(ResourceLocation roleId) {
-        return !ConfigManager.getInstance().blocksLegacyRoleNamespace(roleId.getNamespace());
-    }
-
-    @Override public boolean onLegacyRoleRegisterAttempt(ResourceLocation roleId) {
-        if (roleId != null && !allowNativeRole(roleId)) return false;
-        String source = StackWalker.getInstance().walk(stream -> stream
-                .filter(frame -> !frame.getClassName().equals(SreRoleCatalog.class.getName()))
-                .filter(frame -> !frame.getClassName().equals(RoleExtensionServiceImpl.class.getName()))
-                .filter(frame -> !frame.getClassName().equals(TMMRoles.class.getName())
-                        || "<clinit>".equals(frame.getMethodName()))
-                .findFirst().map(StackWalker.StackFrame::getClassName).orElse("unknown"));
-        LegacyRoleScan.INSTANCE.record(roleId, source);
-        return true;
     }
 
     @Override public Component displayName(SRERole role) {
@@ -131,7 +110,7 @@ abstract class SreRoleCatalog implements RoleCatalog {
     @Override public List<ShopEntry> resolvedShop(ResourceLocation roleId, List<ShopEntry> base) {
         if (roleId == null) return base;
         SRERole raw = TMMRoles.getRole(roleId);
-        SRERole role = SreRoleResolver.resolveV2(roleId, raw);
+        SRERole role = SreRoleResolver.resolveManaged(roleId, raw);
         if (role == null) role = raw;
         if (role == null) return base;
         if (role != raw) {
@@ -163,7 +142,7 @@ abstract class SreRoleCatalog implements RoleCatalog {
     }
 
     @Override public ResourceLocation canonicalizeRoleId(ResourceLocation roleId) {
-        var effective = SreRoleResolver.resolveV2(roleId);
+        var effective = SreRoleResolver.resolveManaged(roleId);
         return effective == null ? roleId : effective.identifier();
     }
 
@@ -176,7 +155,7 @@ abstract class SreRoleCatalog implements RoleCatalog {
     }
     @Override public SRERole resolveOrOriginal(SRERole role) { return SreRoleResolver.resolveOrOriginal(role); }
     @Override public int vigilanteCount(int players, int vanilla) {
-        int forced = RoleCountManager.forcedVigilanteCount;
+        int forced = RoleRuntime.forcedVigilanteCount();
         if (forced >= 0) return Math.min(forced, players);
         return players / Math.max(1, ConfigManager.getInstance().getSheriffCountDivisor());
     }

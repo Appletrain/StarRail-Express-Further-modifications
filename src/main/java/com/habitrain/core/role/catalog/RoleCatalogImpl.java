@@ -1,15 +1,15 @@
 package com.habitrain.core.role.catalog;
 
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.QueryPurpose;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleOrdering;
-import com.habitrain.core.api.role.v2.RoleQuery;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
-import com.habitrain.core.api.role.v2.definition.ReplacementIdentity;
-import com.habitrain.core.api.role.v2.definition.RoleReplacement;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.QueryPurpose;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleOrdering;
+import com.habitrain.core.api.role.v3.RoleQuery;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.definition.ReplacementIdentity;
+import com.habitrain.core.api.role.v3.definition.RoleReplacement;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import com.habitrain.core.role.snapshot.RoleSnapshotArchive;
@@ -32,7 +32,7 @@ import java.util.Set;
 
 /**
  * Internal read-only implementation of {@link RoleCatalogApi}, backed by the
- * v2 compiled snapshots, the role resolver and the role extension registry ({@code MODIFY}/{@code REPLACE}/{@code ALIAS}).
+ * v3 compiled snapshots, the role resolver and the role extension registry ({@code MODIFY}/{@code REPLACE}/{@code ALIAS}).
  *
  * <p>Not part of the public API; obtain the facade through
  * {@link RoleCatalogApi#instance()}. The raw role source is injected through a
@@ -162,7 +162,7 @@ public final class RoleCatalogImpl implements RoleCatalogApi {
         if (role == null || role.identifier() == null) {
             return false;
         }
-        com.habitrain.core.api.role.v2.EffectiveRoleProfile profile = er.profile();
+        com.habitrain.core.api.role.v3.EffectiveRoleProfile profile = er.profile();
 
         // QuerySide: no side-scoped roles exist yet, so every side matches.
         // (Reserved for a later increment that introduces side-specific roles.)
@@ -173,7 +173,7 @@ public final class RoleCatalogImpl implements RoleCatalogApi {
         }
         boolean canBeSelfSelected = profile != null
                 ? profile.canBeSelfSelected()
-                : !role.getFlags().contains(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+                : !role.getFlags().contains(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
         if ((query.purpose() == QueryPurpose.LOTTERY_CARD || query.purpose() == QueryPurpose.SELF_SELECT)
                 && !canBeSelfSelected) {
             return false;
@@ -221,8 +221,8 @@ public final class RoleCatalogImpl implements RoleCatalogApi {
     }
 
     private static boolean matchesFaction(
-            com.habitrain.core.api.role.v2.RoleFaction faction,
-            @org.jetbrains.annotations.Nullable com.habitrain.core.api.role.v2.EffectiveRoleProfile profile,
+            com.habitrain.core.api.role.v3.RoleFaction faction,
+            @org.jetbrains.annotations.Nullable com.habitrain.core.api.role.v3.EffectiveRoleProfile profile,
             SRERole role) {
         if (profile == null) {
             return faction.matches(role);

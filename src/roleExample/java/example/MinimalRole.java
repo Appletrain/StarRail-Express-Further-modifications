@@ -1,27 +1,27 @@
 package example;
 
-import com.habitrain.core.api.role.v2.RoleExtensionEntrypoint;
-import com.habitrain.core.api.role.v2.RoleExtensionRegistrar;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.behavior.RoleHookContext;
-import com.habitrain.core.api.role.v2.behavior.RoleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleLifecycleHooks;
-import com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RoleFactionProfile;
-import com.habitrain.core.api.role.v2.definition.RolePresentation;
-import com.habitrain.core.api.role.v2.definition.RoleSpawnProfile;
-import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
-import com.habitrain.core.api.role.v2.state.ResetCause;
-import com.habitrain.core.api.role.v2.state.RoleStateApi;
-import com.habitrain.core.api.role.v2.state.RoleStateSpec;
+import com.habitrain.core.api.role.v3.RoleBehaviorBootstrap;
+import com.habitrain.core.api.role.v3.RoleBindings;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.behavior.RoleHookContext;
+import com.habitrain.core.api.role.v3.behavior.RoleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleLifecycleHooks;
+import com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RoleFactionProfile;
+import com.habitrain.core.api.role.v3.definition.RolePresentation;
+import com.habitrain.core.api.role.v3.definition.RoleSpawnProfile;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
+import com.habitrain.core.api.role.v3.state.ResetCause;
+import com.habitrain.core.api.role.v3.state.RoleStateApi;
+import com.habitrain.core.api.role.v3.state.RoleStateSpec;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 
 /** Test-only provider. One self-heal per assignment, spent only if injured. */
-public final class MinimalRole implements RoleExtensionEntrypoint {
+public final class MinimalRole implements RoleBehaviorBootstrap {
     @Override
-    public void register(RoleExtensionRegistrar registrar) {
+    public void register(RoleBindings registrar) {
         var role = RoleKey.of("example", "medic");
         var ready = registrar.state(RoleStateSpec.of("example", "ready", Boolean.class)
                 .role(role).defaultValue(() -> false).resetOn(ResetCause.ROLE_LOST, ResetCause.ROUND_END).build());
@@ -30,7 +30,7 @@ public final class MinimalRole implements RoleExtensionEntrypoint {
                 RoleStateApi.instance().set(ready, player, true);
             }
         }).build());
-        registrar.declare(RoleDefinition.builder(role)
+        registrar.bind(RoleDefinition.builder(role)
                 .presentation(RolePresentation.builder().build())
                 .faction(RoleFactionProfile.builder().innocent().build())
                 .spawn(RoleSpawnProfile.builder().build())

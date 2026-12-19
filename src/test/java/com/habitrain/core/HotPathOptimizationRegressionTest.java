@@ -1,14 +1,16 @@
 package com.habitrain.core;
 
-import com.habitrain.core.api.role.v2.HookPerfEntry;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.behavior.Decision;
-import com.habitrain.core.api.role.v2.behavior.RoleCombatHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleHookContext;
-import com.habitrain.core.api.role.v2.behavior.RoleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleInteractionHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleScope;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
+import com.habitrain.core.role.extension.RoleTestBindings;
+
+import com.habitrain.core.api.role.v3.HookPerfEntry;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.behavior.Decision;
+import com.habitrain.core.api.role.v3.behavior.RoleCombatHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleHookContext;
+import com.habitrain.core.api.role.v3.behavior.RoleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleInteractionHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleScope;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
 import com.habitrain.core.api.network.C2SRateLimiter;
 import com.habitrain.core.network.replay.VisualTape;
 import com.habitrain.core.role.behavior.RoleEventDispatcher;
@@ -100,7 +102,7 @@ class HotPathOptimizationRegressionTest {
         lookup.set(dispatcher, (Function<Player, Object>) p -> fixedRoleLookup);
 
         AtomicInteger calls = new AtomicInteger();
-        RoleHookRegistry.INSTANCE.register(TEST_ROLE, RoleScope.HOLDER, "habitrain_core", "flaky", PatchPriority.NORMAL,
+        RoleTestBindings.hook(TEST_ROLE, RoleScope.HOLDER, "habitrain_core", "flaky", PatchPriority.NORMAL,
                 RoleHooks.builder().interaction(new RoleInteractionHooks() {
                     @Override
                     public InteractionResult attackEntity(ServerPlayer p, Entity e, InteractionHand hand, RoleHookContext ctx) {
@@ -128,7 +130,7 @@ class HotPathOptimizationRegressionTest {
         // Fatal JVM Errors (e.g. OutOfMemoryError) MUST never be swallowed by invoke/invokeResult/invokeDecision.
         RoleHookRegistry.INSTANCE.clear();
         dispatcher.resetCircuits();
-        RoleHookRegistry.INSTANCE.register(TEST_ROLE, RoleScope.VICTIM, "habitrain_core", "fatal_oom", PatchPriority.NORMAL,
+        RoleTestBindings.hook(TEST_ROLE, RoleScope.VICTIM, "habitrain_core", "fatal_oom", PatchPriority.NORMAL,
                 RoleHooks.builder().combat(new RoleCombatHooks() {
                     @Override
                     public Decision allowDeathByKiller(ServerPlayer victim, ServerPlayer killer,

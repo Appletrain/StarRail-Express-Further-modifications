@@ -361,7 +361,7 @@ public final class MapVoteLoadCoordinator {
     private static final class KillerCountResolver {
         static int killerCount(int playerCount) {
             try {
-                return org.agmas.harpymodloader.commands.RoleCountManager.getKillerCount(playerCount);
+                return io.wifi.starrailexpress.api.role.RoleRuntime.killerCount(playerCount);
             } catch (Throwable t) {
                 return Math.max(1, playerCount / 6);
             }

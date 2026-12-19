@@ -1,6 +1,7 @@
 package com.habitrain.core.game.sre.role.sins;
 
 import com.habitrain.core.HabiTrainCore;
+import com.habitrain.core.role.rules.SevenSinSelection;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.TMMRoles;
 import net.minecraft.server.level.ServerLevel;
@@ -8,7 +9,6 @@ import net.minecraft.world.entity.player.Player;
 import org.agmas.harpymodloader.Harpymodloader;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,10 +49,7 @@ public final class SevenSinsMutex {
             if (SevenSins.isSin(entry.getValue())) sins.add(entry);
         }
         if (sins.size() > 1) {
-            // Forced sins first, then stable UUID order.
-            sins.sort(Comparator
-                    .comparing((Map.Entry<Player, SRERole> e) -> !isForcedSin(e, forced))
-                    .thenComparing(e -> e.getKey().getUUID()));
+            sins.sort(SevenSinSelection.priority(e -> isForcedSin(e, forced), e -> e.getKey().getUUID()));
             for (int i = 1; i < sins.size(); i++) {
                 Player player = sins.get(i).getKey();
                 SRERole removed = sins.get(i).getValue();
@@ -61,7 +58,7 @@ public final class SevenSinsMutex {
                 HabiTrainCore.LOGGER.info("[SevenSins] mutex replaced {} from {} (forcedKeep={})",
                         player.getGameProfile().getName(),
                         removed.getIdentifier(),
-                        isForcedSin(sins.get(0), forced));
+                        isForcedSin(sins.getFirst(), forced));
             }
         }
 
@@ -72,7 +69,7 @@ public final class SevenSinsMutex {
                 killerCapable++;
             }
         }
-        if (killerCapable < 2) {
+        if (!SevenSinSelection.allowNaturalEnvy(killerCapable)) {
             for (var entry : new ArrayList<>(map.entrySet())) {
                 SRERole role = entry.getValue();
                 if (role == null || !SevenSins.ENVY_ID.equals(role.getIdentifier())) continue;
@@ -93,7 +90,7 @@ public final class SevenSinsMutex {
     /** True if this player is forced or protected to keep this exact sin role. */
     public static boolean isForcedSinPlayer(Player player, SRERole role) {
         if (player == null || role == null || !SevenSins.isSin(role)) return false;
-        if (com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi.isProtected(player.getUUID())) {
+        if (com.habitrain.core.api.role.v3.RoleAssignmentProtectionApi.isProtected(player.getUUID())) {
             return true;
         }
         Map<UUID, SRERole> forced = readForcedRoles();
@@ -104,7 +101,7 @@ public final class SevenSinsMutex {
     private static boolean isForcedSin(Map.Entry<Player, SRERole> entry, Map<UUID, SRERole> forced) {
         if (entry == null || entry.getKey() == null || entry.getValue() == null) return false;
         if (!SevenSins.isSin(entry.getValue())) return false;
-        if (com.habitrain.core.api.role.v2.RoleAssignmentProtectionApi.isProtected(entry.getKey().getUUID())) {
+        if (com.habitrain.core.api.role.v3.RoleAssignmentProtectionApi.isProtected(entry.getKey().getUUID())) {
             return true;
         }
         SRERole forcedRole = forced.get(entry.getKey().getUUID());
@@ -149,7 +146,7 @@ public final class SevenSinsMutex {
         if (type == civilian.getRoleType()) return civilian;
 
         // Neutrals / other: prefer a non-sin same-type role that is not loose-end / other-mode.
-        // Pool comes from the v2 catalog so v2-added roles join the pool (audit P2-1).
+        // Pool comes from the v3 catalog so v3-added roles join the pool (audit P2-1).
         List<SRERole> candidates =
                 com.habitrain.core.role.catalog.RoleCatalogConsumer.visiblePool().stream()
                 .filter(role -> role != null && !SevenSins.isSin(role))

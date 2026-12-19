@@ -1,6 +1,6 @@
 package com.habitrain.core.client.role;
 
-import com.habitrain.core.api.role.v2.client.*;
+import com.habitrain.core.api.role.v3.client.*;
 import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 import java.util.List;

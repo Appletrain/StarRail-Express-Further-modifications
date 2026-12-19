@@ -1,11 +1,11 @@
 package com.habitrain.core.client;
 
-import com.habitrain.core.api.role.v2.RoleFactionDisplay;
+import com.habitrain.core.api.role.v3.RoleFactionDisplay;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.NocturnalMotion;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import io.wifi.starrailexpress.api.SRERole;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.event.client.OnRenderRoleName;
 import io.wifi.utils.client.betterrender.FakeGuiGraphics;
 import io.wifi.utils.client.betterrender.OptimizedTextRenderer;
@@ -68,12 +68,12 @@ public final class SpectatorRoleFactionHud {
         if (self == null || target == null || context == null || font == null) {
             return;
         }
-        if (SREClient.gameComponent == null
-                || !SREClient.gameComponent.isRunning()
-                || !SREClient.isPlayerSpectatingOrCreative()) {
+        if (RoleClient.game() == null
+                || !RoleClient.game().isRunning()
+                || !RoleClient.isPlayerSpectatingOrCreative()) {
             return;
         }
-        SRERole rawRole = SREClient.gameComponent.getRole(target);
+        SRERole rawRole = RoleClient.game().getRole(target);
         if (rawRole == null) {
             return;
         }

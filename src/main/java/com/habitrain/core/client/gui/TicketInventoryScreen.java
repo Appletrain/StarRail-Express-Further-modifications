@@ -3,7 +3,8 @@ package com.habitrain.core.client.gui;
 import com.habitrain.core.client.EliminatedRestPromptState;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.mojang.blaze3d.systems.RenderSystem;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
+import io.wifi.starrailexpress.api.role.RoleSeats;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedHandledScreen;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
 import io.wifi.starrailexpress.client.util.ClientKeyEdgeGuard;
@@ -27,8 +28,6 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.agmas.noellesroles.client.widget.ExecutionerPlayerWidget;
-import org.agmas.noellesroles.client.widget.BodymakerDeathReasonWidget;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
@@ -101,8 +100,8 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
 
     private static boolean habitrain$gameRunning() {
         return !EliminatedRestPromptState.isResting()
-                && SREClient.gameComponent != null
-                && SREClient.gameComponent.isRunning();
+                && RoleClient.game() != null
+                && RoleClient.game().isRunning();
     }
 
     private boolean habitrain$ticketView() {
@@ -501,7 +500,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
     private boolean habitrain$hasDirectRoleWidget() {
         Set<Object> excluded = habitrain$coreExcludedButtons();
         for (var child : this.children()) {
-            if (child instanceof ExecutionerPlayerWidget || child instanceof BodymakerDeathReasonWidget) {
+            if (RoleSeats.kind(child).hasDedicatedPrompt()) {
                 return true;
             }
             if (child instanceof Button btn && !excluded.contains(btn)
@@ -529,7 +528,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
     private void habitrain$syncDirectRoleWidgets() {
         if (EliminatedRestPromptState.isResting()) {
             for (var child : this.children()) {
-                if (child instanceof ExecutionerPlayerWidget || child instanceof BodymakerDeathReasonWidget) {
+                if (RoleSeats.kind(child).hasDedicatedPrompt()) {
                     Button widget = (Button) child;
                     widget.visible = false;
                     widget.active = false;
@@ -542,7 +541,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         habitrain$directRoleWidgets.keySet().removeIf(widget -> !this.children().contains(widget));
         boolean overflow = false;
         for (var child : this.children()) {
-            if (child instanceof ExecutionerPlayerWidget || child instanceof BodymakerDeathReasonWidget) {
+            if (RoleSeats.kind(child).hasDedicatedPrompt()) {
                 Button widget = (Button) child;
                 habitrain$directRoleWidgets.putIfAbsent(widget, widget.getY());
                 overflow |= widget.getX() - 7 < 8 || widget.getX() + 23 > this.width - 8;
@@ -768,7 +767,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
 
     @Override public void tick() {
         super.tick();
-        boolean rawGameRunning = SREClient.gameComponent != null && SREClient.gameComponent.isRunning();
+        boolean rawGameRunning = RoleClient.game() != null && RoleClient.game().isRunning();
         if (EliminatedRestPromptState.shouldCloseRestingInventory(
                 habitrain$openedWhileResting, EliminatedRestPromptState.isResting(), rawGameRunning)) {
             this.onClose();

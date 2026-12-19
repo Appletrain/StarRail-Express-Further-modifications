@@ -2,7 +2,6 @@ package com.habitrain.core.role.config;
 
 import com.habitrain.core.network.RoleManifestPayload;
 import com.habitrain.core.network.RoleSnapshotPayload;
-import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import com.habitrain.core.role.extension.RoleExtensionLifecycleHandler;
 import net.minecraft.server.MinecraftServer;
 
@@ -22,8 +21,8 @@ public final class RoleConfigApplyService {
                 || com.habitrain.core.role.snapshot.RoleSnapshotManager.INSTANCE.lastEnded() != null) {
             RoleManifestService.freezeRoundManifestIfNeeded();
         }
-        RoleExtensionRegistry.INSTANCE.recomputeCompiledEntries();
-        RoleExtensionLifecycleHandler.publishSnapshotAfterRebuild();
+        if (com.habitrain.core.role.snapshot.RoleSnapshotManager.INSTANCE.retryCatalogIfPending()) return;
+        RoleExtensionLifecycleHandler.recompileAndPublish();
         if (server == null) {
             return;
         }

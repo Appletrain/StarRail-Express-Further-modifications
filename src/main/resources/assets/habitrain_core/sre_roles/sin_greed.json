@@ -1,0 +1,10 @@
+{
+  "theme": {
+    "primary_color": "#C8A014"
+  },
+  "localization": {
+    "name_key": "role.habitrain_core.sin_greed.name",
+    "intro_key": "role.habitrain_core.sin_greed.intro",
+    "announcement_key": "announcement.sre.role.habitrain_core.sin_greed"
+  }
+}

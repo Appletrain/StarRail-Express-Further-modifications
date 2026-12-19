@@ -1,11 +1,11 @@
 package com.habitrain.core.role.capability;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.capability.ChatDecision;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityApi;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityContext;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityKey;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityStatus;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.capability.ChatDecision;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityApi;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityContext;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityKey;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityStatus;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
@@ -36,7 +36,7 @@ public final class RoleChatCapabilityHooks {
                 RoleCapabilityKey.CHAT, RoleCapabilityStatus.AVAILABLE);
         // Audit P1-3: muteReceive cannot be enforced through ServerMessageEvents
         // (sender-only context); warn loudly so providers do not rely on it.
-        for (com.habitrain.core.api.role.v2.capability.RoleChatPolicy policy :
+        for (com.habitrain.core.api.role.v3.capability.RoleChatPolicy policy :
                 RoleCapabilityApi.instance().chats()) {
             if (policy.muteReceive()) {
                 LOGGER.warn("[Experimental] chat policy {} declares muteReceive() which has "
@@ -78,7 +78,7 @@ public final class RoleChatCapabilityHooks {
                 return null;
             }
             try {
-                return com.habitrain.core.api.role.v2.RoleCatalogApi.instance().canonicalize(role.identifier());
+                return com.habitrain.core.api.role.v3.RoleCatalogApi.instance().canonicalize(role.identifier());
             } catch (Throwable ignored) {
                 return RoleKey.of(role.identifier());
             }

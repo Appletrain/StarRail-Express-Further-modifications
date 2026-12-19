@@ -1,9 +1,9 @@
 package com.habitrain.core.client.role;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
-import com.habitrain.core.api.role.v2.client.RoleNameRenderRule;
-import com.habitrain.core.api.role.v2.client.RoleRenderPhase;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
+import com.habitrain.core.api.role.v3.client.RoleNameRenderRule;
+import com.habitrain.core.api.role.v3.client.RoleRenderPhase;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.network.chat.Component;
@@ -12,7 +12,7 @@ import net.minecraft.world.entity.player.Player;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Physical-client adapter for v2 {@link RoleNameRenderRule} (audit P1-2 / P1-5).
+ * Physical-client adapter for v3 {@link RoleNameRenderRule} (audit P1-2 / P1-5).
  *
  * <p>Currently supports the {@link RoleRenderPhase#NAMEPLATE} phase: hides a
  * role's nameplate when the rule says {@code hide()}, and applies the rule

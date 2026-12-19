@@ -24,7 +24,7 @@ import org.ladysnake.cca.api.v3.world.WorldComponentFactoryRegistry;
 import org.ladysnake.cca.api.v3.world.WorldComponentInitializer;
 
 /**
- * Cardinal Components 入口：注册投稿职业 + 七宗罪玩家组件，以及 v2 角色状态
+ * Cardinal Components 入口：注册投稿职业 + 七宗罪玩家组件，以及 v3 角色状态
  * 固定容器（player/world）。
  */
 public final class HabiComponents implements EntityComponentInitializer, WorldComponentInitializer {
@@ -79,7 +79,7 @@ public final class HabiComponents implements EntityComponentInitializer, WorldCo
                 SlothComponent.KEY,
                 SlothComponent::new,
                 RespawnCopyStrategy.NEVER_COPY);
-        // v2 角色状态固定容器（PLAYER scope 持久槽）：死亡重生必须拷贝，
+        // v3 角色状态固定容器（PLAYER scope 持久槽）：死亡重生必须拷贝，
         // 否则 PERMANENT PLAYER 槽会在写出空 bag 时被抹掉。
         registry.registerForPlayers(
                 HabiRolePlayerStateComponent.KEY,
@@ -90,7 +90,7 @@ public final class HabiComponents implements EntityComponentInitializer, WorldCo
 
     @Override
     public void registerWorldComponentFactories(WorldComponentFactoryRegistry registry) {
-        // v2 角色状态固定容器（WORLD scope 持久槽，每维度独立）
+        // v3 角色状态固定容器（WORLD scope 持久槽，每维度独立）
         registry.register(HabiRoleWorldStateComponent.KEY, HabiRoleWorldStateComponent::new);
         HabiTrainCore.LOGGER.info("[HabiComponents] registered world CCA key role_state_world");
     }

@@ -3,6 +3,7 @@ package com.habitrain.core.game.sre.role.component;
 import io.wifi.starrailexpress.contract.economy.EconomyEvents.LedgerCategory;
 
 import com.habitrain.core.HabiTrainCore;
+import com.habitrain.core.role.rules.FlowerGifts;
 import com.habitrain.core.game.sre.role.HabiRoleItems;
 import com.habitrain.core.game.sre.role.HabiRoles;
 import com.habitrain.core.game.sre.role.sins.ServerAimTargeting;
@@ -14,23 +15,16 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.NotNull;
 import org.ladysnake.cca.api.v3.component.ComponentKey;
 import org.ladysnake.cca.api.v3.component.ComponentRegistry;
 import org.ladysnake.cca.api.v3.component.tick.ServerTickingComponent;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,27 +36,17 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
     public static final ComponentKey<FlowerGirlComponent> KEY = ComponentRegistry.getOrCreate(
             HabiTrainCore.id("flower_girl"), FlowerGirlComponent.class);
 
-    public static final int STILL_SECONDS = 5;
-    public static final int GLOW_SECONDS = 60;
-    public static final int GOLD_REWARD = 50;
+    public static final int STILL_SECONDS = FlowerGifts.STILL_SECONDS;
+    public static final int GLOW_SECONDS = FlowerGifts.GLOW_SECONDS;
+    public static final int GOLD_REWARD = FlowerGifts.GOLD_REWARD;
     /** 赠送花束技能冷却（成功赠送 / 目标已有花束 共用）。 */
-    public static final int GIFT_CD_SECONDS = 30;
-    public static final int MELEE_IMMUNE_SECONDS = 5;
-    public static final int PEPPER_SPRAY_CD_SECONDS = 30;
+    public static final int GIFT_CD_SECONDS = FlowerGifts.GIFT_CD_SECONDS;
+    public static final int MELEE_IMMUNE_SECONDS = FlowerGifts.MELEE_IMMUNE_SECONDS;
+    public static final int PEPPER_SPRAY_CD_SECONDS = FlowerGifts.PEPPER_SPRAY_CD_SECONDS;
 
     private final Player player;
 
-    /** 目标 UUID → 已静止 tick 计数（仅当此卖花女赠送后追踪） */
-    private final Map<UUID, Integer> stillTicks = new HashMap<>();
-    private final Map<UUID, Vec3> lastPos = new HashMap<>();
-    private final Map<UUID, Boolean> rewarded = new HashMap<>();
-    private final Map<UUID, Long> rewardedGlowUntil = new HashMap<>();
-    /**
-     * 目标 UUID → 各层未消耗馨香护盾的"垫底层数"（赠花前目标已有的护盾层数）。
-     * 护盾按栈处理：后加的层先被消耗，目标护盾数跌到 ≤ 垫底层数即视为该层馨香护盾已消耗。
-     * 护盾可能经由击杀抵挡、狙击、限时盾到期等多条上游路径被扣减，故每 tick 观察层数而非拦截扣减调用。
-     */
-    private final Map<UUID, List<Integer>> shieldFloors = new HashMap<>();
+    private final FlowerGifts gifts = new FlowerGifts();
 
     /** 全服近战免疫截止 gameTime（按玩家 UUID 存于该组件所属卖花女不合适；用静态弱表） */
     private static final Map<UUID, Long> MELEE_IMMUNE_UNTIL = new ConcurrentHashMap<>();
@@ -126,16 +110,14 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
                 int floor = armor.getArmor();
                 armor.addArmor();
                 if (comp != null) {
-                    comp.shieldFloors.computeIfAbsent(target.getUUID(), k -> new ArrayList<>()).add(floor);
+                    comp.gifts.addShield(target.getUUID(), floor);
                 }
             }
         } catch (Throwable ignored) {}
 
         // 追踪静止
         if (comp != null) {
-            comp.stillTicks.put(target.getUUID(), 0);
-            comp.lastPos.put(target.getUUID(), target.position());
-            comp.rewarded.put(target.getUUID(), false);
+            comp.gifts.track(target.getUUID(), target.position());
         }
         return true;
     }
@@ -151,31 +133,9 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
 
         pruneConsumedShields(self.level());
 
-        Iterator<Map.Entry<UUID, Integer>> it = stillTicks.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<UUID, Integer> e = it.next();
-            UUID id = e.getKey();
-            if (Boolean.TRUE.equals(rewarded.get(id))) continue;
-            Player target = self.level().getPlayerByUUID(id);
-            if (!(target instanceof ServerPlayer sp) || sp.isSpectator()) {
-                it.remove();
-                lastPos.remove(id);
-                continue;
-            }
-            Vec3 prev = lastPos.getOrDefault(id, sp.position());
-            Vec3 cur = sp.position();
-            if (prev.distanceToSqr(cur) < 0.01) {
-                int ticks = e.getValue() + 1;
-                e.setValue(ticks);
-                if (ticks >= STILL_SECONDS * 20) {
-                    onStillReward(self, sp);
-                    rewarded.put(id, true);
-                }
-            } else {
-                e.setValue(0);
-            }
-            lastPos.put(id, cur);
-        }
+        gifts.tick(id -> self.level().getPlayerByUUID(id) instanceof ServerPlayer target
+                        && !target.isSpectator() ? target : null,
+                ServerPlayer::position, target -> onStillReward(self, target));
     }
 
     private void onStillReward(ServerPlayer flowerGirl, ServerPlayer target) {
@@ -187,8 +147,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
             if (shop != null) shop.award(GOLD_REWARD, LedgerCategory.MODIFIER_EFFECT);
         } catch (Throwable ignored) {}
         // 透视轮廓 60s
-        int durationTicks = GLOW_SECONDS * 20;
-        rewardedGlowUntil.put(target.getUUID(), target.level().getGameTime() + durationTicks);
+        gifts.highlight(target.getUUID(), target.level().getGameTime());
         sync();
     }
 
@@ -216,7 +175,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
             return;
         }
         comp.pruneConsumedShields(level);
-        for (UUID id : giftedIds(comp)) {
+        for (UUID id : comp.gifts.recipients()) {
             if (!(level.getPlayerByUUID(id) instanceof ServerPlayer p)) continue;
             boolean otherFlowerGirlGifted = isGiftedByOtherAliveFlowerGirl(level, flowerGirl, id);
             // 移除此卖花女赠送的花束物品
@@ -230,8 +189,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
                 HabiRoleItems.consumeBouquet(p);
             }
             // 只收回尚未消耗的馨香护盾层，不动其他来源的护盾
-            List<Integer> floors = comp.shieldFloors.get(id);
-            int intact = floors == null ? 0 : floors.size();
+            int intact = comp.gifts.intactShields(id);
             if (intact > 0) {
                 try {
                     SREArmorPlayerComponent armor = SREArmorPlayerComponent.KEY.get(p);
@@ -239,11 +197,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
                 } catch (Throwable ignored) {}
             }
         }
-        comp.shieldFloors.clear();
-        comp.stillTicks.clear();
-        comp.lastPos.clear();
-        comp.rewarded.clear();
-        comp.rewardedGlowUntil.clear();
+        comp.gifts.clear();
         comp.sync();
         MELEE_IMMUNE_UNTIL.remove(flowerGirl.getUUID());
     }
@@ -254,7 +208,7 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
             if (!HabiRoles.isHabiRole(sp, HabiRoles.FLOWER_GIRL)) continue;
             try {
                 FlowerGirlComponent other = KEY.get(sp);
-                if (other != null && giftedIds(other).contains(targetId)) {
+                if (other != null && other.gifts.recipients().contains(targetId)) {
                     return true;
                 }
             } catch (Throwable ignored) {}
@@ -264,24 +218,14 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
 
     /** 护盾数已跌到垫底层数及以下的馨香护盾层视为已消耗，移出追踪。目标离线时保持原状。 */
     private void pruneConsumedShields(net.minecraft.world.level.Level level) {
-        for (Map.Entry<UUID, List<Integer>> e : shieldFloors.entrySet()) {
-            if (e.getValue().isEmpty()) continue;
-            if (!(level.getPlayerByUUID(e.getKey()) instanceof ServerPlayer target)) continue;
-            int current;
+        gifts.observeShields(id -> {
+            if (!(level.getPlayerByUUID(id) instanceof ServerPlayer target)) return null;
             try {
-                current = SREArmorPlayerComponent.KEY.get(target).getArmor();
+                return SREArmorPlayerComponent.KEY.get(target).getArmor();
             } catch (Throwable ignored) {
-                continue;
+                return null;
             }
-            e.getValue().removeIf(floor -> current <= floor);
-        }
-    }
-
-    /** 赠花对象：静止追踪表（仅成功赠花时写入）与护盾追踪表的并集。 */
-    private static java.util.Set<UUID> giftedIds(FlowerGirlComponent comp) {
-        java.util.Set<UUID> ids = new java.util.HashSet<>(comp.rewarded.keySet());
-        ids.addAll(comp.shieldFloors.keySet());
-        return ids;
+        });
     }
 
     @Override
@@ -291,112 +235,34 @@ public final class FlowerGirlComponent implements RoleComponent, ServerTickingCo
 
     @Override
     public void clear() {
-        shieldFloors.clear();
-        stillTicks.clear();
-        lastPos.clear();
-        rewarded.clear();
-        if (!rewardedGlowUntil.isEmpty()) {
-            rewardedGlowUntil.clear();
-            sync();
-        }
+        if (gifts.clear()) sync();
     }
 
     public boolean highlights(UUID target) {
-        return rewardedGlowUntil.getOrDefault(target, 0L) > player.level().getGameTime();
+        return gifts.highlights(target, player.level().getGameTime());
     }
 
     public void sync() {
         if (player instanceof ServerPlayer) KEY.sync(player);
     }
 
-    // RoleComponent.shouldSyncWith limits this view to the giver.
     @Override
     public void writeToSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
-        ListTag entries = new ListTag();
-        rewardedGlowUntil.forEach((id, until) -> {
-            if (!highlights(id)) return;
-            CompoundTag entry = new CompoundTag();
-            entry.putUUID("Id", id);
-            entry.putLong("Until", until);
-            entries.add(entry);
-        });
-        tag.put("Highlights", entries);
+        gifts.writeToSyncNbt(tag, player.level().getGameTime());
     }
 
     @Override
     public void readFromSyncNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
-        rewardedGlowUntil.clear();
-        ListTag entries = tag.getList("Highlights", 10);
-        for (int i = 0; i < entries.size(); i++) {
-            CompoundTag entry = entries.getCompound(i);
-            if (entry.hasUUID("Id")) rewardedGlowUntil.put(entry.getUUID("Id"), entry.getLong("Until"));
-        }
+        gifts.readFromSyncNbt(tag);
     }
 
     @Override
     public void writeToNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
-        ListTag still = new ListTag();
-        for (Map.Entry<UUID, Integer> e : stillTicks.entrySet()) {
-            if (e.getKey() == null || e.getValue() == null) continue;
-            CompoundTag line = new CompoundTag();
-            line.putUUID("Id", e.getKey());
-            line.putInt("Ticks", e.getValue());
-            still.add(line);
-        }
-        tag.put("StillTicks", still);
-        ListTag rewardedTag = new ListTag();
-        for (Map.Entry<UUID, Boolean> e : rewarded.entrySet()) {
-            if (e.getKey() == null || e.getValue() == null) continue;
-            CompoundTag line = new CompoundTag();
-            line.putUUID("Id", e.getKey());
-            line.putBoolean("Rewarded", e.getValue());
-            rewardedTag.add(line);
-        }
-        tag.put("Rewarded", rewardedTag);
-        ListTag shieldTag = new ListTag();
-        for (Map.Entry<UUID, List<Integer>> e : shieldFloors.entrySet()) {
-            if (e.getKey() == null || e.getValue() == null) continue;
-            CompoundTag line = new CompoundTag();
-            line.putUUID("Id", e.getKey());
-            line.putIntArray("Floors", e.getValue());
-            shieldTag.add(line);
-        }
-        tag.put("ShieldFloors", shieldTag);
-        writeToSyncNbt(tag, registryLookup);
+        gifts.writeToNbt(tag, player.level().getGameTime());
     }
 
     @Override
     public void readFromNbt(@NotNull CompoundTag tag, HolderLookup.Provider registryLookup) {
-        shieldFloors.clear();
-        stillTicks.clear();
-        lastPos.clear();
-        rewarded.clear();
-        readFromSyncNbt(tag, registryLookup);
-        if (tag.contains("ShieldFloors", Tag.TAG_LIST)) {
-            ListTag shieldTag = tag.getList("ShieldFloors", Tag.TAG_COMPOUND);
-            for (int i = 0; i < shieldTag.size(); i++) {
-                CompoundTag line = shieldTag.getCompound(i);
-                if (!line.hasUUID("Id")) continue;
-                List<Integer> floors = new ArrayList<>();
-                for (int floor : line.getIntArray("Floors")) floors.add(floor);
-                shieldFloors.put(line.getUUID("Id"), floors);
-            }
-        }
-        if (tag.contains("StillTicks", Tag.TAG_LIST)) {
-            ListTag still = tag.getList("StillTicks", Tag.TAG_COMPOUND);
-            for (int i = 0; i < still.size(); i++) {
-                CompoundTag line = still.getCompound(i);
-                if (!line.hasUUID("Id")) continue;
-                stillTicks.put(line.getUUID("Id"), line.getInt("Ticks"));
-            }
-        }
-        if (tag.contains("Rewarded", Tag.TAG_LIST)) {
-            ListTag rewardedTag = tag.getList("Rewarded", Tag.TAG_COMPOUND);
-            for (int i = 0; i < rewardedTag.size(); i++) {
-                CompoundTag line = rewardedTag.getCompound(i);
-                if (!line.hasUUID("Id")) continue;
-                rewarded.put(line.getUUID("Id"), line.getBoolean("Rewarded"));
-            }
-        }
+        gifts.readFromNbt(tag);
     }
 }

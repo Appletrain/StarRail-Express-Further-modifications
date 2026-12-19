@@ -1,16 +1,15 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.CompiledModifyOverlay;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
-import com.habitrain.core.api.role.v2.definition.RoleRelationProfile;
+import com.habitrain.core.api.role.v3.CompiledModifyOverlay;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
+import com.habitrain.core.api.role.v3.definition.RoleRelationProfile;
 import io.wifi.starrailexpress.api.RoleSkill;
 import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.api.role.RoleRelations;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,7 +17,7 @@ import java.util.Map;
 import java.util.function.Function;
 
 /**
- * Materializes a v2 {@code MODIFY} overlay onto the ORIGINAL role object
+ * Materializes a v3 {@code MODIFY} overlay onto the ORIGINAL role object
  * (fix-doc §5.3). The role keeps its identity, component key and subclass
  * behavior; only the public spawn fields are written, relations are linked onto
  * the same object, the unified skill table is atomically replaced, and the
@@ -31,7 +30,6 @@ import java.util.function.Function;
  */
 public final class RoleRuntimeOverlayApplier {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger("RoleRuntimeOverlayApplier");
 
     /** Unified-skill read/write seam; the runtime default reads {@code RoleSkill}. */
     public interface SkillBackend {
@@ -44,7 +42,7 @@ public final class RoleRuntimeOverlayApplier {
     public static final class RoleSkillBackend implements SkillBackend {
         @Override
         public List<RoleSkill.Definition> definitions(ResourceLocation roleId) {
-            return roleId == null ? List.of() : RoleSkill.getDefinitions(roleId);
+            return roleId == null ? List.of() : RoleSkill.registeredDefinitions(roleId);
         }
 
         @Override
@@ -133,7 +131,12 @@ public final class RoleRuntimeOverlayApplier {
     }
 
     private static SRERole materialize(SRERole role, RoleBaseline baseline, CompiledModifyOverlay overlay) {
-        applyRoleFields(role, baseline, overlay);
+        return materialize(role, baseline, overlay, overlay);
+    }
+
+    private static SRERole materialize(SRERole role, RoleBaseline baseline, CompiledModifyOverlay requested,
+                                       CompiledModifyOverlay overlay) {
+        applyRoleFields(role, baseline, requested, overlay);
         linkRelations(role, baseline, overlay);
         replaceSkills(role.identifier(), overlay);
         RoleOverlayAccessor.set(role, overlay);
@@ -149,8 +152,12 @@ public final class RoleRuntimeOverlayApplier {
         if (snapshot == null) {
             return;
         }
-        restoreAll();
         captureRelationGraphForSnapshot(snapshot);
+        RoleBaselineStore.transition(snapshot, () -> activateChecked(snapshot));
+    }
+
+    private static void activateChecked(RoleSnapshot snapshot) {
+        restoreAll();
         linkActiveRelations();
         for (var er : snapshot.effectiveRoles()) {
             SRERole role = er.role();
@@ -160,9 +167,21 @@ public final class RoleRuntimeOverlayApplier {
             CompiledModifyOverlay overlay = er.modifyOverlay();
             if (overlay != null) {
                 RoleBaseline baseline = RoleBaselineStore.getOrCapture(role);
-                materialize(role, baseline, overlay);
+                var resolved = overlay;
+                if (io.wifi.starrailexpress.api.registry.RolePacks.defaults(role) != null) {
+                    // Keep the declared relation, hook and skill patches, including explicit removals.
+                    var profile = er.profile();
+                    resolved = overlay.toBuilder().defaultMax(profile.defaultMax()).needPlayerCount(profile.needPlayerCount())
+                            .innocent(profile.innocent()).canUseKiller(profile.canUseKiller())
+                            .vigilanteTeam(profile.vigilanteTeam()).neutral(profile.neutral())
+                            .neutralForKiller(profile.neutralForKiller()).neutralForInnocent(profile.neutralForInnocent())
+                            .build();
+                }
+                materialize(role, baseline, overlay, resolved);
             }
         }
+        // A restored Java baseline must not erase the pack promoted for this lobby.
+        io.wifi.starrailexpress.api.registry.RolePacks.refreshDefaults();
         try {
             net.minecraft.server.MinecraftServer server =
                     com.habitrain.core.role.state.RuntimeRoleServer.INSTANCE.server();
@@ -187,10 +206,7 @@ public final class RoleRuntimeOverlayApplier {
             if (overlay == null || role == null) {
                 continue;
             }
-            boolean hasExistingRelations = !role.occupationRoles.isEmpty()
-                    || !role.opposingRoles.isEmpty()
-                    || !role.relatedRoles.isEmpty();
-            if (!overlay.hasRelationKeys() && !hasExistingRelations) {
+            if (!overlay.hasRelationKeys() && !RoleRelations.capture(role).hasOutgoing()) {
                 continue;
             }
             RoleRelationProfile profile = new RoleRelationProfile(
@@ -206,12 +222,7 @@ public final class RoleRuntimeOverlayApplier {
             return;
         }
         for (var link : RoleExtensionRegistry.INSTANCE.activeRelationLinks()) {
-            try {
-                RoleExtensionCompiler.linkRelations(link.role(), link.profile(), resolver);
-            } catch (RuntimeException e) {
-                LOGGER.warn("Failed to link ADD/REPLACE relations for {}: {}",
-                        link.role().identifier(), e.toString());
-            }
+            RoleExtensionCompiler.linkRelations(link.role(), link.profile(), resolver);
         }
     }
 
@@ -235,20 +246,22 @@ public final class RoleRuntimeOverlayApplier {
     }
 
     /**
-     * Writes every public v2 MODIFY field through SRERole's own mutators.  This
+     * Writes every public v3 MODIFY field through SRERole's own mutators.  This
      * is deliberately broader than spawn fields: gameplay consumers call the
      * upstream getters directly, so retaining values only in an overlay map is
      * not sufficient.  {@link RoleBaselineStore} captures the matching values
      * before the first write and restores them on a snapshot transition.
      */
     private static void applyRoleFields(SRERole role, @Nullable RoleBaseline baseline,
-                                        CompiledModifyOverlay overlay) {
+                                        CompiledModifyOverlay requested, CompiledModifyOverlay overlay) {
         role.setColor(overlay.color());
         role.setMoodType(overlay.mood());
         role.setInnocent(overlay.innocent());
         role.setCanUseKiller(overlay.canUseKiller());
         role.setVigilanteTeam(overlay.vigilanteTeam());
-        if (baseline == null || overlay.defaultMax() != baseline.defaultMaxCount()
+        // A MODIFY changing a default also resets the configured value, even if the pack
+        // overrides that default again. Preserve that side effect with a single setter.
+        if (baseline == null || requested.defaultMax() != baseline.defaultMaxCount()
                 || role.defaultMaxCount != overlay.defaultMax()) {
             role.setDefaultMax(overlay.defaultMax());
         }
@@ -256,7 +269,7 @@ public final class RoleRuntimeOverlayApplier {
                 || role.defaultEnableChance != overlay.enableChance()) {
             role.setDefaultEnableChance(overlay.enableChance());
         }
-        if (baseline == null || overlay.needPlayerCount() != baseline.defaultEnableNeedPlayerCount()
+        if (baseline == null || requested.needPlayerCount() != baseline.defaultEnableNeedPlayerCount()
                 || role.defaultEnableNeedPlayerCount != overlay.needPlayerCount()) {
             role.setDefaultEnableNeededPlayerCount(overlay.needPlayerCount());
         }
@@ -282,9 +295,9 @@ public final class RoleRuntimeOverlayApplier {
         role.setOtherModeRole(overlay.otherModeRole());
         role.setHiddenForRoleRotation(overlay.hiddenForRotation());
         if (!overlay.canBeSelfSelected()) {
-            role.addFlag(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+            role.addFlag(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
         } else {
-            role.removeFlag(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+            role.removeFlag(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
         }
         role.setOccupiedRoleCount(overlay.occupiedRoleCount());
         role.setSpecialMapRole(overlay.specialMapRole());
@@ -302,11 +315,7 @@ public final class RoleRuntimeOverlayApplier {
                 overlay.occupationKeys(), overlay.opposingKeys(), overlay.relatedKeys(),
                 overlay.opposingTwoWay());
         RoleBaselineStore.captureRelationGraph(role, profile, resolver);
-        try {
-            RoleExtensionCompiler.syncModifiedRelations(role, baseline, profile, resolver);
-        } catch (RuntimeException e) {
-            LOGGER.warn("Failed to link MODIFY relations for {}: {}", role.identifier(), e.toString());
-        }
+        RoleExtensionCompiler.syncModifiedRelations(role, baseline, profile, resolver);
     }
 
     private static void replaceSkills(ResourceLocation roleId, CompiledModifyOverlay overlay) {
@@ -319,10 +328,6 @@ public final class RoleRuntimeOverlayApplier {
         if (!overlay.skillsSpecified()) {
             return;
         }
-        try {
-            RoleBaselineStore.skillBackend().replace(roleId, defs);
-        } catch (Throwable t) {
-            LOGGER.warn("Failed to apply MODIFY skills for {}: {}", roleId, t.toString());
-        }
+        RoleBaselineStore.skillBackend().replace(roleId, defs);
     }
 }

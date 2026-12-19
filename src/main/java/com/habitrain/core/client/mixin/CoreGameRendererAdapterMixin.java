@@ -1,19 +1,12 @@
 package com.habitrain.core.client.mixin;
 
-import com.habitrain.core.client.drone.DroneOperatorClient;
 import com.habitrain.core.client.gui.SpatialInventoryController;
-import com.habitrain.core.client.role.sre.HabiRoleClientHooks;
 import com.habitrain.core.client.title.HabiKineticUiController;
 import com.habitrain.core.client.title.HabiLoadingFramePumper;
 import com.habitrain.core.client.title.HabiWorldEntrySession;
-import com.habitrain.core.game.sre.role.sins.component.SlothComponent;
 import com.habitrain.core.scene.client.replay.ReplayExportClient;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.math.Axis;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
-import net.fabricmc.api.EnvType;
-import net.fabricmc.api.Environment;
 import net.minecraft.client.Camera;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -30,37 +23,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(GameRenderer.class)
 public abstract class CoreGameRendererAdapterMixin implements com.habitrain.core.scene.client.replay.ReplayForegroundWorld.RendererFields {
-    @Inject(method = "bobHurt", at = @At("HEAD"), cancellable = true)
-    private void habitrain$applyDroneRoll(PoseStack poseStack, float partialTicks, CallbackInfo ci) {
-        if (!DroneOperatorClient.isCameraControlledByDrone()) {
-            return;
-        }
-        float roll = DroneOperatorClient.cameraRollDegrees();
-        if (Math.abs(roll) > 0.01F) {
-            poseStack.mulPose(Axis.ZP.rotationDegrees(roll));
-        }
-        ci.cancel();
-    }
-
-    @Inject(method = "bobView", at = @At("HEAD"), cancellable = true)
-    private void habitrain$suppressDroneBobView(PoseStack poseStack, float partialTicks, CallbackInfo ci) {
-        if (DroneOperatorClient.isCameraControlledByDrone()) {
-            ci.cancel();
-        }
-    }
-
-    @ModifyReturnValue(method = "getFov", at = @At("RETURN"))
-    private double habitrain$boostDroneSprintFov(double original, Camera camera, float partialTicks, boolean useFovSetting) {
-        if (useFovSetting && DroneOperatorClient.isPilotingFpv()) {
-            return original * DroneOperatorClient.fovMultiplier();
-        }
-        return original;
-    }
-
     @Inject(method = "renderItemInHand", at = @At("HEAD"), cancellable = true)
-    private void habitrain$hideFirstPersonHandInFpv(Camera camera, float partialTick, Matrix4f projectionMatrix, CallbackInfo ci) {
-        if (DroneOperatorClient.isCameraControlledByDrone()
-                || Minecraft.getInstance().screen instanceof LimitedInventoryScreen
+    private void habitrain$hideFirstPersonHandForTicket(Camera camera, float partialTick, Matrix4f projectionMatrix, CallbackInfo ci) {
+        if (Minecraft.getInstance().screen instanceof LimitedInventoryScreen
                 || SpatialInventoryController.returningFromTicket(camera)) {
             ci.cancel();
         }
@@ -104,18 +69,6 @@ public abstract class CoreGameRendererAdapterMixin implements com.habitrain.core
     private void habitrain$renderReplayExport(CallbackInfo ci) {
         ReplayExportClient.renderFrame(Minecraft.getInstance());
     }
-
-    @Inject(method = "render", at = @At("TAIL"))
-    private void habitrain$renderSleepBlackout(CallbackInfo ci) {
-        Minecraft client = Minecraft.getInstance();
-        if (!SlothComponent.isSleepingSloth(client.player) || client.screen != null) return;
-        GuiGraphics graphics = new GuiGraphics(client, client.renderBuffers().bufferSource());
-        com.mojang.blaze3d.systems.RenderSystem.disableDepthTest();
-        graphics.fill(0, 0, graphics.guiWidth(), graphics.guiHeight(), HabiRoleClientHooks.SLOTH_SLEEP_CURTAIN_ARGB);
-        graphics.flush();
-        com.mojang.blaze3d.systems.RenderSystem.disableDepthTest();
-    }
-
 
     @Shadow @Final Minecraft minecraft;
 

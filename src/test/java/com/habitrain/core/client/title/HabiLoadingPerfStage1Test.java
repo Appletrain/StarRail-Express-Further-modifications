@@ -59,8 +59,8 @@ class HabiLoadingPerfStage1Test {
         assertEquals(1, report.dynamicTextMisses());
         assertEquals(1.8, report.dynamicTextBakeMs(), 0.01);
         assertEquals(42, report.maxDrawCalls());
-        assertTrue(report.atlasSummary().contains("KineticAtlas.zero:cpu=48.5ms(bg),up=4.2ms/52tex/1f"),
-                "Unexpected atlas summary: " + report.atlasSummary());
+        assertTrue(report.prewarmAtlasSummary().contains("KineticAtlas.zero:cpu=48.5ms(bg),up=4.2ms/52tex/1f"));
+        assertEquals("none", report.atlasSummary());
 
         assertEquals(3, report.phases().size());
         assertEquals("START", report.phases().get(0).phase());
@@ -70,6 +70,28 @@ class HabiLoadingPerfStage1Test {
         assertFalse(report.topSpikes().isEmpty());
         assertEquals(640.0, report.topSpikes().get(0).frameGapMs(), 0.5);
         assertEquals("InWorld", report.topSpikes().get(0).context());
+    }
+
+    @Test
+    void overlappingSessionsOwnOnlyTheirWindowAndPrewarmIsConsumedOnce() {
+        var mon = HabiLoadingPerfMonitor.getInstance();
+        var entry = HabiLoadingPerfMonitor.SessionKind.WORLD_ENTRY;
+        var reload = HabiLoadingPerfMonitor.SessionKind.RESOURCE_RELOAD;
+        mon.recordAtlasCpuBake("Cold", "a", 7, true);
+        mon.beginSession(entry, "join");
+        mon.recordAtlasUpload("Atlas", "a", 2, 1, 0);
+        mon.beginSession(reload, "reload");
+        mon.recordAtlasUpload("Atlas", "a", 3, 4, 5);
+        var cancelled = mon.finishSessionAtNanos(reload, 1, "cancelled", false);
+        assertEquals("none", cancelled.prewarmAtlasSummary());
+        assertTrue(cancelled.atlasSummary().contains("up=4.0ms/3tex/1f,wait=5.0ms"));
+        var joined = mon.finishSessionAtNanos(entry, 2, "success", false);
+        assertTrue(joined.prewarmAtlasSummary().contains("Cold.a"));
+        assertTrue(joined.atlasSummary().contains("up=5.0ms/5tex/2f,wait=5.0ms"));
+        mon.beginSession(entry, "rejoin");
+        var next = mon.finishSessionAtNanos(entry, 3, "success", false);
+        assertEquals("none", next.prewarmAtlasSummary());
+        assertEquals("none", next.atlasSummary());
     }
 
     @Test

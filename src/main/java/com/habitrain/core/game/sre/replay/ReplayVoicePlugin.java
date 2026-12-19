@@ -1,7 +1,7 @@
 package com.habitrain.core.game.sre.replay;
 
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.api.role.v2.capability.VoiceDecision;
+import com.habitrain.core.api.role.v3.capability.VoiceDecision;
 import com.habitrain.core.game.sre.role.component.MimeKillerComponent;
 import com.habitrain.core.game.sre.role.drone.DroneOperatorService;
 import com.habitrain.core.game.sre.role.sins.component.SlothComponent;

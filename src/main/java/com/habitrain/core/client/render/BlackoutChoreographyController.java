@@ -7,8 +7,8 @@ import com.habitrain.core.client.gui.NocturnalMotion.Spring1D;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.cca.SREWorldBlackoutComponent;
-import io.wifi.starrailexpress.client.SREClient;
-import io.wifi.starrailexpress.client.StatusBarHUD;
+import io.wifi.starrailexpress.api.role.RoleClient;
+import io.wifi.starrailexpress.contract.client.BlackoutPresentation;
 import io.wifi.starrailexpress.client.gui.TrainHudChrome;
 import io.wifi.starrailexpress.content.block.SecurityMonitorBlock;
 import net.fabricmc.api.EnvType;
@@ -20,9 +20,6 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 
 /**
  * Round 06 client-side 3-Act physical electrical blackout choreography controller, IGN/Bayer
@@ -585,7 +582,7 @@ public final class BlackoutChoreographyController {
         RUNTIME.reset();
         latestFrame = FrameOutput.IDLE;
         lastDispatchedNonIdle = false;
-        L1Bridge.resetAll();
+        BlackoutPresentation.reset();
     }
 
     public static void onClientTick(Minecraft mc) {
@@ -621,15 +618,15 @@ public final class BlackoutChoreographyController {
                 && out.act3BallastSurge() <= 1.0e-4f) {
             if (lastDispatchedNonIdle) {
                 lastDispatchedNonIdle = false;
-                L1Bridge.resetAll();
+                BlackoutPresentation.reset();
             }
         } else {
             lastDispatchedNonIdle = true;
-            L1Bridge.pushState(
+            BlackoutPresentation.update(
                     out.blackoutBlend(),
-                    out.reignitionSheenProgress(),
                     out.act1FilamentAmberPulse(),
                     out.act3BallastSurge(),
+                    out.reignitionSheenProgress(),
                     out.hunterNightVision());
         }
         return out;
@@ -649,10 +646,10 @@ public final class BlackoutChoreographyController {
 
     private static boolean queryLocalHunterNightVision(LocalPlayer player) {
         try {
-            if (SREClient.isInstinctEnabled() && SREClient.hasInstinctNightVision()) {
+            if (RoleClient.isInstinctEnabled() && RoleClient.hasInstinctNightVision()) {
                 return true;
             }
-            SREGameWorldComponent gameComp = SREClient.gameComponent;
+            SREGameWorldComponent gameComp = RoleClient.game();
             if (gameComp != null && gameComp.isRunning()) {
                 SRERole role = gameComp.getRole(player);
                 if (role != null && (role.canUseKiller() || role.isNeutralForKiller() || role.canIgnoreBlackout(player))) {
@@ -915,7 +912,7 @@ public final class BlackoutChoreographyController {
         int plaqueX = (screenW - plaqueW) / 2;
 
         int plaqueY = computeTelegraphPlaqueY(
-                TrainHudChrome.resolveStatusBarStartY(mc), StatusBarHUD.getInstance().reservedHeight(), vis, lowMotion);
+                TrainHudChrome.resolveStatusBarStartY(mc), BlackoutPresentation.statusHeight(), vis, lowMotion);
         if (plaqueY + plaqueH <= 0) {
             return;
         }
@@ -1035,103 +1032,4 @@ public final class BlackoutChoreographyController {
         return p - (float) Math.floor(p);
     }
 
-    // ==================== 5. Cached MethodHandle Bridge to L1 (TrainHudChrome & NocturnalBlackoutLighting) ====================
-
-    private static final class L1Bridge {
-        private static final String CLS_HUD_CHROME = "io.wifi.starrailexpress.client.gui.TrainHudChrome";
-        private static final String CLS_LIGHTING = "io.wifi.starrailexpress.client.gui.NocturnalBlackoutLighting";
-
-        private static volatile boolean chromeResolved;
-        private static volatile boolean lightingResolved;
-        @Nullable
-        private static MethodHandle mhHudSetEmergency;
-        @Nullable
-        private static MethodHandle mhHudResetEmergency;
-        @Nullable
-        private static MethodHandle mhLightingSetPhase;
-        @Nullable
-        private static MethodHandle mhLightingReset;
-
-        private static void ensureChromeHandles() {
-            if (chromeResolved) {
-                return;
-            }
-            try {
-                Class<?> cls = Class.forName(CLS_HUD_CHROME);
-                MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-                mhHudSetEmergency = lookup.findStatic(
-                        cls,
-                        "setEmergencyBlackoutState",
-                        MethodType.methodType(void.class, float.class, float.class, boolean.class));
-                mhHudResetEmergency = lookup.findStatic(
-                        cls,
-                        "resetEmergencyBlackoutState",
-                        MethodType.methodType(void.class));
-                chromeResolved = true;
-            } catch (Throwable ignored) {
-                chromeResolved = true;
-            }
-        }
-
-        private static void ensureLightingHandles() {
-            if (lightingResolved) {
-                return;
-            }
-            try {
-                Class<?> cls = Class.forName(CLS_LIGHTING);
-                MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-                mhLightingSetPhase = lookup.findStatic(
-                        cls,
-                        "setLightingPhase",
-                        MethodType.methodType(void.class, float.class, float.class, float.class, boolean.class));
-                mhLightingReset = lookup.findStatic(
-                        cls,
-                        "reset",
-                        MethodType.methodType(void.class));
-                lightingResolved = true;
-            } catch (Throwable ignored) {
-                lightingResolved = true;
-            }
-        }
-
-        static void pushState(
-                float blackoutBlend,
-                float reignitionSheenProgress,
-                float act1FilamentAmberPulse,
-                float act3BallastSurge,
-                boolean hunterNightVision) {
-            ensureChromeHandles();
-            if (mhHudSetEmergency != null) {
-                try {
-                    mhHudSetEmergency.invokeExact(blackoutBlend, reignitionSheenProgress, hunterNightVision);
-                } catch (Throwable ignored) {
-                }
-            }
-            ensureLightingHandles();
-            if (mhLightingSetPhase != null) {
-                try {
-                    mhLightingSetPhase.invokeExact(
-                            blackoutBlend, act1FilamentAmberPulse, act3BallastSurge, hunterNightVision);
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-
-        static void resetAll() {
-            ensureChromeHandles();
-            if (mhHudResetEmergency != null) {
-                try {
-                    mhHudResetEmergency.invokeExact();
-                } catch (Throwable ignored) {
-                }
-            }
-            ensureLightingHandles();
-            if (mhLightingReset != null) {
-                try {
-                    mhLightingReset.invokeExact();
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-    }
 }

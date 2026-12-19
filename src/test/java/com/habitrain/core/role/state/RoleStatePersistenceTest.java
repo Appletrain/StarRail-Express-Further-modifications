@@ -1,12 +1,14 @@
 package com.habitrain.core.role.state;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.state.Persistence;
-import com.habitrain.core.api.role.v2.state.ResetCause;
-import com.habitrain.core.api.role.v2.state.RoleStateKey;
-import com.habitrain.core.api.role.v2.state.RoleStateSpec;
-import com.habitrain.core.api.role.v2.state.StateScope;
-import com.habitrain.core.api.role.v2.state.SyncPolicy;
+import com.habitrain.core.role.extension.RoleTestBindings;
+
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.state.Persistence;
+import com.habitrain.core.api.role.v3.state.ResetCause;
+import com.habitrain.core.api.role.v3.state.RoleStateKey;
+import com.habitrain.core.api.role.v3.state.RoleStateSpec;
+import com.habitrain.core.api.role.v3.state.StateScope;
+import com.habitrain.core.api.role.v3.state.SyncPolicy;
 import com.habitrain.core.network.RoleStateSyncPayload;
 import com.google.gson.JsonElement;
 import com.mojang.serialization.Codec;
@@ -60,7 +62,7 @@ class RoleStatePersistenceTest {
 
     @Test
     void worldScopeIsIsolatedPerWorldKey() {
-        RoleStateKey<Integer> pool = store.register(RoleStateSpec.of("habitrain_core", "pool", Integer.class)
+        RoleStateKey<Integer> pool = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "pool", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.WORLD)
                 .codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(pool, (UUID) null, WORLD_A, 7);
@@ -70,7 +72,7 @@ class RoleStatePersistenceTest {
 
     @Test
     void playerScopeFollowsAcrossWorlds() {
-        RoleStateKey<Integer> souls = store.register(RoleStateSpec.of("habitrain_core", "souls", Integer.class)
+        RoleStateKey<Integer> souls = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "souls", Integer.class)
                 .role(ROLE).defaultValue(() -> 0).build());
         store.set(souls, PLAYER, WORLD_A, 5);
         assertEquals(5, store.get(souls, PLAYER, WORLD_B),
@@ -83,7 +85,7 @@ class RoleStatePersistenceTest {
 
     @Test
     void persistentSlotSurvivesServerStop() {
-        RoleStateKey<Integer> perm = store.register(RoleStateSpec.of("habitrain_core", "perm", Integer.class)
+        RoleStateKey<Integer> perm = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "perm", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.PERMANENT)
                 .codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(perm, (UUID) null, WORLD_A, 11);
@@ -93,7 +95,7 @@ class RoleStatePersistenceTest {
 
     @Test
     void transientRoundStateClearedOnServerStop() {
-        RoleStateKey<Integer> flag = store.register(RoleStateSpec.of("habitrain_core", "flag", Integer.class)
+        RoleStateKey<Integer> flag = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "flag", Integer.class)
                 .role(ROLE).scope(StateScope.ROUND).defaultValue(() -> -1).build());
         store.set(flag, (UUID) null, WORLD_A, 3);
         store.serverStop();
@@ -105,7 +107,7 @@ class RoleStatePersistenceTest {
         RoleStateSpec<Integer> spec = RoleStateSpec.of("habitrain_core", "mig", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.WORLD)
                 .dataVersion(2).codec(Codec.INT).migrate(1, v -> v * 2).defaultValue(() -> -1).build();
-        RoleStateKey<Integer> key = store.register(spec);
+        RoleStateKey<Integer> key = RoleTestBindings.register(store, spec);
         StateSlotKey slot = StateSlotKey.of(spec, null, WORLD_A);
         memory.write(slot, StoredState.of(1, encoded(Codec.INT, 5)));
 
@@ -118,7 +120,7 @@ class RoleStatePersistenceTest {
         RoleStateSpec<Integer> spec = RoleStateSpec.of("habitrain_core", "nomig", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.WORLD)
                 .dataVersion(3).codec(Codec.INT).defaultValue(() -> -1).build();
-        RoleStateKey<Integer> key = store.register(spec);
+        RoleStateKey<Integer> key = RoleTestBindings.register(store, spec);
         StateSlotKey slot = StateSlotKey.of(spec, null, WORLD_A);
         byte[] opaque = encoded(Codec.INT, 5);
         memory.write(slot, StoredState.of(1, opaque));
@@ -134,7 +136,7 @@ class RoleStatePersistenceTest {
 
     @Test
     void maxSerializedBytesEnforcedOnPersistentWrite() {
-        RoleStateKey<Integer> tiny = store.register(RoleStateSpec.of("habitrain_core", "tiny", Integer.class)
+        RoleStateKey<Integer> tiny = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "tiny", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.PERMANENT).codec(Codec.INT)
                 .maxSerializedBytes(4).defaultValue(() -> 0).build());
         assertThrows(IllegalArgumentException.class,
@@ -149,7 +151,7 @@ class RoleStatePersistenceTest {
                 ResourceLocation.parse("ghostmod:ghost_state"), ROLE);
         memory.write(ghost, StoredState.of(2, new byte[]{1, 2, 3}));
 
-        RoleStateKey<Integer> pool = store.register(RoleStateSpec.of("habitrain_core", "pool", Integer.class)
+        RoleStateKey<Integer> pool = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "pool", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.WORLD)
                 .codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(pool, (UUID) null, WORLD_A, 7);
@@ -180,7 +182,7 @@ class RoleStatePersistenceTest {
         });
         store.syncService().setSender((uuid, payload) -> delivered.add(uuid));
 
-        RoleStateKey<Integer> owner = store.register(RoleStateSpec.of("habitrain_core", "owner", Integer.class)
+        RoleStateKey<Integer> owner = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "owner", Integer.class)
                 .role(ROLE).sync(SyncPolicy.OWNER).codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(owner, PLAYER, WORLD_A, 1);
         assertEquals(List.of(PLAYER), delivered, "OWNER must reach exactly the owning player");
@@ -208,7 +210,7 @@ class RoleStatePersistenceTest {
         });
         store.syncService().setSender((uuid, payload) -> delivered.add(uuid));
 
-        RoleStateKey<Integer> tracked = store.register(RoleStateSpec.of("habitrain_core", "tracked", Integer.class)
+        RoleStateKey<Integer> tracked = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "tracked", Integer.class)
                 .role(ROLE).sync(SyncPolicy.OWNER_AND_TRACKING).codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(tracked, PLAYER, WORLD_A, 1);
         assertEquals(List.of(PLAYER, PLAYER_B), delivered,
@@ -231,7 +233,7 @@ class RoleStatePersistenceTest {
         });
         store.syncService().setSender((uuid, payload) -> delivered.add(uuid));
 
-        RoleStateKey<Integer> all = store.register(RoleStateSpec.of("habitrain_core", "all", Integer.class)
+        RoleStateKey<Integer> all = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "all", Integer.class)
                 .role(ROLE).sync(SyncPolicy.ALL).codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(all, PLAYER, WORLD_A, 1);
         assertEquals(2, delivered.size());
@@ -255,9 +257,9 @@ class RoleStatePersistenceTest {
         });
         store.syncService().setSender((uuid, payload) -> delivered.add(uuid));
 
-        RoleStateKey<Integer> none = store.register(RoleStateSpec.of("habitrain_core", "none", Integer.class)
+        RoleStateKey<Integer> none = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "none", Integer.class)
                 .role(ROLE).sync(SyncPolicy.NONE).defaultValue(() -> 0).build());
-        RoleStateKey<Integer> serverOnly = store.register(RoleStateSpec.of("habitrain_core", "srv", Integer.class)
+        RoleStateKey<Integer> serverOnly = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "srv", Integer.class)
                 .role(ROLE).sync(SyncPolicy.SERVER_ONLY).codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(none, PLAYER, WORLD_A, 1);
         store.set(serverOnly, PLAYER, WORLD_A, 2);
@@ -294,7 +296,7 @@ class RoleStatePersistenceTest {
         capture(out);
         onlineAll(List.of(PLAYER, PLAYER_B));
 
-        RoleStateKey<Integer> owner = store.register(RoleStateSpec.of("habitrain_core", "owner", Integer.class)
+        RoleStateKey<Integer> owner = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "owner", Integer.class)
                 .role(ROLE).sync(SyncPolicy.OWNER).resetOn(ResetCause.ROLE_LOST)
                 .codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(owner, PLAYER, WORLD_A, 7);
@@ -318,7 +320,7 @@ class RoleStatePersistenceTest {
         capture(out);
         onlineAll(List.of(PLAYER, PLAYER_B));
 
-        RoleStateKey<Integer> round = store.register(RoleStateSpec.of("habitrain_core", "round", Integer.class)
+        RoleStateKey<Integer> round = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "round", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.ROUND)
                 .sync(SyncPolicy.ALL).codec(Codec.INT).defaultValue(() -> -1).build());
         store.set(round, (UUID) null, WORLD_A, 3);
@@ -339,7 +341,7 @@ class RoleStatePersistenceTest {
         capture(out);
         onlineAll(List.of(PLAYER));
 
-        RoleStateKey<Integer> pool = store.register(RoleStateSpec.of("habitrain_core", "pool", Integer.class)
+        RoleStateKey<Integer> pool = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "pool", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.WORLD)
                 .sync(SyncPolicy.ALL).codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(pool, (UUID) null, WORLD_A, 4);
@@ -357,9 +359,9 @@ class RoleStatePersistenceTest {
         capture(out);
         onlineAll(List.of(PLAYER));
 
-        RoleStateKey<Integer> none = store.register(RoleStateSpec.of("habitrain_core", "none", Integer.class)
+        RoleStateKey<Integer> none = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "none", Integer.class)
                 .role(ROLE).sync(SyncPolicy.NONE).resetOn(ResetCause.ROLE_LOST).defaultValue(() -> 0).build());
-        RoleStateKey<Integer> srv = store.register(RoleStateSpec.of("habitrain_core", "srv", Integer.class)
+        RoleStateKey<Integer> srv = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "srv", Integer.class)
                 .role(ROLE).sync(SyncPolicy.SERVER_ONLY).resetOn(ResetCause.ROLE_LOST)
                 .codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(none, PLAYER, WORLD_A, 1);
@@ -377,7 +379,7 @@ class RoleStatePersistenceTest {
         capture(out);
         onlineAll(List.of(PLAYER));
 
-        store.register(RoleStateSpec.of("habitrain_core", "owner", Integer.class)
+        RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "owner", Integer.class)
                 .role(ROLE).sync(SyncPolicy.OWNER).resetOn(ResetCause.ROLE_LOST)
                 .codec(Codec.INT).defaultValue(() -> 0).build());
         store.reset(PLAYER, ROLE, ResetCause.ROLE_LOST);
@@ -391,11 +393,11 @@ class RoleStatePersistenceTest {
         capture(out);
         onlineAll(List.of(PLAYER, PLAYER_B));
 
-        RoleStateKey<Integer> owner = store.register(RoleStateSpec.of("habitrain_core", "owner", Integer.class)
+        RoleStateKey<Integer> owner = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "owner", Integer.class)
                 .role(ROLE).sync(SyncPolicy.OWNER).codec(Codec.INT).defaultValue(() -> 0).build());
-        RoleStateKey<Integer> all = store.register(RoleStateSpec.of("habitrain_core", "all", Integer.class)
+        RoleStateKey<Integer> all = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "all", Integer.class)
                 .role(ROLE).sync(SyncPolicy.ALL).codec(Codec.INT).defaultValue(() -> 0).build());
-        RoleStateKey<Integer> srv = store.register(RoleStateSpec.of("habitrain_core", "srv", Integer.class)
+        RoleStateKey<Integer> srv = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "srv", Integer.class)
                 .role(ROLE).sync(SyncPolicy.SERVER_ONLY).codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(owner, PLAYER, WORLD_A, 1);
         store.set(all, PLAYER, WORLD_A, 2);
@@ -426,7 +428,7 @@ class RoleStatePersistenceTest {
         capture(out);
         onlineAll(List.of(PLAYER, PLAYER_B));
 
-        RoleStateKey<Integer> owner = store.register(RoleStateSpec.of("habitrain_core", "owner", Integer.class)
+        RoleStateKey<Integer> owner = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "owner", Integer.class)
                 .role(ROLE).sync(SyncPolicy.OWNER).codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(owner, PLAYER_B, WORLD_A, 1);
         out.clear();
@@ -449,7 +451,7 @@ class RoleStatePersistenceTest {
         capture(out);
         onlineAll(List.of(PLAYER));
 
-        RoleStateKey<Integer> all = store.register(RoleStateSpec.of("habitrain_core", "all", Integer.class)
+        RoleStateKey<Integer> all = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "all", Integer.class)
                 .role(ROLE).sync(SyncPolicy.ALL).codec(Codec.INT).defaultValue(() -> 0).build());
         store.set(all, PLAYER, WORLD_A, 1);
         store.sendCurrentStateTo(PLAYER);
@@ -498,10 +500,10 @@ class RoleStatePersistenceTest {
 
     @Test
     void roundEndClearsRoundPersistenceButNotPermanent() {
-        RoleStateKey<Integer> round = store.register(RoleStateSpec.of("habitrain_core", "round", Integer.class)
+        RoleStateKey<Integer> round = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "round", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.ROUND)
                 .codec(Codec.INT).defaultValue(() -> -1).build());
-        RoleStateKey<Integer> perm = store.register(RoleStateSpec.of("habitrain_core", "perm", Integer.class)
+        RoleStateKey<Integer> perm = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "perm", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.PERMANENT).codec(Codec.INT)
                 .resetOn(ResetCause.MANUAL).defaultValue(() -> 0).build());
         store.set(round, (UUID) null, WORLD_A, 3);
@@ -515,7 +517,7 @@ class RoleStatePersistenceTest {
 
     @Test
     void worldUnloadClearsWorldScope() {
-        RoleStateKey<Integer> pool = store.register(RoleStateSpec.of("habitrain_core", "pool", Integer.class)
+        RoleStateKey<Integer> pool = RoleTestBindings.register(store, RoleStateSpec.of("habitrain_core", "pool", Integer.class)
                 .role(ROLE).scope(StateScope.WORLD).persistence(Persistence.WORLD)
                 .codec(Codec.INT).resetOn(ResetCause.MANUAL).defaultValue(() -> 0).build());
         store.set(pool, (UUID) null, WORLD_A, 4);

@@ -1,13 +1,13 @@
 package com.habitrain.core.client;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 import com.habitrain.core.role.extension.ManagedRoleEntry;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 
@@ -16,14 +16,14 @@ final class SheriffInstinctPolicy {
     private SheriffInstinctPolicy() {}
 
     static boolean suppress() {
-        SREGameWorldComponent game = SREClient.gameComponent;
+        SREGameWorldComponent game = RoleClient.game();
         if (game == null) return false;
         var player = Minecraft.getInstance().player;
         if (player == null) return false;
         SRERole role = game.getRole(player);
         return role != null && java.util.Objects.equals(role.identifier(),
                 io.wifi.starrailexpress.api.TMMRoles.VIGILANTE.identifier())
-                && !SREClient.isPlayerSpectatingOrCreative() && !hasExplicitInstinctGrant(role);
+                && !RoleClient.isPlayerSpectatingOrCreative() && !hasExplicitInstinctGrant(role);
     }
 
     private static volatile ResourceLocation cachedRoleId;

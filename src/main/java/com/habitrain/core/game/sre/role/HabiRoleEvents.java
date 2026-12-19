@@ -17,7 +17,7 @@ import net.minecraft.world.item.Items;
  * World-level leftovers that are not role-scoped: pepper-spray use
  * (item identity, not current role) and mime hidden-body tick (walks
  * every level). Role-scoped assign / death / kill / corpse hooks live
- * in {@link HabiRoleHooks} and run through the v2 dispatcher.
+ * in {@link HabiRoleHooks} and run through the v3 dispatcher.
  */
 public final class HabiRoleEvents {
     private HabiRoleEvents() {}
@@ -82,6 +82,6 @@ public final class HabiRoleEvents {
             MimeKillerComponent.tickHiddenBodies(server.getAllLevels());
         });
 
-        HabiTrainCore.LOGGER.info("[HabiRoleEvents] leftover listeners + v2 hooks registered");
+        HabiTrainCore.LOGGER.info("[HabiRoleEvents] leftover listeners + v3 hooks registered");
     }
 }

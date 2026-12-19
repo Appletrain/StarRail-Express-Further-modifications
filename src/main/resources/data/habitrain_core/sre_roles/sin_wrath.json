@@ -1,0 +1,12 @@
+{
+  "faction": "starrailexpress:killer",
+  "spawn": {
+    "max_count": 1
+  },
+  "components": {
+    "starrailexpress:combat_rule": { "can_break_locked_doors": true },
+    "starrailexpress:shop_catalog": {
+      "entries": []
+    }
+  }
+}

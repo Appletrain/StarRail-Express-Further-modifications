@@ -1,16 +1,16 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.definition.ReplacementIdentity;
-import com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RoleFactionProfile;
-import com.habitrain.core.api.role.v2.definition.RolePresentation;
-import com.habitrain.core.api.role.v2.definition.RoleReplacement;
-import com.habitrain.core.api.role.v2.definition.RoleSpawnProfile;
-import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
-import com.habitrain.core.api.role.v2.state.RoleStateApi;
-import com.habitrain.core.api.role.v2.state.RoleStateSpec;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.definition.ReplacementIdentity;
+import com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RoleFactionProfile;
+import com.habitrain.core.api.role.v3.definition.RolePresentation;
+import com.habitrain.core.api.role.v3.definition.RoleReplacement;
+import com.habitrain.core.api.role.v3.definition.RoleSpawnProfile;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
+import com.habitrain.core.api.role.v3.state.RoleStateApi;
+import com.habitrain.core.api.role.v3.state.RoleStateSpec;
 import com.habitrain.core.role.state.RoleStateServiceImpl;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.habitrain.core.role.catalog.RoleCatalogImpl;
@@ -80,8 +80,6 @@ class ReplacementRoleBootstrapTest {
     @AfterAll
     @SuppressWarnings("unchecked")
     static void restoreFabricLoaderState() throws ReflectiveOperationException {
-        TMMRoles.ROLES.remove(TARGET);
-        TMMRoles.ROLES.remove(REPLACEMENT);
         var loader = FabricLoader.getInstance();
         var configDir = loader.getClass().getDeclaredField("configDir");
         configDir.setAccessible(true);
@@ -98,11 +96,9 @@ class ReplacementRoleBootstrapTest {
 
     @BeforeEach
     void setUp() {
-        before = registry.snapshotForTransaction(true);
+        before = registry.snapshotForTransaction();
         RoleExtensionConfigService.INSTANCE.resetForTests();
         RoleSnapshotManager.INSTANCE.clear();
-        TMMRoles.registerRole(new NormalRole(TARGET, 0xFF6464C8,
-                false, true, SRERole.MoodType.FAKE, 20, true));
     }
 
     @AfterEach
@@ -115,6 +111,53 @@ class ReplacementRoleBootstrapTest {
     }
 
     @Test
+    void abortAfterCorePublicationRestoresAllDeclarationsAndReplacementIdentities() {
+        var service = (RoleStateServiceImpl) RoleStateApi.instance();
+        var tx = registry.begin(PROVIDER);
+        tx.replace(replacement(ReplacementIdentity.NEW_ID_WITH_ALIAS, REPLACEMENT));
+        var key = tx.state(RoleStateSpec.of(PROVIDER, "late_abort", Integer.class)
+                .role(RoleKey.of(REPLACEMENT)).build());
+        var bound = new java.util.ArrayList<SRERole>();
+        tx.prepare(RoleTestBindings.context(bound::add));
+        assertEquals(1, bound.size());
+        assertNull(service.spec(key));
+        assertFalse(registry.isNewIdReplacementRoleId(REPLACEMENT));
+        tx.publish(java.util.Set.of());
+        assertNotNull(service.spec(key));
+        assertTrue(registry.isNewIdReplacementRoleId(REPLACEMENT));
+        tx.rollback();
+        tx.rollback();
+        assertNull(service.spec(key));
+        assertEquals(before, registry.snapshotForTransaction());
+    }
+
+    @Test
+    void oneInvalidDescriptorExcludesItsBehaviorAndStateWithoutDroppingSiblings() {
+        var service = (RoleStateServiceImpl) RoleStateApi.instance();
+        var stateBefore = service.snapshotForTransaction();
+        var tx = registry.begin(PROVIDER);
+        var good = ResourceLocation.fromNamespaceAndPath(PROVIDER, "valid_sibling");
+        for (var id : java.util.List.of(good, REPLACEMENT)) {
+            new ScopedRoleBindings(tx).bind(new NormalRole(id, 0xffffff, true, false, SRERole.MoodType.REAL, 20, false));
+        }
+        var invalid = tx.state(RoleStateSpec.of(PROVIDER, "invalid_state", Integer.class)
+                .role(RoleKey.of(REPLACEMENT)).build());
+        var valid = tx.state(RoleStateSpec.of(PROVIDER, "valid_state", Integer.class).role(RoleKey.of(good)).build());
+        try {
+            tx.prepare(RoleTestBindings.context(ignored -> {}));
+            tx.publish(java.util.Set.of(REPLACEMENT));
+            tx.complete();
+            tx.rollback();
+            assertNull(service.spec(invalid));
+            assertNotNull(service.spec(valid));
+            assertFalse(registry.isAdded(REPLACEMENT));
+            assertTrue(registry.isAdded(good));
+        } finally {
+            service.restoreTransactionSnapshot(stateBefore);
+        }
+    }
+
+    @Test
     void failedFactoryCommitCannotPublishRoleStateOrSkills() {
         var service = (RoleStateServiceImpl) RoleStateApi.instance();
         var beforeState = service.snapshotForTransaction();
@@ -122,14 +165,14 @@ class ReplacementRoleBootstrapTest {
         var key = RoleKey.of(REPLACEMENT);
         var duplicate = RoleStateSpec.of(PROVIDER, "occupied", Integer.class).role(key).build();
         try {
-            var original = service.register(duplicate);
+            var original = RoleTestBindings.register(service, duplicate);
             var tx = registry.begin(PROVIDER);
             var role = new NormalRole(REPLACEMENT, 0xff6464c8, false, true, SRERole.MoodType.FAKE, 20, true);
             var skill = RoleSkillSpec.self(skillId, "test.rollback", 60, false, player -> true);
-            new ScopedRoleExtensionRegistrar(tx).declare(RoleDefinition.builderFromRole(role).skill(skill).build());
+            new ScopedRoleBindings(tx).bind(RoleDefinition.builderFromRole(role).skill(skill).build());
             var staged = tx.state(RoleStateSpec.of(PROVIDER, "fresh", Integer.class).role(key).build());
             tx.state(duplicate); // Fails after the role and first state have been written.
-            var failure = assertThrows(IllegalArgumentException.class, tx::commit);
+            var failure = assertThrows(IllegalArgumentException.class, () -> RoleTestBindings.commit(tx));
             assertTrue(failure.getMessage().contains("Duplicate role state"), failure::getMessage);
             registry.registerDeclaredSkills();
             assertNull(TMMRoles.ROLES.get(REPLACEMENT));
@@ -143,22 +186,40 @@ class ReplacementRoleBootstrapTest {
     }
 
     @Test
-    void snakeFruitUsesRealV2AddAndKeepsItsOwnShop() {
+    void snakeFruitUsesManagedBindingAndKeepsItsOwnShop() {
         var tx = registry.begin("habitrain_core");
-        var registrar = new ScopedRoleExtensionRegistrar(tx);
-        var role = registrar.add(CoreRoleExtensionProvider.snakeFruitDefinition());
-        tx.commit();
+        var registrar = new ScopedRoleBindings(tx);
+        var role = registrar.bind(CoreRoleExtensionProvider.snakeFruitDefinition());
+        RoleTestBindings.commit(tx);
         assertNotNull(role);
         assertTrue(role.isInnocent());
         assertFalse(role.canUseKiller());
         assertFalse(role.isNeutrals());
         assertTrue(role.canSeeCoin());
         assertEquals("habitrain_core:snake_fruit", role.identifier().toString());
-        assertSame(role, TMMRoles.ROLES.get(role.identifier()));
+        assertSame(role, registry.getManagedRoles().get(role.identifier()));
+        assertFalse(TMMRoles.ROLES.containsKey(role.identifier()), "Binding without data cannot publish a role");
         var shop = role.getShopEntries();
         assertEquals(1, shop.size());
         assertEquals(150, shop.getFirst().price());
         assertTrue(com.habitrain.core.game.sre.role.HabiRoleItems.isRedApple(shop.getFirst().stack()));
+    }
+
+    @Test
+    void replacementBindsBeforeItsIdCanBePublished() {
+        var declaration = replacement(ReplacementIdentity.NEW_ID_WITH_ALIAS, REPLACEMENT);
+        var tx = registry.begin(PROVIDER);
+        tx.replace(declaration);
+        var bound = new java.util.ArrayList<SRERole>();
+        RoleTestBindings.commit(tx, bound::add);
+        assertEquals(1, bound.size());
+        assertEquals(REPLACEMENT, bound.getFirst().identifier());
+        assertNull(TMMRoles.getRole(REPLACEMENT));
+        assertNull(registry.compiledReplacement(declaration), "Binding must not activate a replacement");
+        registry.registerDeclaredSkills();
+        assertSame(bound.getFirst(), registry.compiledReplacement(declaration));
+        assertEquals(List.of(declaration.replacement().skills().getFirst().definition()),
+                RoleSkill.getDefinitions(REPLACEMENT));
     }
 
     @Test
@@ -198,14 +259,19 @@ class ReplacementRoleBootstrapTest {
         ManagedSRERole live = registry.compiledReplacement(declaration);
         assertNotNull(live, "Common initialization must compile REPLACE roles before a server starts");
         if (identity == ReplacementIdentity.NEW_ID_WITH_ALIAS) {
-            assertSame(live, TMMRoles.getRole(id), "CCA resolves synchronized role IDs through the upstream table");
+            assertNull(TMMRoles.getRole(id), "A replacement without its data file cannot publish an ID");
         }
-        var catalog = new RoleCatalogImpl(TMMRoles.ROLES);
+        // Stand in for the validated files delivered by the server. This fixture cannot write the global catalog.
+        var raw = new java.util.LinkedHashMap<ResourceLocation, SRERole>();
+        raw.put(TARGET, new NormalRole(TARGET, 0xffffff, true, false, SRERole.MoodType.REAL, 20, true));
+        if (identity == ReplacementIdentity.NEW_ID_WITH_ALIAS) raw.put(id, live);
+        var lookup = new com.habitrain.core.role.catalog.MapRoleLookup(raw);
+        var catalog = new RoleCatalogImpl(lookup);
         assertSame(live, catalog.find(RoleKey.of(TARGET)).orElseThrow().role());
         assertSame(live, catalog.find(RoleKey.of(id)).orElseThrow().role());
-        assertSame(live, SreRoleResolver.resolveStoredId(TARGET.toString()));
-        assertSame(live, SreRoleResolver.resolveStoredId(id.toString()));
-        assertSame(live, SreRoleResolver.resolveStoredId(TARGET.getPath()));
+        assertSame(live, SreRoleResolver.resolveStoredId(TARGET.toString(), lookup));
+        assertSame(live, SreRoleResolver.resolveStoredId(id.toString(), lookup));
+        assertSame(live, SreRoleResolver.resolveStoredId(TARGET.getPath(), lookup));
         var skill = declaration.replacement().skills().getFirst().definition();
         assertEquals(List.of(skill), RoleSkill.getDefinitions(live));
         assertEquals(id, RoleSkill.getSkillEntry(skill.id()).orElseThrow().roleId());

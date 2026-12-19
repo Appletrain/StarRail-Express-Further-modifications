@@ -51,6 +51,7 @@ class CustomTaskBlockScannerTest {
         File cacheFile = worldRoot.resolve("map_custom_task_block_caches/station.cache.json").toFile();
         String worldId = worldRoot.toAbsolutePath().normalize().toString();
         String v1 = MapContentVersion.resolveVersion(worldRoot, "station");
+        var originalTime = Files.getLastModifiedTime(mapFile);
         var keyV1 = new CustomTaskBlockScanKey("minecraft:overworld", "station", 0, 60, 0, 32, 80, 32,
                 worldId, "defs-v1", v1);
         var coordinator = new CustomTaskBlockScanner.PureScanCoordinator();
@@ -87,8 +88,9 @@ class CustomTaskBlockScannerTest {
                 restarted.request(keyV1, false, diskLookup));
         assertTrue(restarted.snapshotOf("minecraft:overworld").isEmpty());
 
-        // 6) Same-name map modified on disk -> content version changes -> old disk cache misses -> rescans once
+        // 6) Even a same-length edit on a coarse clock must miss the old disk cache and rescan once.
         Files.writeString(mapFile, "{\"name\":\"station\",\"v\":2}", StandardCharsets.UTF_8);
+        Files.setLastModifiedTime(mapFile, originalTime);
         String v2 = MapContentVersion.resolveVersion(worldRoot, "station");
         assertNotEquals(v1, v2);
         var keyV2 = new CustomTaskBlockScanKey("minecraft:overworld", "station", 0, 60, 0, 32, 80, 32,

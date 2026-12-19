@@ -1,8 +1,8 @@
 package external;
 
-import com.habitrain.core.api.role.v2.*;
-import com.habitrain.core.api.role.v2.action.*;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.*;
+import com.habitrain.core.api.role.v3.action.*;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 import net.minecraft.server.level.ServerPlayer;
 import org.junit.jupiter.api.Test;
 import java.util.UUID;

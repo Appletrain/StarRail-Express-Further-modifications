@@ -13,7 +13,7 @@ import org.ladysnake.cca.api.v3.component.ComponentRegistry;
 import java.util.Map;
 
 /**
- * Fixed CCA container for {@link com.habitrain.core.api.role.v2.state.StateScope#PLAYER}
+ * Fixed CCA container for {@link com.habitrain.core.api.role.v3.state.StateScope#PLAYER}
  * persistent role state (fix-doc §10.2). Attached to the player entity, so the
  * value follows the player across worlds. Slots are opaque
  * {@code key -> StoredState} entries; unknown provider slots round-trip through

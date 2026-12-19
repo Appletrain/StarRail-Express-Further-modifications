@@ -1,11 +1,11 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RolePresentation;
-import com.habitrain.core.api.role.v2.definition.RoleFactionProfile;
-import com.habitrain.core.api.role.v2.definition.RoleSpawnProfile;
-import com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile;
-import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RolePresentation;
+import com.habitrain.core.api.role.v3.definition.RoleFactionProfile;
+import com.habitrain.core.api.role.v3.definition.RoleSpawnProfile;
+import com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
 import io.wifi.starrailexpress.api.RoleSkill;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.NormalRole;
@@ -49,7 +49,7 @@ class FactoryRoleSkillRegistrationTest {
         var constructor = RoleExtensionRegistry.class.getDeclaredConstructor();
         constructor.setAccessible(true);
         var registry = constructor.newInstance();
-        var snapshot = registry.snapshotForTransaction(false);
+        var snapshot = registry.snapshotForTransaction();
         var id = ResourceLocation.parse("habitrain_core:test_rolled_back_factory");
         fieldMap(registry, "addedDefinitions").put(id, definition(id).build());
         registry.restoreTransactionSnapshot(snapshot);

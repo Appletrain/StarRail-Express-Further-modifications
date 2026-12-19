@@ -3,7 +3,7 @@ package com.habitrain.core.client.gui;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.client.gui.RoleAnnouncementTexts;
 import io.wifi.starrailexpress.client.gui.RoleAnnouncementTexts.RoleAnnouncementText;
 import io.wifi.starrailexpress.client.gui.RoundTextRenderer;
@@ -128,8 +128,8 @@ public final class RoundWelcomeHudRenderer {
         if (candidate != null && !isFallbackBlankAnnouncement(candidate)) {
             return candidate;
         }
-        if (client != null && client.player != null && SREClient.gameComponent != null) {
-            SRERole assigned = SREClient.gameComponent.getRole(client.player);
+        if (client != null && client.player != null && RoleClient.game() != null) {
+            SRERole assigned = RoleClient.game().getRole(client.player);
             if (assigned != null && assigned.identifier() != null) {
                 String path = assigned.identifier().getPath();
                 if (!path.isEmpty() && !"inner_blank".equals(path) && !"blank".equals(path)) {
@@ -538,12 +538,12 @@ public final class RoundWelcomeHudRenderer {
         boolean reduced = ClientVisualPreferences.isLowMotionEnabled()
                 || ClientVisualPreferences.isLightweightInventory()
                 || client.options.screenEffectScale().get() <= 0.01;
-        boolean jumpAvailable = SREClient.gameComponent != null && SREClient.gameComponent.isJumpAvailable();
+        boolean jumpAvailable = RoleClient.game() != null && RoleClient.game().isJumpAvailable();
         boolean sprintAvailable;
         if (auditSprintOverride != null) {
             sprintAvailable = auditSprintOverride;
         } else {
-            SRERole assigned = SREClient.gameComponent != null ? SREClient.gameComponent.getRole(client.player) : null;
+            SRERole assigned = RoleClient.game() != null ? RoleClient.game().getRole(client.player) : null;
             sprintAvailable = assigned == null || assigned.getMaxSprintTime(client.player) != 0;
         }
         renderWelcomeHud(client.font, graphics, elapsed, role, looseEnds,

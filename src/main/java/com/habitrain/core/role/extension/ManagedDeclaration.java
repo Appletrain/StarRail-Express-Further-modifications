@@ -1,6 +1,6 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleKey;
+import com.habitrain.core.api.role.v3.RoleKey;
 
 import java.util.Objects;
 
@@ -10,11 +10,11 @@ import java.util.Objects;
  * instead of raw declarations, so config gating, diagnostics and the manifest
  * share one ownership model and a disabled provider/entry cannot be bypassed.
  *
- * <p>{@code entryId} is the id the v2 config uses to disable the entry
+ * <p>{@code entryId} is the id the v3 config uses to disable the entry
  * (currently the declaration's own namespaced {@code id}, since
  * {@code requireOwnedId} already forces the provider namespace).
  *
- * <p>Internal ownership model — deliberately not part of the stable public v2
+ * <p>Internal ownership model — deliberately not part of the stable public v3
  * API documentation.
  *
  * @param providerId  the owning provider mod id

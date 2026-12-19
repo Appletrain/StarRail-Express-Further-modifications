@@ -4,14 +4,15 @@ import io.wifi.starrailexpress.api.RoleSkill;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.SRERole.MoodType;
 import io.wifi.starrailexpress.api.SRERole.SpecialMapRoleMap;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
+import io.wifi.starrailexpress.api.role.RoleRelations;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
 
 import java.util.List;
 import java.util.Set;
 
 /**
- * A one-time capture of a role object's pristine values before the first v2
+ * A one-time capture of a role object's pristine values before the first v3
  * {@code MODIFY} overlay is applied (fix-doc §4.5). Bound to the object instance
  * (not the id), so re-activation after a toggle reuses the original baseline and
  * never re-captures already-modified values.
@@ -49,10 +50,7 @@ public final class RoleBaseline {
     private final int occupiedRoleCount;
     private final SpecialMapRoleMap specialMapRole;
     private final Set<String> flags;
-    private final List<SRERole> occupationRoles;
-    private final Set<SRERole> occupationedRoles;
-    private final Set<SRERole> opposingRoles;
-    private final Set<SRERole> relatedRoles;
+    private final RoleRelations relations;
     private final List<RoleSkill.Definition> skills;
     private final org.agmas.noellesroles.config.SpawnInfoConfig.SpawnInfo spawnInfo;
 
@@ -68,10 +66,7 @@ public final class RoleBaseline {
                  boolean hiddenForRotation, int occupiedRoleCount,
                  SpecialMapRoleMap specialMapRole,
                  Set<String> flags,
-                 List<SRERole> occupationRoles,
-                 Set<SRERole> occupationedRoles,
-                 Set<SRERole> opposingRoles,
-                 Set<SRERole> relatedRoles,
+                 RoleRelations relations,
                  List<RoleSkill.Definition> skills) {
         this.role = role;
         this.spawnInfo = copySpawnInfo(role.spawnInfo);
@@ -101,10 +96,7 @@ public final class RoleBaseline {
         this.occupiedRoleCount = occupiedRoleCount;
         this.specialMapRole = specialMapRole;
         this.flags = Set.copyOf(flags);
-        this.occupationRoles = List.copyOf(occupationRoles);
-        this.occupationedRoles = Set.copyOf(occupationedRoles);
-        this.opposingRoles = Set.copyOf(opposingRoles);
-        this.relatedRoles = Set.copyOf(relatedRoles);
+        this.relations = relations;
         this.skills = List.copyOf(skills);
     }
 
@@ -136,10 +128,11 @@ public final class RoleBaseline {
     public int occupiedRoleCount() { return occupiedRoleCount; }
     public SpecialMapRoleMap specialMapRole() { return specialMapRole; }
     public Set<String> flags() { return flags; }
-    public List<SRERole> occupationRoles() { return occupationRoles; }
-    public Set<SRERole> occupationedRoles() { return occupationedRoles; }
-    public Set<SRERole> opposingRoles() { return opposingRoles; }
-    public Set<SRERole> relatedRoles() { return relatedRoles; }
+    RoleRelations relations() { return relations; }
+    public List<SRERole> occupationRoles() { return relations.occupation(); }
+    public Set<SRERole> occupationedRoles() { return Set.copyOf(relations.occupiedBy()); }
+    public Set<SRERole> opposingRoles() { return Set.copyOf(relations.opposing()); }
+    public Set<SRERole> relatedRoles() { return Set.copyOf(relations.related()); }
     public List<RoleSkill.Definition> skills() { return skills; }
 
     /** A fresh copy of the configured spawn values actually read upstream. */
@@ -155,7 +148,7 @@ public final class RoleBaseline {
                 source.maxSpawn, new java.util.ArrayList<>(source.map));
     }
 
-    /** Converts captured upstream skills into their stable v2 representation. */
+    /** Converts captured upstream skills into their stable v3 representation. */
     public List<RoleSkillSpec> skillSpecs() {
         return skills.stream().filter(java.util.Objects::nonNull)
                 .filter(def -> def.id() != null)
@@ -163,11 +156,11 @@ public final class RoleBaseline {
     }
 
     /** Immutable relation ids for pure snapshot folding. */
-    public List<RoleKey> occupationKeys() { return keys(occupationRoles); }
-    public List<RoleKey> opposingKeys() { return keys(opposingRoles); }
-    public List<RoleKey> relatedKeys() { return keys(relatedRoles); }
+    public List<RoleKey> occupationKeys() { return keys(occupationRoles()); }
+    public List<RoleKey> opposingKeys() { return keys(opposingRoles()); }
+    public List<RoleKey> relatedKeys() { return keys(relatedRoles()); }
 
-    private static List<RoleKey> keys(java.util.Collection<SRERole> roles) {
+    static List<RoleKey> keys(java.util.Collection<SRERole> roles) {
         return roles.stream().filter(java.util.Objects::nonNull)
                 .map(SRERole::identifier).filter(java.util.Objects::nonNull)
                 .map(RoleKey::of).toList();

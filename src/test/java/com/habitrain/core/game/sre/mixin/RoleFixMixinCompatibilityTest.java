@@ -43,12 +43,12 @@ class RoleFixMixinCompatibilityTest {
 
     @ParameterizedTest
     @CsvSource({
-            "GreedPouchInsertMixin, net/minecraft/world/item/BundleItem",
+            "io/wifi/starrailexpress/mixin/item/BundleItemMixin, net/minecraft/world/item/BundleItem",
             "CorePlayerAdapterMixin, net/minecraft/world/entity/player/Player",
-            "CoreServerGamePacketListenerImplAdapterMixin, net/minecraft/server/network/ServerGamePacketListenerImpl"
+            "io/wifi/starrailexpress/mixin/network/ServerPlayNetworkHandlerMixin, net/minecraft/server/network/ServerGamePacketListenerImpl"
     })
     void injectionSignaturesMatchActualMinecraftAndSre(String mixinName, String targetName) throws Exception {
-        ClassNode mixin = read("com/habitrain/core/game/sre/mixin/" + mixinName);
+        ClassNode mixin = read(mixinName.contains("/") ? mixinName : "com/habitrain/core/game/sre/mixin/" + mixinName);
         ClassNode target = read(targetName);
         int checked = 0;
         for (var handler : mixin.methods) {

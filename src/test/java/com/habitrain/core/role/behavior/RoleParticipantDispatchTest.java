@@ -1,8 +1,10 @@
 package com.habitrain.core.role.behavior;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.behavior.*;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
+import com.habitrain.core.role.extension.RoleTestBindings;
+
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.behavior.*;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -67,7 +69,7 @@ class RoleParticipantDispatchTest {
     }
 
     private void attackHook(RoleKey role, RoleScope scope, String id, InteractionResult result) {
-        RoleHookRegistry.INSTANCE.register(role, scope, "habitrain_core", id, PatchPriority.NORMAL,
+        RoleTestBindings.hook(role, scope, "habitrain_core", id, PatchPriority.NORMAL,
                 RoleHooks.builder().interaction(new RoleInteractionHooks() {
                     @Override public InteractionResult attackEntity(ServerPlayer player, Entity entity,
                                                                    InteractionHand hand, RoleHookContext context) {
@@ -131,9 +133,9 @@ class RoleParticipantDispatchTest {
                 return context.holder() == target ? Decision.DENY : Decision.ALLOW;
             }
         };
-        RoleHookRegistry.INSTANCE.register(A, RoleScope.KILLER, "habitrain_core", "killer", PatchPriority.NORMAL,
+        RoleTestBindings.hook(A, RoleScope.KILLER, "habitrain_core", "killer", PatchPriority.NORMAL,
                 RoleHooks.builder().combat(hooks).build());
-        RoleHookRegistry.INSTANCE.register(B, RoleScope.VICTIM, "habitrain_core", "victim", PatchPriority.NORMAL,
+        RoleTestBindings.hook(B, RoleScope.VICTIM, "habitrain_core", "victim", PatchPriority.NORMAL,
                 RoleHooks.builder().combat(hooks).build());
         assertFalse(dispatcher.allowDeathWithKiller(target, attacker, REASON));
         assertEquals(2, seen.size());
@@ -147,7 +149,7 @@ class RoleParticipantDispatchTest {
 
     @Test void corpseDualHolderDispatchDoesNotDropSameRoleSecondPlayer() {
         roles.put(target, A);
-        RoleHookRegistry.INSTANCE.register(A, RoleHooks.builder().combat(new RoleCombatHooks() {
+        RoleTestBindings.hook(A, RoleHooks.builder().combat(new RoleCombatHooks() {
             @Override public void onDeathWithBody(ServerPlayer victim, ServerPlayer killer, ResourceLocation reason,
                                                    io.wifi.starrailexpress.content.entity.PlayerBodyEntity body,
                                                    RoleHookContext context) { seen.add(context); }

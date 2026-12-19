@@ -1,12 +1,13 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.api.role.v2.RoleFactionDisplay;
+import com.habitrain.core.api.role.v3.RoleFactionDisplay;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.math.Axis;
 import io.wifi.starrailexpress.api.SRERole;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
+import io.wifi.starrailexpress.api.role.RoleSeats;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -30,8 +31,6 @@ import org.agmas.harpymodloader.component.WorldModifierComponent;
 import org.agmas.harpymodloader.modifiers.SREModifier;
 import org.agmas.noellesroles.client.NoellesrolesClient;
 import org.agmas.noellesroles.client.screen.RoleIntroScreenRegistry;
-import org.agmas.noellesroles.client.widget.BodymakerDeathReasonWidget;
-import org.agmas.noellesroles.client.widget.ExecutionerPlayerWidget;
 import org.agmas.noellesroles.utils.RoleUtils;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
@@ -1129,19 +1128,19 @@ public final class AppleInventoryCrewDocket {
         this.animationSteppedThisFrame = false;
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
-        if (player == null || SREClient.gameComponent == null || !SREClient.gameComponent.isRunning()) {
+        if (player == null || RoleClient.game() == null || !RoleClient.game().isRunning()) {
             setInactive();
             return;
         }
 
-        SRERole rawRole = SREClient.gameComponent.getRole(player);
+        SRERole rawRole = RoleClient.game().getRole(player);
         this.currentRole = rawRole != null ? SreRoleResolver.resolveOrOriginal(rawRole) : null;
         this.currentFaction = this.currentRole != null ? RoleFactionDisplay.classify(this.currentRole) : null;
 
         this.currentModifiers.clear();
         if (player.level() != null) {
-            WorldModifierComponent modComp = SREClient.modifierComponent != null
-                    ? SREClient.modifierComponent
+            WorldModifierComponent modComp = RoleClient.modifiers() != null
+                    ? RoleClient.modifiers()
                     : WorldModifierComponent.KEY.getNullable(player.level());
             if (modComp != null) {
                 List<SREModifier> displayable = modComp.getDisplayableModifiers(player);
@@ -1295,7 +1294,7 @@ public final class AppleInventoryCrewDocket {
             if (shopWidgets != null && shopWidgets.contains(w)) {
                 continue;
             }
-            if (w instanceof ExecutionerPlayerWidget || w instanceof BodymakerDeathReasonWidget) {
+            if (RoleSeats.kind(w).hasDedicatedPrompt()) {
                 minX = Math.min(minX, w.getX() - 8);
                 continue;
             }

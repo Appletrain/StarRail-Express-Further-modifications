@@ -49,7 +49,7 @@ public final class SnakeFruitService {
             clearTargets(level);
             PURCHASES.remove(level);
             Map<UUID, Faction> roster = new HashMap<>();
-            SREGameWorldComponent.KEY.get(level).getRoles().forEach((id, role) -> roster.put(id, faction(role)));
+            SREGameWorldComponent.KEY.get(level).roleView().forEach((id, role) -> roster.put(id, faction(role)));
             OPENING.put(level, Map.copyOf(roster));
         });
         OnGameEnd.EVENT.register((level, game) -> {

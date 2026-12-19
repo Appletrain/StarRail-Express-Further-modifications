@@ -1,16 +1,17 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.CompiledModifyOverlay;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
-import com.habitrain.core.api.role.v2.definition.RoleRelationProfile;
-import com.habitrain.core.api.role.v2.definition.RoleReplacement;
-import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
+import com.habitrain.core.api.role.v3.CompiledModifyOverlay;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
+import com.habitrain.core.api.role.v3.definition.RoleRelationProfile;
+import com.habitrain.core.api.role.v3.definition.RoleReplacement;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
 import io.wifi.starrailexpress.api.RoleSkill;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.SRERole.MoodType;
 import io.wifi.starrailexpress.api.SRERole.SpecialMapRoleMap;
+import io.wifi.starrailexpress.api.role.RoleRelations;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -26,7 +27,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 /**
- * Compiles v2 {@code MODIFY} patches and {@code REPLACE} definitions.
+ * Compiles v3 {@code MODIFY} patches and {@code REPLACE} definitions.
  *
  * <p>{@link #compileModifyOverlay} folds a list of {@link RolePatch}es (already
  * sorted by priority, provider, entryKey) into a pure-data
@@ -36,7 +37,7 @@ import java.util.function.Function;
  * resolves stored {@link RoleKey} lists onto upstream relation setters. All are
  * pure: they never touch {@code TMMRoles}.
  *
- * <p>The {@link ConfiguredPatch} overload additionally honors the v2 config's
+ * <p>The {@link ConfiguredPatch} overload additionally honors the v3 config's
  * per-{@code target#field} conflict winners: when a winner entryId is configured
  * for a field, every other patch setting that field is masked from it.
  */
@@ -165,7 +166,15 @@ public final class RoleExtensionCompiler {
         if (base == null || patches == null || patches.isEmpty()) {
             return null;
         }
-        FoldedState s = fold(base, patches, baseline, fieldMask);
+        return compiled(base, fold(base, patches, baseline, fieldMask));
+    }
+
+    /** Removing a MODIFY must not read back the previous snapshot's materialized fields. */
+    public static CompiledModifyOverlay pristine(SRERole base) {
+        return compiled(base, fold(base, List.of(), RoleBaselineStore.getOrCapture(base), null));
+    }
+
+    private static CompiledModifyOverlay compiled(SRERole base, FoldedState s) {
         return CompiledModifyOverlay.builder(s.mood(), s.specialMapRole())
                 .color(s.color())
                 .colorProvider(s.colorProvider())
@@ -308,16 +317,16 @@ public final class RoleExtensionCompiler {
                                     @Nullable Function<RolePatch, Set<String>> fieldMask) {
         int color = baseline != null ? baseline.color() : base.getColor();
         MoodType mood = baseline != null ? baseline.mood() : base.getMoodType();
-        com.habitrain.core.api.role.v2.patch.ColorPatch colorProvider = null;
-        com.habitrain.core.api.role.v2.patch.FlagsPatch flagsPatch = null;
-        com.habitrain.core.api.role.v2.patch.SpawnInfoPatch spawnInfoPatch = null;
-        com.habitrain.core.api.role.v2.patch.NamePatch namePatch = null;
-        com.habitrain.core.api.role.v2.patch.RoleTextPatch descriptionPatch = null;
-        com.habitrain.core.api.role.v2.patch.RoleTextPatch simpleDescriptionPatch = null;
-        com.habitrain.core.api.role.v2.patch.DefaultItemsPatch defaultItemsPatch = null;
-        com.habitrain.core.api.role.v2.patch.ShopPatch shopPatch = null;
-        com.habitrain.core.api.role.v2.patch.ShopTransform shopTransform = null;
-        com.habitrain.core.api.role.v2.patch.WinConditionHook winConditionHook = null;
+        com.habitrain.core.api.role.v3.patch.ColorPatch colorProvider = null;
+        com.habitrain.core.api.role.v3.patch.FlagsPatch flagsPatch = null;
+        com.habitrain.core.api.role.v3.patch.SpawnInfoPatch spawnInfoPatch = null;
+        com.habitrain.core.api.role.v3.patch.NamePatch namePatch = null;
+        com.habitrain.core.api.role.v3.patch.RoleTextPatch descriptionPatch = null;
+        com.habitrain.core.api.role.v3.patch.RoleTextPatch simpleDescriptionPatch = null;
+        com.habitrain.core.api.role.v3.patch.DefaultItemsPatch defaultItemsPatch = null;
+        com.habitrain.core.api.role.v3.patch.ShopPatch shopPatch = null;
+        com.habitrain.core.api.role.v3.patch.ShopTransform shopTransform = null;
+        com.habitrain.core.api.role.v3.patch.WinConditionHook winConditionHook = null;
         boolean innocent = baseline != null ? baseline.innocent() : base.isInnocent();
         boolean canUseKiller = baseline != null ? baseline.canUseKiller() : base.canUseKiller();
         boolean neutral = baseline != null ? baseline.neutral() : base.isNeutrals();
@@ -330,8 +339,8 @@ public final class RoleExtensionCompiler {
         boolean canPickUpRevolver = baseline != null ? baseline.canPickUpRevolver() : base.canPickUpRevolver();
         boolean canBeRandomed = baseline != null ? baseline.canBeRandomed() : base.canBeRandomedDefination();
         boolean canBeSelfSelected = baseline != null
-                ? !baseline.flags().contains(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG)
-                : !base.getFlags().contains(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
+                ? !baseline.flags().contains(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG)
+                : !base.getFlags().contains(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG);
         int maxSprintTime = baseline != null ? baseline.maxSprintTime() : base.getMaxSprintTime();
         boolean canSeeTime = baseline != null ? baseline.canSeeTime() : base.canSeeTime();
         boolean neutralForKiller = baseline != null ? baseline.neutralForKiller() : base.isNeutralForKiller();
@@ -345,12 +354,22 @@ public final class RoleExtensionCompiler {
                 : base.getFlags().contains("inner.role_rotation.hidden");
         int occupiedRoleCount = baseline != null ? baseline.occupiedRoleCount() : base.getOccupiedRoleCount();
         SpecialMapRoleMap specialMapRole = baseline != null ? baseline.specialMapRole() : base.getSpecialMapRole();
-        List<RoleKey> occupation = baseline != null ? baseline.occupationKeys()
-                : seedRelationKeys(base, RelationKind.OCCUPATION);
-        List<RoleKey> opposing = baseline != null ? baseline.opposingKeys()
-                : seedRelationKeys(base, RelationKind.OPPOSING);
-        List<RoleKey> related = baseline != null ? baseline.relatedKeys()
-                : seedRelationKeys(base, RelationKind.RELATED);
+        List<RoleKey> occupation, opposing, related;
+        if (baseline != null) {
+            occupation = baseline.occupationKeys();
+            opposing = baseline.opposingKeys();
+            related = baseline.relatedKeys();
+        } else if (base instanceof ManagedSRERole managed) {
+            // Managed definitions can precede resolution of the native graph.
+            occupation = managed.occupationRoleKeys();
+            opposing = managed.opposingRoleKeys();
+            related = managed.relatedRoleKeys();
+        } else {
+            var links = RoleRelations.capture(base);
+            occupation = RoleBaseline.keys(links.occupation());
+            opposing = RoleBaseline.keys(links.opposing());
+            related = RoleBaseline.keys(links.related());
+        }
         List<RoleSkillSpec> skills = baseline != null ? baseline.skillSpecs() : seedSkills(base);
         boolean skillsSpecified = false;
 
@@ -367,8 +386,8 @@ public final class RoleExtensionCompiler {
             if (patch.flagsPatch() != null && allows(masked, FIELD_FLAGS_PATCH)) {
                 flagsPatch = patch.flagsPatch();
                 try {
-                    com.habitrain.core.api.role.v2.patch.FlagsPatch.MutableFlagsPatch out =
-                            new com.habitrain.core.api.role.v2.patch.FlagsPatch.MutableFlagsPatch();
+                    com.habitrain.core.api.role.v3.patch.FlagsPatch.MutableFlagsPatch out =
+                            new com.habitrain.core.api.role.v3.patch.FlagsPatch.MutableFlagsPatch();
                     flagsPatch.apply(base, null, out);
                     if (out.isInnocent != null) innocent = out.isInnocent;
                     if (out.canUseKiller != null) canUseKiller = out.canUseKiller;
@@ -395,8 +414,8 @@ public final class RoleExtensionCompiler {
             if (patch.spawnInfoPatch() != null && allows(masked, FIELD_SPAWN_PATCH)) {
                 spawnInfoPatch = patch.spawnInfoPatch();
                 try {
-                    com.habitrain.core.api.role.v2.patch.SpawnInfoPatch.MutableSpawnInfoPatch out =
-                            new com.habitrain.core.api.role.v2.patch.SpawnInfoPatch.MutableSpawnInfoPatch();
+                    com.habitrain.core.api.role.v3.patch.SpawnInfoPatch.MutableSpawnInfoPatch out =
+                            new com.habitrain.core.api.role.v3.patch.SpawnInfoPatch.MutableSpawnInfoPatch();
                     spawnInfoPatch.apply(base, null, out);
                     if (out.defaultMax != null) defaultMax = out.defaultMax;
                     if (out.defaultEnableChance != null) enableChance = out.defaultEnableChance;
@@ -494,7 +513,9 @@ public final class RoleExtensionCompiler {
             if (patch.related() != null && allows(masked, FIELD_RELATED)) {
                 related = applyList(patch.related(), related);
             }
-            if (patch.skills() != null) {
+            // The resolved pack already contains every appended/replaced skill. Replaying
+            // the declaration here would double-append it on the first server snapshot.
+            if (patch.skills() != null && !io.wifi.starrailexpress.api.registry.RolePackView.current().loaded()) {
                 skills = patch.skills().apply(skills);
                 skillsSpecified = true;
             }
@@ -520,16 +541,16 @@ public final class RoleExtensionCompiler {
 
     private record FoldedState(
             int color, MoodType mood,
-            com.habitrain.core.api.role.v2.patch.ColorPatch colorProvider,
-            com.habitrain.core.api.role.v2.patch.FlagsPatch flagsPatch,
-            com.habitrain.core.api.role.v2.patch.SpawnInfoPatch spawnInfoPatch,
-            com.habitrain.core.api.role.v2.patch.NamePatch namePatch,
-            com.habitrain.core.api.role.v2.patch.RoleTextPatch descriptionPatch,
-            com.habitrain.core.api.role.v2.patch.RoleTextPatch simpleDescriptionPatch,
-            com.habitrain.core.api.role.v2.patch.DefaultItemsPatch defaultItemsPatch,
-            com.habitrain.core.api.role.v2.patch.ShopPatch shopPatch,
-            com.habitrain.core.api.role.v2.patch.ShopTransform shopTransform,
-            com.habitrain.core.api.role.v2.patch.WinConditionHook winConditionHook,
+            com.habitrain.core.api.role.v3.patch.ColorPatch colorProvider,
+            com.habitrain.core.api.role.v3.patch.FlagsPatch flagsPatch,
+            com.habitrain.core.api.role.v3.patch.SpawnInfoPatch spawnInfoPatch,
+            com.habitrain.core.api.role.v3.patch.NamePatch namePatch,
+            com.habitrain.core.api.role.v3.patch.RoleTextPatch descriptionPatch,
+            com.habitrain.core.api.role.v3.patch.RoleTextPatch simpleDescriptionPatch,
+            com.habitrain.core.api.role.v3.patch.DefaultItemsPatch defaultItemsPatch,
+            com.habitrain.core.api.role.v3.patch.ShopPatch shopPatch,
+            com.habitrain.core.api.role.v3.patch.ShopTransform shopTransform,
+            com.habitrain.core.api.role.v3.patch.WinConditionHook winConditionHook,
             boolean innocent, boolean canUseKiller, boolean neutral,
             boolean vigilanteTeam, int defaultMax, int enableChance, int needPlayerCount,
             int maxPlayerCount, boolean canSeeCoin, boolean canPickUpRevolver, boolean canBeRandomed,
@@ -614,54 +635,24 @@ public final class RoleExtensionCompiler {
         if (self == null || rel == null || resolve == null) {
             return;
         }
-        unlinkRemovedOccupation(self, baseline == null ? List.of() : baseline.occupationKeys(), rel.occupation(), resolve);
-        unlinkRemovedOpposing(self, baseline == null ? List.of() : baseline.opposingKeys(), rel.opposing(), resolve);
-        unlinkRemovedRelated(self, baseline == null ? List.of() : baseline.relatedKeys(), rel.related(), resolve);
+        if (baseline != null) {
+            unlinkRemoved(self, baseline.occupationKeys(), rel.occupation(), resolve, RoleRelations::unlinkOccupation);
+            unlinkRemoved(self, baseline.opposingKeys(), rel.opposing(), resolve, RoleRelations::unlinkOpposition);
+            unlinkRemoved(self, baseline.relatedKeys(), rel.related(), resolve, RoleRelations::unlinkRelated);
+        }
         linkRelations(self, rel, resolve);
     }
 
-    private static void unlinkRemovedOccupation(SRERole self, List<RoleKey> baselineKeys,
-                                                List<RoleKey> desiredKeys, Function<RoleKey, SRERole> resolve) {
-        Set<RoleKey> desired = new HashSet<>(desiredKeys);
-        for (RoleKey oldKey : baselineKeys) {
-            if (desired.contains(oldKey)) continue;
-            SRERole other = resolve.apply(oldKey);
-            if (other != null) {
-                self.occupationRoles.remove(other);
-                other.occupationedRoles.remove(self);
-            } else {
-                self.occupationRoles.removeIf(r -> r != null && r.identifier() != null && oldKey.location().equals(r.identifier()));
-            }
-        }
+    @FunctionalInterface
+    private interface Unlink {
+        void remove(SRERole self, ResourceLocation key, @Nullable SRERole other);
     }
 
-    private static void unlinkRemovedOpposing(SRERole self, List<RoleKey> baselineKeys,
-                                              List<RoleKey> desiredKeys, Function<RoleKey, SRERole> resolve) {
+    private static void unlinkRemoved(SRERole self, List<RoleKey> baselineKeys, List<RoleKey> desiredKeys,
+                                      Function<RoleKey, SRERole> resolve, Unlink unlink) {
         Set<RoleKey> desired = new HashSet<>(desiredKeys);
-        for (RoleKey oldKey : baselineKeys) {
-            if (desired.contains(oldKey)) continue;
-            SRERole other = resolve.apply(oldKey);
-            if (other != null) {
-                self.opposingRoles.remove(other);
-                other.opposingRoles.remove(self);
-            } else {
-                self.opposingRoles.removeIf(r -> r != null && r.identifier() != null && oldKey.location().equals(r.identifier()));
-            }
-        }
-    }
-
-    private static void unlinkRemovedRelated(SRERole self, List<RoleKey> baselineKeys,
-                                             List<RoleKey> desiredKeys, Function<RoleKey, SRERole> resolve) {
-        Set<RoleKey> desired = new HashSet<>(desiredKeys);
-        for (RoleKey oldKey : baselineKeys) {
-            if (desired.contains(oldKey)) continue;
-            SRERole other = resolve.apply(oldKey);
-            if (other != null) {
-                self.relatedRoles.remove(other);
-                other.relatedRoles.remove(self);
-            } else {
-                self.relatedRoles.removeIf(r -> r != null && r.identifier() != null && oldKey.location().equals(r.identifier()));
-            }
+        for (RoleKey key : baselineKeys) {
+            if (!desired.contains(key)) unlink.remove(self, key.location(), resolve.apply(key));
         }
     }
 
@@ -674,34 +665,6 @@ public final class RoleExtensionCompiler {
                 apply.accept(self, other);
             }
         }
-    }
-
-    private enum RelationKind { OCCUPATION, OPPOSING, RELATED }
-
-    /**
-     * The relation keys an arbitrary upstream {@link SRERole} already holds, so
-     * an {@code APPEND} keeps the original relations instead of replacing them
-     * with only the appended keys. Managed roles seed from their declarative
-     * profile; ordinary upstream roles seed from their live relation collections.
-     */
-    private static List<RoleKey> seedRelationKeys(SRERole base, RelationKind kind) {
-        if (base instanceof ManagedSRERole managed) {
-            return switch (kind) {
-                case OCCUPATION -> managed.occupationRoleKeys();
-                case OPPOSING -> managed.opposingRoleKeys();
-                case RELATED -> managed.relatedRoleKeys();
-            };
-        }
-        List<SRERole> raw = switch (kind) {
-            case OCCUPATION -> base.occupationRoles;
-            case OPPOSING -> new ArrayList<>(base.opposingRoles);
-            case RELATED -> new ArrayList<>(base.relatedRoles);
-        };
-        return raw.stream()
-                .filter(Objects::nonNull)
-                .filter(r -> r.identifier() != null)
-                .map(r -> RoleKey.of(r.identifier()))
-                .toList();
     }
 
     /**

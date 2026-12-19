@@ -2,8 +2,7 @@ package com.habitrain.core.game.sre.role;
 
 import com.habitrain.core.HabiTrainCore;
 import io.wifi.starrailexpress.api.SRERole;
-import org.agmas.harpymodloader.Harpymodloader;
-import org.agmas.harpymodloader.SREDisableManager;
+import io.wifi.starrailexpress.api.registry.RoleConversions;
 
 import java.util.List;
 
@@ -32,36 +31,7 @@ public final class SreRolePoolFilter {
      * {@code setCanBeRandomedByOtherRoles(false)} 标记的角色。
      */
     public static boolean isCurrentModeRandomizable(SRERole role) {
-        if (role == null || role.identifier() == null) return false;
-        try {
-            if (role.isOtherModeRole()) return false;
-        } catch (Throwable t) {
-            // fail-closed：检查失败时保守排除，防止其他模式角色漏进池
-            HabiTrainCore.LOGGER.warn("[RolePoolFilter] isOtherModeRole check failed, role excluded", t);
-            return false;
-        }
-        if (role.isFlag(REPAIR_GAMEMODE_FLAG)) return false;
-        try {
-            if (Harpymodloader.VANNILA_ROLES.contains(role)) return false;
-        } catch (Throwable t) {
-            HabiTrainCore.LOGGER.warn("[RolePoolFilter] vanilla-role check failed, role excluded", t);
-            return false;
-        }
-        try {
-            if (SREDisableManager.isRoleDisabled(role)) return false;
-        } catch (Throwable t) {
-            // fail-closed：禁用 API 异常时保守排除，防止已禁用角色被抽中。
-            // 空池由各调用方安全处理（Mike/替罪羊/暴怒均有空池分支）。
-            HabiTrainCore.LOGGER.warn("[RolePoolFilter] isRoleDisabled check failed, role excluded", t);
-            return false;
-        }
-        try {
-            if (!role.canBeRandomedDefination()) return false;
-        } catch (Throwable t) {
-            HabiTrainCore.LOGGER.warn("[RolePoolFilter] canBeRandomed check failed, role excluded", t);
-            return false;
-        }
-        return true;
+        return RoleConversions.randomTarget(role);
     }
 
     /**

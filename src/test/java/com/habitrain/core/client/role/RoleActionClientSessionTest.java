@@ -1,7 +1,7 @@
 package com.habitrain.core.client.role;
 
-import com.habitrain.core.api.role.v2.action.RoleActionClientApi;
-import com.habitrain.core.api.role.v2.action.RoleActionResult;
+import com.habitrain.core.api.role.v3.action.RoleActionClientApi;
+import com.habitrain.core.api.role.v3.action.RoleActionResult;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

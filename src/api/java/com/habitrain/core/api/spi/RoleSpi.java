@@ -1,14 +1,14 @@
 package com.habitrain.core.api.spi;
 
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
-import com.habitrain.core.api.role.v2.RoleChangeApi;
-import com.habitrain.core.api.role.v2.RoleDiagnostics;
-import com.habitrain.core.api.role.v2.RoleExtensionApi;
-import com.habitrain.core.api.role.v2.RoleForceApi;
-import com.habitrain.core.api.role.v2.action.RoleActionApi;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityApi;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
-import com.habitrain.core.api.role.v2.state.RoleStateApi;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleChangeApi;
+import com.habitrain.core.api.role.v3.RoleDiagnostics;
+import com.habitrain.core.api.role.v3.RoleExtensionApi;
+import com.habitrain.core.api.role.v3.RoleForceApi;
+import com.habitrain.core.api.role.v3.action.RoleActionApi;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityApi;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
+import com.habitrain.core.api.role.v3.state.RoleStateApi;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
@@ -17,7 +17,7 @@ import java.util.function.Supplier;
 /**
  * 角色扩展服务的装配点（SPI）。
  *
- * <p>审核 A2：2.0.10 及以前，{@code api.role.v2.*Api} 的 {@code instance()} 会直接
+ * <p>审核 A2：2.0.10 及以前，{@code api.role.v3.*Api} 的 {@code instance()} 会直接
  * {@code new} 出 {@code role} 实现包里的 {@code *ServiceImpl}，即公开层反向依赖
  * {@code role} 实现包。现在这些默认实例改为在本类装配：
  * <ul>
@@ -159,7 +159,7 @@ public final class RoleSpi {
      * 客户端角色动作会话桥。
      *
      * <p>返回值刻意声明为 {@link Object}：{@code api.spi} 不得在专用服务端上解析到
-     * {@code api.role.v2.action.RoleActionClientApi}（它带 {@code @Environment(CLIENT)}）。
+     * {@code api.role.v3.action.RoleActionClientApi}（它带 {@code @Environment(CLIENT)}）。
      */
     public interface RoleActionClientBridge {
         /** @return 客户端会话（{@code RoleActionClientApi} 实例），或 {@code null}。 */

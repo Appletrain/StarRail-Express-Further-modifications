@@ -1,0 +1,11 @@
+{
+  "faction": "starrailexpress:civilian",
+  "skills": [
+    {
+      "slot": "primary_g",
+      "handler": "example:heal",
+      "cooldown_ticks": 10,
+      "initial_charges": 1
+    }
+  ]
+}

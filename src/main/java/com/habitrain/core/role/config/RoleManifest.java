@@ -16,7 +16,7 @@ import java.util.Set;
  * ones that are declared but not yet backed by a runtime consumer, so a
  * provider never mistakes a stored rule for a delivered feature.
  *
- * @param coreApiVersion      the v2 API version string
+ * @param coreApiVersion      the v3 API version string
  * @param providers           every role-extension provider with its version
  * @param capabilities        the capability set the server supports
  * @param definitionHash      SHA-256 over the compiled entry view (gameplay)

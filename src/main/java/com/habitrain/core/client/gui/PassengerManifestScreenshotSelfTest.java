@@ -1,7 +1,7 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.api.role.v2.RoleFactionDisplay;
+import com.habitrain.core.api.role.v3.RoleFactionDisplay;
 import com.habitrain.core.client.gui.ApplePassengerManifestView.CardSubLayout;
 import com.habitrain.core.client.gui.ApplePassengerManifestView.ManifestGeometry;
 import com.habitrain.core.client.gui.ApplePassengerManifestView.PassengerEntry;

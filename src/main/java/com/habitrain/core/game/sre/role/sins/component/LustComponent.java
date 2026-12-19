@@ -147,7 +147,7 @@ public final class LustComponent implements RoleComponent, ServerTickingComponen
                 || !HabiRoles.isHabiRole(self, SevenSins.LUST)) return;
         var game = SREGameWorldComponent.KEY.get(self.level());
         initialPlayerCount = game.getStartingPlayerCount();
-        if (initialPlayerCount <= 0) initialPlayerCount = game.getRoles().size();
+        if (initialPlayerCount <= 0) initialPlayerCount = game.roleView().size();
         initialized = true;
         Integer room = GameUtils.roomToPlayer.get(self.getUUID());
         if (room != null) {

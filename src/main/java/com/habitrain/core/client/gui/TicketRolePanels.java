@@ -1,9 +1,9 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.api.role.v2.client.RoleInventoryPanelSpec;
-import com.habitrain.core.api.role.v2.client.RoleInventoryPanelSpec.AvatarBadgeRenderer;
-import com.habitrain.core.api.role.v2.client.RoleInventoryPanelSpec.PlayerAvatarGridSpec;
-import com.habitrain.core.api.role.v2.client.RoleInventoryPanelSpec.Registry;
+import com.habitrain.core.api.role.v3.client.RoleInventoryPanelSpec;
+import com.habitrain.core.api.role.v3.client.RoleInventoryPanelSpec.AvatarBadgeRenderer;
+import com.habitrain.core.api.role.v3.client.RoleInventoryPanelSpec.PlayerAvatarGridSpec;
+import com.habitrain.core.api.role.v3.client.RoleInventoryPanelSpec.Registry;
 import com.habitrain.core.client.EliminatedRestPromptState;
 import com.habitrain.core.client.network.PayloadSenders;
 import com.habitrain.core.client.tailor.DollTailorClient;

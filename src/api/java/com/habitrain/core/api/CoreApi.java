@@ -7,10 +7,10 @@ import net.fabricmc.loader.api.ModContainer;
 /**
  * 机器可读的 API 版本与能力查询。
  *
- * <p>审核 B15：2.0.10 及以前，全仓唯一的 API 版本入口是
- * {@code api.role.v2.RoleExtensionApi#apiVersion()}；{@code match} / {@code menu} /
- * {@code spi} / 投票组与顶层 API 都没有版本或能力查询，下游只能靠「mod 版本号」猜能力
- * （而文档里的版本号本身还在漂移）。现在统一由本类提供。</p>
+ * <p>角色扩展 API 单独版本化。用 {@link #roleApiVersion()} 读取版本，
+ * 用 {@link #supports(String)} 查询运行时是否已装配角色服务。
+ * 进入对应的 SRE 角色启动回调后才能绑定行为。
+ * 其他公开 API 的版本由 {@link #apiVersion()} 提供。</p>
  *
  * <p>约定：{@link #API_VERSION} 在同一个大版本内只增不减的<b>语义</b>变更才递增；
  * 纯修 bug 不递增。下游应当用它而不是 mod 版本做能力判断。</p>
@@ -47,7 +47,7 @@ public final class CoreApi {
      * 公开 API 语义版本。
      *
      * <ul>
-     *   <li>{@code 2.0} — 角色扩展 API v2（{@code api.role.v2}）</li>
+     *   <li>{@code 2.0} — 首次提供角色扩展服务</li>
      *   <li>{@code 2.1} — 2.0.11 新增：{@code api.spi} 成为唯一实现层桥接入口；
      *       {@code api.scene} 值对象迁入公开层；{@code MatchEvents} 覆盖
      *       {@link GameModeRegistry} 模式；{@code ModeMapVoteSnapshot.phase} 改为枚举</li>
@@ -55,7 +55,7 @@ public final class CoreApi {
      *       <ul>
      *         <li>新增 {@link MatchRestStateApi} + {@code api.spi.RestAreaBridge}
      *             （消除下游对 {@code game.sre} 休息区服务的越层依赖，审核 B-01）</li>
-     *         <li>新增 {@link com.habitrain.core.api.role.v2.RoleVisibilityApi} +
+     *         <li>新增 {@link com.habitrain.core.api.role.v3.RoleVisibilityApi} +
      *             {@code api.spi.RoleVisibilityBridge}
      *             （让旋转选角等下游复用核心的隐藏/替换角色过滤，审核 M-01）</li>
      *         <li><b>破坏性</b>：{@code RoleCatalogApi} 的三个快照访问器
@@ -78,7 +78,7 @@ public final class CoreApi {
     public static final String API_VERSION = "2.5";
 
     /** 角色扩展 API 的版本（与 {@code RoleExtensionApi#apiVersion()} 一致）。 */
-    public static final String ROLE_API_VERSION = "2.0";
+    public static final String ROLE_API_VERSION = "3.0";
 
     private CoreApi() {}
 
@@ -87,7 +87,7 @@ public final class CoreApi {
         return API_VERSION;
     }
 
-    /** 角色扩展 API（{@code api.role.v2}）的版本，如 {@code "2.0"}。 */
+    /** 角色扩展 API（{@code api.role.v3}）的版本，如 {@code "3.0"}。 */
     public static String roleApiVersion() {
         return ROLE_API_VERSION;
     }
@@ -96,7 +96,7 @@ public final class CoreApi {
      * 运行中的 core 是否提供某项能力。
      *
      * <p>能力键是稳定的短字符串，例如 {@code "scene.instances"}、{@code "match.settlement"}、
-     * {@code "role.v2"}、{@code "vote.option"}。未知能力键返回 {@code false}
+     * {@code "role.v3"}、{@code "vote.option"}。未知能力键返回 {@code false}
      * （fail-closed：宁可让调用方走保守分支）。</p>
      *
      * <h2>审核 A-09：能力键必须查询装配状态</h2>
@@ -107,8 +107,8 @@ public final class CoreApi {
      * 下游按能力分支走进去只会命中 NOOP 并静默空转——「名下无实」比不支持更糟。
      *
      * <p>现在凡是<b>有装配探针</b>的能力键都组合查询探针（探测失败或未装配 → {@code false}）。
-     * 没有装配探针的键（{@code role.v2} / {@code match.*} / {@code task.registry} /
-     * {@code gamemode.registry}）是「公开层自身提供的契约」，只要类在就成立。
+     * {@code role.v3} 与 {@code role.v3.override} 都要求角色服务已装配。
+     * {@code task.registry} 和 {@code gamemode.registry} 由公开层直接提供。
      *
      * <p><b>下游注意</b>：本方法仍然只是粗粒度分支依据。安全相关能力
      * （{@code menu.gate} / {@code match.rest}）在<b>每次判定</b>时都应直接读
@@ -120,8 +120,8 @@ public final class CoreApi {
             return false;
         }
         return switch (capability) {
-            case "role.v2",
-                 "role.v2.override" -> isRoleV2Installed();
+            case "role.v3",
+                 "role.v3.override" -> isRoleV3Installed();
             case "match.settlement",
                  "match.events",
                  "match.rollback",
@@ -185,7 +185,7 @@ public final class CoreApi {
     }
 
     private static final java.util.Set<String> CAPABILITIES = java.util.Set.of(
-            "role.v2", "role.v2.override", "role.visibility",
+            "role.v3", "role.v3.override", "role.visibility",
             "match.settlement", "match.events", "match.rollback", "match.state", "match.rest",
             "effect.ownership", "menu.gate", "menu.inventory",
             "vote.option", "vote.mode_map",
@@ -198,7 +198,7 @@ public final class CoreApi {
     // Throwable，因此每个访问点都必须包 try/catch。本处的能力查询也不例外——
     // 查询失败按「该能力不可用」处理（fail-closed），这与 supports() 的文档一致。
 
-    private static boolean isRoleV2Installed() {
+    private static boolean isRoleV3Installed() {
         try {
             return com.habitrain.core.api.spi.RoleSpi.isInstalled();
         } catch (Throwable t) {

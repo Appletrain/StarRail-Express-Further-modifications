@@ -27,7 +27,7 @@ import java.util.Set;
 
 /**
  * One-time, idempotent migration for legacy {@code starrailexpress-spawninfo.json} entries
- * poisoned by the pre-fix {@link com.habitrain.core.api.role.v2.definition.RoleSpawnProfile.Builder}
+ * poisoned by the pre-fix {@link com.habitrain.core.api.role.v3.definition.RoleSpawnProfile.Builder}
  * defaults ({@code enableChance = 100} = 1% in SRE basis points, {@code minEnabledPlayer = 0},
  * {@code maxEnabledPlayer = 0} which blocked every match with {@code players.size() > 0}).
  *

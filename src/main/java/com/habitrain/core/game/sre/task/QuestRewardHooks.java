@@ -66,7 +66,7 @@ public final class QuestRewardHooks {
             RoleEventDispatcher.INSTANCE.notifyFinishQuest(player, quest, taskStreak, isParallelTask);
         } catch (Throwable t) {
             com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
-            LOGGER.debug("[Reward] v2 finish-quest hook failed", t);
+            LOGGER.debug("[Reward] v3 finish-quest hook failed", t);
         }
         try {
             SlothComponent.onAnyTaskFinished(player, quest);

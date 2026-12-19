@@ -1,12 +1,12 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
 import com.habitrain.core.role.snapshot.RoleSnapshotCompiler;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
 import com.habitrain.core.role.snapshot.RoleSnapshotVersions;
 import io.wifi.starrailexpress.api.TMMRoles;
 
-/** Freezes v2 declarations and publishes their effective lobby or pending snapshot. */
+/** Freezes v3 declarations and publishes their effective lobby or pending snapshot. */
 public final class RoleExtensionLifecycleHandler {
     private RoleExtensionLifecycleHandler() {}
 
@@ -15,13 +15,24 @@ public final class RoleExtensionLifecycleHandler {
         com.habitrain.core.internal.CoreLifecycleScope.run(() -> {
             RoleExtensionRegistry.INSTANCE.freeze();
             com.habitrain.core.role.behavior.RoleHookRegistry.INSTANCE.freeze();
-            com.habitrain.core.api.role.v2.state.RoleStateApi.instance().freeze();
-            com.habitrain.core.api.role.v2.action.RoleActionApi.instance().freeze();
-            com.habitrain.core.api.role.v2.capability.RoleCapabilityApi.instance().freeze();
+            com.habitrain.core.api.role.v3.state.RoleStateApi.instance().freeze();
+            com.habitrain.core.api.role.v3.action.RoleActionApi.instance().freeze();
+            com.habitrain.core.api.role.v3.capability.RoleCapabilityApi.instance().freeze();
         });
         RoleExtensionRegistry.INSTANCE.recomputeCompiledEntries();
         publishSnapshotAfterRebuild();
-        com.habitrain.core.role.legacy.LegacyRoleScan.INSTANCE.start();
+    }
+
+    public static void recompileAndPublish() {
+        var registry = RoleExtensionRegistry.INSTANCE;
+        var previous = registry.snapshotForTransaction();
+        try {
+            registry.recompileForPublication();
+            publishSnapshotAfterRebuild();
+        } catch (RuntimeException | Error failure) {
+            registry.restoreTransactionSnapshot(previous);
+            throw failure;
+        }
     }
 
     /** Lobby changes activate immediately; changes during a round wait for the next round. */

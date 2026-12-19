@@ -226,7 +226,7 @@ public final class ReplayVisualClient {
         if (!camera.isInitialized()) return;
         var pos = camera.getPosition();
         var mood=io.wifi.starrailexpress.client.SREClient.moodComponent;
-        int filters=(mood!=null && mood.isLowerThanDepressed()?1:0) | (io.wifi.starrailexpress.client.SREClient.getLooseEndPenalty()?2:0);
+        int filters=(mood!=null && mood.isLowerThanDepressed()?1:0) | (io.wifi.starrailexpress.api.role.RoleClient.getLooseEndPenalty()?2:0);
         var renderer = client.gameRenderer.itemInHandRenderer;
         float fov = opticalFov > 0 ? opticalFov : client.options.fov().get();
         fov = Float.isFinite(fov) ? Math.clamp(fov, 1f, 179f) : 70f;

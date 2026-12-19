@@ -1,20 +1,62 @@
-// Only inherit external dependencies. main.compileClasspath already includes api.output.
-sourceSets {
-    api {
-        compileClasspath += configurations.compileClasspath
+// Share a single pair of Loom-remapped SRE headers. Keep the full named mod in
+// main/test and the dev runtime, away from API, production rules and example.
+def consumer = sourceSets.create("roleExample")
+loom.createRemapConfigurations(consumer)
+dependencies {
+    modRoleExampleCompileOnly("org.agmas:star_rail_express:${project.sre_version}:api") { transitive = false }
+    modRoleExampleCompileOnly("org.agmas:star_rail_express:${project.sre_version}:role-api") { transitive = false }
+}
+def externalCompile = configurations.compileClasspath.incoming.artifactView {
+    componentFilter { id ->
+        !(id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+                id.group == "org.agmas" && id.module == "star_rail_express")
     }
-    main {
-        compileClasspath += sourceSets.api.output
-        runtimeClasspath += sourceSets.api.output
-    }
-    test {
-        compileClasspath += sourceSets.api.output
-        runtimeClasspath += sourceSets.api.output
-    }
+}.files
+def headers = consumer.compileClasspath + externalCompile
+def api = sourceSets.create("api")
+api.compileClasspath = headers
+consumer.compileClasspath = headers + api.output
+
+// Compile these production files once. Keep package names and resource paths
+// unchanged for existing callers and persisted role components.
+def rulePaths = [
+        "role/rules/**",
+        "internal/FailurePolicy.java",
+        "role/change/RoleChangeTransaction.java",
+        "role/catalog/MapRoleLookup.java",
+        "role/catalog/RawRoleLookup.java",
+        "role/config/ClientManifest.java",
+        "role/config/RoleManifest.java",
+        "role/config/RoleProviderManifest.java",
+        "role/config/RoleHandshakeMatcher.java",
+        "role/config/RoleHandshakeStatus.java",
+        "role/config/RoleHandshakeResult.java",
+        "role/snapshot/RoleSnapshotArchive.java",
+        "role/snapshot/RoleSnapshotVersions.java",
+        "role/capability/CapabilityPolicyEvaluator.java",
+        "role/capability/VoicePermissionSnapshot.java",
+        "role/client/InstinctRuleResolver.java",
+        "game/sre/role/NecromancerReviveSupport.java",
+        "game/sre/role/drone/DroneRules.java",
+        "game/sre/role/drone/DronePayloadCategory.java",
+        "game/sre/role/drone/DronePayloadRules.java",
+        "game/sre/role/drone/DroneInputLatch.java",
+        "game/sre/role/drone/DroneRoundLedger.java",
+        "game/sre/role/sins/component/LustPolicy.java",
+        "game/sre/role/sins/component/WrathReconnectStore.java"
+].collect { "com/habitrain/core/" + it }
+def rules = sourceSets.create("roleRules")
+rules.java.setSrcDirs(["src/main/java"])
+rules.java.include(rulePaths)
+rules.compileClasspath = headers + api.output
+sourceSets.main.java.exclude(rulePaths)
+[sourceSets.main, sourceSets.test].each { target ->
+    target.compileClasspath += api.output + rules.output
+    target.runtimeClasspath += api.output + rules.output
 }
 
-tasks.named("jar", Jar) { from(sourceSets.api.output) }
-tasks.matching { it.name == "sourcesJar" }.configureEach { from(sourceSets.api.allSource) }
+tasks.named("jar", Jar) { from(api.output, rules.output) }
+tasks.matching { it.name == "sourcesJar" }.configureEach { from(api.allSource, rules.allSource) }
 
 def rawApi = tasks.register("apiRawJar", Jar) {
     archiveClassifier.set("api-raw")
@@ -32,22 +74,20 @@ def mappedApi = tasks.register("remapApiJar", remapApiTaskType) {
 
 tasks.named("assemble") { dependsOn(mappedApi) }
 
-// Compile an external consumer without the native role API, SRE dev jar or Core implementation.
-def example = tasks.register("compileRoleExample", JavaCompile) {
-    source(fileTree("src/roleExample/java") { include "**/*.java" })
-    classpath = sourceSets.api.output + sourceSets.api.compileClasspath.filter {
-        !it.name.contains("star_rail_express")
-    }
+def example = tasks.named("compileRoleExampleJava", JavaCompile) {
     destinationDirectory.set(layout.buildDirectory.dir("role-example"))
     options.release.set(21)
     options.encoding = "UTF-8"
     options.compilerArgs.add("-proc:none")
 }
+tasks.register("compileRoleExample") { dependsOn(example) }
 def verifyExample = tasks.register("verifyRoleExample") {
     dependsOn(example, tasks.named("remapJar"), mappedApi)
     doLast {
-        if (!example.get().destinationDirectory.file("example/MinimalRole.class").get().asFile.isFile()) {
-            throw new GradleException("Missing minimal role example")
+        ["MinimalRole", "MinimalRoleMapProbe"].each { name ->
+            if (!example.get().destinationDirectory.file("example/${name}.class").get().asFile.isFile()) {
+                throw new GradleException("Missing role example: ${name}")
+            }
         }
         [tasks.named("remapJar"), mappedApi].each { task ->
             new java.util.jar.JarFile(task.get().archiveFile.get().asFile).withCloseable { jar ->
@@ -59,6 +99,38 @@ def verifyExample = tasks.register("verifyRoleExample") {
     }
 }
 tasks.named("check") { dependsOn(verifyExample) }
+
+def verifyRules = tasks.register("verifyRoleRules") {
+    group = "verification"
+    description = "Verify Core API, role rules and examples compile with SRE headers and ship once."
+    dependsOn(example, tasks.named("remapJar"), mappedApi)
+    doLast {
+        [api, rules, consumer].each { group ->
+            def compile = tasks.named(group.compileJavaTaskName, JavaCompile).get()
+            def sre = compile.classpath.files.findAll { it.name.startsWith("star_rail_express-") }
+            if (sre.size() != 2 || sre.count { it.name.endsWith("-role-api.jar") } != 1 ||
+                    sre.any { !it.name.endsWith("-api.jar") || it.name.contains("legacy-api") }) {
+                throw new GradleException("Expected only :api and :role-api on ${compile.name}, got ${sre}")
+            }
+            if (group.allJava.isEmpty() || !Collections.disjoint(group.allJava.files, sourceSets.main.allJava.files)) {
+                throw new GradleException("Missing or duplicated isolated sources in ${group.name}")
+            }
+        }
+        def expected = [] as Set
+        rules.output.classesDirs.asFileTree.visit { entry ->
+            if (!entry.directory && entry.name.endsWith(".class")) expected.add(entry.path)
+        }
+        if (expected.empty) throw new GradleException("Missing production role rules")
+        new java.util.jar.JarFile(tasks.named("remapJar").get().archiveFile.get().asFile).withCloseable { jar ->
+            def entries = jar.entries().findAll { expected.contains(it.name) }.countBy { it.name }
+            if (entries.keySet() != expected || entries.values().any { it != 1 }) {
+                throw new GradleException("Missing or duplicate role rules in ${jar.name}: ${expected - entries.keySet()}")
+            }
+        }
+        logger.lifecycle("Verified ${rules.allJava.files.size()} isolated role sources (${expected.size()} production classes)")
+    }
+}
+tasks.named("check") { dependsOn(verifyRules) }
 
 def purity = tasks.register("verifyApiSourcePurity") {
     group = "verification"

@@ -1,6 +1,6 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
 import net.minecraft.resources.ResourceLocation;
 
@@ -14,7 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Computes the compiled v2 declaration view for diagnostics and configuration.
+ * Computes the compiled v3 declaration view for diagnostics and configuration.
  * Entries are checked at field granularity. Two enabled
  * {@code MODIFY} entries that issue incompatible scalar {@code SET}s for the
  * same target, priority and field are a conflict unless the server operator
@@ -25,25 +25,25 @@ public final class RoleConflictAnalyzer {
 
     private RoleConflictAnalyzer() {}
 
-    /** Compiled statuses for registered v2 declarations. */
+    /** Compiled statuses for registered v3 declarations. */
     public static List<ManagedRoleEntry<?>> analyze() {
-        return analyzeEntries(RoleExtensionRegistry.INSTANCE.v2Entries());
+        return analyzeEntries(RoleExtensionRegistry.INSTANCE.managedEntries());
     }
 
     /** Same conflict resolution using an already supplied raw catalog, without upstream initialization. */
     public static List<ManagedRoleEntry<?>> analyze(java.util.Collection<ResourceLocation> rawRoleIds) {
-        return analyzeEntries(RoleExtensionRegistry.INSTANCE.v2Entries(rawRoleIds));
+        return analyzeEntries(RoleExtensionRegistry.INSTANCE.managedEntries(rawRoleIds));
     }
 
     private static List<ManagedRoleEntry<?>> analyzeEntries(List<ManagedRoleEntry<?>> declarations) {
         List<ManagedRoleEntry<?>> entries = new ArrayList<>(declarations);
 
-        Set<String> v2Conflicts = conflictingV2ModifyEntryIds(entries);
+        Set<String> modifyConflicts = conflictingModifyEntryIds(entries);
         for (int i = 0; i < entries.size(); i++) {
             ManagedRoleEntry<?> entry = entries.get(i);
-            if (v2Conflicts.contains(entry.entryId())) {
+            if (modifyConflicts.contains(entry.entryId())) {
                 entries.set(i, entry.withStatus(EntryStatus.CONFLICT,
-                        "v2 MODIFY conflicts with another same-priority scalar SET on "
+                        "v3 MODIFY conflicts with another same-priority scalar SET on "
                                 + entry.target() + "; configure a conflict winner"));
             }
         }
@@ -52,22 +52,22 @@ public final class RoleConflictAnalyzer {
     }
 
     /**
-     * Returns enabled v2 {@code MODIFY} entry ids that must be excluded because
+     * Returns enabled v3 {@code MODIFY} entry ids that must be excluded because
      * they participate in an unresolved same-priority scalar {@code SET}
      * conflict. This intentionally does not call {@link #analyze()}, allowing
      * the runtime patch filter to use exactly the same rule without recursively
      * rebuilding the diagnostic view.
      */
-    public static Set<String> conflictingV2ModifyEntryIds() {
-        return conflictingV2ModifyEntryIds(RoleExtensionRegistry.INSTANCE.v2Entries());
+    public static Set<String> conflictingModifyEntryIds() {
+        return conflictingModifyEntryIds(RoleExtensionRegistry.INSTANCE.managedEntries());
     }
 
     /** Runtime callers already resolved this role; do not initialize upstream registries for diagnostics. */
-    static Set<String> conflictingV2ModifyEntryIds(ResourceLocation resolvedTarget) {
-        return conflictingV2ModifyEntryIds(RoleExtensionRegistry.INSTANCE.v2Entries(Set.of(resolvedTarget)));
+    static Set<String> conflictingModifyEntryIds(ResourceLocation resolvedTarget) {
+        return conflictingModifyEntryIds(RoleExtensionRegistry.INSTANCE.managedEntries(Set.of(resolvedTarget)));
     }
 
-    private static Set<String> conflictingV2ModifyEntryIds(List<ManagedRoleEntry<?>> entries) {
+    private static Set<String> conflictingModifyEntryIds(List<ManagedRoleEntry<?>> entries) {
         Map<ScalarFieldKey, List<ScalarWrite>> writesByField = new LinkedHashMap<>();
         for (ManagedRoleEntry<?> entry : entries) {
             if (entry.operation() != RoleOperation.MODIFY

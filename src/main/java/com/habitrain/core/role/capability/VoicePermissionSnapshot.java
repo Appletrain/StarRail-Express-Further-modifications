@@ -1,9 +1,9 @@
 package com.habitrain.core.role.capability;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityContext;
-import com.habitrain.core.api.role.v2.capability.RoleVoicePolicy;
-import com.habitrain.core.api.role.v2.capability.VoiceDecision;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityContext;
+import com.habitrain.core.api.role.v3.capability.RoleVoicePolicy;
+import com.habitrain.core.api.role.v3.capability.VoiceDecision;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;

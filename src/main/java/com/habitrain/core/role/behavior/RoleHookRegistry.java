@@ -1,17 +1,18 @@
 package com.habitrain.core.role.behavior;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.behavior.RoleCombatHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleInteractionHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleLifecycleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleMeetingHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleScope;
-import com.habitrain.core.api.role.v2.behavior.RoleShopHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleTaskHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleTickHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleWinHooks;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
+import com.habitrain.core.role.extension.ProviderRegistrationTransaction;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.behavior.RoleCombatHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleInteractionHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleLifecycleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleMeetingHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleScope;
+import com.habitrain.core.api.role.v3.behavior.RoleShopHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleTaskHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleTickHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleWinHooks;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,7 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Collects the managed behavior hooks providers attach to roles via the v2
+ * Collects the managed behavior hooks providers attach to roles via the v3
  * {@code hooks(...)} registration.
  *
  * <p>One {@link RoleHooks} container is decomposed into per-{@link HookType}
@@ -37,9 +38,6 @@ public final class RoleHookRegistry {
 
     public static final RoleHookRegistry INSTANCE = new RoleHookRegistry();
     private static final Logger LOGGER = LoggerFactory.getLogger("RoleHookRegistry");
-    /** Provider id used by the process-wide registration path (core's own roles). */
-    public static final String DEFAULT_PROVIDER = "habitrain_core";
-
     private final Map<RoleKey, Map<HookType, List<ManagedHookEntry>>> hooks = new LinkedHashMap<>();
     private boolean frozen;
     /**
@@ -63,8 +61,9 @@ public final class RoleHookRegistry {
      * {@code (providerId, entryId, role, type)} is skipped so a re-registration is
      * idempotent rather than accumulating.
      */
-    public synchronized void register(RoleKey role, RoleScope scope, String providerId,
+    public synchronized void register(RoleKey role, RoleScope scope, ProviderRegistrationTransaction transaction,
                                       String entryId, PatchPriority priority, RoleHooks hooks) {
+        String providerId = transaction.providerId();
         if (frozen) {
             throw new IllegalStateException("Role hook registry is frozen");
         }
@@ -89,11 +88,6 @@ public final class RoleHookRegistry {
             }
         }
         LOGGER.info("Registered hooks for {} (provider={}, entry={})", role, providerId, entryId);
-    }
-
-    /** Convenience registration (process-wide path / tests): HOLDER scope, NORMAL priority. */
-    public void register(RoleKey role, RoleHooks hooks) {
-        register(role, RoleScope.HOLDER, DEFAULT_PROVIDER, "hooks@" + role, PatchPriority.NORMAL, hooks);
     }
 
     /** The stable, ordered entries for one role + hook type. Empty when none. */
@@ -279,7 +273,11 @@ public final class RoleHookRegistry {
             out.add(new DecomposedHook(hooks.combat(), types(
                     HookType.COMBAT_ALLOW_DEATH, HookType.COMBAT_ON_DEATH, HookType.COMBAT_ON_KILL,
                     HookType.COMBAT_ALLOW_DEATH_BY_KILLER, HookType.COMBAT_ALLOW_KILL_BY_KILLER,
-                    HookType.COMBAT_ON_ANY_DEATH, HookType.COMBAT_ON_DEATH_WITH_BODY)));
+                    HookType.COMBAT_ON_ANY_DEATH, HookType.COMBAT_ON_DEATH_WITH_BODY,
+                    HookType.COMBAT_SHIELD_BROKEN, HookType.COMBAT_AFTER_SHIELD_DEATH,
+                    HookType.COMBAT_AFTER_SHIELD_BY_KILLER, HookType.COMBAT_DEATH_BY_KILLER,
+                    HookType.COMBAT_KILL_ATTRIBUTED, HookType.COMBAT_ALLOW_PUNCHING,
+                    HookType.COMBAT_KILLER_REWARD)));
         }
         if (hooks.tick() != null) {
             out.add(new DecomposedHook(hooks.tick(), types(HookType.TICK_ON_SERVER_TICK)));

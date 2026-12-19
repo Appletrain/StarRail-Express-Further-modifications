@@ -1,8 +1,8 @@
 package com.habitrain.core.network;
 
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.state.StateScope;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.state.StateScope;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -52,7 +52,7 @@ public record RoleStateSyncPayload(
             StreamCodec.ofMember(RoleStateSyncPayload::write, RoleStateSyncPayload::new);
 
     /** Hard decode cap; the spec's {@code maxSerializedBytes} is the real gate. */
-    public static final int DECODE_MAX_BYTES = com.habitrain.core.api.role.v2.state.RoleStateSpec.MAX_SYNC_BYTES;
+    public static final int DECODE_MAX_BYTES = com.habitrain.core.api.role.v3.state.RoleStateSpec.MAX_SYNC_BYTES;
 
     /** A value payload (never a removal). */
     public static RoleStateSyncPayload value(ResourceLocation id, RoleKey role, StateScope scope,

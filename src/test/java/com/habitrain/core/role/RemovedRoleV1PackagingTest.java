@@ -24,11 +24,11 @@ class RemovedRoleV1PackagingTest {
         for (String callback : new String[]{"ColorPatch", "DefaultItemsPatch", "FlagsPatch", "NamePatch",
                 "RoleTextPatch", "ShopPatch", "ShopTransform", "SpawnInfoPatch", "WinConditionHook"}) {
             assertNull(getClass().getResource(root + "api/role/patch/" + callback + ".class"), callback);
-            assertNotNull(getClass().getResource(root + "api/role/v2/patch/" + callback + ".class"), callback);
+            assertNotNull(getClass().getResource(root + "api/role/v3/patch/" + callback + ".class"), callback);
         }
-        for (String retained : new String[]{"api/role/v2/RoleExtensionApi", "api/role/v2/book/RoleBookPage",
-                "api/role/v2/book/RoleBookContent", "api/role/v2/behavior/RoleWinCheckContext",
-                "role/extension/RoleExtensionLifecycleHandler", "role/extension/RoleV2WinHookSupport",
+        for (String retained : new String[]{"api/role/v3/RoleExtensionApi", "api/role/v3/book/RoleBookPage",
+                "api/role/v3/book/RoleBookContent", "api/role/v3/behavior/RoleWinCheckContext",
+                "role/extension/RoleExtensionLifecycleHandler", "role/extension/RoleWinHookSupport",
                 "client/gui/menu/page/RoleExtensionsPage", "game/sre/role/SreRoleResolver"}) {
             assertNotNull(getClass().getResource(root + retained + ".class"), retained);
         }

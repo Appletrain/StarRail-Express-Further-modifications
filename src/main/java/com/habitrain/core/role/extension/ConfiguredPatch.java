@@ -1,9 +1,9 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 
 /**
- * A v2 {@code MODIFY} patch paired with its core-owned entryId (fix-doc §4.2).
+ * A v3 {@code MODIFY} patch paired with its core-owned entryId (fix-doc §4.2).
  *
  * <p>{@code RoleExtensionRegistry#configuredPatchesFor} filters the registry's
  * patches by the enabled config and returns them in application order paired with

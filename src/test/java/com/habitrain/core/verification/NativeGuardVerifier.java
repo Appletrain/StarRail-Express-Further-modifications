@@ -76,7 +76,7 @@ public final class NativeGuardVerifier {
             new Hook(SRE + "api/SRERole", "getDescription", CATALOG, "description"),
             new Hook(SRE + "api/SRERole", "getNormalSkin", CATALOG, "skin"),
             new Hook(SRE + "game/ShopContent", "getShopEntries", CATALOG, "resolvedShop"),
-            new Hook(SRE + "api/SkillExecutionService", "legacy", TARGET, "isBlocked"),
+            new Hook(SRE + "api/SkillExecutionService", "roleAction", TARGET, "isBlocked"),
             new Hook(SRE + "api/SkillExecutionService", "unified", TARGET, "isBlocked"),
             new Hook(NR + "AbilityHandler", "executeTargeted", TARGET, "isBlocked"),
             new Hook(NR + "packet/CourierMailSendC2SPacket", "handle", TARGET, "isBlocked"),

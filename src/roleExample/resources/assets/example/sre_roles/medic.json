@@ -1,0 +1,8 @@
+{
+  "theme": { "primary_color": "#45A380" },
+  "localization": {
+    "name_key": "role.example.medic.name",
+    "intro_key": "role.example.medic.intro",
+    "announcement_key": "announcement.sre.role.example.medic"
+  }
+}

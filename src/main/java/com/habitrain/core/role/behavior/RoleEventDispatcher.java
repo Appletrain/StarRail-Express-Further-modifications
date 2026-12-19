@@ -1,32 +1,39 @@
 package com.habitrain.core.role.behavior;
 
-import com.habitrain.core.role.extension.RoleV2WinHookSupport;
+import com.habitrain.core.role.extension.RoleWinHookSupport;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
-import com.habitrain.core.api.role.v2.behavior.Decision;
-import com.habitrain.core.api.role.v2.behavior.RoleCombatHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleHookContext;
-import com.habitrain.core.api.role.v2.behavior.RoleInteractionHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleLifecycleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleMeetingHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleScope;
-import com.habitrain.core.api.role.v2.behavior.RoleShopHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleTaskHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleTickHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleWinHooks;
-import com.habitrain.core.api.role.v2.behavior.WinOutcome;
-import com.habitrain.core.api.role.v2.behavior.WinPatch;
-import com.habitrain.core.api.role.v2.behavior.WinPatchOp;
-import com.habitrain.core.api.role.v2.state.ResetCause;
-import com.habitrain.core.api.role.v2.state.RoleStateApi;
+import com.habitrain.core.api.role.v3.behavior.Decision;
+import com.habitrain.core.api.role.v3.behavior.RoleCombatHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleHookContext;
+import com.habitrain.core.api.role.v3.behavior.RoleInteractionHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleLifecycleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleMeetingHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleScope;
+import com.habitrain.core.api.role.v3.behavior.RoleShopHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleTaskHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleTickHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleWinHooks;
+import com.habitrain.core.api.role.v3.behavior.WinOutcome;
+import com.habitrain.core.api.role.v3.behavior.WinPatch;
+import com.habitrain.core.api.role.v3.behavior.WinPatchOp;
+import com.habitrain.core.api.role.v3.state.ResetCause;
+import com.habitrain.core.api.role.v3.state.RoleStateApi;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.TMMRoles;
 import io.wifi.starrailexpress.cca.SREGameRoundEndComponent;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.content.entity.PlayerBodyEntity;
 import io.wifi.starrailexpress.event.AllowGameEnd;
+import io.wifi.starrailexpress.event.AfterShieldAllowPlayerDeath;
+import io.wifi.starrailexpress.event.AfterShieldAllowPlayerDeathWithKiller;
+import io.wifi.starrailexpress.event.AllowPlayerPunching;
+import io.wifi.starrailexpress.event.OnPlayerKilledPlayerIdentifier;
+import io.wifi.starrailexpress.event.OnShieldBroken;
+import io.wifi.starrailexpress.event.ShouldGiveKillerBalance;
+import io.wifi.starrailexpress.util.TrueFalseResult;
 import io.wifi.starrailexpress.event.AllowPlayerDeath;
 import io.wifi.starrailexpress.event.AllowPlayerDeathWithKiller;
 import io.wifi.starrailexpress.event.MeetingEndEvent;
@@ -76,7 +83,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Central managed event dispatcher for the v2 role platform.
+ * Central managed event dispatcher for the v3 role platform.
  *
  * <p>Core registers exactly one global listener per SRE/Fabric event; each
  * listener resolves the relevant player's current role and dispatches to that
@@ -207,6 +214,48 @@ public final class RoleEventDispatcher {
         return foldParticipantDecision(HookType.COMBAT_ALLOW_DEATH, "allowDeath", Decision.DENY,
                 role, player, null, player, null,
                 (e, ctx) -> ((RoleCombatHooks) e.callback()).allowDeath(player, deathReason, ctx));
+    }
+
+    public void dispatchShieldBroken(RoleKey role, ServerPlayer victim, @Nullable ServerPlayer killer) {
+        forEachParticipant(HookType.COMBAT_SHIELD_BROKEN, "onShieldBroken", role, victim, killer, victim, null,
+                (e, ctx) -> ((RoleCombatHooks) e.callback()).onShieldBroken(victim, killer, ctx));
+    }
+
+    public Decision dispatchAfterShieldDeath(RoleKey role, ServerPlayer victim, ResourceLocation reason) {
+        return foldParticipantDecision(HookType.COMBAT_AFTER_SHIELD_DEATH, "afterShieldAllowDeath", Decision.DENY,
+                role, victim, null, victim, null,
+                (e, ctx) -> ((RoleCombatHooks) e.callback()).afterShieldAllowDeath(victim, reason, ctx));
+    }
+
+    public Decision dispatchAfterShieldDeathByKiller(RoleKey role, ServerPlayer victim,
+                                                      @Nullable ServerPlayer killer, ResourceLocation reason) {
+        return foldParticipantDecision(HookType.COMBAT_AFTER_SHIELD_BY_KILLER, "afterShieldAllowDeathByKiller",
+                Decision.DENY, role, victim, killer, victim, null,
+                (e, ctx) -> ((RoleCombatHooks) e.callback()).afterShieldAllowDeathByKiller(victim, killer, reason, ctx));
+    }
+
+    public void dispatchDeathByKiller(RoleKey role, ServerPlayer victim, @Nullable ServerPlayer killer,
+                                      ResourceLocation reason) {
+        forEachParticipant(HookType.COMBAT_DEATH_BY_KILLER, "onDeathByKiller", role, victim, killer, victim, null,
+                (e, ctx) -> ((RoleCombatHooks) e.callback()).onDeathByKiller(victim, killer, reason, ctx));
+    }
+
+    public void dispatchKillAttributed(RoleKey role, ServerPlayer victim, ServerPlayer killer, ResourceLocation reason) {
+        forEachParticipant(HookType.COMBAT_KILL_ATTRIBUTED, "onKillAttributed", role, killer, killer, victim, null,
+                (e, ctx) -> ((RoleCombatHooks) e.callback()).onKillAttributed(victim, killer, reason, ctx));
+    }
+
+    public Decision dispatchAllowPunching(RoleKey role, ServerPlayer player) {
+        return foldParticipantDecision(HookType.COMBAT_ALLOW_PUNCHING, "allowPunching", Decision.PASS,
+                role, player, null, null, null,
+                (e, ctx) -> ((RoleCombatHooks) e.callback()).allowPunching(player, ctx));
+    }
+
+    public Decision dispatchKillerReward(RoleKey role, ServerPlayer victim, @Nullable ServerPlayer killer,
+                                         ResourceLocation reason) {
+        return foldParticipantDecision(HookType.COMBAT_KILLER_REWARD, "killerReward", Decision.PASS,
+                role, victim, killer, victim, null,
+                (e, ctx) -> ((RoleCombatHooks) e.callback()).killerReward(victim, killer, reason, ctx));
     }
 
     /** Dispatches a death notification. */
@@ -453,8 +502,8 @@ public final class RoleEventDispatcher {
     }
 
     /**
-     * The unified victory fold used by the SRE murder chain. Order: v2 {@code allowGameEnd}, v2 {@code evaluateWin}, then
-     * (when the gate is not DENY and v2 did not declare winners) the v2
+     * The unified victory fold used by the SRE murder chain. Order: v3 {@code allowGameEnd}, v3 {@code evaluateWin}, then
+     * (when the gate is not DENY and v3 did not declare winners) the v3
      * RolePatch win-hook overlay. Callers read {@link WinFoldResult#denied()} and
      * {@link WinFoldResult#hasPatch()} according to their chain's semantics.
      */
@@ -463,7 +512,7 @@ public final class RoleEventDispatcher {
         WinPatch patch = dispatchEvaluateWin(level, proposed, loose);
         WinPatch overlay = WinPatch.noChange();
         if (gate != Decision.DENY && (patch == null || patch.op() == WinPatchOp.NO_CHANGE)) {
-            overlay = RoleV2WinHookSupport.evaluateAsPatch(level);
+            overlay = RoleWinHookSupport.evaluateAsPatch(level);
         }
         return new WinFoldResult(gate, WinFoldResult.overlayPatch(gate, patch, overlay));
     }
@@ -593,6 +642,28 @@ public final class RoleEventDispatcher {
 
         AllowPlayerDeathWithKiller.EVENT.register(this::allowDeathWithKiller);
 
+        OnShieldBroken.EVENT.register((victim, killer) -> {
+            if (victim instanceof ServerPlayer sp) dispatchShieldBroken(currentRole(victim), sp, asServer(killer));
+        });
+        AfterShieldAllowPlayerDeath.EVENT.register((victim, reason) -> !(victim instanceof ServerPlayer sp)
+                || dispatchAfterShieldDeath(currentRole(victim), sp, reason) != Decision.DENY);
+        AfterShieldAllowPlayerDeathWithKiller.EVENT.register((victim, killer, reason) ->
+                !(victim instanceof ServerPlayer sp) || dispatchAfterShieldDeathByKiller(
+                        currentRole(victim), sp, asServer(killer), reason) != Decision.DENY);
+        AllowPlayerPunching.EVENT.register(player -> player instanceof ServerPlayer sp
+                && dispatchAllowPunching(currentRole(player), sp) == Decision.ALLOW);
+        ShouldGiveKillerBalance.EVENT.register((victim, killer, reason) -> {
+            if (!(victim instanceof ServerPlayer sp)) return TrueFalseResult.PASS;
+            return switch (dispatchKillerReward(currentRole(victim), sp, asServer(killer), reason)) {
+                case DENY -> TrueFalseResult.FALSE;
+                case ALLOW -> TrueFalseResult.TRUE;
+                case PASS -> TrueFalseResult.PASS;
+            };
+        });
+        OnPlayerKilledPlayerIdentifier.EVENT.register((victim, killer, reason) -> {
+            if (killer != null) dispatchKillAttributed(currentRole(killer), victim, killer, reason);
+        });
+
         OnPlayerDeath.EVENT.register((player, deathReason) -> {
             ServerPlayer dead = asServer(player);
             RoleKey role = currentRole(player);
@@ -602,6 +673,9 @@ public final class RoleEventDispatcher {
 
         OnPlayerDeathWithKiller.EVENT.register((victim, killer, deathReason) -> {
             RoleKey killerRole = currentRole(killer);
+            if (victim instanceof ServerPlayer sp) {
+                dispatchDeathByKiller(currentRole(victim), sp, asServer(killer), deathReason);
+            }
             dispatchOnKill(killerRole, asServer(victim), asServer(killer), deathReason);
         });
 
@@ -741,7 +815,7 @@ public final class RoleEventDispatcher {
 
         org.agmas.harpymodloader.events.ModdedRoleRemoved.EVENT.register((player, role) -> {
             invalidateHookGates();
-            if (!Boolean.TRUE.equals(SUPPRESS_REMOVED_DISPATCH.get())
+            if (SUPPRESS_REMOVED_DISPATCH.get() != player
                     && player instanceof ServerPlayer sp && role != null && role.identifier() != null) {
                 dispatchOnLost(RoleKey.of(role.identifier()), sp);
             }
@@ -752,15 +826,16 @@ public final class RoleEventDispatcher {
         LOGGER.info("RoleEventDispatcher registered global listeners");
     }
 
-    private static final ThreadLocal<Boolean> SUPPRESS_REMOVED_DISPATCH = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<ServerPlayer> SUPPRESS_REMOVED_DISPATCH = new ThreadLocal<>();
 
-    public static void runWithoutModdedRoleRemovedDispatch(Runnable action) {
-        boolean prev = Boolean.TRUE.equals(SUPPRESS_REMOVED_DISPATCH.get());
-        SUPPRESS_REMOVED_DISPATCH.set(Boolean.TRUE);
+    public static void runWithoutModdedRoleRemovedDispatch(ServerPlayer player, Runnable action) {
+        var prev = SUPPRESS_REMOVED_DISPATCH.get();
+        SUPPRESS_REMOVED_DISPATCH.set(player);
         try {
             action.run();
         } finally {
-            SUPPRESS_REMOVED_DISPATCH.set(prev);
+            if (prev == null) SUPPRESS_REMOVED_DISPATCH.remove();
+            else SUPPRESS_REMOVED_DISPATCH.set(prev);
         }
     }
 
@@ -855,7 +930,7 @@ public final class RoleEventDispatcher {
     }
 
     private boolean inScope(ManagedHookEntry e, @Nullable ServerLevel level,
-                            @Nullable com.habitrain.core.api.role.v2.RoleSnapshot snapshot) {
+                            @Nullable com.habitrain.core.api.role.v3.RoleSnapshot snapshot) {
         return isEnabled(e, snapshot) && RoleScopeEvaluator.evaluate(e.scope(), e.role(), level, hookGates, snapshot);
     }
 
@@ -918,7 +993,7 @@ public final class RoleEventDispatcher {
     }
 
     private static boolean isEnabled(ManagedHookEntry entry,
-                                     @Nullable com.habitrain.core.api.role.v2.RoleSnapshot snapshot) {
+                                     @Nullable com.habitrain.core.api.role.v3.RoleSnapshot snapshot) {
         if (snapshot != null) {
             return snapshot.isBehaviorEntryEnabled(entry.providerId(), entry.entryId());
         }
@@ -1127,7 +1202,7 @@ public final class RoleEventDispatcher {
     /**
      * Applies {@code RoleUtils.customWinnerWin}
      * plus restoring the role path as {@code CustomWinnerID}. Only runs
-     * when {@code customId} resolves to a TMM role (declarative RolePatch overlay). v2
+     * when {@code customId} resolves to a TMM role (declarative RolePatch overlay). v3
      * sin ids such as {@code sin_pride} are left to {@code CustomWinnerRole.win()}.
      */
     private static void applySreCustomWinnerHelper(ServerLevel level, SREGameRoundEndComponent roundEnd,
@@ -1158,7 +1233,7 @@ public final class RoleEventDispatcher {
         broadcastRoleSnapshots(server);
     }
 
-    private static void broadcastRoleSnapshots(@Nullable MinecraftServer server) {
+    public static void broadcastRoleSnapshots(@Nullable MinecraftServer server) {
         if (server == null) {
             return;
         }
@@ -1290,9 +1365,9 @@ public final class RoleEventDispatcher {
     }
 
     /** Snapshot of every observed hook for {@code /habitrain roleapi perf}. */
-    public List<com.habitrain.core.api.role.v2.HookPerfEntry> perf() {
+    public List<com.habitrain.core.api.role.v3.HookPerfEntry> perf() {
         long epoch = activeCircuitEpoch();
-        List<com.habitrain.core.api.role.v2.HookPerfEntry> out = new ArrayList<>();
+        List<com.habitrain.core.api.role.v3.HookPerfEntry> out = new ArrayList<>();
         for (Map<HookType, List<ManagedHookEntry>> byType : registry.entryView().values()) {
             for (List<ManagedHookEntry> list : byType.values()) {
                 for (ManagedHookEntry entry : list) {
@@ -1308,14 +1383,14 @@ public final class RoleEventDispatcher {
 
     public List<String> describePerf() {
         List<String> lines = new ArrayList<>();
-        List<com.habitrain.core.api.role.v2.HookPerfEntry> rows = new ArrayList<>(perf());
-        rows.sort(java.util.Comparator.comparingLong(com.habitrain.core.api.role.v2.HookPerfEntry::totalNanos)
+        List<com.habitrain.core.api.role.v3.HookPerfEntry> rows = new ArrayList<>(perf());
+        rows.sort(java.util.Comparator.comparingLong(com.habitrain.core.api.role.v3.HookPerfEntry::totalNanos)
                 .reversed()
                 .thenComparing(r -> r.role().toString())
-                .thenComparing(com.habitrain.core.api.role.v2.HookPerfEntry::hook));
+                .thenComparing(com.habitrain.core.api.role.v3.HookPerfEntry::hook));
         long broken = 0L;
         long totalNanosAll = 0L;
-        for (com.habitrain.core.api.role.v2.HookPerfEntry row : rows) {
+        for (com.habitrain.core.api.role.v3.HookPerfEntry row : rows) {
             if (row.broken()) broken++;
             totalNanosAll += row.totalNanos();
         }
@@ -1326,7 +1401,7 @@ public final class RoleEventDispatcher {
             lines.add("  (none)");
             return lines;
         }
-        for (com.habitrain.core.api.role.v2.HookPerfEntry row : rows) {
+        for (com.habitrain.core.api.role.v3.HookPerfEntry row : rows) {
             lines.add("  " + row.role() + " " + row.hook()
                     + " provider=" + row.providerId() + " entry=" + row.entryId()
                     + " calls=" + row.invocations()

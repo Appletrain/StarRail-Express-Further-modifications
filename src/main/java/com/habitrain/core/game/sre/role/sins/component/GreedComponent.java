@@ -331,8 +331,8 @@ public final class GreedComponent implements RoleComponent, ServerTickingCompone
                 if (starting > 0) return starting;
                 int count = game.getPlayerCount();
                 if (count > 0) return count;
-                if (game.getRoles() != null && !game.getRoles().isEmpty()) {
-                    return game.getRoles().size();
+                if (!game.roleView().isEmpty()) {
+                    return game.roleView().size();
                 }
             }
         } catch (Throwable ignored) {

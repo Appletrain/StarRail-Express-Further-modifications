@@ -4,7 +4,7 @@ import io.wifi.starrailexpress.contract.match.PlayerRuleEvents;
 import com.habitrain.core.game.sre.role.sins.item.GreedPouchItem;
 import io.wifi.starrailexpress.cca.SREPlayerPsychoComponent;
 import com.habitrain.core.game.sre.role.sins.SevenSins;
-import com.habitrain.core.api.role.v2.behavior.Decision;
+import com.habitrain.core.api.role.v3.behavior.Decision;
 import com.habitrain.core.game.sre.modifier.virtue.HumilityVirtue;
 import com.habitrain.core.game.sre.modifier.virtue.TemperanceVirtue;
 import com.habitrain.core.game.sre.role.shop.AppleShopComponent;

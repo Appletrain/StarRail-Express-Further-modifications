@@ -1,6 +1,6 @@
 package com.habitrain.core.client.mixin;
 
-import com.habitrain.core.api.role.v2.EntitySoundSuppressionApi;
+import com.habitrain.core.api.role.v3.EntitySoundSuppressionApi;
 import com.habitrain.core.client.title.HabiBootAudioEngine;
 import com.habitrain.core.client.title.HabiBootSession;
 import com.habitrain.core.client.title.HabiKineticUiController;

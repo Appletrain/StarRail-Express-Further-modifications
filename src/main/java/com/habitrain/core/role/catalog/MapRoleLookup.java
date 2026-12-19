@@ -10,7 +10,7 @@ import java.util.Objects;
 
 /**
  * {@link RawRoleLookup} over an injected {@code Map}, preserving the test
- * injection style used across the v2 unit tests.
+ * injection style used across the v3 unit tests.
  */
 public final class MapRoleLookup implements RawRoleLookup {
 

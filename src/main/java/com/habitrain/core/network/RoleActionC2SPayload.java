@@ -8,7 +8,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * Multiplex C2S payload for every v2 {@link com.habitrain.core.api.role.v2.action.RoleActionSpec}.
+ * Multiplex C2S payload for every v3 {@link com.habitrain.core.api.role.v3.action.RoleActionSpec}.
  *
  * <p>Encoding: action id + sequence + raw payload bytes. Size is gated by the
  * spec after decode, not here.
@@ -22,7 +22,7 @@ public record RoleActionC2SPayload(ResourceLocation actionId, int sequence, byte
             StreamCodec.ofMember(RoleActionC2SPayload::write, RoleActionC2SPayload::new);
 
     /** Hard decode cap; the spec's {@code maxBytes} is checked after lookup. */
-    public static final int DECODE_MAX_BYTES = com.habitrain.core.api.role.v2.action.RoleActionSpec.MAX_PAYLOAD_BYTES;
+    public static final int DECODE_MAX_BYTES = com.habitrain.core.api.role.v3.action.RoleActionSpec.MAX_PAYLOAD_BYTES;
 
     private RoleActionC2SPayload(FriendlyByteBuf buf) {
         this(buf.readResourceLocation(), buf.readVarInt(), readBytes(buf));

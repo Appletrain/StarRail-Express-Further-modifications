@@ -1,6 +1,7 @@
 package com.habitrain.core.game.sre.role.sins.item;
 
 import com.habitrain.core.game.sre.role.HabiRoleItems;
+import io.wifi.starrailexpress.api.role.RoleItemActions;
 import io.wifi.starrailexpress.index.SREDataComponentTypes;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.HolderLookup;
@@ -118,9 +119,7 @@ public final class GreedPouchItem {
         // Reporter text lives on SREPlayerNoteComponent, not on the note stack.
         if (isStolenByThief(stack) || isReporterNote(itemId)) return true;
         var item = stack.getItem();
-        if (item instanceof io.wifi.starrailexpress.content.item.KeyItem
-                || item instanceof io.wifi.starrailexpress.content.item.NoteItem
-                || stack.is(Items.PAPER)) return false;
+        if (RoleItemActions.isKeyOrNote(item) || stack.is(Items.PAPER)) return false;
         String path = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).getPath();
         // Also cover the Wathe bridge's plain Item letter/key registrations.
         if (path.equals("key") || path.endsWith("_key") || path.equals("letter")

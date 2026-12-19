@@ -1,7 +1,7 @@
 package com.habitrain.core.game.sre.role;
 
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.TMMRoles;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
@@ -41,7 +41,7 @@ public final class HabiRoles {
     public static SRERole DRONE_OPERATOR;
 
     public static void init() {
-        // 投稿职业已由 CoreRoleExtensionProvider 经 v2 ADD 注册并回填字段
+        // 投稿职业已由 CoreRoleExtensionProvider 经 v3 ADD 注册并回填字段
         // （须先于本 init 执行）。这里只挂七宗罪、商店次要路径和事件。
         com.habitrain.core.game.sre.role.sins.SevenSins.init();
         HabiRoleShops.register();
@@ -49,11 +49,11 @@ public final class HabiRoles {
         com.habitrain.core.game.sre.role.tailor.DollTailorService.init();
         com.habitrain.core.game.sre.role.idiot.IdiotService.init();
         com.habitrain.core.game.sre.role.drone.DroneOperatorService.init();
-        HabiTrainCore.LOGGER.info("[HabiRoles] v2 ADD fields ready: crime_scapegoat, flower_girl, swift_wind, mime_killer, mike, snake_fruit, doll_tailor, idiot, drone_operator");
+        HabiTrainCore.LOGGER.info("[HabiRoles] v3 ADD fields ready: crime_scapegoat, flower_girl, swift_wind, mime_killer, mike, snake_fruit, doll_tailor, idiot, drone_operator");
     }
 
     /**
-     * Assigned-role check that survives v2 {@code REPLACE}. Upstream
+     * Assigned-role check that survives v3 {@code REPLACE}. Upstream
      * {@code game.isRole} is instance {@code ==}; after a replacement the
      * player holds a different object with the same (or aliased) identifier.
      */

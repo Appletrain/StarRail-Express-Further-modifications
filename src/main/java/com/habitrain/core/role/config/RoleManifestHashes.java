@@ -1,7 +1,7 @@
 package com.habitrain.core.role.config;
 
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
 import com.habitrain.core.role.extension.ManagedRoleEntry;
 
 import java.nio.charset.StandardCharsets;

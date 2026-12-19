@@ -11,7 +11,7 @@ import java.util.function.Predicate;
  *
  * <p>The default implementation is {@link MemoryRoleStateStore} (tests and
  * fallback). Production binds {@link CcaRoleStateStore}, which routes each
- * slot by {@link com.habitrain.core.api.role.v2.state.StateScope} to the fixed
+ * slot by {@link com.habitrain.core.api.role.v3.state.StateScope} to the fixed
  * CCA containers. The store is deliberately codec-agnostic so unknown provider
  * slots round-trip byte-for-byte.
  */

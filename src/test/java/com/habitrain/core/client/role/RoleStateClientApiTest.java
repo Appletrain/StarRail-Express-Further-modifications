@@ -1,7 +1,8 @@
 package com.habitrain.core.client.role;
+import com.habitrain.core.role.extension.RoleTestBindings;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.state.*;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.state.*;
 import com.habitrain.core.network.RoleStateSyncPayload;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
 import com.habitrain.core.role.state.RoleStateServiceImpl;
@@ -13,7 +14,7 @@ import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import static com.habitrain.core.api.role.v2.state.RoleStateClientValue.Status.*;
+import static com.habitrain.core.api.role.v3.state.RoleStateClientValue.Status.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RoleStateClientApiTest {
@@ -33,7 +34,7 @@ class RoleStateClientApiTest {
         com.habitrain.core.role.snapshot.RoleSnapshotManager.INSTANCE.clear();
         RoleStateClientCache.clear();
         client = RoleStateClientApi.instance();
-        key = server.register(RoleStateSpec.of("audit", "charge", Integer.class).role(ROLE)
+        key = RoleTestBindings.register(server, RoleStateSpec.of("audit", "charge", Integer.class).role(ROLE)
                 .sync(SyncPolicy.OWNER).resetOn(ResetCause.MANUAL).codec(Codec.INT).defaultValue(() -> 0).build());
         server.syncService().setRecipients(new RoleStateSyncService.RecipientProvider() {
             public Collection<UUID> allOnline() { return List.of(OWNER); }
@@ -88,7 +89,7 @@ class RoleStateClientApiTest {
         assertEquals(4, read().value());
     }
     @Test void worldsAreIsolatedAndScopeMismatchIsUnavailable() {
-        var worldKey = server.register(RoleStateSpec.of("audit", "world", Integer.class).role(ROLE)
+        var worldKey = RoleTestBindings.register(server, RoleStateSpec.of("audit", "world", Integer.class).role(ROLE)
                 .scope(StateScope.WORLD).sync(SyncPolicy.ALL).codec(Codec.INT).build());
         server.set(worldKey, null, WORLD, 3);
         server.set(worldKey, null, OTHER_WORLD, 8);
@@ -111,7 +112,7 @@ class RoleStateClientApiTest {
         assertEquals(0, read().orElse(0));
     }
     @Test void decodedMutableValuesCannotMutateClientMirror() {
-        var text = server.register(RoleStateSpec.of("audit", "text", StringBuilder.class).role(ROLE)
+        var text = RoleTestBindings.register(server, RoleStateSpec.of("audit", "text", StringBuilder.class).role(ROLE)
                 .sync(SyncPolicy.OWNER).codec(Codec.STRING.xmap(StringBuilder::new, StringBuilder::toString)).build());
         server.set(text, OWNER, WORLD, new StringBuilder("value"));
         client.read(text, StateScope.PLAYER, WORLD, OWNER).value().append(" changed");

@@ -25,7 +25,7 @@ import com.habitrain.core.client.util.TaskTextNormalizer;
 import com.habitrain.core.game.sre.role.tailor.TailorDollEntity;
 import com.habitrain.core.scene.client.replay.ReplayHistoryScreen;
 import io.wifi.starrailexpress.cca.SREPlayerTaskComponent;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.client.gui.ClientPresentation;
 import io.wifi.starrailexpress.client.gui.RoleAnnouncementTexts.RoleAnnouncementText;
 import io.wifi.starrailexpress.content.block.CameraBlock;
@@ -130,10 +130,10 @@ final class CorePresentation implements ClientPresentation {
 
     @Override
     public Component taskLabel(SREPlayerTaskComponent.TrainTask task, Component original) {
-        var game = SREClient.gameComponent;
+        var game = RoleClient.game();
         var player = Minecraft.getInstance().player;
         var role = game == null || player == null ? null : game.getRole(player);
-        boolean killer = SREClient.isKiller() && (role == null || !role.isVigilanteTeam());
+        boolean killer = RoleClient.isKiller() && (role == null || !role.isVigilanteTeam());
         return TaskTextNormalizer.composeHudTaskLine(killer, task);
     }
 
@@ -172,7 +172,7 @@ final class CorePresentation implements ClientPresentation {
         if (type != null) {
             var world = context.world();
             var block = world == null ? null : world.getBlockState(pos).getBlock();
-            if (block != null && !SREClient.isPlayerSpectatingOrCreative()
+            if (block != null && !RoleClient.isPlayerSpectatingOrCreative()
                     && (block instanceof SecurityMonitorBlock || block instanceof CameraBlock || type == 11)) return true;
             if (!(block instanceof TaskInstinctShowableInterface)) {
                 color = InstinctColorHelper.getOverrideColors().getOrDefault(type, color);

@@ -1,14 +1,15 @@
 package com.habitrain.core.role.capability;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.capability.ChatDecision;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityApi;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityContext;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityKey;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityStatus;
-import com.habitrain.core.api.role.v2.capability.RoleChatPolicy;
-import com.habitrain.core.api.role.v2.capability.RoleVoicePolicy;
-import com.habitrain.core.api.role.v2.capability.VoiceDecision;
+import com.habitrain.core.role.extension.ProviderRegistrationTransaction;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.capability.ChatDecision;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityApi;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityContext;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityKey;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityStatus;
+import com.habitrain.core.api.role.v3.capability.RoleChatPolicy;
+import com.habitrain.core.api.role.v3.capability.RoleVoicePolicy;
+import com.habitrain.core.api.role.v3.capability.VoiceDecision;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
 import com.habitrain.core.role.extension.ManagedDeclaration;
 import net.minecraft.resources.ResourceLocation;
@@ -44,11 +45,11 @@ public final class RoleCapabilityServiceImpl implements RoleCapabilityApi {
     private final Map<UUID, UUID> groups = new ConcurrentHashMap<>();
     private volatile boolean frozen;
     private volatile int policyMutationVersion;
-    private volatile @Nullable com.habitrain.core.api.role.v2.RoleSnapshot cachedVoiceSnapshot;
+    private volatile @Nullable com.habitrain.core.api.role.v3.RoleSnapshot cachedVoiceSnapshot;
     private volatile long cachedVoiceConfigRevision = Long.MIN_VALUE;
     private volatile int cachedVoiceMutationVersion = -1;
     private volatile List<RoleVoicePolicy> cachedEnabledVoices = List.of();
-    private volatile @Nullable com.habitrain.core.api.role.v2.RoleSnapshot cachedChatSnapshot;
+    private volatile @Nullable com.habitrain.core.api.role.v3.RoleSnapshot cachedChatSnapshot;
     private volatile long cachedChatConfigRevision = Long.MIN_VALUE;
     private volatile int cachedChatMutationVersion = -1;
     private volatile List<RoleChatPolicy> cachedEnabledChats = List.of();
@@ -73,37 +74,14 @@ public final class RoleCapabilityServiceImpl implements RoleCapabilityApi {
     public RoleCapabilityServiceImpl() {}
 
     /**
-     * Convenience registration seam for unit tests and legacy internal callers:
-     * owns the policy under its own id (provider = id namespace, entry id = the
-     * id itself). Production providers MUST register through
-     * {@code ProviderRegistrationTransaction} so provider-scoped gating and
-     * rollback apply; this path is not part of the public {@link RoleCapabilityApi}.
-     */
-    public synchronized RoleVoicePolicy voice(RoleVoicePolicy policy) {
-        Objects.requireNonNull(policy, "policy");
-        return registerVoice(policy.id().getNamespace(), policy.id().toString(), policy);
-    }
-
-    /**
-     * Convenience registration seam for unit tests and legacy internal callers:
-     * owns the policy under its own id (provider = id namespace, entry id = the
-     * id itself). Production providers MUST register through
-     * {@code ProviderRegistrationTransaction} so provider-scoped gating and
-     * rollback apply; this path is not part of the public {@link RoleCapabilityApi}.
-     */
-    public synchronized RoleChatPolicy chat(RoleChatPolicy policy) {
-        Objects.requireNonNull(policy, "policy");
-        return registerChat(policy.id().getNamespace(), policy.id().toString(), policy);
-    }
-
-    /**
      * Registers a voice policy under its provider ownership. Called by
      * {@code ProviderRegistrationTransaction.commit}; unit tests use it as the
      * direct registration seam. Not part of the public {@link RoleCapabilityApi}
      * surface — downstream providers register through the entrypoint registrar.
      */
-    public synchronized RoleVoicePolicy registerVoice(String providerId, String entryId,
+    public synchronized RoleVoicePolicy registerVoice(ProviderRegistrationTransaction transaction, String entryId,
                                                       RoleVoicePolicy policy) {
+        String providerId = transaction.providerId();
         Objects.requireNonNull(policy, "policy");
         rejectIfFrozen();
         if (voices.putIfAbsent(policy.id(), new ManagedDeclaration<>(providerId, entryId, policy.role(), policy)) != null) {
@@ -121,8 +99,9 @@ public final class RoleCapabilityServiceImpl implements RoleCapabilityApi {
      * direct registration seam. Not part of the public {@link RoleCapabilityApi}
      * surface — downstream providers register through the entrypoint registrar.
      */
-    public synchronized RoleChatPolicy registerChat(String providerId, String entryId,
+    public synchronized RoleChatPolicy registerChat(ProviderRegistrationTransaction transaction, String entryId,
                                                     RoleChatPolicy policy) {
+        String providerId = transaction.providerId();
         Objects.requireNonNull(policy, "policy");
         rejectIfFrozen();
         if (chats.putIfAbsent(policy.id(), new ManagedDeclaration<>(providerId, entryId, policy.role(), policy)) != null) {
@@ -261,7 +240,7 @@ public final class RoleCapabilityServiceImpl implements RoleCapabilityApi {
         }
     }
 
-    private static boolean gateEnabled(@Nullable com.habitrain.core.api.role.v2.RoleSnapshot snapshot,
+    private static boolean gateEnabled(@Nullable com.habitrain.core.api.role.v3.RoleSnapshot snapshot,
                                        String providerId, String entryId) {
         if (snapshot != null) return snapshot.isBehaviorEntryEnabled(providerId, entryId);
         return RoleExtensionConfigService.INSTANCE.gateFor(providerId, entryId)

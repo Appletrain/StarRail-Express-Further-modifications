@@ -1,15 +1,15 @@
 package com.habitrain.core.client.role;
 
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
 import com.habitrain.core.client.EliminatedRestPromptState;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.client.InstinctDecision;
-import com.habitrain.core.api.role.v2.client.InstinctPhase;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
-import com.habitrain.core.api.role.v2.client.RoleHudSpec;
-import com.habitrain.core.api.role.v2.client.RoleHudWidget;
-import com.habitrain.core.api.role.v2.client.RoleInstinctRule;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.client.InstinctDecision;
+import com.habitrain.core.api.role.v3.client.InstinctPhase;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
+import com.habitrain.core.api.role.v3.client.RoleHudSpec;
+import com.habitrain.core.api.role.v3.client.RoleHudWidget;
+import com.habitrain.core.api.role.v3.client.RoleInstinctRule;
 import com.habitrain.core.role.client.InstinctRuleResolver;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import io.wifi.starrailexpress.api.SRERole;
@@ -33,7 +33,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Physical-client adapter for v2 HUD / instinct declarations.
+ * Physical-client adapter for v3 HUD / instinct declarations.
  *
  * <p>Never referenced from common / dedicated-server code.
  */
@@ -57,7 +57,7 @@ public final class RoleClientExtensionHooks {
     }
 
     /**
-     * Opens the stock v2 role screen for the local player's current role, if
+     * Opens the stock v3 role screen for the local player's current role, if
      * any {@code RoleScreenSpec} is declared. Provider-specific trigger code
      * (commands, action callbacks, meeting UI) can call this entry point.
      */
@@ -75,8 +75,7 @@ public final class RoleClientExtensionHooks {
         }
         registered = true;
         com.habitrain.core.internal.CoreLifecycleScope.run(() -> {
-            RoleClientExtensionApi.instance().loadProviders();
-            RoleClientExtensionApi.instance().freeze();
+            ((com.habitrain.core.role.client.RoleClientExtensionRegistry) RoleClientExtensionApi.instance()).bootstrap();
         });
         registerManagedRoleAnnouncementTexts();
         CommonInstinctEvents.ALIVE_COMMON_BEFORE_EVENT.register(

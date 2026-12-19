@@ -1,17 +1,17 @@
 package com.habitrain.core.role.extension;
 
 import com.habitrain.core.HabiTrainCore;
-import com.habitrain.core.api.role.v2.RoleExtensionEntrypoint;
-import com.habitrain.core.api.role.v2.RoleExtensionRegistrar;
-import com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RoleEconomyProfile;
-import com.habitrain.core.api.role.v2.definition.RoleFactionProfile;
-import com.habitrain.core.api.role.v2.definition.RoleInventoryProfile;
-import com.habitrain.core.api.role.v2.definition.RolePresentation;
-import com.habitrain.core.api.role.v2.definition.RoleSpawnProfile;
-import com.habitrain.core.api.role.v2.definition.RoleVisibilityProfile;
-import com.habitrain.core.api.role.v2.skill.RoleSkillSpec;
+import com.habitrain.core.api.role.v3.RoleBehaviorBootstrap;
+import com.habitrain.core.api.role.v3.RoleBindings;
+import com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RoleEconomyProfile;
+import com.habitrain.core.api.role.v3.definition.RoleFactionProfile;
+import com.habitrain.core.api.role.v3.definition.RoleInventoryProfile;
+import com.habitrain.core.api.role.v3.definition.RolePresentation;
+import com.habitrain.core.api.role.v3.definition.RoleSpawnProfile;
+import com.habitrain.core.api.role.v3.definition.RoleVisibilityProfile;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
 import com.habitrain.core.game.sre.role.HabiRoleItems;
 import com.habitrain.core.game.sre.role.HabiRoleShops;
 import com.habitrain.core.game.sre.role.HabiRoles;
@@ -42,22 +42,26 @@ import net.minecraft.world.item.ItemStack;
 
 import java.util.List;
 
-/**
- * Core's own v2 {@code role_extensions} provider.
- *
- * <p>Registers habitrain_core's six pack roles through the v2 {@code ADD}
- * model. Compiled instances are assigned back to {@link HabiRoles} fields so
- * existing event / CCA / shop wiring keeps working.
- */
-public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint {
+/** Binds Core's role behaviors and equipment rules through the v3 bootstrap. */
+public final class CoreRoleExtensionProvider implements RoleBehaviorBootstrap {
+
+    @Override public void onCommitted() {
+        com.habitrain.core.game.sre.role.CorePlayerRules.register();
+    }
+
+    @Override public void register(io.wifi.starrailexpress.api.registry.RoleBootstrap.Context context) {
+        context.registerInventoryRules(net.minecraft.resources.ResourceLocation.parse("habitrain_core:equipment"),
+                new com.habitrain.core.game.sre.role.CoreInventoryRules());
+        RoleBehaviorBootstrap.super.register(context);
+    }
 
     private static int rgb(int r, int g, int b) {
         return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
     @Override
-    public void register(RoleExtensionRegistrar registrar) {
-        HabiRoles.CRIME_SCAPEGOAT = registrar.add(RoleDefinition.builder(HabiRoles.CRIME_SCAPEGOAT_ID)
+    public void register(RoleBindings registrar) {
+        HabiRoles.CRIME_SCAPEGOAT = registrar.bind(RoleDefinition.builder(HabiRoles.CRIME_SCAPEGOAT_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(120, 90, 60))
                         .build())
@@ -76,7 +80,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime())
                 .build());
 
-        HabiRoles.FLOWER_GIRL = registrar.add(RoleDefinition.builder(HabiRoles.FLOWER_GIRL_ID)
+        HabiRoles.FLOWER_GIRL = registrar.bind(RoleDefinition.builder(HabiRoles.FLOWER_GIRL_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(255, 105, 180))
                         .build())
@@ -98,11 +102,11 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                         HabiTrainCore.id("flower_girl_gift"),
                         "skill.habitrain_core.flower_girl.gift",
                         FlowerGirlComponent::useGift
-                ).withTarget().cooldownSeconds(30).showOnHud(true).announceToSelf(true).build()))
+                ).withTarget().cooldownSeconds(FlowerGirlComponent.GIFT_CD_SECONDS).showOnHud(true).announceToSelf(true).build()))
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime())
                 .build());
 
-        HabiRoles.SWIFT_WIND = registrar.add(RoleDefinition.builder(HabiRoles.SWIFT_WIND_ID)
+        HabiRoles.SWIFT_WIND = registrar.bind(RoleDefinition.builder(HabiRoles.SWIFT_WIND_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(70, 200, 230))
                         .moodType(SRERole.MoodType.FAKE)
@@ -132,7 +136,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .canSeeTime(true)
                 .build());
 
-        HabiRoles.MIME_KILLER = registrar.add(RoleDefinition.builder(HabiRoles.MIME_KILLER_ID)
+        HabiRoles.MIME_KILLER = registrar.bind(RoleDefinition.builder(HabiRoles.MIME_KILLER_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(40, 40, 40))
                         .moodType(SRERole.MoodType.FAKE)
@@ -160,7 +164,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .canSeeTime(true)
                 .build());
 
-        HabiRoles.MIKE = registrar.add(RoleDefinition.builder(HabiRoles.MIKE_ID)
+        HabiRoles.MIKE = registrar.bind(RoleDefinition.builder(HabiRoles.MIKE_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(78, 201, 176))
                         .build())
@@ -179,8 +183,8 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime())
                 .build());
 
-        HabiRoles.SNAKE_FRUIT = registrar.add(snakeFruitDefinition());
-        HabiRoles.IDIOT = registrar.add(RoleDefinition.builder(HabiRoles.IDIOT_ID)
+        HabiRoles.SNAKE_FRUIT = registrar.bind(snakeFruitDefinition());
+        HabiRoles.IDIOT = registrar.bind(RoleDefinition.builder(HabiRoles.IDIOT_ID)
                 .presentation(RolePresentation.builder().color(rgb(255, 218, 92)).build())
                 .faction(RoleFactionProfile.builder().innocent().build())
                 .spawn(RoleSpawnProfile.builder().defaultMax(1).build())
@@ -188,7 +192,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .inventory(RoleInventoryProfile.builder()
                         .item(com.habitrain.core.game.sre.role.idiot.IdiotContent.EGG.getDefaultInstance()).build())
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime()).build());
-        HabiRoles.DOLL_TAILOR = registrar.add(RoleDefinition.builder(HabiRoles.DOLL_TAILOR_ID)
+        HabiRoles.DOLL_TAILOR = registrar.bind(RoleDefinition.builder(HabiRoles.DOLL_TAILOR_ID)
                 .presentation(RolePresentation.builder().color(rgb(218, 193, 137)).build())
                 .faction(RoleFactionProfile.builder().innocent().build())
                 .spawn(RoleSpawnProfile.builder().defaultMax(1).build())
@@ -199,7 +203,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                         .cooldownSeconds(0).showOnHud(true).announceToSelf(true).build()))
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime()).build());
 
-        HabiRoles.DRONE_OPERATOR = registrar.add(RoleDefinition.builder(HabiRoles.DRONE_OPERATOR_ID)
+        HabiRoles.DRONE_OPERATOR = registrar.bind(RoleDefinition.builder(HabiRoles.DRONE_OPERATOR_ID)
                 .presentation(RolePresentation.builder()
                         .color(com.habitrain.core.game.sre.role.drone.DroneRules.THEME_COLOR)
                         .moodType(SRERole.MoodType.FAKE)
@@ -242,10 +246,10 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
         // Managed behavior hooks for core's own roles (audit P1-1): they must
         // register through this provider-scoped registrar, not a process-global
         // write path, so identity/rollback/config gating stay uniform.
-        // 这些带 CCA componentKey 的角色由下方 v2 onAssigned 钩子显式执行 component.init()；
+        // 这些带 CCA componentKey 的角色由下方 v3 onAssigned 钩子显式执行 component.init()；
         // 关闭上游 SRERole.autoReset，保留 TMMRoles.COMPONENT_KEYS 的开局/终局自动 clear()，
         // 同时避免 ModdedRoleAssigned 先通过 RoleMethodDispatcher.onInit 调一次 init()、
-        // 再通过 v2 onAssigned 调第二次 init()（会导致 sin_greed 双倍发袋与重复提示）。
+        // 再通过 v3 onAssigned 调第二次 init()（会导致 sin_greed 双倍发袋与重复提示）。
         disableUpstreamAutoReset(
                 HabiRoles.CRIME_SCAPEGOAT,
                 HabiRoles.FLOWER_GIRL,
@@ -260,8 +264,8 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 SevenSins.SLOTH
         );
         com.habitrain.core.game.sre.role.HabiRoleHooks.registerWith(registrar);
-        com.habitrain.core.game.sre.role.sins.win.SevenSinV2Hooks.registerWith(registrar);
-        com.habitrain.core.game.sre.role.sins.SevenSinV2BehaviorHooks.registerWith(registrar);
+        com.habitrain.core.game.sre.role.sins.win.SevenSinWinHooks.registerWith(registrar);
+        com.habitrain.core.game.sre.role.sins.SevenSinBehaviorHooks.registerWith(registrar);
     }
 
     static void disableUpstreamAutoReset(SRERole... roles) {
@@ -284,12 +288,12 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
     }
 
     /**
-     * Registers the seven sins through v2 ADD + {@link RoleDefinition.RoleFactory}.
+     * Registers the seven sins through v3 ADD + {@link RoleDefinition.RoleFactory}.
      * The factory keeps each custom {@code CustomWinnerRole} / anonymous shop
      * override while profiles carry the shared faction/spawn/visibility flags.
      */
-    private static void registerSins(RoleExtensionRegistrar registrar) {
-        SevenSins.PRIDE = registrar.add(RoleDefinition.builder(SevenSins.PRIDE_ID)
+    private static void registerSins(RoleBindings registrar) {
+        SevenSins.PRIDE = registrar.bind(RoleDefinition.builder(SevenSins.PRIDE_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(180, 40, 40))
                         .build())
@@ -306,7 +310,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime())
                 .build());
 
-        SevenSins.ENVY = registrar.add(RoleDefinition.builder(SevenSins.ENVY_ID)
+        SevenSins.ENVY = registrar.bind(RoleDefinition.builder(SevenSins.ENVY_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(40, 160, 60))
                         .moodType(SRERole.MoodType.FAKE)
@@ -331,7 +335,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .canSeeTime(true)
                 .build());
 
-        SevenSins.WRATH = registrar.add(RoleDefinition.builder(SevenSins.WRATH_ID)
+        SevenSins.WRATH = registrar.bind(RoleDefinition.builder(SevenSins.WRATH_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(200, 30, 30))
                         .moodType(SRERole.MoodType.FAKE)
@@ -364,7 +368,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .canSeeTime(true)
                 .build());
 
-        SevenSins.GREED = registrar.add(RoleDefinition.builder(SevenSins.GREED_ID)
+        SevenSins.GREED = registrar.bind(RoleDefinition.builder(SevenSins.GREED_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(200, 160, 20))
                         .build())
@@ -384,7 +388,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .canSeeTime(true)
                 .build());
 
-        SevenSins.GLUTTONY = registrar.add(RoleDefinition.builder(SevenSins.GLUTTONY_ID)
+        SevenSins.GLUTTONY = registrar.bind(RoleDefinition.builder(SevenSins.GLUTTONY_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(140, 90, 50))
                         .build())
@@ -411,7 +415,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .maxSprintTime(TMMRoles.CIVILIAN.getMaxSprintTime())
                 .build());
 
-        SevenSins.LUST = registrar.add(RoleDefinition.builder(SevenSins.LUST_ID)
+        SevenSins.LUST = registrar.bind(RoleDefinition.builder(SevenSins.LUST_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(200, 50, 150))
                         .build())
@@ -436,7 +440,7 @@ public final class CoreRoleExtensionProvider implements RoleExtensionEntrypoint 
                 .canSeeTime(true)
                 .build());
 
-        SevenSins.SLOTH = registrar.add(RoleDefinition.builder(SevenSins.SLOTH_ID)
+        SevenSins.SLOTH = registrar.bind(RoleDefinition.builder(SevenSins.SLOTH_ID)
                 .presentation(RolePresentation.builder()
                         .color(rgb(100, 100, 140))
                         .moodType(SRERole.MoodType.FAKE)

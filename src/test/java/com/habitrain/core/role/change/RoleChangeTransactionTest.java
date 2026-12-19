@@ -1,7 +1,7 @@
 package com.habitrain.core.role.change;
 
-import com.habitrain.core.api.role.v2.RoleChangeCause;
-import com.habitrain.core.api.role.v2.RoleKey;
+import com.habitrain.core.api.role.v3.RoleChangeCause;
+import com.habitrain.core.api.role.v3.RoleKey;
 import io.wifi.starrailexpress.api.NormalRole;
 import io.wifi.starrailexpress.api.SRERole;
 import org.junit.jupiter.api.BeforeEach;
@@ -91,6 +91,46 @@ class RoleChangeTransactionTest {
         RoleChangeTransaction.Result r = txSame.assign(fake, ROLE, RoleChangeCause.ASSIGN, true, true, true);
         assertTrue(r.success());
         assertFalse(backend.mutatedStages.isEmpty(), "reinitialize must re-run the full chain");
+    }
+
+    @Test
+    void realInitFailureOnSameRoleDoesNotNotifyLostOrPublish() {
+        var same = new RoleChangeTransaction<>(backend, k -> NEW_ROLE, player -> ROLE, null);
+        backend.initFailure = new IllegalStateException("state reset failed");
+        var result = same.assign(fake, ROLE, RoleChangeCause.ASSIGN, true, true, true);
+        assertFalse(result.success());
+        assertEquals(RoleChangeTransaction.Stage.INIT_NEW, result.failedStage());
+        assertTrue(backend.rolledBack);
+        assertFalse(backend.committed);
+        assertFalse(backend.mutatedStages.contains(RoleChangeTransaction.Stage.COMMIT_OLD));
+        assertFalse(backend.mutatedStages.contains(RoleChangeTransaction.Stage.WRITE_HISTORY));
+        assertFalse(backend.mutatedStages.contains(RoleChangeTransaction.Stage.AFTER_ASSIGNED));
+    }
+
+    @Test
+    void staleAssignmentStopsBeforeOldCleanupOnBothPaths() {
+        backend.commitFailure = new IllegalStateException("superseded");
+        for (var result : List.of(tx.assign(fake, ROLE, RoleChangeCause.ASSIGN, true, true, true),
+                tx.remove(fake, RoleChangeCause.REMOVE))) {
+            assertFalse(result.success());
+            assertEquals(RoleChangeTransaction.Stage.COMMIT_OLD, result.failedStage());
+        }
+        assertTrue(backend.rolledBack);
+        assertFalse(backend.mutatedStages.contains(RoleChangeTransaction.Stage.COMMIT_OLD));
+        assertFalse(backend.mutatedStages.contains(RoleChangeTransaction.Stage.SYNC_CLIENT));
+    }
+
+    @Test
+    void observerFailureAfterCommitCannotUndoOrReplay() {
+        backend.notifyFailure = new IllegalStateException("listener");
+        var result = tx.assign(fake, ROLE, RoleChangeCause.CONVERSION, false, true, true);
+        assertTrue(result.success());
+        assertTrue(backend.committed);
+        assertFalse(backend.rolledBack);
+        for (var stage : List.of(RoleChangeTransaction.Stage.COMMIT_OLD, RoleChangeTransaction.Stage.WRITE_HISTORY,
+                RoleChangeTransaction.Stage.AFTER_ASSIGNED, RoleChangeTransaction.Stage.SYNC_CLIENT)) {
+            assertEquals(1, java.util.Collections.frequency(backend.mutatedStages, stage));
+        }
     }
 
     @Test
@@ -219,6 +259,8 @@ class RoleChangeTransactionTest {
 
         final List<RoleChangeTransaction.Stage> mutatedStages = new ArrayList<>();
         boolean rolledBack;
+        boolean committed;
+        RuntimeException initFailure, commitFailure, notifyFailure;
         RuntimeException captureFailure;
         RoleChangeTransaction.Captured rollbackCaptured = RoleChangeTransaction.Captured.none();
         RoleChangeTransaction.Captured captured = new RoleChangeTransaction.Captured(OLD_ROLE, "GOOD");
@@ -242,11 +284,19 @@ class RoleChangeTransactionTest {
         @Override
         public void initNew(Actor actor, RoleKey roleKey) {
             mutatedStages.add(RoleChangeTransaction.Stage.INIT_NEW);
+            if (initFailure != null) throw initFailure;
+        }
+
+        @Override
+        public void commitMapping(Actor actor) {
+            if (commitFailure != null) throw commitFailure;
+            committed = true;
         }
 
         @Override
         public void commitOld(Actor actor, RoleKey oldRoleKey) {
             mutatedStages.add(RoleChangeTransaction.Stage.COMMIT_OLD);
+            if (notifyFailure != null) throw notifyFailure;
         }
 
         @Override

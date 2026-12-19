@@ -21,7 +21,7 @@
  */
 package com.habitrain.core.game.sre.match;
 
-import io.wifi.starrailexpress.SRE;
+import io.wifi.starrailexpress.api.role.RoleRuntime;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.TMMRoles;
 import io.wifi.starrailexpress.api.replay.ReplayEvent;
@@ -159,7 +159,7 @@ public final class MvpScoreTracker {
         try {
             SREGameWorldComponent game = (SREGameWorldComponent)SREGameWorldComponent.KEY.get((Object)level);
             if (game != null) {
-                Map<UUID, SRERole> roles = game.getRoles();
+                Map<UUID, SRERole> roles = game.roleView();
                 if (roles != null) {
                     for (Map.Entry<UUID, SRERole> roleEntry : roles.entrySet()) {
                         UUID id = roleEntry.getKey();
@@ -181,7 +181,7 @@ public final class MvpScoreTracker {
             // empty catch block
         }
         try {
-            for (ReplayEvent event : SRE.REPLAY_MANAGER.getEventsByType(ReplayEventTypes.EventType.ITEM_USED)) {
+            for (ReplayEvent event : RoleRuntime.replay().getEventsByType(ReplayEventTypes.EventType.ITEM_USED)) {
                 MutableScore score;
                 if (event == null || event.timestamp() < 0L) continue;
                 ReplayEventTypes.EventDetails eventDetails = event.details();

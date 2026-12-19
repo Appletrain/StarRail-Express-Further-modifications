@@ -1,0 +1,12 @@
+{
+  "faction": "starrailexpress:civilian",
+  "spawn": {
+    "min_players": 10,
+    "max_count": 1
+  },
+  "components": {
+    "starrailexpress:shop_catalog": {
+      "entries": []
+    }
+  }
+}

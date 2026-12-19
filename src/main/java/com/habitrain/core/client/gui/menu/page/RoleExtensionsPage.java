@@ -20,7 +20,7 @@ import java.util.List;
 /**
  * 配置中心「游戏模式 · 角色扩展」页（fix-doc §13.2 / §14.2）。
  *
- * <p>渲染服务端同步的角色扩展 v2 条目（provider/entry 启用态 + 编译状态）与握手
+ * <p>渲染服务端同步的角色扩展 v3 条目（provider/entry 启用态 + 编译状态）与握手
  * 状态。普通客户端只读；OP 玩家可切换 provider/entry/全局开关并立即经
  * {@link RoleConfigUpdatePayload} 提交，由服务端权威校验、持久化并产生 pending
  * snapshot（下一局生效）。
@@ -124,7 +124,7 @@ public class RoleExtensionsPage implements ConfigPage {
         g.fill(x, y, x + w, y + h, MenuTheme.BG_PANEL);
 
         int headerY = y + 4;
-        g.drawString(font, "§l角色扩展 v2（服务端权威）", x + 6, headerY + 2, 0xFFFFFF);
+        g.drawString(font, "§l角色扩展 v3（服务端权威）", x + 6, headerY + 2, 0xFFFFFF);
         PillToggle.render(g, font, x + w - 150, headerY, 66, 14, section.isEnabled(), "全局启用", "全局停用");
         PillToggle.render(g, font, x + w - 78, headerY, 68, 14, section.isAllowGlobalHooks(), "全局Hook", "关");
 

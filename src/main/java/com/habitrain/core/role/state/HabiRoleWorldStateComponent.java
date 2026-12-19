@@ -13,7 +13,7 @@ import org.ladysnake.cca.api.v3.component.ComponentRegistry;
 import java.util.Map;
 
 /**
- * Fixed CCA container for {@link com.habitrain.core.api.role.v2.state.StateScope#WORLD}
+ * Fixed CCA container for {@link com.habitrain.core.api.role.v3.state.StateScope#WORLD}
  * persistent role state (fix-doc §10.2). Attached to the world, so each
  * dimension owns its own slot bag — no two worlds share a static map. Slots are
  * opaque {@code key -> StoredState} entries preserved through NBT.

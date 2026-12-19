@@ -1,7 +1,7 @@
 package com.habitrain.core.client.gui;
 
 import io.wifi.starrailexpress.api.SRERole;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.client.gui.RoleNameRenderer;
 import io.wifi.starrailexpress.event.client.OnRenderRoleName;
 import io.wifi.starrailexpress.game.GameUtils;
@@ -111,7 +111,7 @@ final class RoleArchiveSpectatorTarget {
         if (!isEligibleRequest(request, self)) {
             return null;
         }
-        boolean gameRunning = SREClient.gameComponent != null && SREClient.gameComponent.isRunning();
+        boolean gameRunning = RoleClient.game() != null && RoleClient.game().isRunning();
         if (!canInspectOtherPlayers(
                 gameRunning,
                 GameUtils.isPlayerSpectatingOrCreative(self),
@@ -135,10 +135,10 @@ final class RoleArchiveSpectatorTarget {
     }
 
     private static @Nullable SRERole lookupPlayerRole(@Nullable Entity entity) {
-        if (!(entity instanceof Player target) || SREClient.gameComponent == null) {
+        if (!(entity instanceof Player target) || RoleClient.game() == null) {
             return null;
         }
-        return SREClient.gameComponent.getRole(target);
+        return RoleClient.game().getRole(target);
     }
 
     private static @Nullable Player raycastLookedAtPlayer(Player self) {

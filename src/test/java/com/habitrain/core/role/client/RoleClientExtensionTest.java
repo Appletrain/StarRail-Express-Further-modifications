@@ -1,23 +1,24 @@
 package com.habitrain.core.role.client;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.client.InstinctDecision;
-import com.habitrain.core.api.role.v2.client.InstinctPhase;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionRegistrar;
-import com.habitrain.core.api.role.v2.client.RoleHudKind;
-import com.habitrain.core.api.role.v2.client.RoleHudSpec;
-import com.habitrain.core.api.role.v2.client.RoleInstinctRule;
-import com.habitrain.core.api.role.v2.client.RoleRenderPhase;
-import com.habitrain.core.api.role.v2.client.RoleScreenKind;
-import com.habitrain.core.api.role.v2.client.RoleScreenSpec;
-import com.habitrain.core.api.role.v2.client.RoleSkinKind;
-import com.habitrain.core.api.role.v2.client.RoleSkinSpec;
-import com.habitrain.core.api.role.v2.client.RoleNameRenderRule;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.client.InstinctDecision;
+import com.habitrain.core.api.role.v3.client.InstinctPhase;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
+import com.habitrain.core.api.role.v3.client.RoleClientBindings;
+import com.habitrain.core.api.role.v3.client.RoleHudKind;
+import com.habitrain.core.api.role.v3.client.RoleHudSpec;
+import com.habitrain.core.api.role.v3.client.RoleInstinctRule;
+import com.habitrain.core.api.role.v3.client.RoleRenderPhase;
+import com.habitrain.core.api.role.v3.client.RoleScreenKind;
+import com.habitrain.core.api.role.v3.client.RoleScreenSpec;
+import com.habitrain.core.api.role.v3.client.RoleSkinKind;
+import com.habitrain.core.api.role.v3.client.RoleSkinSpec;
+import com.habitrain.core.api.role.v3.client.RoleNameRenderRule;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -75,18 +76,21 @@ class RoleClientExtensionTest {
 
     @Test
     void freezeRejectsScopedCommit() {
-        ScopedRoleClientExtensionRegistrar registrar =
-                new ScopedRoleClientExtensionRegistrar("habitrain_core", store);
+        ScopedRoleClientBindings registrar =
+                new ScopedRoleClientBindings("habitrain_core", store);
         registrar.hud(RoleHudSpec.of("habitrain_core", "a").role(VIEWER).build());
         store.freeze();
         assertThrows(IllegalStateException.class, registrar::commit);
     }
 
     @Test
-    void globalRegistryRejectsDirectRegistrationBypass() {
-        UnsupportedOperationException error = assertThrows(UnsupportedOperationException.class,
-                () -> store.hud(RoleHudSpec.of("habitrain_core", "b").role(VIEWER).build()));
-        assertTrue(error.getMessage().contains("role_client_extensions"));
+    void globalRegistryExposesNoRegistrationMethods() {
+        var writes = java.util.Set.of("hud", "instinct", "skin", "nameRender", "hudWidget", "screen", "loadProviders", "freeze");
+        for (var type : java.util.List.of(RoleClientExtensionApi.class, RoleClientExtensionRegistry.class)) {
+            for (var method : type.getMethods()) {
+                assertFalse(writes.contains(method.getName()), method.toString());
+            }
+        }
     }
 
     @Test
@@ -117,8 +121,8 @@ class RoleClientExtensionTest {
     void snapshotResetFailClosedUntilAccept() {
         RoleClientExtensionRegistry global =
                 (RoleClientExtensionRegistry) RoleClientExtensionApi.instance();
-        ScopedRoleClientExtensionRegistrar registrar =
-                new ScopedRoleClientExtensionRegistrar("habitrain_core", global);
+        ScopedRoleClientBindings registrar =
+                new ScopedRoleClientBindings("habitrain_core", global);
         registrar.hud(RoleHudSpec.of("habitrain_core", "a").role(VIEWER).build());
         registrar.commit();
         global.setActiveProviders(java.util.Set.of("habitrain_core"), null);
@@ -271,9 +275,9 @@ class RoleClientExtensionTest {
         assertEquals(1, draws.get());
     }
 
-    private void register(java.util.function.Consumer<RoleClientExtensionRegistrar> action) {
-        ScopedRoleClientExtensionRegistrar registrar =
-                new ScopedRoleClientExtensionRegistrar("habitrain_core", store);
+    private void register(java.util.function.Consumer<RoleClientBindings> action) {
+        ScopedRoleClientBindings registrar =
+                new ScopedRoleClientBindings("habitrain_core", store);
         action.accept(registrar);
         registrar.commit();
     }

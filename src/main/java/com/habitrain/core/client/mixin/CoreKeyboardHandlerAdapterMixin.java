@@ -1,6 +1,5 @@
 package com.habitrain.core.client.mixin;
 
-import com.habitrain.core.client.drone.DroneOperatorClient;
 import com.habitrain.core.scene.client.replay.ReplayExportClient;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
@@ -18,26 +17,6 @@ public abstract class CoreKeyboardHandlerAdapterMixin {
     @Shadow
     @Final
     private Minecraft minecraft;
-
-    @Inject(method = "keyPress", at = @At("HEAD"), cancellable = true)
-    private void habitrain$shieldKeyboardInDroneFpv(
-            long window,
-            int key,
-            int scancode,
-            int action,
-            int mods,
-            CallbackInfo ci
-    ) {
-        if (window != this.minecraft.getWindow().getWindow()) {
-            return;
-        }
-        DroneOperatorClient.onRawKeyEvent(key, scancode, action);
-        if (this.minecraft.screen == null
-                && DroneOperatorClient.isPilotingFpv()
-                && !DroneOperatorClient.isSystemBypassKey(key)) {
-            ci.cancel();
-        }
-    }
 
     @Unique private boolean habitrain$cancelledExportOnEscape;
 

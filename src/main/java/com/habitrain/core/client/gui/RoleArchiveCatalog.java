@@ -1,10 +1,11 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.api.role.v2.client.RoleArchiveVisibility;
+import com.habitrain.core.api.role.v3.client.RoleArchiveVisibility;
 
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import io.wifi.starrailexpress.api.AreasSettings;
 import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.client.SREClient;
 import io.wifi.starrailexpress.client.data.ClientSponsorCache;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
@@ -200,7 +201,7 @@ public final class RoleArchiveCatalog {
     }
 
     static boolean visible(@Nullable SRERole role) {
-        return role != null && (role.identifier() == null || RoleArchiveVisibility.isVisible(role.identifier()));
+        return role != null && (role.identifier() == null || RoleArchiveVisibility.isVisible(role.identifier()) && io.wifi.starrailexpress.api.registry.RolePackView.current().visible(role.identifier()));
     }
 
     public @Nullable Object normalizeEntry(@Nullable Object entry) {
@@ -303,17 +304,17 @@ public final class RoleArchiveCatalog {
     }
 
     public static boolean isGameRunning() {
-        return SREClient.gameComponent != null && SREClient.gameComponent.isRunning();
+        return RoleClient.game() != null && RoleClient.game().isRunning();
     }
 
     public static boolean canUseCurrentMode(@Nullable Minecraft mc) {
         return isGameRunning() && mc != null && mc.player != null
-                && SREClient.gameComponent.getRole(mc.player) != null;
+                && RoleClient.game().getRole(mc.player) != null;
     }
 
     public static @Nullable SRERole currentPlayerRole(@Nullable Minecraft mc) {
         if (!canUseCurrentMode(mc)) return null;
-        return SREClient.gameComponent.getRole(mc.player);
+        return RoleClient.game().getRole(mc.player);
     }
 
     /** 重算所有符合当前模式与搜索词的条目，并刷新各分类角标计数与当前过滤列表。 */
@@ -390,8 +391,8 @@ public final class RoleArchiveCatalog {
             case FILTER -> role.isFlagWithInner(filterFlags);
             case CURRENT -> {
                 Player player = mc != null ? mc.player : null;
-                if (player == null || SREClient.gameComponent == null) yield false;
-                SRERole nowRole = SREClient.gameComponent.getRole(player);
+                if (player == null || RoleClient.game() == null) yield false;
+                SRERole nowRole = RoleClient.game().getRole(player);
                 yield nowRole != null && RoleUtils.compareRole(role, nowRole);
             }
         };
@@ -405,8 +406,8 @@ public final class RoleArchiveCatalog {
             return false;
         }
         Player player = mc != null ? mc.player : null;
-        if (player != null && SREClient.gameComponent != null && SREClient.gameComponent.isRunning()) {
-            SRERole currentRole = SREClient.gameComponent.getRole(player);
+        if (player != null && RoleClient.game() != null && RoleClient.game().isRunning()) {
+            SRERole currentRole = RoleClient.game().getRole(player);
             if (RoleUtils.compareRole(role, currentRole)) return false;
         }
         return true;
@@ -419,11 +420,11 @@ public final class RoleArchiveCatalog {
             case FILTER -> mod.isFlagWithInner(filterFlags);
             case CURRENT -> {
                 Player player = mc != null ? mc.player : null;
-                if (player == null || SREClient.modifierComponent == null) yield false;
+                if (player == null || RoleClient.modifiers() == null) yield false;
                 if (!(GameUtils.isPlayerSpectatingOrCreative(player) && !DeathPenaltyComponent.hasStrictPenalty(player))) {
                     if (WorldModifierComponent.isHiddenModifier(mod)) yield false;
                 }
-                yield SREClient.modifierComponent.isModifier(player, mod);
+                yield RoleClient.modifiers().isModifier(player, mod);
             }
         };
     }
@@ -854,11 +855,7 @@ public final class RoleArchiveCatalog {
     public static String safeIdentifierString(@Nullable Object entry) {
         if (entry == null) return "habitrain:unknown";
         if (entry instanceof AreasSettings) {
-            String mapName = (SREClient.areaComponent != null && SREClient.areaComponent.mapName != null
-                    && !SREClient.areaComponent.mapName.isBlank())
-                    ? SREClient.areaComponent.mapName
-                    : "current_map";
-            return "areas:" + mapName;
+            return "areas:" + RoleClient.mapNameOr("current_map");
         }
         try {
             ResourceLocation id = RoleUtils.getRoleOrModifierOrItemIdentifier(entry);

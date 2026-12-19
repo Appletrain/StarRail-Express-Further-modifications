@@ -1,9 +1,9 @@
 package com.habitrain.core.game.sre.replay;
 
 import com.habitrain.core.api.match.replay.LastMatchReplay;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.capability.RoleVoicePolicy;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.capability.RoleVoicePolicy;
 import com.habitrain.core.api.scene.model.SceneBounds;
 import com.habitrain.core.game.sre.mode.RepairModeManager;
 import com.habitrain.core.game.sre.role.component.MimeKillerComponent;

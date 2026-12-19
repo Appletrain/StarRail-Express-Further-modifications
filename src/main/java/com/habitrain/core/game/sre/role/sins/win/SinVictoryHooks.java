@@ -25,15 +25,15 @@ public final class SinVictoryHooks {
     public static void init() {
         if (registered) return;
         registered = true;
-        // AllowGameEnd is now owned by v2 RoleWinHooks (SevenSinV2Hooks).
+        // AllowGameEnd is now owned by v3 RoleWinHooks (SevenSinWinHooks).
         // Helpers stay public for CustomWinnerRole.checkWin.
         HabiTrainCore.LOGGER.info(
-                "[SevenSins] SinVictoryHooks helpers ready (AllowGameEnd migrated to v2 RoleWinHooks)");
+                "[SevenSins] SinVictoryHooks helpers ready (AllowGameEnd migrated to v3 RoleWinHooks)");
     }
 
     // review L13：曾存在 prependOurAllowGameEndHandler（反射重排事件监听）与
     // onAllowGameEnd（返回 NONE 阻断）两个无调用者的遗留路径；AllowGameEnd 语义
-    // 已由 v2 RoleWinHooks（SevenSinV2Hooks）接管，二者已删除，防止未来被误接线。
+    // 已由 v3 RoleWinHooks（SevenSinWinHooks）接管，二者已删除，防止未来被误接线。
 
     /**
      * Pride is still alive and at least one other assigned/alive participant remains.

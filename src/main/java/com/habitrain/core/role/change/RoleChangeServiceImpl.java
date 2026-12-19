@@ -1,19 +1,21 @@
 package com.habitrain.core.role.change;
 
 
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
-import com.habitrain.core.api.role.v2.RoleChangeApi;
-import com.habitrain.core.api.role.v2.RoleChangeCause;
-import com.habitrain.core.api.role.v2.RoleChangeOptions;
-import com.habitrain.core.api.role.v2.RoleChangeResult;
-import com.habitrain.core.api.role.v2.RoleHistoryEntry;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
-import com.habitrain.core.api.role.v2.RoleView;
-import com.habitrain.core.api.role.v2.state.ResetCause;
-import com.habitrain.core.api.role.v2.state.RoleStateApi;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleChangeApi;
+import com.habitrain.core.api.role.v3.RoleChangeCause;
+import com.habitrain.core.api.role.v3.RoleChangeOptions;
+import com.habitrain.core.api.role.v3.RoleChangeResult;
+import com.habitrain.core.api.role.v3.RoleHistoryEntry;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.RoleView;
+import com.habitrain.core.api.role.v3.state.ResetCause;
+import com.habitrain.core.api.role.v3.state.RoleStateApi;
 import com.habitrain.core.role.behavior.RoleEventDispatcher;
+import com.habitrain.core.game.sre.role.SreRoleAssignmentEffects;
+import io.wifi.starrailexpress.contract.role.RoleAssignment;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.event.RoleChangeGuard;
 import io.wifi.starrailexpress.event.RoleChangeGuard.Operation;
@@ -33,7 +35,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 /**
- * Default {@link RoleChangeApi} implementation, using SRE role state and the v2 catalog for
+ * Default {@link RoleChangeApi} implementation, using SRE role state and the v3 catalog for
  * canonical role resolution.
  *
  * <p>Every change is a {@link RoleChangeTransaction}: it resolves the target,
@@ -80,6 +82,7 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
     public void clearSessionState() {
         timelines.clear();
         pendingEffects.clear();
+        pendingCooldownClears.clear();
         inFlightPlayers.clear();
     }
 
@@ -133,6 +136,7 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
             RoleStateApi.instance().reset(player, role, cause);
         } catch (Throwable t) {
             com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
+            if (cause == ResetCause.ROLE_ASSIGNED) throw new IllegalStateException("Cannot initialize " + role, t);
             LOGGER.warn("role-state reset {} for {} failed", cause, role, t);
         }
     }
@@ -225,7 +229,7 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
             return;
         }
         try {
-            if (com.habitrain.core.api.role.v2.action.RoleActionApi.instance()
+            if (com.habitrain.core.api.role.v3.action.RoleActionApi.instance()
                     instanceof com.habitrain.core.role.action.RoleActionServiceImpl actionSvc) {
                 actionSvc.clearCooldownsForRole(player.getUUID(), role);
             }
@@ -251,12 +255,12 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
         return resolver.apply(key);
     }
 
-    // Core commits directly through the game component. Only the terminal overload checks the request.
+    // Enter the player guard before calling any extension, including the veto event.
     private @Nullable RoleChangeResult preflight(ServerPlayer player, @Nullable RoleKey target,
                                                   Operation operation, RoleChangeCause cause) {
         if (player == null || (target == null && operation != Operation.REMOVE)) return null;
         RoleKey previous = currentRoleLookup.apply(player);
-        String denial = RoleChangeGuard.BEFORE_CHANGE.invoker().denial(new RoleChangeGuard.Request(player,
+        String denial = io.wifi.starrailexpress.api.registry.RoleChanges.denial(new RoleChangeGuard.Request(player,
                 previous == null ? null : previous.location(), target == null ? null : target.location(),
                 operation, cause.name()));
         return denial == null ? null : new RoleChangeResult(false, denial, target, cause, "SAFETY_CHECK");
@@ -268,8 +272,6 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
         if (options == null) {
             return new RoleChangeResult(false, "options are required", canonical, RoleChangeCause.ASSIGN, "VALIDATE");
         }
-        var denial = preflight(player, canonical, Operation.ASSIGN, RoleChangeCause.ASSIGN);
-        if (denial != null) return denial;
         UUID playerId = player == null ? null : player.getUUID();
         if (playerId != null && !inFlightPlayers.add(playerId)) {
             LOGGER.warn("Rejected reentrant role assign for player {} -> {}", playerId, canonical);
@@ -277,6 +279,8 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
         }
         boolean committed = false;
         try {
+            RoleChangeResult denial = preflight(player, canonical, Operation.ASSIGN, RoleChangeCause.ASSIGN);
+            if (denial != null) return denial;
             RoleChangeTransaction.Result r = transaction.assign(
                     player, canonical, RoleChangeCause.ASSIGN,
                     options.reinitialize(), options.recordTimeline(), options.addStats());
@@ -303,17 +307,6 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
         if (options == null) {
             return new RoleChangeResult(false, "options are required", canonical, cause, "VALIDATE");
         }
-        var denial = preflight(player, canonical, Operation.TRANSFORM, cause);
-        if (denial != null) return denial;
-        if (cause == RoleChangeCause.FORCED_RANDOM && player != null && canonical != null) {
-            ForcedRandomRoleChangePolicy.Assessment assessment =
-                    ForcedRandomRoleChangePolicy.assess(player);
-            if (!assessment.allowed()) {
-                ForcedRandomRoleChangePolicy.logDenial("RoleChangeApi", player, assessment);
-                return new RoleChangeResult(false, assessment.diagnosticMessage(), canonical, cause,
-                        "SAFETY_CHECK");
-            }
-        }
         UUID playerId = player == null ? null : player.getUUID();
         if (playerId != null && !inFlightPlayers.add(playerId)) {
             LOGGER.warn("Rejected reentrant role transform for player {} -> {}", playerId, canonical);
@@ -321,6 +314,17 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
         }
         boolean committed = false;
         try {
+            RoleChangeResult denial = preflight(player, canonical, Operation.TRANSFORM, cause);
+            if (denial != null) return denial;
+            if (cause == RoleChangeCause.FORCED_RANDOM && player != null && canonical != null) {
+                ForcedRandomRoleChangePolicy.Assessment assessment =
+                        ForcedRandomRoleChangePolicy.assess(player);
+                if (!assessment.allowed()) {
+                    ForcedRandomRoleChangePolicy.logDenial("RoleChangeApi", player, assessment);
+                    return new RoleChangeResult(false, assessment.diagnosticMessage(), canonical, cause,
+                            "SAFETY_CHECK");
+                }
+            }
             RoleChangeTransaction.Result r = transaction.assign(
                     player, canonical, cause, options.reinitialize(),
                     options.recordTimeline(), options.addStats());
@@ -337,8 +341,6 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
     @Override
     public RoleChangeResult remove(ServerPlayer player, RoleChangeCause cause) {
         if (cause == null) cause = RoleChangeCause.REMOVE;
-        var denial = preflight(player, null, Operation.REMOVE, cause);
-        if (denial != null) return denial;
         UUID playerId = player == null ? null : player.getUUID();
         if (playerId != null && !inFlightPlayers.add(playerId)) {
             LOGGER.warn("Rejected reentrant role remove for player {}", playerId);
@@ -346,6 +348,8 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
         }
         boolean committed = false;
         try {
+            RoleChangeResult denial = preflight(player, null, Operation.REMOVE, cause);
+            if (denial != null) return denial;
             RoleChangeResult res = transaction.remove(player, cause).toPublic();
             com.habitrain.core.role.behavior.RuntimeHookGates.INSTANCE.invalidate();
             committed = res.success();
@@ -359,12 +363,19 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
 
     private void finishTransition(UUID playerId, boolean committed) {
         try {
-            ((com.habitrain.core.role.state.RoleStateServiceImpl) RoleStateApi.instance())
-                    .finishPlayerTransaction(playerId, committed);
+            var effects = pendingEffects.remove(playerId);
+            if (effects != null) {
+                try {
+                    if (!committed && effects.assignment != null) effects.assignment.rollback();
+                } finally {
+                    ((com.habitrain.core.role.state.RoleStateServiceImpl) RoleStateApi.instance())
+                            .finishPlayerTransaction(playerId, committed);
+                }
+            }
             var roles = pendingCooldownClears.remove(playerId);
             if (committed && roles != null) {
                 var actions = (com.habitrain.core.role.action.RoleActionServiceImpl)
-                        com.habitrain.core.api.role.v2.action.RoleActionApi.instance();
+                        com.habitrain.core.api.role.v3.action.RoleActionApi.instance();
                 roles.forEach(role -> actions.clearCooldownsForRole(playerId, role));
             }
         } catch (Throwable failure) {
@@ -405,7 +416,7 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
         if (r == null) {
             return null;
         }
-        for (com.habitrain.core.api.role.v2.RoleFaction f : com.habitrain.core.api.role.v2.RoleFaction.values()) {
+        for (com.habitrain.core.api.role.v3.RoleFaction f : com.habitrain.core.api.role.v3.RoleFaction.values()) {
             if (f.matches(r)) {
                 return f.name();
             }
@@ -445,7 +456,7 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
     }
 
     /**
-     * Canonicalizes a requested v2 key before the transaction starts. Keeping
+     * Canonicalizes a requested v3 key before the transaction starts. Keeping
      * this at the service boundary means aliases cannot leak into state keys,
      * histories or a same-role comparison even if a custom resolver accepts
      * them directly.
@@ -479,32 +490,33 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
             SREGameWorldComponent game = SREGameWorldComponent.KEY.get(level);
             if (game == null) throw new IllegalStateException("Cannot capture role: SRE world component is missing");
             SRERole old = game.getRole(player);
-            String faction = null;
             ((com.habitrain.core.role.state.RoleStateServiceImpl) RoleStateApi.instance())
                     .beginPlayerTransaction(player.getUUID());
-            return new RoleChangeTransaction.Captured(old, faction);
+            pendingEffects.put(player.getUUID(), new PendingEffects(old));
+            return new RoleChangeTransaction.Captured(old, null);
         }
 
         @Override
         public void updateSre(ServerPlayer player, @Nullable SRERole role) {
-            if (role == null) {
-                SREGameWorldComponent game = SREGameWorldComponent.KEY.get(player.serverLevel());
-                if (game == null) throw new IllegalStateException("Missing SRE game component");
-                SRERole old = game.getRoles().remove(player.getUUID());
-                pendingEffects.put(player.getUUID(), new PendingEffects(old, null, false, false));
+            var effects = pendingEffects.get(player.getUUID());
+            effects.assignment = SreRoleAssignmentEffects.stage(player, role);
+            if (!java.util.Objects.equals(effects.assignment.previousRole(),
+                    effects.oldRole == null ? null : effects.oldRole.identifier())) {
+                throw new IllegalStateException("Previous role changed during capture");
             }
-            // Assignments are staged in updateMode; effects publish only after commit.
         }
 
         @Override
         public void updateMode(ServerPlayer player, @Nullable SRERole role,
                                boolean recordTimeline, boolean addStats) {
-            if (player == null || role == null) return;
-            SREGameWorldComponent game = SREGameWorldComponent.KEY.get(player.serverLevel());
-            if (game == null) throw new IllegalStateException("Missing SRE game component");
-            SRERole old = game.getRole(player);
-            game.addRole(player.getUUID(), role, false);
-            pendingEffects.put(player.getUUID(), new PendingEffects(old, role, recordTimeline, addStats));
+            var effects = pendingEffects.get(player.getUUID());
+            effects.recordTimeline = recordTimeline;
+            effects.addStats = addStats;
+        }
+
+        @Override
+        public void commitMapping(ServerPlayer player) {
+            pendingEffects.get(player.getUUID()).assignment.commit();
         }
 
         @Override
@@ -512,7 +524,8 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
             if (roleKey == null) {
                 return;
             }
-            // Clear any stale managed state left from a previous life of this role.
+            var effects = pendingEffects.get(player.getUUID());
+            effects.reinitializing = roleKey.location().equals(effects.assignment.previousRole());
             stateResetter.reset(player, roleKey, ResetCause.ROLE_ASSIGNED);
             clearActionCooldowns(player, roleKey);
         }
@@ -522,10 +535,18 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
             if (oldRoleKey == null) {
                 return;
             }
-            SpecialRoleExitCleanup.clear(player);
-            lostNotifier.accept(oldRoleKey, player);
-            stateResetter.reset(player, oldRoleKey, ResetCause.ROLE_LOST);
-            clearActionCooldowns(player, oldRoleKey);
+            try {
+                SpecialRoleExitCleanup.clear(player);
+                if (pendingEffects.get(player.getUUID()).reinitializing) {
+                    ((com.habitrain.core.role.state.RoleStateServiceImpl) RoleStateApi.instance()).withDepartingState(
+                            player.getUUID(), oldRoleKey, () -> lostNotifier.accept(oldRoleKey, player));
+                } else {
+                    lostNotifier.accept(oldRoleKey, player);
+                }
+            } finally {
+                stateResetter.reset(player, oldRoleKey, ResetCause.ROLE_LOST);
+                clearActionCooldowns(player, oldRoleKey);
+            }
         }
 
         @Override
@@ -535,60 +556,43 @@ public final class RoleChangeServiceImpl implements RoleChangeApi {
 
         @Override
         public void afterAssigned(ServerPlayer player, SRERole role) {
-            if (player == null || !(player.level() instanceof ServerLevel level)) {
-                return;
-            }
-            PendingEffects effects = pendingEffects.remove(player.getUUID());
-            if (effects == null) {
-                return;
-            }
-            com.habitrain.core.game.sre.role.SreRoleAssignmentEffects.finishReassignRole(level, player.getUUID(), effects.oldRole(),
-                    effects.newRole(), effects.recordTimeline(), effects.addStats());
+            publish(player);
         }
 
         @Override
         public void syncClient(ServerPlayer player) {
-            PendingEffects effects = pendingEffects.remove(player.getUUID());
-            if (effects != null && effects.newRole() == null) {
-                SREGameWorldComponent game = SREGameWorldComponent.KEY.get(player.serverLevel());
-                if (effects.oldRole() != null) {
-                    try {
-                        com.habitrain.core.role.behavior.RoleEventDispatcher.runWithoutModdedRoleRemovedDispatch(() ->
-                                org.agmas.harpymodloader.events.ModdedRoleRemoved.EVENT.invoker()
-                                        .removeModdedRole(player, effects.oldRole()));
-                    } finally {
-                        game.syncRoles();
-                    }
-                } else game.syncRoles();
-            }
+            // Removals have no afterAssigned stage.
+            publish(player);
+        }
+
+        private void publish(ServerPlayer player) {
+            var effects = pendingEffects.get(player.getUUID());
+            var assignment = effects.assignment;
+            if (assignment == null) return;
+            effects.assignment = null;
+            SreRoleAssignmentEffects.publish(player, assignment, effects.recordTimeline, effects.addStats);
         }
 
         @Override
         public void rollback(ServerPlayer player, RoleChangeTransaction.Captured captured,
                              @Nullable SRERole attemptedRole) {
-            if (player == null || !(player.level() instanceof ServerLevel level)) {
-                return;
-            }
-            UUID id = player.getUUID();
-            pendingEffects.remove(id);
-            try {
-                SREGameWorldComponent game = SREGameWorldComponent.KEY.get(level);
-                if (captured.hadRole()) {
-                    if (game != null) {
-                        game.addRole(id, captured.sreRole(), false);
-                        game.syncRoles();
-                    }
-                } else {
-                    if (game != null) game.getRoles().remove(id);
-                }
-            } catch (Throwable t) {
-            com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
-                LOGGER.warn("role change rollback failed for {}", id, t);
+            var effects = pendingEffects.get(player.getUUID());
+            if (effects != null && effects.assignment != null) {
+                effects.assignment.rollback();
+                effects.assignment = null;
             }
         }
     }
 
-    private record PendingEffects(@Nullable SRERole oldRole, @Nullable SRERole newRole,
-                                  boolean recordTimeline, boolean addStats) {
+    private static final class PendingEffects {
+        final SRERole oldRole;
+        RoleAssignment assignment;
+        boolean reinitializing;
+        boolean recordTimeline;
+        boolean addStats;
+
+        PendingEffects(@Nullable SRERole oldRole) {
+            this.oldRole = oldRole;
+        }
     }
 }

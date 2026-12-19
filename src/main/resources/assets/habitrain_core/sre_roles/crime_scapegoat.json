@@ -1,0 +1,10 @@
+{
+  "theme": {
+    "primary_color": "#785A3C"
+  },
+  "localization": {
+    "name_key": "role.habitrain_core.crime_scapegoat.name",
+    "intro_key": "role.habitrain_core.crime_scapegoat.intro",
+    "announcement_key": "announcement.sre.role.habitrain_core.crime_scapegoat"
+  }
+}

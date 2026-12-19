@@ -10,7 +10,7 @@ import java.util.Map;
  * {@link StateSlotKey#encode()} strings; values are {@link StoredState}.
  *
  * <p>The {@link CcaRoleStateStore} routes each slot to the bag that owns its
- * {@link com.habitrain.core.api.role.v2.state.StateScope}.
+ * {@link com.habitrain.core.api.role.v3.state.StateScope}.
  */
 public interface StateSlotBag {
 

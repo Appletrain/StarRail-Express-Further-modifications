@@ -1,6 +1,6 @@
 package com.habitrain.core.api;
 
-import com.habitrain.core.api.role.v2.RoleExtensionApi;
+import com.habitrain.core.api.role.v3.RoleExtensionApi;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;

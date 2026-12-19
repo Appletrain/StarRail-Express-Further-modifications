@@ -4,14 +4,14 @@
 
 HabiTrain Core 是面向 Minecraft 1.21.1 / Fabric 的《星穹列车》（StarRailExpress，简称 SRE）扩展模组。它补充角色与词条、投票选图、地图维修和车票式背包等功能，并向开发者开放任务、游戏模式、角色、对局、投票与移动场景 API。
 
-[使用教程](docs/使用教程.md) · [安装依赖](docs/版本与安装依赖.md) · [API 参考](docs/API参考手册.md) · [角色扩展教程](docs/角色扩展API-v2使用教程.md)
+[使用教程](docs/使用教程.md) · [安装依赖](docs/版本与安装依赖.md) · [API 参考](docs/API参考手册.md) · [角色扩展教程](docs/role-behavior-v3.md)
 
 | 项目 | 说明 |
 |---|---|
 | 游戏环境 | Minecraft **1.21.1** · Fabric Loader **≥ 0.18.2** · Java **21** |
 | 模组 ID | `habitrain_core`，兼容旧依赖 ID `habitrain_taskapi` |
 | 模组版本 | 以 [gradle.properties](gradle.properties) 中的 `mod_version` 为准 |
-| API 版本 | 公开 API **2.5** · 角色扩展 API **2.0**，见 [CoreApi](src/api/java/com/habitrain/core/api/CoreApi.java) |
+| API 版本 | 公开 API **2.5** · 角色扩展 API **3.0**，见 [CoreApi](src/api/java/com/habitrain/core/api/CoreApi.java) |
 | SRE 前置 | **StarRailExpress 5.1.0** 团队版 |
 | 许可证 | [GPL-3.0](LICENSE) |
 
@@ -122,7 +122,7 @@ Core 2.2.0 与 SRE 5.1.0 同批更新与回退。Mod Menu 仅供客户端使用�
 - 主配置：`config/habitrain_core.json`。
 - 角色扩展配置：`config/habitrain_role_v2.json`。
 - 联机时，服务端配置提交受 OP 权限与 MenuGate 控制；草稿、确认及冲突处理见[配置提交协议](docs/配置提交协议.md)。
-- 对局中修改角色扩展会形成待生效快照，当前局继续使用开局快照；具体生效范围见[角色扩展教程](docs/角色扩展API-v2使用教程.md)。
+- 对局中修改角色扩展会形成待生效快照，当前局继续使用开局快照；具体生效范围见[角色扩展教程](docs/role-behavior-v3.md)。
 
 以下常用命令均需 **OP 2** 权限；地图 ID 可用 `Tab` 补全。
 
@@ -144,17 +144,17 @@ Core 2.2.0 与 SRE 5.1.0 同批更新与回退。Mod Menu 仅供客户端使用�
 
 ## 开发附属模组
 
-下游通过 [API 参考手册](docs/API参考手册.md#1-公开边界与生命周期) 列出的接口扩展功能。`api.spi` 是 Core 内部装配，角色 v2 是预览接口；不要依赖内部实现包。
+下游通过 [API 参考手册](docs/API参考手册.md#1-公开边界与生命周期) 列出的接口扩展功能。`api.spi` 是 Core 内部装配，角色 v3 是预览接口；不要依赖内部实现包。
 
 ### 接入依赖
 
-以下片段适用于与本仓库一致的 **Fabric 1.21.1 / Java 21 / Mojang 官方映射**项目。将 Core 成品与固定 SRE 开发版复制到附属模组的 `libs/`，把 `<version>` 替换为实际版本：
+角色接入见[角色注册表 V3](docs/role-registry-v3.md)。使用工作区 Maven 依赖，开发运行时加载完整模组。
 
 ```groovy
 dependencies {
-    modImplementation "com.habitrain.core:habitrain_core:<version>"
-    // SRE 开发版已经是 named 映射，使用 implementation + dev classifier，避免再次重映射。
-    implementation("org.agmas:star_rail_express:5.1.0:dev") { transitive = false }
+    modCompileOnly("org.agmas:star_rail_express:5.1.0:api") { transitive = false }
+    modCompileOnly("org.agmas:star_rail_express:5.1.0:role-api") { transitive = false }
+    modCompileOnly("com.habitrain.core:habitrain_core:2.2.0:api") { transitive = false }
 }
 ```
 
@@ -167,13 +167,13 @@ dependencies {
     "minecraft": "~1.21.1",
     "java": ">=21",
     "fabric-api": "*",
-    "habitrain_core": ">=2.0.26",
-    "starrailexpress": "~4.3.0"
+    "habitrain_core": ">=2.2.0",
+    "starrailexpress": ">=5.1.0"
   }
 }
 ```
 
-这两项 JAR 引用只展示 Core 与 SRE 的接入方式。需要开发运行时，请参照本仓库 [build.gradle](build.gradle) 补齐 SRE 的外部依赖及开发版缺少的库，保留其依赖配置方式。
+上述三个 classifier 仅供编译，不能作为独立模组安装。
 
 ### 选择扩展入口
 
@@ -181,14 +181,14 @@ dependencies {
 |---|---|---|
 | 注册任务与推进任务进度 | `TaskRegistry`、`TaskDefinition`、`TaskInstance` | [使用教程](docs/使用教程.md) |
 | 注册游戏模式与处理胜利结果 | `GameModeRegistry`、`GameMode`、`WinResult` | [API 参考](docs/API参考手册.md) |
-| 新增、修改、替换角色或建立别名 | `RoleExtensionEntrypoint`、`RoleDefinition`、`RolePatch`、`RoleReplacement` | [角色扩展 v2](docs/角色扩展API-v2使用教程.md) |
-| 扩展角色状态与客户端交互 | `RoleStateApi`、`RoleStateClientApi`、`RoleScreenClientApi` | [角色扩展 v2](docs/角色扩展API-v2使用教程.md) |
+| 新增角色、修改或替换角色、建立别名 | `RoleBootstrap`、`RoleBehaviorBootstrap`、`RoleBindings` | [角色注册表 v3](docs/role-registry-v3.md) |
+| 扩展角色状态与客户端交互 | `RoleStateApi`、`RoleStateClientApi`、`RoleScreenClientApi` | [角色扩展 v3](docs/role-behavior-v3.md) |
 | 读取对局状态与接收结算事件 | `MatchStateApi`、`MatchEvents`、`MatchSettlement` | [API 参考](docs/API参考手册.md) |
 | 创建通用投票或模式 / 地图投票 | `OptionVoteApi`、`ModeMapVoteApi` | [API 参考](docs/API参考手册.md) |
 | 创建和控制移动场景 | `SceneApi`、`SceneInstanceSpec`、`SceneProfileBuilder` | [移动场景 API](docs/移动场景API使用教程.md) |
 | 控制配置界面访问 | `MenuGateApi`、`MenuGateClientApi` | [API 参考](docs/API参考手册.md) |
 
-角色扩展通过 `habitrain:role_extensions`（common）和 `habitrain:role_client_extensions`（client）入口注册。角色 API v2 当前标记为 **preview / experimental**；v1 接口与兼容桥已移除，旧扩展需按[升级说明](docs/角色扩展API-v2使用教程.md#14-升级与包路径)迁移后重新编译。
+角色 API 3.0 使用 `sre:role_bootstrap` 和客户端专用的 `sre:role_client_bootstrap`。发布角色需要配套的数据包与资源包。参见 [可编译的示例](src/roleExample) 和 [接入说明](docs/role-registry-v3.md)。
 
 模组产物版本、公开 API 版本与角色 API 版本相互独立。按能力分支时使用 `CoreApi.supports(key)`，能力键见 `CoreApi.capabilities()`；版本查询与装配状态的具体约定见 [CoreApi](src/api/java/com/habitrain/core/api/CoreApi.java)。
 
@@ -220,7 +220,7 @@ Linux Shell：
 | [版本与安装依赖](docs/版本与安装依赖.md) | 固定版本、完整依赖、内嵌组件与专用服限制 |
 | [背包车票界面](docs/背包车票界面.md) | 车票背包、邮票菜单、简洁模式与商店样式 |
 | [API 参考手册](docs/API参考手册.md) | 公开接口、类型与调用契约 |
-| [角色扩展 API v2](docs/角色扩展API-v2使用教程.md) | 角色定义、补丁、替换、状态、动作与客户端扩展 |
+| [角色扩展 API v3](docs/role-behavior-v3.md) | 角色定义、补丁、替换、状态、动作与客户端扩展 |
 | [移动场景 API](docs/移动场景API使用教程.md) | 场景实例、资产、锚点、参数与生命周期 |
 | [大厅移动背景](docs/大厅移动背景.md) | 大厅移动外景的配置与使用 |
 | [配置提交协议](docs/配置提交协议.md) | 草稿、提交确认、权限与冲突处理 |

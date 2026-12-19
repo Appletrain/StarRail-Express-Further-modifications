@@ -39,12 +39,12 @@ public final class SevenSins {
     }
 
     public static void init() {
-        // 七宗罪角色已由 CoreRoleExtensionProvider 经 v2 ADD + RoleFactory 注册并回填字段。
+        // 七宗罪角色已由 CoreRoleExtensionProvider 经 v3 ADD + RoleFactory 注册并回填字段。
         // 技能由 RoleDefinition.skill 托管；角色行为（战斗/交互/生命周期/互斥）
-        // 已迁移到 SevenSinV2BehaviorHooks 的 v2 托管钩子。
+        // 已迁移到 SevenSinBehaviorHooks 的 v3 托管钩子。
         wireOpposingClique();
         com.habitrain.core.game.sre.role.sins.win.SinVictoryHooks.init();
-        // v2 win hooks moved into CoreRoleExtensionProvider.registerWith
+        // v3 win hooks moved into CoreRoleExtensionProvider.registerWith
         // (audit P1-1): no process-global registrar writes.
         SevenSinEvents.init();
         HabiTrainCore.LOGGER.info(
@@ -54,7 +54,7 @@ public final class SevenSins {
     private static void wireOpposingClique() {
         SRERole[] sins = {PRIDE, ENVY, WRATH, GREED, GLUTTONY, LUST, SLOTH};
         for (int i = 0; i < sins.length; i++) {
-            // v2 回填的字段在角色被禁用/注册失败时为 null；这里跳过空角色，
+            // v3 回填的字段在角色被禁用/注册失败时为 null；这里跳过空角色，
             // 避免 init 阶段 NPE 中断后续 SinVictoryHooks/SevenSinEvents 的注册。
             if (sins[i] == null) continue;
             for (int j = i + 1; j < sins.length; j++) {

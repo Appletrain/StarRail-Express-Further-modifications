@@ -155,7 +155,7 @@ public final class TaskOverlayDrawer {
             return false;
         }
         Level world = context.world();
-        double maxDistSq = (io.wifi.starrailexpress.client.SREClient.isPlayerSpectatingOrCreative()
+        double maxDistSq = (io.wifi.starrailexpress.api.role.RoleClient.isPlayerSpectatingOrCreative()
                 || isGlobalUpstreamOverlay(world, blockPos))
                 ? SPECTATOR_SPARSE_OVERLAY_DISTANCE_SQ
                 : SURVIVAL_OVERLAY_DISTANCE_SQ;

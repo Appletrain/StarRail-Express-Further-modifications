@@ -1,13 +1,13 @@
 package com.habitrain.core.role.diag;
 
-import com.habitrain.core.api.role.v2.DiagnosticAlias;
-import com.habitrain.core.api.role.v2.DiagnosticEntry;
-import com.habitrain.core.api.role.v2.DiagnosticReport;
-import com.habitrain.core.api.role.v2.DiagnosticSnapshot;
-import com.habitrain.core.api.role.v2.DiagnosticStatus;
-import com.habitrain.core.api.role.v2.RoleDiagnostics;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
+import com.habitrain.core.api.role.v3.DiagnosticAlias;
+import com.habitrain.core.api.role.v3.DiagnosticEntry;
+import com.habitrain.core.api.role.v3.DiagnosticReport;
+import com.habitrain.core.api.role.v3.DiagnosticSnapshot;
+import com.habitrain.core.api.role.v3.DiagnosticStatus;
+import com.habitrain.core.api.role.v3.RoleDiagnostics;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
 import com.habitrain.core.role.behavior.RoleHookRegistry;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
 import com.habitrain.core.role.action.RoleActionServiceImpl;
@@ -78,7 +78,7 @@ public final class RoleDiagnosticsCommands {
             }
         }
         if (!found) {
-            lines.add("  no v2 entries for " + key);
+            lines.add("  no entries for " + key);
         }
         return lines;
     }
@@ -132,7 +132,7 @@ public final class RoleDiagnosticsCommands {
             lines.add("  invalid role id");
             return lines;
         }
-        RoleStateServiceImpl store = (RoleStateServiceImpl) com.habitrain.core.api.role.v2.state.RoleStateApi.instance();
+        RoleStateServiceImpl store = (RoleStateServiceImpl) com.habitrain.core.api.role.v3.state.RoleStateApi.instance();
         List<String> rows = store.describe(playerId, key);
         if (rows.isEmpty()) {
             lines.add("  (none)");
@@ -152,7 +152,7 @@ public final class RoleDiagnosticsCommands {
             lines.add("  invalid role id");
             return lines;
         }
-        RoleKey canonical = com.habitrain.core.api.role.v2.RoleCatalogApi.instance().canonicalize(key.location());
+        RoleKey canonical = com.habitrain.core.api.role.v3.RoleCatalogApi.instance().canonicalize(key.location());
         if (!RoleHookRegistry.INSTANCE.hasHooks(canonical) && !RoleHookRegistry.INSTANCE.hasHooks(key)) {
             lines.add("  (none)");
             return lines;
@@ -178,16 +178,12 @@ public final class RoleDiagnosticsCommands {
         return com.habitrain.core.role.snapshot.RoleSnapshotArchive.INSTANCE.describe();
     }
 
-    public static List<String> legacy() {
-        return com.habitrain.core.role.legacy.LegacyRoleScan.INSTANCE.describe();
-    }
-
     public static List<String> capabilities() {
         List<String> lines = new ArrayList<>();
         lines.add("capabilities");
         com.habitrain.core.role.capability.RoleCapabilityServiceImpl store =
                 (com.habitrain.core.role.capability.RoleCapabilityServiceImpl)
-                        com.habitrain.core.api.role.v2.capability.RoleCapabilityApi.instance();
+                        com.habitrain.core.api.role.v3.capability.RoleCapabilityApi.instance();
         for (String row : store.describe()) {
             lines.add("  " + row);
         }
@@ -202,7 +198,7 @@ public final class RoleDiagnosticsCommands {
             lines.add("  invalid role id");
             return lines;
         }
-        RoleActionServiceImpl store = (RoleActionServiceImpl) com.habitrain.core.api.role.v2.action.RoleActionApi.instance();
+        RoleActionServiceImpl store = (RoleActionServiceImpl) com.habitrain.core.api.role.v3.action.RoleActionApi.instance();
         List<String> rows = store.describe(key);
         if (rows.isEmpty()) {
             lines.add("  (none)");
@@ -235,7 +231,6 @@ public final class RoleDiagnosticsCommands {
             case "disabled" -> entry.status() == DiagnosticStatus.DISABLED;
             case "conflict" -> entry.status() == DiagnosticStatus.CONFLICT;
             case "invalid" -> entry.status() == DiagnosticStatus.INVALID;
-            case "legacy" -> entry.status() == DiagnosticStatus.LEGACY_UNMANAGED;
             case "broken", "circuit" -> entry.status() == DiagnosticStatus.HOOK_CIRCUIT_BROKEN;
             default -> true;
         };

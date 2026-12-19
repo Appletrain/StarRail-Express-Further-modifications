@@ -276,7 +276,7 @@ class SnakeFruitRuntimeTest {
                 stack, 75, ShopEntry.Type.TOOL, ShopEntry.Currency.MINIGAME_TOKEN, 4);
         original.setFailedMessage(net.minecraft.network.chat.Component.literal("tokens required"));
 
-        var profile = com.habitrain.core.api.role.v2.definition.RoleEconomyProfile.builder()
+        var profile = com.habitrain.core.api.role.v3.definition.RoleEconomyProfile.builder()
                 .entry(original)
                 .build();
 
@@ -299,41 +299,41 @@ class SnakeFruitRuntimeTest {
         assertEquals(3, profile.resolve().getFirst().stack().getCount());
 
         // RoleEconomyProfile.equals/hashCode distinguishes currency, weight, and failedMessage
-        var mutatedCountProfile = com.habitrain.core.api.role.v2.definition.RoleEconomyProfile.builder()
+        var mutatedCountProfile = com.habitrain.core.api.role.v3.definition.RoleEconomyProfile.builder()
                 .entry(copied)
                 .build();
         var cleanOriginal = new ShopEntry(
                 new net.minecraft.world.item.ItemStack(Items.EMERALD, 3),
                 75, ShopEntry.Type.TOOL, ShopEntry.Currency.MINIGAME_TOKEN, 4);
         cleanOriginal.setFailedMessage(net.minecraft.network.chat.Component.literal("tokens required"));
-        var equalProfile = com.habitrain.core.api.role.v2.definition.RoleEconomyProfile.builder()
+        var equalProfile = com.habitrain.core.api.role.v3.definition.RoleEconomyProfile.builder()
                 .entry(cleanOriginal)
                 .build();
         assertEquals(profile, equalProfile);
         assertEquals(profile.hashCode(), equalProfile.hashCode());
         assertNotEquals(profile, mutatedCountProfile);
 
-        var diffCurrency = com.habitrain.core.api.role.v2.definition.RoleEconomyProfile.builder()
+        var diffCurrency = com.habitrain.core.api.role.v3.definition.RoleEconomyProfile.builder()
                 .entry(new ShopEntry(new net.minecraft.world.item.ItemStack(Items.EMERALD, 3),
                         75, ShopEntry.Type.TOOL, ShopEntry.Currency.MONEY, 4))
                 .build();
         assertNotEquals(profile, diffCurrency);
 
         // Live economy + ManagedSRERole.getShopEntries() must preserve all fields too
-        var liveProfile = com.habitrain.core.api.role.v2.definition.RoleEconomyProfile.builder()
+        var liveProfile = com.habitrain.core.api.role.v3.definition.RoleEconomyProfile.builder()
                 .live(() -> java.util.List.of(cleanOriginal))
                 .build();
-        var def = com.habitrain.core.api.role.v2.definition.RoleDefinition
+        var def = com.habitrain.core.api.role.v3.definition.RoleDefinition
                 .builder(net.minecraft.resources.ResourceLocation.parse("test:token_merchant"))
-                .presentation(com.habitrain.core.api.role.v2.definition.RolePresentation.builder()
+                .presentation(com.habitrain.core.api.role.v3.definition.RolePresentation.builder()
                         .color(0xFF00AAFF)
                         .build())
-                .faction(com.habitrain.core.api.role.v2.definition.RoleFactionProfile.builder()
+                .faction(com.habitrain.core.api.role.v3.definition.RoleFactionProfile.builder()
                         .innocent()
                         .build())
-                .spawn(com.habitrain.core.api.role.v2.definition.RoleSpawnProfile.builder().defaultMax(1).build())
-                .compatibility(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.builder().build())
-                .visibility(com.habitrain.core.api.role.v2.definition.RoleVisibilityProfile.builder().build())
+                .spawn(com.habitrain.core.api.role.v3.definition.RoleSpawnProfile.builder().defaultMax(1).build())
+                .compatibility(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.builder().build())
+                .visibility(com.habitrain.core.api.role.v3.definition.RoleVisibilityProfile.builder().build())
                 .maxSprintTime(100)
                 .economy(liveProfile)
                 .build();

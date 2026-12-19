@@ -1,180 +1,83 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleExtensionApi;
-import com.habitrain.core.api.role.v2.RoleExtensionEntrypoint;
-import com.habitrain.core.api.role.v2.RoleExtensionRegistrar;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.action.RoleActionSpec;
-import com.habitrain.core.api.role.v2.behavior.RoleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleScope;
-import com.habitrain.core.api.role.v2.capability.RoleChatPolicy;
-import com.habitrain.core.api.role.v2.capability.RoleVoicePolicy;
-import com.habitrain.core.api.role.v2.definition.RoleAlias;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
-import com.habitrain.core.api.role.v2.definition.RoleReplacement;
-import com.habitrain.core.api.role.v2.state.RoleStateKey;
-import com.habitrain.core.api.role.v2.state.RoleStateSpec;
-import io.wifi.starrailexpress.api.SRERole;
-import net.fabricmc.loader.api.FabricLoader;
-import net.fabricmc.loader.api.entrypoint.EntrypointContainer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.habitrain.core.api.CoreApi;
+import com.habitrain.core.api.role.v3.RoleExtensionApi;
+import com.habitrain.core.api.role.v3.definition.ReplacementIdentity;
+import com.habitrain.core.api.role.v3.skill.RoleSkillSpec;
+import com.habitrain.core.internal.CoreLifecycleScope;
+import com.habitrain.core.role.snapshot.RoleSnapshotManager;
+import io.wifi.starrailexpress.api.registry.RoleBootstrap;
+import io.wifi.starrailexpress.api.registry.RolePacks;
+import io.wifi.starrailexpress.api.registry.RoleSkills;
+import net.minecraft.server.MinecraftServer;
+import java.util.Objects;
 
-/**
- * Default {@link RoleExtensionApi} implementation and the process-wide registrar
- * facade.
- *
- * <p>{@link #loadProviders()} drives every mod registered under the
- * {@code habitrain:role_extensions} entrypoint, handing each provider a
- * provider-scoped {@link ScopedRoleExtensionRegistrar} backed by a
- * {@link ProviderRegistrationTransaction}. A provider that throws is rolled back
- * (zero entries, zero {@code TMMRoles} leakage).
- *
- * <p>{@link #registrar()} is READ-ONLY (audit P1-1): it no longer exposes the
- * process-global write path that let external code bypass the provider identity
- * capture, the unified rollback and the per-provider namespace checks of the
- * transaction. Every registration type — ADD/MODIFY/REPLACE/ALIAS plus
- * hooks/state/action/voice/chat — must go through the entrypoint-scoped
- * registrar; calling any method on the process-wide facade throws.
- */
+/** Core owns state, hook and overlay transactions. Only SRE discovers providers and publishes role IDs. */
 public final class RoleExtensionServiceImpl extends SreRoleCatalog implements RoleExtensionApi {
+    private boolean loaded;
 
-    private static final Logger LOGGER = LoggerFactory.getLogger("RoleExtensionApi");
-    private static final String ENTRYPOINT_KEY = "habitrain:role_extensions";
-    private static final String API_VERSION = "2.0";
+    @Override public String apiVersion() { return CoreApi.ROLE_API_VERSION; }
 
-    private volatile boolean loaded;
-
-    public RoleExtensionServiceImpl() {}
-
-    @Override
-    public RoleExtensionRegistrar registrar() {
-        return READ_ONLY_REGISTRAR;
-    }
-
-    @Override
-    public String apiVersion() {
-        return API_VERSION;
-    }
-
-    @Override
-    public synchronized void loadProviders() {
-        if (loaded) {
-            return;
-        }
-        if (!com.habitrain.core.internal.CoreLifecycleScope.isActive()) {
-            LOGGER.warn("RoleExtensionApi.loadProviders() ignored: only habitrain_core bootstrap may load providers");
-            return;
-        }
+    public synchronized void bootstrap() {
+        if (!CoreLifecycleScope.isActive() || loaded) return;
         loaded = true;
-        java.util.List<EntrypointContainer<RoleExtensionEntrypoint>> containers =
-                new java.util.ArrayList<>(FabricLoader.getInstance()
-                        .getEntrypointContainers(ENTRYPOINT_KEY, RoleExtensionEntrypoint.class));
-        containers.sort(java.util.Comparator
-                .comparing((EntrypointContainer<RoleExtensionEntrypoint> c) -> c.getProvider().getMetadata().getId())
-                .thenComparing(c -> String.valueOf(c.getDefinition())));
-        for (EntrypointContainer<RoleExtensionEntrypoint> container : containers) {
-            String providerId = container.getProvider().getMetadata().getId();
-            ProviderRegistrationTransaction tx = RoleExtensionRegistry.INSTANCE.begin(providerId);
-            RoleExtensionRegistrar registrar = new ScopedRoleExtensionRegistrar(tx);
-            java.util.concurrent.atomic.AtomicReference<RoleExtensionEntrypoint> committedEntrypoint =
-                    new java.util.concurrent.atomic.AtomicReference<>();
-            try {
-                com.habitrain.core.internal.CoreLifecycleScope.runUnprivileged(() -> {
-                    RoleExtensionEntrypoint entrypoint = container.getEntrypoint();
-                    entrypoint.register(registrar);
-                    tx.setRequiresClient(entrypoint.requiresClient());
-                    committedEntrypoint.set(entrypoint);
-                });
-                tx.commit();
-            } catch (Throwable e) {
-                tx.rollback();
-                LOGGER.error("Role extension provider {} entrypoint {} failed and was rolled back",
-                        providerId, container.getDefinition(), e);
-                continue;
+        CoreLifecycleScope.runUnprivileged(() -> RolePacks.bootstrapExtensions(new Host()));
+        var registry = RoleExtensionRegistry.INSTANCE;
+        registry.registerDeclaredSkills();
+        for (var patch : registry.getPatches()) {
+            if (patch.skills() != null) RoleSkills.capture(patch.target().location(),
+                    patch.skills().skills().stream().map(s -> s.definition()).filter(Objects::nonNull).toList());
+        }
+        registry.getManagedRoles().forEach((id, role) ->
+                RoleSkills.capture(id, io.wifi.starrailexpress.api.RoleSkill.getDefinitions(id)));
+        registry.getCompiledReplacements().forEach((id, role) ->
+                RoleSkills.capture(id, io.wifi.starrailexpress.api.RoleSkill.getDefinitions(id)));
+        // A pack still needs its static handlers when config disables its replacement at startup.
+        for (var replacement : registry.getReplacements()) {
+            if (replacement.identity() != ReplacementIdentity.NEW_ID_WITH_ALIAS) continue;
+            var definition = replacement.replacement();
+            var id = definition.key().location();
+            if (RolePacks.available(id) && registry.compiledReplacement(replacement) == null) {
+                RoleSkills.capture(id, definition.skills().stream().map(RoleSkillSpec::definition)
+                        .filter(Objects::nonNull).toList());
             }
-            RoleExtensionEntrypoint entrypoint = committedEntrypoint.get();
-            if (entrypoint != null) {
-                try {
-                    com.habitrain.core.internal.CoreLifecycleScope.runUnprivileged(entrypoint::onCommitted);
-                } catch (Throwable e) {
-                    LOGGER.error("Role extension provider {} onCommitted hook failed", providerId, e);
+        }
+    }
+
+    private static final class Host implements RolePacks.Host {
+        @Override public RolePacks.Session open(String provider) {
+            var transaction = RoleExtensionRegistry.INSTANCE.begin(provider);
+            var bindings = new ScopedRoleBindings(transaction);
+            return new RolePacks.Session() {
+                @Override public Object service() { return bindings; }
+                @Override public void commit(boolean requiresClient, RoleBootstrap.Context context) {
+                    transaction.setRequiresClient(requiresClient);
+                    transaction.commit(context);
                 }
-            }
+                @Override public void prepare(boolean requiresClient, RoleBootstrap.Context context) {
+                    transaction.setRequiresClient(requiresClient);
+                    transaction.prepare(context);
+                }
+                @Override public void publish(java.util.Set<net.minecraft.resources.ResourceLocation> rejected) {
+                    transaction.publish(rejected);
+                }
+                @Override public void complete() { transaction.complete(); }
+                @Override public void rollback() { transaction.rollback(); }
+            };
         }
-        // Common initialization also runs on remote clients, which never start a server.
-        // Compile replacements as well as their skills after all provider transactions:
-        // waiting for SERVER_STARTED leaves remote clients unable to resolve REPLACE IDs.
-        RoleExtensionRegistry.INSTANCE.registerDeclaredSkills();
-        LOGGER.info("Loaded {} role extension provider(s)", count());
+        @Override public boolean locked() {
+            var snapshots = RoleSnapshotManager.INSTANCE;
+            return snapshots.round() != null || snapshots.lastEnded() != null;
+        }
+        @Override public boolean activate(long revision) {
+            if (RoleSnapshotManager.INSTANCE.lobby() == null) return false;
+            RoleExtensionLifecycleHandler.recompileAndPublish();
+            return true;
+        }
+        @Override public boolean pairedSync() { return true; }
+        @Override public void changed(MinecraftServer server) {
+            if (RoleSnapshotManager.INSTANCE.lobby() != null)
+                com.habitrain.core.role.behavior.RoleEventDispatcher.broadcastRoleSnapshots(server);
+        }
     }
-
-    private int count() {
-        return RoleExtensionRegistry.INSTANCE.getManagedRoles().size();
-    }
-
-    /**
-     * The read-only process-wide facade (audit P1-1). All registration methods
-     * throw: declarations must happen inside a {@code role_extensions}
-     * entrypoint, where the provider identity and transaction are known.
-     */
-    private static final RoleExtensionRegistrar READ_ONLY_REGISTRAR = new RoleExtensionRegistrar() {
-        private IllegalStateException blocked() {
-            return new IllegalStateException(
-                    "Role extension registrations must go through the habitrain:role_extensions "
-                            + "entrypoint registrar (provider-scoped transaction); the process-wide "
-                            + "registrar() is read-only since audit P1-1");
-        }
-
-        @Override
-        public SRERole add(RoleDefinition definition) {
-            throw blocked();
-        }
-
-        @Override
-        public void modify(RolePatch patch) {
-            throw blocked();
-        }
-
-        @Override
-        public void replace(RoleReplacement replacement) {
-            throw blocked();
-        }
-
-        @Override
-        public void alias(RoleAlias alias) {
-            throw blocked();
-        }
-
-        @Override
-        public void hooks(RoleKey role, RoleHooks hooks) {
-            throw blocked();
-        }
-
-        @Override
-        public void hooks(RoleKey role, RoleScope scope, RoleHooks hooks) {
-            throw blocked();
-        }
-
-        @Override
-        public <T> RoleStateKey<T> state(RoleStateSpec<T> spec) {
-            throw blocked();
-        }
-
-        @Override
-        public RoleActionSpec action(RoleActionSpec spec) {
-            throw blocked();
-        }
-
-        @Override
-        public RoleVoicePolicy voice(RoleVoicePolicy policy) {
-            throw blocked();
-        }
-
-        @Override
-        public RoleChatPolicy chat(RoleChatPolicy policy) {
-            throw blocked();
-        }
-    };
 }

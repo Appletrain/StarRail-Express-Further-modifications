@@ -24,6 +24,13 @@ public enum HookType {
     COMBAT_ALLOW_KILL_BY_KILLER(Category.COMBAT),
     COMBAT_ON_ANY_DEATH(Category.COMBAT),
     COMBAT_ON_DEATH_WITH_BODY(Category.COMBAT),
+    COMBAT_SHIELD_BROKEN(Category.COMBAT),
+    COMBAT_AFTER_SHIELD_DEATH(Category.COMBAT),
+    COMBAT_AFTER_SHIELD_BY_KILLER(Category.COMBAT),
+    COMBAT_DEATH_BY_KILLER(Category.COMBAT),
+    COMBAT_KILL_ATTRIBUTED(Category.COMBAT),
+    COMBAT_ALLOW_PUNCHING(Category.COMBAT),
+    COMBAT_KILLER_REWARD(Category.COMBAT),
 
     TICK_ON_SERVER_TICK(Category.TICK),
 
@@ -65,12 +72,16 @@ public enum HookType {
     }
 
     /** Participant matrix. Broadcast-only hooks have no killer/victim/target side. */
-    public boolean supportsScope(com.habitrain.core.api.role.v2.behavior.RoleScope scope) {
+    public boolean supportsScope(com.habitrain.core.api.role.v3.behavior.RoleScope scope) {
         return switch (scope) {
             case HOLDER, ANY_ACTIVE_HOLDER, ROUND_PRESENT, GLOBAL_WHILE_ENABLED -> true;
             case KILLER -> this == COMBAT_ON_KILL || this == COMBAT_ALLOW_DEATH_BY_KILLER
-                    || this == COMBAT_ALLOW_KILL_BY_KILLER || this == COMBAT_ON_DEATH_WITH_BODY;
-            case VICTIM -> category == Category.COMBAT || this == MEETING_ALLOW_VOTE_OUT;
+                    || this == COMBAT_ALLOW_KILL_BY_KILLER || this == COMBAT_ON_DEATH_WITH_BODY
+                    || this == COMBAT_SHIELD_BROKEN || this == COMBAT_AFTER_SHIELD_BY_KILLER
+                    || this == COMBAT_DEATH_BY_KILLER || this == COMBAT_KILL_ATTRIBUTED
+                    || this == COMBAT_KILLER_REWARD;
+            case VICTIM -> (category == Category.COMBAT && this != COMBAT_ALLOW_PUNCHING)
+                    || this == MEETING_ALLOW_VOTE_OUT;
             case TARGET -> this == INTERACTION_USE_ENTITY || this == INTERACTION_ATTACK_ENTITY
                     || this == MEETING_ALLOW_VOTE_OUT;
         };

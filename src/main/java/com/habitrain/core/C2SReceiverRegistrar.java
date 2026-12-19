@@ -191,15 +191,15 @@ public final class C2SReceiverRegistrar {
                     if (!C2SRateLimiter.tryAcquire(player.getUUID(), "role_action", 50)) {
                         ServerPlayNetworking.send(player, new RoleActionS2CPayload(payload.actionId(),
                                 payload.sequence(), false,
-                                com.habitrain.core.api.role.v2.action.RoleActionResult.RATE, new byte[0], false));
+                                com.habitrain.core.api.role.v3.action.RoleActionResult.RATE, new byte[0], false));
                         return;
                     }
                     // The service runs the §12.4 validation order and echoes the
                     // result (with the request sequence) through its bound ResultSender.
-                    com.habitrain.core.api.role.v2.action.RoleActionApi.instance()
+                    com.habitrain.core.api.role.v3.action.RoleActionApi.instance()
                             .receiveC2S(player, payload.actionId(), payload.payload(), payload.sequence());
                 }));
-        // C2S 角色扩展 v2 配置更新：CFG-09 / CFG-10 / X-CUT-03 要求与命令端一致校验 OP4 + MenuGate。
+        // C2S 角色扩展 v3 配置更新：CFG-09 / CFG-10 / X-CUT-03 要求与命令端一致校验 OP4 + MenuGate。
         ServerPlayNetworking.registerGlobalReceiver(RoleConfigUpdatePayload.TYPE, (payload, context) -> {
             runOnServer(context.server(), () -> {
                 ServerPlayer player = context.player();
@@ -213,7 +213,7 @@ public final class C2SReceiverRegistrar {
                 if (!ConfigUpdateAccessPolicy.isAllowed(ConfigUpdateScope.FULL_MOD_MENU,
                         player.hasPermissions(4), context.server().isDedicatedServer(),
                         MenuGateService.isEnabled(), MenuGateService.isAllowed(player))) {
-                    player.sendSystemMessage(Component.literal("§c角色扩展 v2 配置修改需要 OP4 和服务器后台菜单门控授权"));
+                    player.sendSystemMessage(Component.literal("§c角色扩展 v3 配置修改需要 OP4 和服务器后台菜单门控授权"));
                     return;
                 }
                 if (!com.habitrain.core.role.config.RoleExtensionConfigService.INSTANCE
@@ -230,13 +230,13 @@ public final class C2SReceiverRegistrar {
                 if (saveError != null) {
                     player.sendSystemMessage(Component.literal(
                             "§e角色扩展配置已在内存生效，但写入磁盘失败：" + saveError));
-                    LOGGER.warn("玩家 {} 更新了角色扩展 v2 配置，但磁盘保存失败: {}",
+                    LOGGER.warn("玩家 {} 更新了角色扩展 v3 配置，但磁盘保存失败: {}",
                             player.getName().getString(), saveError);
                     return;
                 }
                 player.sendSystemMessage(Component.literal(
                         "§a角色扩展配置已应用；若在对局中，将下一局生效。"));
-                LOGGER.info("玩家 {} 更新了角色扩展 v2 配置", player.getName().getString());
+                LOGGER.info("玩家 {} 更新了角色扩展 v3 配置", player.getName().getString());
             });
         });
         // C2S 角色扩展握手本地 manifest 上报（audit P1-4）：服务端据此权威计算

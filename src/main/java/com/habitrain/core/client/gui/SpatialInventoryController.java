@@ -5,7 +5,7 @@ import com.habitrain.core.client.EliminatedRestPromptState;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.drone.DroneOperatorClient;
 import com.habitrain.core.client.tailor.DollTailorClient;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import net.exmo.sre.camera.client.AdvancedCameraDirector;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.Util;
@@ -98,8 +98,8 @@ public final class SpatialInventoryController {
 
     private static boolean enabled() {
         return ClientVisualPreferences.isSpatialInventoryEnabled() && !ClientVisualPreferences.isLightweightInventory()
-                && (EliminatedRestPromptState.isResting() || SREClient.gameComponent == null
-                || !SREClient.gameComponent.isRunning());
+                && (EliminatedRestPromptState.isResting() || RoleClient.game() == null
+                || !RoleClient.game().isRunning());
     }
 
     public static void reset() {

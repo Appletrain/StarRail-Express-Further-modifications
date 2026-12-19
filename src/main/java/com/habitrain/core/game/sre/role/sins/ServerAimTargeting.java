@@ -1,6 +1,6 @@
 package com.habitrain.core.game.sre.role.sins;
 
-import com.habitrain.core.api.role.v2.SkillTargetGuardApi;
+import com.habitrain.core.api.role.v3.SkillTargetGuardApi;
 import com.habitrain.core.game.sre.rest.EliminatedRestAreaService;
 import io.wifi.starrailexpress.event.AllowPlayerMarked;
 import io.wifi.starrailexpress.game.GameUtils;

@@ -1535,7 +1535,7 @@ public final class DroneOperatorService {
 
     private static boolean isSilencedByField(ServerPlayer sender) {
         if (sender == null || !ServerAimTargeting.isAliveParticipant(sender)) return false;
-        if (com.habitrain.core.api.role.v2.SkillTargetGuardApi.isServerTargetBlocked(null, sender.getUUID())) {
+        if (com.habitrain.core.api.role.v3.SkillTargetGuardApi.isServerTargetBlocked(null, sender.getUUID())) {
             return false;
         }
         SREGameWorldComponent game = SREGameWorldComponent.KEY.maybeGet(sender.level()).orElse(null);

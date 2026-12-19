@@ -9,7 +9,7 @@ import com.habitrain.core.client.gui.PassengerRoleVisibilityPolicy.ViewerContext
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.client.gui.RoundTextRenderer;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -95,10 +95,10 @@ public final class PassengerManifestController {
             return null;
         }
         LocalPlayer self = mc.player;
-        SREGameWorldComponent game = SREClient.gameComponent;
-        WorldModifierComponent modComp = SREClient.modifierComponent;
+        SREGameWorldComponent game = RoleClient.game();
+        WorldModifierComponent modComp = RoleClient.modifiers();
 
-        boolean inLobby = SREClient.isInLobby();
+        boolean inLobby = RoleClient.inLobbyOrDisconnected();
         // 同时校验 getGameStatus() != INACTIVE，排除下游训练场客户端对 isRunning() 的本地伪造覆写
         boolean gameRunning = game != null
                 && game.isRunning()
@@ -106,7 +106,7 @@ public final class PassengerManifestController {
         // 注意：上游 RoundTextRenderer 在任意环境按住 Tab 都会令 endTime = Math.max(2, endTime)，
         // 对局内绝不可将其视作赛后结算信号。
         int effectiveEndTicks = gameRunning ? 0 : RoundTextRenderer.endTime;
-        boolean hasRetainedRoles = (game != null && !game.getRoles().isEmpty())
+        boolean hasRetainedRoles = (game != null && !game.roleView().isEmpty())
                 || (!gameRunning && !RoundTextRenderer.lastRole.isEmpty());
 
         boolean rawSpectator = self.isSpectator();
@@ -129,11 +129,11 @@ public final class PassengerManifestController {
         boolean spectatingOrCreative = rawSpectator || rawCreative;
         // 兼容下游角色（如附身态）通过客户端钩子保留 SREClient.isPlayerAliveAndInSurvival() 的存活语义
         boolean aliveAndSurvival = !resting
-                && ((!rawSpectator && !rawCreative) || SREClient.isPlayerAliveAndInSurvival());
+                && ((!rawSpectator && !rawCreative) || RoleClient.isPlayerAliveAndInSurvival());
 
         DeathPenaltyComponent penaltyComp = DeathPenaltyComponent.KEY.getNullable(self);
         boolean hasDeathPenalty = penaltyComp != null && penaltyComp.hasPenalty();
-        boolean hasLooseEndPenalty = SREClient.getLooseEndPenalty();
+        boolean hasLooseEndPenalty = RoleClient.getLooseEndPenalty();
         if (!hasLooseEndPenalty && gameRunning) {
             RefugeeComponent refugeeComp = RefugeeComponent.KEY.getNullable(mc.level);
             if (refugeeComp != null) {
@@ -157,7 +157,7 @@ public final class PassengerManifestController {
                 gameRunning,
                 effectiveEndTicks,
                 hasRetainedRoles,
-                SREClient.shouldRenderVanillaHud(),
+                RoleClient.shouldRenderVanillaHud(),
                 spectatingOrCreative,
                 rawSpectator,
                 rawCreative,
@@ -221,7 +221,7 @@ public final class PassengerManifestController {
         Minecraft mc = Minecraft.getInstance();
         boolean inGameLimitedInv = false;
         if (mc != null && mc.screen instanceof io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen) {
-            SREGameWorldComponent game = SREClient.gameComponent;
+            SREGameWorldComponent game = RoleClient.game();
             inGameLimitedInv = !EliminatedRestPromptState.isResting()
                     && game != null
                     && game.isRunning();

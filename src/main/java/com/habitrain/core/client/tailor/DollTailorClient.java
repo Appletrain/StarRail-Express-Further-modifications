@@ -6,7 +6,7 @@ import com.habitrain.core.game.sre.role.tailor.DollTailorService;
 import com.habitrain.core.game.sre.role.tailor.TailorDollEntity;
 import com.habitrain.core.network.*;
 import com.mojang.authlib.GameProfile;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -56,7 +56,7 @@ public final class DollTailorClient {
         ClientPlayNetworking.registerGlobalReceiver(DollProtectionPayload.TYPE, (payload, ctx) ->
                 com.habitrain.core.client.ClientConnectionSession.executeIfConnected(ctx, () -> {
                     if (!links.equals(payload.links())) {
-                        SREClient.cachedHighLightMap.clear();
+                        RoleClient.invalidateHighlights();
                         cachedHighlights.clear();
                     }
                     links = payload.links();
@@ -115,7 +115,7 @@ public final class DollTailorClient {
     public static boolean killerViewer() {
         var mc = Minecraft.getInstance();
         var player = mc.player;
-        var game = SREClient.gameComponent;
+        var game = RoleClient.game();
         if (player == null || player.isSpectator() || !player.isAlive() || game == null) return false;
         var role = game.getRole(player);
         return role != null && !role.isVigilanteTeam() && game.isKillerTeamRole(role);

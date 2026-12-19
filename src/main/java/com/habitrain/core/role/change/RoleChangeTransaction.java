@@ -1,8 +1,8 @@
 package com.habitrain.core.role.change;
 
-import com.habitrain.core.api.role.v2.RoleChangeCause;
-import com.habitrain.core.api.role.v2.RoleChangeResult;
-import com.habitrain.core.api.role.v2.RoleKey;
+import com.habitrain.core.api.role.v3.RoleChangeCause;
+import com.habitrain.core.api.role.v3.RoleChangeResult;
+import com.habitrain.core.api.role.v3.RoleKey;
 import io.wifi.starrailexpress.api.SRERole;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -12,9 +12,9 @@ import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 /**
- * Transactional role change (fix-doc §11). Orchestrates the twelve stages and,
- * when a mutation stage fails, restores the pre-change SRE role, mode faction
- * and managed state through {@link Backend#rollback}.
+ * Transactional role change (fix-doc §11). Before the commit boundary, failures
+ * restore staged changes through {@link Backend#rollback}. After commit, observer
+ * failures are reported without undoing the published assignment.
  *
  * <p>Generic over the actor type {@code A} ({@code ServerPlayer} in production)
  * so unit tests drive the full stage sequence and rollback with a lightweight
@@ -65,6 +65,9 @@ public final class RoleChangeTransaction<A> {
 
         /** Initializes the newly-assigned role (CCA / state / skills / items). */
         void initNew(A actor, RoleKey roleKey);
+
+        /** Seal the reversible native write before any cleanup, events, history or sync. */
+        default void commitMapping(A actor) {}
 
         /** Finalizes the departing role (onLost hook + ROLE_LOST state reset). */
         void commitOld(A actor, RoleKey oldRoleKey);
@@ -192,40 +195,22 @@ public final class RoleChangeTransaction<A> {
             last = Stage.UPDATE_MODE;
             throwIf(last);
             backend.updateMode(actor, newRole, recordTimeline, addStats);
-            boolean sameRoleReinit = current != null && current.equals(canonical);
-            if (sameRoleReinit) {
-                last = Stage.COMMIT_OLD;
-                throwIf(last);
-                last = Stage.INIT_NEW;
-                throwIf(last);
-                last = Stage.WRITE_HISTORY;
-                throwIf(last);
-                last = Stage.AFTER_ASSIGNED;
-                throwIf(last);
-                last = Stage.SYNC_CLIENT;
-                throwIf(last);
+            last = Stage.INIT_NEW;
+            throwIf(last);
+            backend.initNew(actor, canonical);
+            // Preflight all observer seams before sealing, including same-ID reinitialization.
+            last = Stage.COMMIT_OLD;
+            throwIf(last);
+            last = Stage.WRITE_HISTORY;
+            throwIf(last);
+            last = Stage.AFTER_ASSIGNED;
+            throwIf(last);
+            last = Stage.SYNC_CLIENT;
+            throwIf(last);
+            last = Stage.COMMIT_OLD;
+            backend.commitMapping(actor);
+            if (current != null) {
                 postCommit(Stage.COMMIT_OLD, () -> backend.commitOld(actor, current));
-                backend.initNew(actor, canonical);
-            } else {
-                last = Stage.INIT_NEW;
-                throwIf(last);
-                backend.initNew(actor, canonical);
-                // All remaining stages are externally visible (events, history,
-                // stats/replay and network sync). Preflight their fault-injection
-                // seam before running even one of them, so an injected late-stage
-                // failure cannot leave an irreversible partial transition behind.
-                last = Stage.COMMIT_OLD;
-                throwIf(last);
-                last = Stage.WRITE_HISTORY;
-                throwIf(last);
-                last = Stage.AFTER_ASSIGNED;
-                throwIf(last);
-                last = Stage.SYNC_CLIENT;
-                throwIf(last);
-
-                if (current != null) {
-                    postCommit(Stage.COMMIT_OLD, () -> backend.commitOld(actor, current));
-                }
             }
             if (recordTimeline) {
                 postCommit(Stage.WRITE_HISTORY, () -> backend.writeHistory(actor, canonical, cause));
@@ -233,7 +218,7 @@ public final class RoleChangeTransaction<A> {
             postCommit(Stage.AFTER_ASSIGNED, () -> backend.afterAssigned(actor, newRole));
             postCommit(Stage.SYNC_CLIENT, () -> backend.syncClient(actor));
             return Result.ok(canonical, cause);
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | AssertionError failure) {
             LOGGER.warn("role change {} -> {} failed at {}", actor, canonical, last, failure);
             rollbackIfMutated(actor, captured, newRole, last);
             return Result.fail(last, failure.getMessage() == null
@@ -273,14 +258,15 @@ public final class RoleChangeTransaction<A> {
             throwIf(last);
             last = Stage.SYNC_CLIENT;
             throwIf(last);
-
+            last = Stage.COMMIT_OLD;
+            backend.commitMapping(actor);
             if (current != null) {
                 postCommit(Stage.COMMIT_OLD, () -> backend.commitOld(actor, current));
                 postCommit(Stage.WRITE_HISTORY, () -> backend.writeHistory(actor, current, cause));
             }
             postCommit(Stage.SYNC_CLIENT, () -> backend.syncClient(actor));
             return Result.ok(null, cause);
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | AssertionError failure) {
             LOGGER.warn("role remove {} failed at {}", actor, last, failure);
             rollbackIfMutated(actor, captured, null, last);
             return Result.fail(last, failure.getMessage() == null

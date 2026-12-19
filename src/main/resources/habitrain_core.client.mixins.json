@@ -7,14 +7,10 @@
         "defaultRequire": 1
     },
     "client": [
-        "CoreEntityAdapterMixin",
         "CoreCameraAdapterMixin",
         "CorePlayerModelAdapterMixin",
         "CoreGameRendererAdapterMixin",
-        "DroneInputConstantsMixin",
-        "DroneInputMixin",
         "CoreKeyboardHandlerAdapterMixin",
-        "DroneKeyMappingMixin",
         "ReplayPlayerSkinLayersMixin",
         "ReplayBlackoutLightmapMixin",
         "CoreSoundManagerAdapterMixin",
@@ -25,9 +21,6 @@
         "CoreMouseHandlerAdapterMixin",
         "CoreGuiAdapterMixin",
         "CorePlayerRendererAdapterMixin",
-        "DroneHeldItemLayerMixin",
-        "DroneItemRendererMixin",
-        "WrathDoorAttackMixin",
         "ScreenPanoramaMixin",
         "EntityRendererMixin",
         "CoreClientInputAndScreenAdapterMixin",
@@ -35,8 +28,6 @@
         "WorldOpenFlowsMixin",
         "TextureAtlasUploadMixin",
         "SimpleReloadInstanceMixin",
-        "SoundEnginePrewarmMixin",
-        "SwiftWindPsychoSoundBufferMixin",
-        "SwiftWindPsychoClientSoundMixin"
+        "SoundEnginePrewarmMixin"
     ]
 }

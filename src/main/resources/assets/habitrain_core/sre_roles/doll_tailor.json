@@ -1,0 +1,10 @@
+{
+  "theme": {
+    "primary_color": "#DAC189"
+  },
+  "localization": {
+    "name_key": "role.habitrain_core.doll_tailor.name",
+    "intro_key": "role.habitrain_core.doll_tailor.intro",
+    "announcement_key": "announcement.sre.role.habitrain_core.doll_tailor"
+  }
+}

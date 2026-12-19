@@ -25,7 +25,7 @@ class CoreRoleAutoResetRegressionTest {
         CoreRoleExtensionProvider.disableUpstreamAutoReset(greedLike, null);
 
         assertFalse(greedLike.isAutoReset(),
-                "Roles initialized by v2 onAssigned hooks must disable upstream autoReset to avoid double init()");
+                "Roles initialized by v3 onAssigned hooks must disable upstream autoReset to avoid double init()");
     }
 
     @Test

@@ -1,0 +1,56 @@
+{
+  "faction": "starrailexpress:killer",
+  "spawn": {
+    "max_count": 1
+  },
+  "skills": [
+    {
+      "slot": "primary_g",
+      "handler": "habitrain_core:swift_wind_dash",
+      "cooldown_ticks": 400,
+      "initial_charges": -1,
+      "show_on_hud": true
+    },
+    {
+      "slot": "secondary_shift_g",
+      "handler": "habitrain_core:swift_wind_smoke",
+      "cooldown_ticks": 2400,
+      "initial_charges": -1,
+      "show_on_hud": true
+    }
+  ],
+  "components": {
+    "starrailexpress:shop_catalog": {
+      "entries": [
+        {
+          "item": "trainmurdermystery:psycho_mode",
+          "cost": 400
+        },
+        {
+          "item": "trainmurdermystery:blackout",
+          "cost": 100
+        },
+        {
+          "item": "trainmurdermystery:knife",
+          "cost": 130
+        },
+        {
+          "item": "noellesroles:throwing_knife",
+          "cost": 100
+        },
+        {
+          "item": "minecraft:wind_charge",
+          "cost": 50
+        },
+        {
+          "item": "trainmurdermystery:lockpick",
+          "cost": 100
+        },
+        {
+          "item": "trainmurdermystery:crowbar",
+          "cost": 150
+        }
+      ]
+    }
+  }
+}

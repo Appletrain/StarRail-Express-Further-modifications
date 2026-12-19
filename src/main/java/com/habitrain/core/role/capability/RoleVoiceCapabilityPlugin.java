@@ -1,8 +1,8 @@
 package com.habitrain.core.role.capability;
 
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityApi;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityKey;
-import com.habitrain.core.api.role.v2.capability.VoiceDecision;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityApi;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityKey;
+import com.habitrain.core.api.role.v3.capability.VoiceDecision;
 import de.maxhenkel.voicechat.api.VoicechatApi;
 import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
@@ -13,7 +13,7 @@ import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import de.maxhenkel.voicechat.api.events.StaticSoundPacketEvent;
 
 /**
- * Optional Simple Voice Chat adapter for v2 {@link RoleCapabilityApi}.
+ * Optional Simple Voice Chat adapter for v3 {@link RoleCapabilityApi}.
  *
  * <p>Loaded only through the {@code voicechat} entrypoint, so dedicated
  * servers and processes without the mod never see these classes. Binding

@@ -1,7 +1,7 @@
 package com.habitrain.core.role.config;
 
-import com.habitrain.core.api.role.v2.RoleExtensionApi;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
+import com.habitrain.core.api.role.v3.RoleExtensionApi;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
 import net.fabricmc.loader.api.FabricLoader;
@@ -23,7 +23,7 @@ public final class RoleManifestService {
     private RoleManifestService() {}
 
     /**
-     * The capability set the v2 platform fully supports in this release
+     * The capability set the v3 platform fully supports in this release
      * (audit P1-2: granular client capabilities replace the coarse
      * {@code client_ext}, so a provider can tell what is actually consumed).
      * {@code client_hud} is stable only for the TEXT/BADGE kinds the stock

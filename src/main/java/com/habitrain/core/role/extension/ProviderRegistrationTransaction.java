@@ -1,28 +1,28 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.action.RoleActionApi;
-import com.habitrain.core.api.role.v2.action.RoleActionSpec;
-import com.habitrain.core.api.role.v2.behavior.RoleHooks;
-import com.habitrain.core.api.role.v2.behavior.RoleScope;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityApi;
-import com.habitrain.core.api.role.v2.capability.RoleChatPolicy;
-import com.habitrain.core.api.role.v2.capability.RoleVoicePolicy;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
-import com.habitrain.core.api.role.v2.definition.ReplacementIdentity;
-import com.habitrain.core.api.role.v2.definition.RoleAlias;
-import com.habitrain.core.api.role.v2.definition.RoleDefinition;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
-import com.habitrain.core.api.role.v2.definition.RoleReplacement;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.action.RoleActionApi;
+import com.habitrain.core.api.role.v3.action.RoleActionSpec;
+import com.habitrain.core.api.role.v3.behavior.RoleHooks;
+import com.habitrain.core.api.role.v3.behavior.RoleScope;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityApi;
+import com.habitrain.core.api.role.v3.capability.RoleChatPolicy;
+import com.habitrain.core.api.role.v3.capability.RoleVoicePolicy;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
+import com.habitrain.core.api.role.v3.definition.ReplacementIdentity;
+import com.habitrain.core.api.role.v3.definition.RoleAlias;
+import com.habitrain.core.api.role.v3.definition.RoleDefinition;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
+import com.habitrain.core.api.role.v3.definition.RoleReplacement;
 import com.habitrain.core.role.behavior.RoleHookRegistry;
 import com.habitrain.core.role.action.RoleActionServiceImpl;
 import com.habitrain.core.role.capability.RoleCapabilityServiceImpl;
 import com.habitrain.core.role.state.RoleStateServiceImpl;
-import com.habitrain.core.api.role.v2.state.RoleStateKey;
-import com.habitrain.core.api.role.v2.state.RoleStateSpec;
-import com.habitrain.core.api.role.v2.state.RoleStateApi;
+import com.habitrain.core.api.role.v3.state.RoleStateKey;
+import com.habitrain.core.api.role.v3.state.RoleStateSpec;
+import com.habitrain.core.api.role.v3.state.RoleStateApi;
 import io.wifi.starrailexpress.api.SRERole;
-import io.wifi.starrailexpress.api.TMMRoles;
+import io.wifi.starrailexpress.api.registry.RoleBootstrap;
 import net.minecraft.resources.ResourceLocation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,15 +38,8 @@ import java.util.Set;
 /**
  * One provider's staged role-extension declarations (fix-doc §7.2).
  *
- * <p>Every declaration is validated and compiled at staging time but only written
- * to {@link RoleExtensionRegistry} (and, for {@code ADD}/{@code REPLACE}, to the
- * upstream {@code TMMRoles}) in {@link #commit()}. A provider callback that throws
- * rolls the transaction back, leaving zero entries and zero upstream leakage.
- *
- * <p>The {@code add} staging path is pure ({@link ManagedSRERole#from}); the
- * returned instance is exactly the object that {@link #commit()} later registers,
- * so a provider's identity assumptions ({@code HabiRoles.X == TMMRoles.getRole(id)})
- * hold after commit.
+ * <p>SRE checks the exact staged behavior instances against the native bindings and JSON.
+ * Publish only accepted entries and retain the rollback handle until SRE confirms publication.
  */
 public final class ProviderRegistrationTransaction {
 
@@ -70,7 +63,10 @@ public final class ProviderRegistrationTransaction {
     private final Set<ResourceLocation> stagedChatIds = new HashSet<>();
     private int hookSeq;
     private final Set<String> stagedEntryIds = new HashSet<>();
-    private boolean closed;
+    private enum Phase { OPEN, PREPARED, PUBLISHED, COMPLETE, ROLLED_BACK }
+    private Phase phase = Phase.OPEN;
+    private List<Runnable> undo = List.of();
+    private final Map<RoleReplacement, ManagedSRERole> replacementRoles = new LinkedHashMap<>();
     private boolean requiresClient;
 
     ProviderRegistrationTransaction(String providerId, RoleExtensionRegistry registry) {
@@ -87,7 +83,7 @@ public final class ProviderRegistrationTransaction {
      * Declares that this provider ships client-side role content (HUD /
      * instinct / skins) and therefore must be present AND loaded on the client
      * (audit P1-4). Set by the entrypoint loader from
-     * {@code RoleExtensionEntrypoint.requiresClient()}.
+     * {@code RoleBehaviorBootstrap.requiresClient()}.
      */
     public void setRequiresClient(boolean requiresClient) {
         ensureOpen();
@@ -241,31 +237,45 @@ public final class ProviderRegistrationTransaction {
         return policy;
     }
 
-    /**
-     * Applies every staged declaration in order. Before any physical write it
-     * pre-scans all {@code ADD} and {@code NEW_ID_WITH_ALIAS} {@code REPLACE} ids
-     * against upstream {@code TMMRoles}, so a collision discovered late aborts the
-     * whole transaction with nothing registered.
-     */
-    public void commit() {
+    /** Standalone commit for callers without a two-phase host. */
+    void commit(RoleBootstrap.Context context) {
+        prepare(context);
+        publish(Set.of());
+        complete();
+    }
+
+    void prepare(RoleBootstrap.Context context) {
         ensureOpen();
-        for (ResourceLocation id : stagedAddRoles.keySet()) {
-            if (existsInTmm(id)) {
-                throw new IllegalStateException("ADD role id already exists in TMMRoles: " + id);
-            }
-        }
-        for (RoleReplacement replacement : stagedReplacements) {
+        Objects.requireNonNull(context, "SRE bootstrap context");
+        phase = Phase.PREPARED;
+        stagedAddRoles.values().forEach(context::bindBehavior);
+        for (var replacement : stagedReplacements) {
             if (replacement.identity() == ReplacementIdentity.NEW_ID_WITH_ALIAS) {
-                ResourceLocation rid = replacement.replacement().key().location();
-                if (existsInTmm(rid)) {
-                    throw new IllegalStateException(
-                            "NEW_ID_WITH_ALIAS replacement id already exists in TMMRoles: " + rid);
-                }
+                var compiled = RoleExtensionCompiler.compileReplacement(replacement);
+                replacementRoles.put(replacement, compiled);
+                context.bindBehavior(compiled);
             }
         }
-        boolean touchesTmm = !stagedAddRoles.isEmpty()
-                || stagedReplacements.stream().anyMatch(r -> r.identity() == ReplacementIdentity.NEW_ID_WITH_ALIAS);
-        RoleExtensionRegistry.RegistrationSnapshot roleSnapshot = registry.snapshotForTransaction(touchesTmm);
+    }
+
+    private void exclude(Set<ResourceLocation> rejected) {
+        if (rejected.isEmpty()) return;
+        java.util.function.Predicate<RoleKey> invalid = key -> key != null && rejected.contains(key.location());
+        stagedAdds.removeIf(entry -> invalid.test(entry.key()));
+        stagedModifies.removeIf(entry -> invalid.test(entry.target()));
+        stagedReplacements.removeIf(entry -> invalid.test(entry.target()) || invalid.test(entry.replacement().key()));
+        stagedAliases.removeIf(entry -> invalid.test(entry.from()) || invalid.test(entry.to()));
+        stagedHooks.removeIf(entry -> invalid.test(entry.role()));
+        stagedStates.removeIf(entry -> invalid.test(entry.role()));
+        stagedActions.removeIf(entry -> invalid.test(entry.role()));
+        stagedVoices.removeIf(entry -> invalid.test(entry.role()));
+        stagedChats.removeIf(entry -> invalid.test(entry.role()));
+    }
+
+    void publish(Set<ResourceLocation> rejected) {
+        if (phase != Phase.PREPARED) throw new IllegalStateException("Provider is not prepared: " + providerId);
+        exclude(rejected);
+        var roleSnapshot = registry.snapshotForTransaction();
         RoleHookRegistry.RegistrationSnapshot hookSnapshot = RoleHookRegistry.INSTANCE.snapshotForTransaction();
         RoleStateServiceImpl stateService = stateService();
         RoleActionServiceImpl actionService = actionService();
@@ -273,6 +283,11 @@ public final class ProviderRegistrationTransaction {
         RoleStateServiceImpl.RegistrationSnapshot stateSnapshot = stateService.snapshotForTransaction();
         RoleActionServiceImpl.RegistrationSnapshot actionSnapshot = actionService.snapshotForTransaction();
         RoleCapabilityServiceImpl.RegistrationSnapshot capabilitySnapshot = capabilityService.snapshotForTransaction();
+        undo = List.of(() -> capabilityService.restoreTransactionSnapshot(capabilitySnapshot),
+                () -> actionService.restoreTransactionSnapshot(actionSnapshot),
+                () -> stateService.restoreTransactionSnapshot(stateSnapshot),
+                () -> RoleHookRegistry.INSTANCE.restoreTransactionSnapshot(hookSnapshot),
+                () -> registry.restoreTransactionSnapshot(roleSnapshot));
         try {
             for (RoleDefinition def : stagedAdds) {
                 registry.registerAdd(stagedAddRoles.get(def.key().location()), def);
@@ -282,70 +297,72 @@ public final class ProviderRegistrationTransaction {
             }
             for (RoleReplacement replacement : stagedReplacements) {
                 registry.replace(providerId, replacement);
+                var role = replacementRoles.get(replacement);
+                if (role != null) registry.retainBehavior(replacement, role);
             }
             for (RoleAlias alias : stagedAliases) {
                 registry.alias(providerId, alias);
             }
             for (StagedHooks h : stagedHooks) {
-                RoleHookRegistry.INSTANCE.register(h.role(), h.scope(), providerId, h.entryId(),
+                RoleHookRegistry.INSTANCE.register(h.role(), h.scope(), this, h.entryId(),
                         PatchPriority.NORMAL, h.hooks());
             }
             for (ManagedDeclaration<RoleStateSpec<?>> decl : stagedStates) {
                 registerState(stateService, decl);
             }
             for (ManagedDeclaration<RoleActionSpec> decl : stagedActions) {
-                actionService.registerManaged(decl.providerId(), decl.entryId(), decl.declaration());
+                actionService.registerManaged(this, decl.entryId(), decl.declaration());
             }
             for (ManagedDeclaration<RoleVoicePolicy> decl : stagedVoices) {
-                capabilityService.registerVoice(decl.providerId(), decl.entryId(), decl.declaration());
+                capabilityService.registerVoice(this, decl.entryId(), decl.declaration());
             }
             for (ManagedDeclaration<RoleChatPolicy> decl : stagedChats) {
-                capabilityService.registerChat(decl.providerId(), decl.entryId(), decl.declaration());
+                capabilityService.registerChat(this, decl.entryId(), decl.declaration());
             }
-            closed = true;
             registry.noteProvider(providerId, requiresClient);
-            LOGGER.info("Committed role extension declarations for provider {}", providerId);
-        } catch (RuntimeException | Error e) {
-            capabilityService.restoreTransactionSnapshot(capabilitySnapshot);
-            actionService.restoreTransactionSnapshot(actionSnapshot);
-            stateService.restoreTransactionSnapshot(stateSnapshot);
-            RoleHookRegistry.INSTANCE.restoreTransactionSnapshot(hookSnapshot);
-            registry.restoreTransactionSnapshot(roleSnapshot);
-            closed = true;
-            throw e;
+            phase = Phase.PUBLISHED;
+        } catch (RuntimeException | Error failure) {
+            try {
+                rollback();
+            } catch (RuntimeException | Error secondary) {
+                if (failure != secondary) failure.addSuppressed(secondary);
+            }
+            throw failure;
         }
     }
 
-    /** Discards all staged declarations. No upstream registry was touched. */
+    void complete() {
+        if (phase != Phase.PUBLISHED) throw new IllegalStateException("Provider is not published: " + providerId);
+        phase = Phase.COMPLETE;
+        undo = List.of();
+        LOGGER.info("Committed role extension declarations for provider {}", providerId);
+    }
+
     public void rollback() {
-        closed = true; // terminal; nothing was written
+        if (phase == Phase.COMPLETE || phase == Phase.ROLLED_BACK) return;
+        phase = Phase.ROLLED_BACK;
+        var restore = undo;
+        undo = List.of();
+        var errors = new IllegalStateException("Failed to roll back provider " + providerId);
+        for (var step : restore) {
+            try {
+                step.run();
+            } catch (RuntimeException | AssertionError failure) {
+                errors.addSuppressed(failure);
+            }
+        }
+        if (errors.getSuppressed().length != 0) throw errors;
         LOGGER.info("Rolled back role extension declarations for provider {}", providerId);
     }
 
     private void ensureOpen() {
-        if (closed) {
-            throw new IllegalStateException("Transaction for provider " + providerId + " is already closed");
-        }
+        if (phase != Phase.OPEN) throw new IllegalStateException("Transaction for provider " + providerId + " is already closed");
     }
 
     private void requireOwnedId(String kind, ResourceLocation id) {
         if (id == null || !providerId.equals(id.getNamespace())) {
             throw new IllegalArgumentException(kind + " id " + id
                     + " must be in the provider namespace " + providerId);
-        }
-    }
-
-    /**
-     * Bootstrap-safe {@code TMMRoles} existence check: in production the
-     * upstream table answers directly; in a bare unit-test JVM (where its
-     * static init needs the Minecraft bootstrap) the collision check degrades
-     * to "not present".
-     */
-    private static boolean existsInTmm(ResourceLocation id) {
-        try {
-            return TMMRoles.getRole(id) != null;
-        } catch (Throwable t) {
-            return false;
         }
     }
 
@@ -362,9 +379,9 @@ public final class ProviderRegistrationTransaction {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    private static void registerState(RoleStateServiceImpl service,
+    private void registerState(RoleStateServiceImpl service,
                                       ManagedDeclaration<RoleStateSpec<?>> decl) {
-        service.registerManaged(decl.providerId(), decl.entryId(), (RoleStateSpec) decl.declaration());
+        service.registerManaged(this, decl.entryId(), (RoleStateSpec) decl.declaration());
     }
 
     private record StagedHooks(RoleKey role, RoleScope scope, RoleHooks hooks, String entryId) {}

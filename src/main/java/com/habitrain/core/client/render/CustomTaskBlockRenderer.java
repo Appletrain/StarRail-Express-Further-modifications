@@ -11,7 +11,7 @@ import com.habitrain.core.client.render.ViewModeDispatcher;
 import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.config.TaskConfigEntry;
 import com.habitrain.core.client.cache.ClientTaskBlockCache;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.content.block.api.TaskInstinctShowableInterface;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -39,7 +39,7 @@ public class CustomTaskBlockRenderer {
         if (instance == null || instance.player == null || instance.level == null) return;
         if (!GameRunningCache.isGameRunning()) return;
 
-        if (SREClient.isPlayerSpectatingOrCreative()) {
+        if (RoleClient.isPlayerSpectatingOrCreative()) {
             if (!ClientTaskBlockCache.isEmpty()) {
                 ViewModeDispatcher.renderAll(renderContext);
             }

@@ -1,10 +1,10 @@
 package com.habitrain.core.role.diag;
 
-import com.habitrain.core.api.role.v2.DiagnosticStatus;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
-import com.habitrain.core.api.role.v2.CompiledModifyOverlay;
+import com.habitrain.core.api.role.v3.DiagnosticStatus;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
+import com.habitrain.core.api.role.v3.CompiledModifyOverlay;
 import com.habitrain.core.role.extension.ConfiguredPatch;
 import com.habitrain.core.role.extension.EntryStatus;
 import com.habitrain.core.role.extension.ManagedRoleEntry;
@@ -14,6 +14,7 @@ import com.habitrain.core.role.extension.RoleExtensionCompiler;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
 import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.api.role.RoleRelations;
 import net.minecraft.resources.ResourceLocation;
 
 import java.util.ArrayList;
@@ -96,8 +97,8 @@ public final class RoleFieldTrace {
             case RoleExtensionCompiler.FIELD_CAN_PICKUP_REVOLVER -> String.valueOf(bl != null ? bl.canPickUpRevolver() : role.canPickUpRevolver());
             case RoleExtensionCompiler.FIELD_CAN_BE_RANDOMED -> String.valueOf(bl != null ? bl.canBeRandomed() : role.canBeRandomedDefination());
             case RoleExtensionCompiler.FIELD_CAN_BE_SELF_SELECTED -> String.valueOf(bl != null
-                    ? !bl.flags().contains(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG)
-                    : !role.getFlags().contains(com.habitrain.core.api.role.v2.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG));
+                    ? !bl.flags().contains(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG)
+                    : !role.getFlags().contains(com.habitrain.core.api.role.v3.definition.RoleCompatibilityProfile.SELF_SELECT_DISABLED_FLAG));
             case RoleExtensionCompiler.FIELD_MAX_SPRINT_TIME -> String.valueOf(bl != null ? bl.maxSprintTime() : role.getMaxSprintTime());
             case RoleExtensionCompiler.FIELD_CAN_SEE_TIME -> String.valueOf(bl != null ? bl.canSeeTime() : role.canSeeTime());
             case RoleExtensionCompiler.FIELD_NEUTRAL_FOR_KILLER -> String.valueOf(bl != null ? bl.neutralForKiller() : role.isNeutralForKiller());
@@ -110,9 +111,9 @@ public final class RoleFieldTrace {
             case RoleExtensionCompiler.FIELD_HIDDEN_FOR_ROTATION -> String.valueOf(bl != null ? bl.flags().contains("inner.role_rotation.hidden") : role.getFlags().contains("inner.role_rotation.hidden"));
             case RoleExtensionCompiler.FIELD_OCCUPIED_ROLE_COUNT -> String.valueOf(bl != null ? bl.occupiedRoleCount() : role.getOccupiedRoleCount());
             case RoleExtensionCompiler.FIELD_SPECIAL_MAP_ROLE -> String.valueOf(bl != null ? bl.specialMapRole() : role.getSpecialMapRole());
-            case RoleExtensionCompiler.FIELD_OCCUPATION -> String.valueOf(bl != null ? bl.occupationRoles().size() : role.occupationRoles.size());
-            case RoleExtensionCompiler.FIELD_OPPOSING -> String.valueOf(bl != null ? bl.opposingRoles().size() : role.opposingRoles.size());
-            case RoleExtensionCompiler.FIELD_RELATED -> String.valueOf(bl != null ? bl.relatedRoles().size() : role.relatedRoles.size());
+            case RoleExtensionCompiler.FIELD_OCCUPATION -> String.valueOf(bl != null ? bl.occupationRoles().size() : RoleRelations.capture(role).occupation().size());
+            case RoleExtensionCompiler.FIELD_OPPOSING -> String.valueOf(bl != null ? bl.opposingRoles().size() : RoleRelations.capture(role).opposing().size());
+            case RoleExtensionCompiler.FIELD_RELATED -> String.valueOf(bl != null ? bl.relatedRoles().size() : RoleRelations.capture(role).related().size());
             case RoleExtensionCompiler.FIELD_SKILLS -> String.valueOf(bl != null ? bl.skills().size()
                     : (role instanceof com.habitrain.core.role.extension.ManagedSRERole managed ? managed.skills().size() : 0));
             default -> "?";

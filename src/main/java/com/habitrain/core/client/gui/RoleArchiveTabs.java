@@ -1,11 +1,12 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.api.role.v2.book.RoleBookPage;
-import com.habitrain.core.api.role.v2.book.RoleBookView;
+import com.habitrain.core.api.role.v3.book.RoleBookPage;
+import com.habitrain.core.api.role.v3.book.RoleBookView;
 import com.habitrain.core.client.role.RoleSnapshotState;
 import io.wifi.starrailexpress.api.AreasSettings;
 import io.wifi.starrailexpress.api.SREAbstractInfoClass;
 import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.api.role.RoleRelations;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
 import io.wifi.starrailexpress.shop.client.ShopPriceClientCache;
 import io.wifi.starrailexpress.util.ShopEntry;
@@ -198,13 +199,13 @@ final class RoleArchiveTabs {
         }
 
         if (entry instanceof SRERole role && role.identifier() != null) {
-            RoleBookView v2 = RoleSnapshotState.INSTANCE.resolveBook(role.identifier());
-            if (v2.replaceAll() || !v2.isEmpty()) {
-                if (v2.replaceAll()) {
+            RoleBookView book = RoleSnapshotState.INSTANCE.resolveBook(role.identifier());
+            if (book.replaceAll() || !book.isEmpty()) {
+                if (book.replaceAll()) {
                     tabs.clear();
                 }
-                for (RoleBookPage page : v2.pages()) {
-                    tabs.add(new RoleBookV2Tab(page));
+                for (RoleBookPage page : book.pages()) {
+                    tabs.add(new ManagedRoleBookTab(page));
                 }
             }
         }
@@ -1054,7 +1055,7 @@ final class RoleArchiveTabs {
             LinkedHashSet<Object> mods = new LinkedHashSet<>();
             if (info instanceof SRERole role) {
                 if (role.getoccupationRoles() != null) occ.addAll(role.getoccupationRoles());
-                if (role.occupationedRoles != null) other.addAll(role.occupationedRoles);
+                other.addAll(RoleRelations.capture(role).occupiedBy());
                 if (role.getOpposingRoles() != null) opp.addAll(role.getOpposingRoles());
             }
             if (info.getRelatedRoles() != null) other.addAll(info.getRelatedRoles());
@@ -1304,9 +1305,9 @@ final class RoleArchiveTabs {
         }
     }
 
-    // ==================== 8. Role v2 扩展书页 ====================
+    // ==================== 8. 角色 V3 扩展书页 ====================
 
-    private static final class RoleBookV2Tab implements Tab {
+    private static final class ManagedRoleBookTab implements Tab {
         private static final int PARAGRAPH_GAP = 6;
 
         private final RoleBookPage page;
@@ -1316,7 +1317,7 @@ final class RoleArchiveTabs {
         private int bodyH;
         private int totalH;
 
-        RoleBookV2Tab(RoleBookPage page) {
+        ManagedRoleBookTab(RoleBookPage page) {
             this.page = page;
         }
 

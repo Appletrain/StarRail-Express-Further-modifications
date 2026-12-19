@@ -1,0 +1,10 @@
+{
+  "theme": {
+    "primary_color": "#B42D37"
+  },
+  "localization": {
+    "name_key": "role.habitrain_core.snake_fruit.name",
+    "intro_key": "role.habitrain_core.snake_fruit.intro",
+    "announcement_key": "announcement.sre.role.habitrain_core.snake_fruit"
+  }
+}

@@ -26,12 +26,12 @@ class AppleRoleArchiveLogicTest {
     void archiveFiltersAreLiveAndCannotReopenAnotherProvidersHiddenRole() {
         var id = net.minecraft.resources.ResourceLocation.parse("archive_test:private");
         var hidden = new java.util.concurrent.atomic.AtomicBoolean(false);
-        com.habitrain.core.api.role.v2.client.RoleArchiveVisibility.register(key -> id.equals(key) && hidden.get());
-        com.habitrain.core.api.role.v2.client.RoleArchiveVisibility.register(key -> false);
-        assertTrue(com.habitrain.core.api.role.v2.client.RoleArchiveVisibility.isVisible(id));
+        com.habitrain.core.api.role.v3.client.RoleArchiveVisibility.register(key -> id.equals(key) && hidden.get());
+        com.habitrain.core.api.role.v3.client.RoleArchiveVisibility.register(key -> false);
+        assertTrue(com.habitrain.core.api.role.v3.client.RoleArchiveVisibility.isVisible(id));
         hidden.set(true);
-        assertFalse(com.habitrain.core.api.role.v2.client.RoleArchiveVisibility.isVisible(id));
-        assertTrue(com.habitrain.core.api.role.v2.client.RoleArchiveVisibility.isVisible(
+        assertFalse(com.habitrain.core.api.role.v3.client.RoleArchiveVisibility.isVisible(id));
+        assertTrue(com.habitrain.core.api.role.v3.client.RoleArchiveVisibility.isVisible(
                 net.minecraft.resources.ResourceLocation.parse("other:private")));
     }
 

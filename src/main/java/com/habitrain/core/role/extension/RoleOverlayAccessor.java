@@ -1,6 +1,6 @@
 package com.habitrain.core.role.extension;
 
-import com.habitrain.core.api.role.v2.CompiledModifyOverlay;
+import com.habitrain.core.api.role.v3.CompiledModifyOverlay;
 import io.wifi.starrailexpress.api.SRERole;
 import org.jetbrains.annotations.Nullable;
 
@@ -22,7 +22,7 @@ public final class RoleOverlayAccessor {
         return role == null ? null : OVERLAYS.get(role);
     }
 
-    /** Whether {@code role} currently carries an active v2 MODIFY overlay. */
+    /** Whether {@code role} currently carries an active v3 MODIFY overlay. */
     public static synchronized boolean isModified(SRERole role) {
         return role != null && OVERLAYS.containsKey(role);
     }

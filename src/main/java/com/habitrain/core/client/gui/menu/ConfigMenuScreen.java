@@ -88,7 +88,7 @@ public class ConfigMenuScreen extends Screen {
             };
             case TOP_MODE -> switch (sub) {
                 case 0 -> "按模式管理任务并编辑奖励与地图";
-                case 1 -> "管理 v2 角色扩展 provider/entry 与冲突裁决";
+                case 1 -> "管理 V3 角色提供方、条目与冲突裁决";
                 default -> "";
             };
             default -> "兼容、耐久与服务端自动行为";

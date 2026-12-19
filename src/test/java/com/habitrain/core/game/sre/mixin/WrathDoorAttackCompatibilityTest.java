@@ -24,7 +24,7 @@ class WrathDoorAttackCompatibilityTest {
         }
         assertTrue(restriction >= 0 && restriction < creativeCheck,
                 "Minecraft rejects adventure attacks before the Fabric callback's isCreative hook");
-        var mixin = read("com/habitrain/core/client/mixin/WrathDoorAttackMixin");
+        var mixin = read("io/wifi/starrailexpress/mixin/client/EntityInteractionMixin");
         AnnotationNode wrap = mixin.methods.stream().filter(m -> m.visibleAnnotations != null)
                 .flatMap(m -> m.visibleAnnotations.stream())
                 .filter(a -> a.desc.endsWith("/WrapOperation;")).findFirst().orElseThrow();

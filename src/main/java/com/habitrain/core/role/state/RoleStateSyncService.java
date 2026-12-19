@@ -1,7 +1,7 @@
 package com.habitrain.core.role.state;
 
-import com.habitrain.core.api.role.v2.state.RoleStateSpec;
-import com.habitrain.core.api.role.v2.state.SyncPolicy;
+import com.habitrain.core.api.role.v3.state.RoleStateSpec;
+import com.habitrain.core.api.role.v3.state.SyncPolicy;
 import com.habitrain.core.network.RoleStateSyncPayload;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;

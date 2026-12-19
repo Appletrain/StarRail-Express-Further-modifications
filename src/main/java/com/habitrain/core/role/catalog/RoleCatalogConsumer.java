@@ -1,9 +1,9 @@
 package com.habitrain.core.role.catalog;
 
-import com.habitrain.core.api.role.v2.EffectiveRole;
-import com.habitrain.core.api.role.v2.RoleCatalogApi;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
+import com.habitrain.core.api.role.v3.EffectiveRole;
+import com.habitrain.core.api.role.v3.RoleCatalogApi;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.api.TMMRoles;
@@ -15,8 +15,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Resolves upstream candidate pools and role handles through the v2 catalog.
- * Before a snapshot is published, the v2 resolver compiles the upstream registry.
+ * Resolves upstream candidate pools and role handles through the v3 catalog.
+ * Before a snapshot is published, the v3 resolver compiles the upstream registry.
  */
 public final class RoleCatalogConsumer {
     private static final Logger LOGGER = LoggerFactory.getLogger("habitrain_core|RoleCatalogConsumer");
@@ -25,7 +25,7 @@ public final class RoleCatalogConsumer {
 
     /**
      * The visible role pool: the catalog's effective roles when a snapshot is
-     * live, otherwise the v2 view of the raw registry (pre-freeze fallback).
+     * live, otherwise the v3 view of the raw registry (pre-freeze fallback).
      */
     public static List<SRERole> visiblePool() {
         Optional<RoleSnapshot> snapshot;
@@ -63,7 +63,7 @@ public final class RoleCatalogConsumer {
 
     /**
      * Resolves an upstream baseline role to its effective view through the
-     * catalog (v2 REPLACE / ALIAS aware), with the v2 role resolver as the
+     * catalog (v3 REPLACE / ALIAS aware), with the v3 role resolver as the
      * pre-freeze fallback.
      */
     public static SRERole resolveOrOriginal(SRERole baseline) {

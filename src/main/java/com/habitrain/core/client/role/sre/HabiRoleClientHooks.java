@@ -40,7 +40,7 @@ public final class HabiRoleClientHooks {
         CommonInstinctEvents.ALIVE_COMMON_BEFORE_EVENT.register(HabiRoleClientHooks::sinInstinctHighlight);
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(
                 com.habitrain.core.client.gui.LustRevivalScreen::clientTick);
-        // WrathDoorAttackMixin lets this callback run past the adventure restriction.
+        // The registered combat rule and client controller allow this door interaction in adventure mode.
         net.fabricmc.fabric.api.event.player.AttackBlockCallback.EVENT.register((player, world, hand, pos, direction) -> {
             if (world.isClientSide && WrathComponent.canPryDoorWithBat(player, pos)) {
                 return net.minecraft.world.InteractionResult.SUCCESS;

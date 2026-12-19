@@ -164,6 +164,7 @@ tasks.register("stageTestRuntime", Sync) {
     }
     // CoreLifecycle and its trusted owner require the exact same CodeSource.
     from(sourceSets.api.output) { into("main") }
+    from(sourceSets.roleRules.output) { into("main") }
     from(sourceSets.main.output) {
         into("main")
     }

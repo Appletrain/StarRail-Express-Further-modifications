@@ -1,0 +1,14 @@
+{
+  "faction": "starrailexpress:loose_end",
+  "spawn": {
+    "max_count": 1
+  },
+  "components": {
+    "starrailexpress:container_policy": {
+      "custom_slot_handler": "habitrain_core:equipment"
+    },
+    "starrailexpress:shop_catalog": {
+      "entries": []
+    }
+  }
+}

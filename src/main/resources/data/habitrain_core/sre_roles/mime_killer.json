@@ -1,0 +1,34 @@
+{
+  "faction": "starrailexpress:killer",
+  "spawn": {
+    "min_players": 12,
+    "max_count": 1
+  },
+  "skills": [
+    {
+      "slot": "primary_g",
+      "handler": "habitrain_core:mime_killer_mime",
+      "cooldown_ticks": 600,
+      "initial_charges": -1,
+      "show_on_hud": true
+    }
+  ],
+  "components": {
+    "starrailexpress:shop_catalog": {
+      "entries": [
+        {
+          "item": "trainmurdermystery:knife",
+          "cost": 200
+        },
+        {
+          "item": "trainmurdermystery:psycho_mode",
+          "cost": 500
+        },
+        {
+          "item": "trainmurdermystery:lockpick",
+          "cost": 80
+        }
+      ]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.api.role.v2.RoleFactionDisplay;
+import com.habitrain.core.api.role.v3.RoleFactionDisplay;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.TicketShopMotion.DenyShakeState;
 import com.habitrain.core.client.gui.TicketShopMotion.PostmarkLayout;
@@ -13,7 +13,7 @@ import io.wifi.starrailexpress.api.CoinDisplayApi;
 import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREPlayerMinigameTaskComponent;
 import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.client.gui.StoreRenderer;
 import io.wifi.starrailexpress.client.gui.TrainHudChrome;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen.StoreItemWidget;
@@ -393,11 +393,11 @@ public final class TicketShopRenderer {
         if (g == null || font == null || player == null || coralFlash <= 0.015f) {
             return;
         }
-        if (SREClient.gameComponent == null) {
+        if (RoleClient.game() == null) {
             return;
         }
-        boolean gameRunning = SREClient.gameComponent.isRunning();
-        SRERole role = SREClient.gameComponent.getRole(player);
+        boolean gameRunning = RoleClient.game().isRunning();
+        SRERole role = RoleClient.game().getRole(player);
         if (role == null && !gameRunning) {
             return;
         }
@@ -405,7 +405,7 @@ public final class TicketShopRenderer {
         SREPlayerMinigameTaskComponent minigameTask = SREPlayerMinigameTaskComponent.KEY.getNullable(player);
         int tokens = minigameTask != null ? minigameTask.getTokens() : 0;
         boolean showTokens = tokens > 0;
-        String headerText = gameRunning ? TrainHudChrome.resolveActiveMatchHeader(SREClient.gameComponent) : null;
+        String headerText = gameRunning ? TrainHudChrome.resolveActiveMatchHeader(RoleClient.game()) : null;
         boolean hasHeader = headerText != null && !headerText.isBlank();
         boolean hasBalance = showCoin || showTokens;
         if (!hasHeader && !hasBalance) {
@@ -1839,11 +1839,11 @@ public final class TicketShopRenderer {
     }
 
     private int resolveRoleFactionAccent() {
-        if (mc.player == null || SREClient.gameComponent == null) {
+        if (mc.player == null || RoleClient.game() == null) {
             return RailArt.BRASS;
         }
         try {
-            SRERole rawRole = SREClient.gameComponent.getRole(mc.player);
+            SRERole rawRole = RoleClient.game().getRole(mc.player);
             if (rawRole == null) {
                 return RailArt.BRASS;
             }

@@ -1,22 +1,24 @@
 package com.habitrain.core.role.diag;
 
-import com.habitrain.core.api.role.v2.DiagnosticAlias;
-import com.habitrain.core.api.role.v2.DiagnosticEntry;
-import com.habitrain.core.api.role.v2.DiagnosticReport;
-import com.habitrain.core.api.role.v2.DiagnosticSnapshot;
-import com.habitrain.core.api.role.v2.DiagnosticStatus;
-import com.habitrain.core.api.role.v2.RoleDiagnostics;
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.RoleSnapshot;
-import com.habitrain.core.api.role.v2.RoleSnapshotId;
-import com.habitrain.core.api.role.v2.definition.RoleAlias;
-import com.habitrain.core.api.role.v2.definition.RolePatch;
+import com.habitrain.core.api.role.v3.DiagnosticAlias;
+import com.habitrain.core.api.role.v3.DiagnosticEntry;
+import com.habitrain.core.api.role.v3.DiagnosticReport;
+import com.habitrain.core.api.role.v3.DiagnosticSnapshot;
+import com.habitrain.core.api.role.v3.DiagnosticStatus;
+import com.habitrain.core.api.role.v3.RoleDiagnostics;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.api.role.v3.RoleSnapshotId;
+import com.habitrain.core.api.role.v3.definition.RoleAlias;
+import com.habitrain.core.api.role.v3.definition.RolePatch;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
 import com.habitrain.core.role.extension.EntryStatus;
 import com.habitrain.core.role.extension.ManagedRoleEntry;
 import com.habitrain.core.role.extension.RoleExtensionCompiler;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
+import io.wifi.starrailexpress.api.registry.RoleDataPackReloadListener;
+import io.wifi.starrailexpress.api.registry.RolePacks;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -24,10 +26,10 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Default {@link RoleDiagnostics} implementation. Every v2 entry's status is a
+ * Default {@link RoleDiagnostics} implementation. Every v3 entry's status is a
  * <em>compiled</em> result (fix-doc §13.2) read from
  * {@link RoleExtensionRegistry#getCompiledEntries()}, which folds validation,
- * the v2 conflict analyzer and the live {@code roleExtensionsV2} config — the
+ * the v3 conflict analyzer and the live {@code roleExtensionsV2} config — the
  * diagnostic never guesses {@code ACTIVE} from mere registration.
  */
 public final class RoleDiagnosticsImpl implements RoleDiagnostics {
@@ -45,10 +47,7 @@ public final class RoleDiagnosticsImpl implements RoleDiagnostics {
         for (ManagedRoleEntry<?> entry : RoleExtensionRegistry.INSTANCE.getCompiledEntries()) {
             out.add(fromCompiled(entry));
         }
-        for (var hit : com.habitrain.core.role.legacy.LegacyRoleScan.INSTANCE.hits()) {
-            out.add(new DiagnosticEntry("LEGACY", hit.key().toString(), hit.key(),
-                    DiagnosticStatus.LEGACY_UNMANAGED, hit.source()));
-        }
+        out.addAll(invalidPacks(RolePacks.diagnostics().values()));
         for (var row : com.habitrain.core.role.behavior.RoleEventDispatcher.INSTANCE.perf()) {
             if (row.broken()) {
                 out.add(new DiagnosticEntry("HOOK", row.role() + "#" + row.hook(), row.role(),
@@ -56,7 +55,17 @@ public final class RoleDiagnosticsImpl implements RoleDiagnostics {
                         "circuit broken after " + row.failures() + " failures"));
             }
         }
-        return out;
+        return List.copyOf(out);
+    }
+
+    /** Snapshot only the failure details. Callers cannot mutate the reload listener's JSON or registry. */
+    static List<DiagnosticEntry> invalidPacks(java.util.Collection<RoleDataPackReloadListener.Entry> records) {
+        return records.stream().filter(entry -> "INVALID".equals(entry.status()))
+                .sorted(java.util.Comparator.comparing(RoleDataPackReloadListener.Entry::id))
+                .map(entry -> new DiagnosticEntry("ROLE_DATA", entry.id().toString(), RoleKey.of(entry.id()),
+                        DiagnosticStatus.INVALID, entry.errorDetail(), entry.codeProvider(), entry.id().toString(),
+                        entry.lineage().isEmpty() ? null : String.join(" -> ", entry.lineage()), null, null))
+                .toList();
     }
 
     /** Maps a compiled entry shell to a rich diagnostic row (§13.2). */
@@ -65,7 +74,7 @@ public final class RoleDiagnosticsImpl implements RoleDiagnostics {
         String message = entry.statusMessage();
         if (status == DiagnosticStatus.ACTIVE) {
             if (entry.operation() == com.habitrain.core.role.extension.RoleOperation.REPLACE
-                    && entry.declaration() instanceof com.habitrain.core.api.role.v2.definition.RoleReplacement repl
+                    && entry.declaration() instanceof com.habitrain.core.api.role.v3.definition.RoleReplacement repl
                     && RoleExtensionRegistry.INSTANCE.compiledReplacement(repl) == null) {
                 status = DiagnosticStatus.INVALID;
                 message = "replacement not compiled";

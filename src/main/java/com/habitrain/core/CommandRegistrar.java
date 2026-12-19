@@ -812,7 +812,7 @@ public final class CommandRegistrar {
     }
 
     /**
-     * /habitrain roleapi 命令树：只读诊断（OP2）+ 角色扩展 v2 配置编辑（OP4）
+     * /habitrain roleapi 命令树：只读诊断（OP2）+ 角色扩展 v3 配置编辑（OP4）
      * + manifest 摘要（OP2）。
      */
     static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> roleApiRootCommand() {
@@ -831,7 +831,6 @@ public final class CommandRegistrar {
                                             b.suggest("disabled");
                                             b.suggest("conflict");
                                             b.suggest("invalid");
-                                            b.suggest("legacy");
                                             b.suggest("broken");
                                             return b.buildFuture();
                                         })
@@ -877,8 +876,6 @@ public final class CommandRegistrar {
                                 sendLines(ctx.getSource(), RoleDiagnosticsCommands.perf())))
                         .then(Commands.literal("archive").executes(ctx ->
                                 sendLines(ctx.getSource(), RoleDiagnosticsCommands.archive())))
-                        .then(Commands.literal("legacy").executes(ctx ->
-                                sendLines(ctx.getSource(), RoleDiagnosticsCommands.legacy())))
                         .then(Commands.literal("state")
                                 .executes(ctx -> sendLines(ctx.getSource(),
                                         RoleDiagnosticsCommands.state(null, null)))
@@ -905,7 +902,7 @@ public final class CommandRegistrar {
                                                             RoleDiagnosticsCommands.state(targetId,
                                                                     StringArgumentType.getString(ctx, "role")));
                                                 }))))
-                        // 角色扩展 v2 配置（§13.1/13.4）：只读 status OP2，修改 OP4
+                        // 角色扩展 v3 配置（§13.1/13.4）：只读 status OP2，修改 OP4
                         .then(Commands.literal("config")
                                 .requires(CommandRegistrar::canUseSceneAdminCommands)
                                 .then(Commands.literal("status")

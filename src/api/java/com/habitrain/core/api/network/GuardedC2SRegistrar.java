@@ -1,7 +1,7 @@
 package com.habitrain.core.api.network;
 
 import com.habitrain.core.api.MatchRestStateApi;
-import com.habitrain.core.api.role.v2.C2SValidationGuards;
+import com.habitrain.core.api.role.v3.C2SValidationGuards;
 import io.wifi.starrailexpress.contract.role.RoleCatalogBridgeSpi;
 import io.wifi.starrailexpress.network.ServerPacketPreconditions;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;

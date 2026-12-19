@@ -1,6 +1,6 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.api.role.v2.RoleFactionDisplay;
+import com.habitrain.core.api.role.v3.RoleFactionDisplay;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import com.habitrain.core.role.catalog.RawRoleLookup;
 import com.habitrain.core.role.catalog.TmmRoleLookup;
@@ -75,6 +75,9 @@ public final class RoundWelcomeAudio {
         boolean looseEnds = SREGameWorldComponent.KEY.get(level).getGameMode().isLooseEndMode();
         String track = trackFor(announcement == null ? null : announcement.getId(), looseEnds, TmmRoleLookup.INSTANCE);
         var event = SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath("habitrain_core", track));
+        if (!looseEnds && announcement != null) {
+            event = io.wifi.starrailexpress.client.RoleClientAssets.revealSound(announcement.getId(), event);
+        }
         active = SimpleSoundInstance.forUI(event, 1f, 0.85f);
         Minecraft.getInstance().getSoundManager().play(active);
     }

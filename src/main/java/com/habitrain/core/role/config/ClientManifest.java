@@ -10,7 +10,7 @@ import java.util.Set;
  * client-extension registry. A nullable definition hash means the snapshot has
  * not arrived yet and the server must keep gameplay actions blocked.
  *
- * @param coreApiVersion           the v2 API version this client understands
+ * @param coreApiVersion           the v3 API version this client understands
  * @param localProviderVersions    mod id → version for every provider-mod present
  * @param hasPresentationResources whether the client ships the server's
  *                                 presentation metadata resources

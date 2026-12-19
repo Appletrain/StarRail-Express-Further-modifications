@@ -1,8 +1,8 @@
 package com.habitrain.core.role.behavior;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.behavior.RoleScope;
-import com.habitrain.core.api.role.v2.definition.PatchPriority;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.behavior.RoleScope;
+import com.habitrain.core.api.role.v3.definition.PatchPriority;
 
 import java.util.Arrays;
 import java.util.Comparator;
@@ -119,7 +119,7 @@ public final class ManagedHookEntry {
         }
     }
 
-    synchronized com.habitrain.core.api.role.v2.HookPerfEntry snapshotPerf(long activeEpoch, long budgetNanos) {
+    synchronized com.habitrain.core.api.role.v3.HookPerfEntry snapshotPerf(long activeEpoch, long budgetNanos) {
         if (circuitEpoch != activeEpoch || invocations == 0L) {
             return null;
         }
@@ -133,7 +133,7 @@ public final class ManagedHookEntry {
             p95 = percentile(sorted, 0.95D);
             p99 = percentile(sorted, 0.99D);
         }
-        return new com.habitrain.core.api.role.v2.HookPerfEntry(
+        return new com.habitrain.core.api.role.v3.HookPerfEntry(
                 role, type.name().toLowerCase(java.util.Locale.ROOT),
                 consecutiveFailures, broken, invocations, lastNanos, budgetNanos,
                 providerId, entryId,

@@ -1,7 +1,9 @@
 package com.habitrain.core.role.state;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.state.*;
+import com.habitrain.core.role.extension.RoleTestBindings;
+
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.state.*;
 import com.habitrain.core.client.role.RoleStateClientCache;
 import com.habitrain.core.network.RoleStateSyncPayload;
 import com.mojang.serialization.Codec;
@@ -32,7 +34,7 @@ class RoleStateAtomicSyncTest {
     private static byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
 
     @Test void roleChangeRollbackRestoresOnlyItsPlayerAndPublishesNoSpeculativeRemoval() {
-        var key = service.register(spec("rollback", 1, Codec.INT, 64, Persistence.ROUND));
+        var key = RoleTestBindings.register(service, spec("rollback", 1, Codec.INT, 64, Persistence.ROUND));
         UUID other = UUID.randomUUID();
         service.set(key, OWNER, 7);
         service.set(key, other, 9);
@@ -49,7 +51,7 @@ class RoleStateAtomicSyncTest {
     }
 
     @Test void committedRoleChangePublishesOnlyTheFinalValueForEachSlot() {
-        var key = service.register(spec("commit", 1, Codec.INT, 64, Persistence.PERMANENT));
+        var key = RoleTestBindings.register(service, spec("commit", 1, Codec.INT, 64, Persistence.PERMANENT));
         service.set(key, OWNER, 7);
         messages.clear();
         service.beginPlayerTransaction(OWNER);
@@ -63,7 +65,7 @@ class RoleStateAtomicSyncTest {
     }
 
     @Test void rollbackRestoresPersistentBytesAfterRoleReset() {
-        var key = service.register(spec("persistent_rollback", 1, Codec.INT, 64, Persistence.PERMANENT));
+        var key = RoleTestBindings.register(service, spec("persistent_rollback", 1, Codec.INT, 64, Persistence.PERMANENT));
         service.set(key, OWNER, 42);
         messages.clear();
         service.beginPlayerTransaction(OWNER);
@@ -73,12 +75,35 @@ class RoleStateAtomicSyncTest {
         assertTrue(messages.isEmpty());
     }
 
+    @Test void sameRoleReinitializationExposesPreviousValuesOnlyDuringLostCallback() {
+        for (Persistence kind : List.of(Persistence.ROUND, Persistence.PERMANENT)) {
+            var key = RoleTestBindings.register(service, RoleStateSpec.of("habitrain_core",
+                    "reinitialize_" + kind.name().toLowerCase(Locale.ROOT), Integer.class).role(ROLE)
+                    .codec(Codec.INT).sync(SyncPolicy.OWNER).persistence(kind).defaultValue(() -> -1)
+                    .resetOn(ResetCause.ROLE_ASSIGNED).build());
+            service.set(key, OWNER, 41);
+            messages.clear();
+            service.beginPlayerTransaction(OWNER);
+            service.reset(OWNER, ROLE, ResetCause.ROLE_ASSIGNED);
+            assertEquals(-1, service.get(key, OWNER));
+            assertThrows(IllegalStateException.class, () -> service.withDepartingState(OWNER, ROLE, () -> {
+                assertEquals(41, service.get(key, OWNER));
+                assertTrue(messages.isEmpty());
+                throw new IllegalStateException("onLost");
+            }));
+            assertEquals(-1, service.get(key, OWNER));
+            service.finishPlayerTransaction(OWNER, true);
+            assertEquals(1, messages.size());
+            assertTrue(messages.getFirst().removed());
+        }
+    }
+
     @Test void rejectedTransientEncodingDoesNotChangeValueOrSendRevision() {
         Codec<Integer> codec = Codec.INT.xmap(i -> i, i -> {
             if (i == 99) throw new IllegalArgumentException("rejected");
             return i;
         });
-        var key = service.register(spec("transient", 1, codec, 3, Persistence.ROUND));
+        var key = RoleTestBindings.register(service, spec("transient", 1, codec, 3, Persistence.ROUND));
         service.set(key, OWNER, 5);
         long revision = messages.getLast().revision();
         assertThrows(IllegalArgumentException.class, () -> service.set(key, OWNER, 99));
@@ -90,7 +115,7 @@ class RoleStateAtomicSyncTest {
     }
 
     @Test void serverOnlyUnsyncedTemporarySlotStillNeedsNoCodec() {
-        var key = service.register(RoleStateSpec.of("habitrain_core", "unencoded", Object.class)
+        var key = RoleTestBindings.register(service, RoleStateSpec.of("habitrain_core", "unencoded", Object.class)
                 .role(ROLE).persistence(Persistence.NONE).sync(SyncPolicy.NONE).build());
         Object value = new Object();
         service.set(key, OWNER, value);
@@ -102,12 +127,12 @@ class RoleStateAtomicSyncTest {
         var migrated = RoleStateSpec.of("habitrain_core", "migrated", Integer.class).role(ROLE)
                 .persistence(Persistence.PERMANENT).codec(Codec.INT).sync(SyncPolicy.OWNER)
                 .dataVersion(2).migrate(1, value -> value * 2).defaultValue(() -> -1).build();
-        service.register(migrated);
+        RoleTestBindings.register(service, migrated);
         var bad = spec("bad", 2, Codec.INT, 64, Persistence.PERMANENT);
-        service.register(bad);
+        RoleTestBindings.register(service, bad);
         var corrupt = spec("corrupt", 1, Codec.INT, 64, Persistence.PERMANENT);
-        service.register(corrupt);
-        var healthy = service.register(spec("healthy", 1, Codec.INT, 64, Persistence.ROUND));
+        RoleTestBindings.register(service, corrupt);
+        var healthy = RoleTestBindings.register(service, spec("healthy", 1, Codec.INT, 64, Persistence.ROUND));
         service.set(healthy, OWNER, 7);
         service.importPersistent(Map.of(
                 StateSlotKey.of(migrated, OWNER, null), StoredState.of(1, bytes("5")),
@@ -129,7 +154,7 @@ class RoleStateAtomicSyncTest {
         var spec = RoleStateSpec.of("habitrain_core", "get_migration", Integer.class).role(ROLE)
                 .persistence(Persistence.PERMANENT).codec(Codec.INT).sync(SyncPolicy.OWNER)
                 .dataVersion(2).migrate(1, value -> value * 2).build();
-        var key = service.register(spec);
+        var key = RoleTestBindings.register(service, spec);
         service.importPersistent(Map.of(StateSlotKey.of(spec, OWNER, null), StoredState.of(1, bytes("5"))));
         assertEquals(10, service.get(key, OWNER));
         assertEquals(1, messages.size());
@@ -141,7 +166,7 @@ class RoleStateAtomicSyncTest {
         var spec = RoleStateSpec.of("habitrain_core", "failed_write", Integer.class).role(ROLE)
                 .persistence(Persistence.PERMANENT).codec(Codec.INT).sync(SyncPolicy.OWNER)
                 .dataVersion(2).migrate(1, value -> value * 2).defaultValue(() -> -1).build();
-        var key = service.register(spec);
+        var key = RoleTestBindings.register(service, spec);
         StateSlotKey slot = StateSlotKey.of(spec, OWNER, null);
         MemoryRoleStateStore underlying = new MemoryRoleStateStore();
         underlying.write(slot, StoredState.of(1, bytes("5")));
@@ -165,7 +190,7 @@ class RoleStateAtomicSyncTest {
 
     @Test void failedBatchSendCancelsStagingAndKeepsPreviouslyCommittedMirror() {
         var spec = spec("batch", 1, Codec.INT, 64, Persistence.ROUND);
-        var key = service.register(spec);
+        var key = RoleTestBindings.register(service, spec);
         service.set(key, OWNER, 8);
         RoleStateClientCache.accept(messages.getFirst());
         service.syncService().setSender((owner, payload) -> {

@@ -1,16 +1,15 @@
 package com.habitrain.core.role.client;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionApi;
-import com.habitrain.core.api.role.v2.client.RoleClientExtensionEntrypoint;
-import com.habitrain.core.api.role.v2.client.RoleHudSpec;
-import com.habitrain.core.api.role.v2.client.RoleHudWidget;
-import com.habitrain.core.api.role.v2.client.RoleInstinctRule;
-import com.habitrain.core.api.role.v2.client.RoleNameRenderRule;
-import com.habitrain.core.api.role.v2.client.RoleScreenSpec;
-import com.habitrain.core.api.role.v2.client.RoleSkinKind;
-import com.habitrain.core.api.role.v2.client.RoleSkinSpec;
-import net.fabricmc.loader.api.FabricLoader;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.client.RoleClientExtensionApi;
+import io.wifi.starrailexpress.client.RoleClientAssets;
+import com.habitrain.core.api.role.v3.client.RoleHudSpec;
+import com.habitrain.core.api.role.v3.client.RoleHudWidget;
+import com.habitrain.core.api.role.v3.client.RoleInstinctRule;
+import com.habitrain.core.api.role.v3.client.RoleNameRenderRule;
+import com.habitrain.core.api.role.v3.client.RoleScreenSpec;
+import com.habitrain.core.api.role.v3.client.RoleSkinKind;
+import com.habitrain.core.api.role.v3.client.RoleSkinSpec;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -27,13 +26,12 @@ import java.util.Set;
 
 /**
  * Process-wide client-extension registry. Provider writes are accepted only
- * through transactional {@link ScopedRoleClientExtensionRegistrar} instances;
- * {@link #loadProviders()} is only called from {@code HabiTrainCoreClient}.
+ * through transactional {@link ScopedRoleClientBindings} instances;
+ * {@link #bootstrap()} is only called from {@code HabiTrainCoreClient}.
  */
 public final class RoleClientExtensionRegistry implements RoleClientExtensionApi {
 
     private static final Logger LOGGER = LoggerFactory.getLogger("RoleClientExtensionApi");
-    public static final String ENTRYPOINT_KEY = "habitrain:role_client_extensions";
 
     private final Map<ResourceLocation, RoleHudSpec> huds = new LinkedHashMap<>();
     private final Map<ResourceLocation, String> hudProviders = new LinkedHashMap<>();
@@ -65,36 +63,23 @@ public final class RoleClientExtensionRegistry implements RoleClientExtensionApi
 
     public RoleClientExtensionRegistry() {}
 
-    @Override
-    public synchronized void loadProviders() {
-        if (loaded) {
-            return;
-        }
-        if (!com.habitrain.core.internal.CoreLifecycleScope.isActive()) {
-            LOGGER.warn("RoleClientExtensionApi.loadProviders() ignored: only habitrain_core bootstrap may load providers");
-            return;
-        }
+    public synchronized void bootstrap() {
+        if (loaded) return;
+        requireCoreCaller("RoleClientExtensionRegistry.bootstrap()");
         loaded = true;
-        List<net.fabricmc.loader.api.entrypoint.EntrypointContainer<RoleClientExtensionEntrypoint>> containers =
-                new ArrayList<>(FabricLoader.getInstance()
-                        .getEntrypointContainers(ENTRYPOINT_KEY, RoleClientExtensionEntrypoint.class));
-        containers.sort(java.util.Comparator
-                .comparing((net.fabricmc.loader.api.entrypoint.EntrypointContainer<RoleClientExtensionEntrypoint> c) ->
-                        c.getProvider().getMetadata().getId())
-                .thenComparing(c -> String.valueOf(c.getDefinition())));
-        for (var container : containers) {
-            String providerId = container.getProvider().getMetadata().getId();
-            ScopedRoleClientExtensionRegistrar scoped = new ScopedRoleClientExtensionRegistrar(providerId, this);
-            try {
-                com.habitrain.core.internal.CoreLifecycleScope.runUnprivileged(
-                        () -> container.getEntrypoint().register(scoped));
-                scoped.commit();
-                loadedProviders.add(providerId);
-            } catch (Throwable e) {
-                scoped.rollback();
-                LOGGER.error("Role client extension provider {} failed", providerId, e);
-            }
-        }
+        com.habitrain.core.internal.CoreLifecycleScope.runUnprivileged(() ->
+                RoleClientAssets.bootstrapExtensions(providerId -> {
+                    var bindings = new ScopedRoleClientBindings(providerId, this);
+                    return new RoleClientAssets.Session() {
+                        @Override public Object service() { return bindings; }
+                        @Override public void commit() {
+                            bindings.commit();
+                            loadedProviders.add(providerId);
+                        }
+                        @Override public void rollback() { bindings.rollback(); }
+                    };
+                }));
+        freeze();
         LOGGER.info("Loaded {} HUD spec(s), {} instinct rule(s), {} skin(s), {} screen(s)",
                 huds.size(), instincts.size(), skins.size(), screens.size());
     }
@@ -103,16 +88,6 @@ public final class RoleClientExtensionRegistry implements RoleClientExtensionApi
     @Override
     public synchronized Set<String> loadedProviderIds() {
         return Set.copyOf(loadedProviders);
-    }
-
-    @Override
-    public synchronized void hud(RoleHudSpec spec) {
-        throw directRegistrationUnsupported();
-    }
-
-    @Override
-    public synchronized void instinct(RoleInstinctRule rule) {
-        throw directRegistrationUnsupported();
     }
 
     @Override
@@ -134,31 +109,6 @@ public final class RoleClientExtensionRegistry implements RoleClientExtensionApi
             }
         }
         return List.copyOf(out);
-    }
-
-    @Override
-    public synchronized void skin(RoleSkinSpec spec) {
-        throw directRegistrationUnsupported();
-    }
-
-    @Override
-    public synchronized void nameRender(RoleNameRenderRule rule) {
-        throw directRegistrationUnsupported();
-    }
-
-    @Override
-    public synchronized void hudWidget(ResourceLocation id, String entryKey, RoleKey role, RoleHudWidget widget) {
-        throw directRegistrationUnsupported();
-    }
-
-    @Override
-    public synchronized void hudWidget(RoleKey role, RoleHudWidget widget) {
-        throw directRegistrationUnsupported();
-    }
-
-    @Override
-    public synchronized void screen(RoleScreenSpec spec) {
-        throw directRegistrationUnsupported();
     }
 
     @Override
@@ -278,7 +228,7 @@ public final class RoleClientExtensionRegistry implements RoleClientExtensionApi
 
     private static RoleKey canonicalizeRole(RoleKey role) {
         try {
-            return com.habitrain.core.api.role.v2.RoleCatalogApi.instance().canonicalize(role.location());
+            return com.habitrain.core.api.role.v3.RoleCatalogApi.instance().canonicalize(role.location());
         } catch (Throwable ignored) {
             return role;
         }
@@ -351,7 +301,7 @@ public final class RoleClientExtensionRegistry implements RoleClientExtensionApi
         return index;
     }
 
-    /** Package-private prevalidation used by {@link ScopedRoleClientExtensionRegistrar}. */
+    /** Package-private prevalidation used by {@link ScopedRoleClientBindings}. */
     synchronized void validateHud(@Nullable String provider, RoleHudSpec spec) {
         Objects.requireNonNull(spec, "spec");
         requireNotFrozen();
@@ -435,7 +385,23 @@ public final class RoleClientExtensionRegistry implements RoleClientExtensionApi
         }
     }
 
-    /** Package-private commit path used by {@link ScopedRoleClientExtensionRegistrar}. */
+    /** Commit methods only append. Undo precisely those new keys, even for another entrypoint of the same mod. */
+    synchronized void publishBatch(Runnable write) {
+        requireNotFrozen();
+        List<Map<ResourceLocation, ?>> tables = List.of(huds, hudProviders, instincts, instinctProviders,
+                skins, skinProviders, nameRenders, nameRenderProviders, hudWidgets, screens, screenProviders);
+        var keys = tables.stream().map(table -> Set.copyOf(table.keySet())).toList();
+        long before = revision;
+        try {
+            write.run();
+        } catch (RuntimeException | Error failure) {
+            for (int i = 0; i < tables.size(); i++) tables.get(i).keySet().retainAll(keys.get(i));
+            revision = before;
+            throw failure;
+        }
+    }
+
+    /** Package-private commit path used by {@link ScopedRoleClientBindings}. */
     synchronized void commitHud(@Nullable String provider, RoleHudSpec spec) {
         Objects.requireNonNull(spec, "spec");
         if (frozen) {
@@ -507,12 +473,6 @@ public final class RoleClientExtensionRegistry implements RoleClientExtensionApi
             throw new IllegalArgumentException("Duplicate screen spec: " + spec.id());
         }
         screenProviders.put(spec.id(), provider);
-    }
-
-    private static UnsupportedOperationException directRegistrationUnsupported() {
-        return new UnsupportedOperationException(
-                "Direct client-extension registration is not supported; register through "
-                        + "the habitrain:role_client_extensions entrypoint and its provider-scoped registrar");
     }
 
     private boolean isActive(@Nullable String provider, RoleKey role, @Nullable String entryKey) {
@@ -603,9 +563,8 @@ public final class RoleClientExtensionRegistry implements RoleClientExtensionApi
         return provider + ":" + role.location();
     }
 
-    @Override
-    public synchronized void freeze() {
-        requireCoreCaller("RoleClientExtensionApi.freeze()");
+    synchronized void freeze() {
+        requireCoreCaller("RoleClientExtensionRegistry.freeze()");
         this.frozen = true;
     }
 

@@ -1,6 +1,6 @@
 package com.habitrain.core.client.mixin;
 
-import com.habitrain.core.api.role.v2.client.RoleNameRenderRule;
+import com.habitrain.core.api.role.v3.client.RoleNameRenderRule;
 import com.habitrain.core.client.role.RoleNameRenderHelper;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.fabricmc.api.EnvType;

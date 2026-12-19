@@ -6,6 +6,7 @@ import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.menu.MenuPermissions;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.math.Axis;
+import io.wifi.starrailexpress.api.registry.RoleAssets;
 import io.wifi.starrailexpress.cca.AutoStartComponent;
 import io.wifi.starrailexpress.cca.ParticipationComponent;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
@@ -666,7 +667,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             return;
         }
         try {
-            if (io.wifi.starrailexpress.client.SREClient.isInLobby()) {
+            if (io.wifi.starrailexpress.api.role.RoleClient.inLobbyOrDisconnected()) {
                 return;
             }
             var world = player.level();
@@ -1287,7 +1288,25 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
                 0.5f, RailArt.a(PALETTE.inkSoft(), alpha * 0.9f));
     }
 
+    private RoleAssets ticketStyle() {
+        if (mc.player == null || mc.level == null) return null;
+        var game = SREGameWorldComponent.KEY.getNullable(mc.level);
+        var role = game == null || !game.isRunning() ? null : game.getRole(mc.player);
+        return role == null ? null : RoleAssets.get(role.identifier());
+    }
+
+    private static int borderInk(RoleAssets style, int fallback) {
+        if (style == null) return fallback;
+        return switch (style.brassBorderVariant()) {
+            case STANDARD_BRASS -> fallback;
+            case CRIMSON_KILLER -> 0xFFDC6A5D;
+            case VELVET_NEUTRAL -> 0xFFC5A1E9;
+            case VIGILANTE_GOLD -> 0xFFFFD376;
+        };
+    }
+
     private void drawPhoto(GuiGraphics g, int mouseX, int mouseY, float time, float alpha) {
+        var style = ticketStyle();
         float x0 = PHOTO_X;
         float y0 = PHOTO_Y;
         float x1 = PHOTO_X + PHOTO_W;
@@ -1333,8 +1352,14 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
         LocalPlayer player = mc.player;
         if (player != null && alpha > 0.6f) {
-            if (lightweight || spatial) PlayerFaceRenderer.draw(g, player.getSkin().texture(), (int) PHOTO_X + 9, (int) PHOTO_Y + 10, 32);
-            else drawPassengerModel(g, player, mouseX, mouseY);
+            if (lightweight || spatial) {
+                var portrait = style == null ? null : style.portrait();
+                if (portrait != null && mc.getResourceManager().getResource(portrait).isPresent()) {
+                    g.blit(portrait, (int) PHOTO_X + 9, (int) PHOTO_Y + 10, 0, 0, 32, 32, 32, 32);
+                } else {
+                    PlayerFaceRenderer.draw(g, player.getSkin().texture(), (int) PHOTO_X + 9, (int) PHOTO_Y + 10, 32);
+                }
+            } else drawPassengerModel(g, player, mouseX, mouseY);
         }
 
         GuiGeo frame = GuiGeo.begin(g);
@@ -1344,7 +1369,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             frame.quad(reflection + 16, y0 + 1, glass, reflection, y1 - 1, 0x00E6F6FF,
                     reflection + 11, y1 - 1, 0x00E6F6FF, reflection + 27, y0 + 1, 0x00E6F6FF);
         }
-        int trim = RailArt.a(PALETTE.trim(), alpha);
+        int trim = RailArt.a(borderInk(style, PALETTE.trim()), alpha);
         frame.outline(RailArt.chamfer(x0, y0, PHOTO_W, PHOTO_H, 3.0f), 0.9f, trim);
         // 温润古铜斜切照片角扣（替代容易像杂散像素字符 ┌ 的高亮直角线）
         float c = 4.2f;
@@ -1356,7 +1381,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         float sx = x1 - 3.0f;
         float sy = y1 - 4.0f;
         frame.disc(sx, sy, 8.2f, RailArt.a(0xFF0E1836, alpha * 0.90f));
-        int seal = RailArt.a(RailArt.BRASS_LIGHT, alpha * 0.68f);
+        int seal = RailArt.a(borderInk(style, RailArt.BRASS_LIGHT), alpha * 0.68f);
         frame.ring(sx, sy, 7.2f, 7.8f, seal);
         frame.ring(sx, sy, 5.0f, 5.4f, seal);
         for (int i = 0; i < 16; i++) {
@@ -1364,8 +1389,11 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             frame.line(sx + Mth.cos(a) * 5.6f, sy + Mth.sin(a) * 5.6f, sx + Mth.cos(a) * 6.9f, sy + Mth.sin(a) * 6.9f,
                     0.4f, seal);
         }
-        frame.diamond(sx, sy, 1.6f, 1.6f, seal);
+        var badge = style == null ? null : style.badge();
+        boolean showBadge = badge != null && alpha > 0.6f && mc.getResourceManager().getResource(badge).isPresent();
+        if (!showBadge) frame.diamond(sx, sy, 1.6f, 1.6f, seal);
         frame.end();
+        if (showBadge) g.blit(badge, Math.round(sx) - 4, Math.round(sy) - 4, 0, 0, 8, 8, 8, 8);
         if (spatial) drawFacingButton(g, mouseX, mouseY);
     }
 
@@ -1652,7 +1680,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
                 RailArt.a(PALETTE.inkSoft(), alpha * 0.8f));
     }
 
-    /** 副券上的检票戳：参与本局为暖朱红金边圆戳（<=6°轻斜），旁观为高对比冷银白/淡琥珀虚线双圈。 */
+    /** 副券上的检票戳采用当前角色的票面样式，旁观者沿用冷银白/淡琥珀虚线双圈。 */
     private void drawCheckStamp(GuiGraphics g, Font font, float cx, float cy, long now, float alpha) {
         boolean on = participating == null || participating;
         long since = motionScale <= 0.01f ? Long.MAX_VALUE : participationChangedAt >= 0L ? now - participationChangedAt
@@ -1664,7 +1692,8 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         float impact = 1.0f + (1.0f - TransitionFx.easeOutCubic(slam)) * 0.9f;
         float a = alpha * TransitionFx.clamp01(slam * 2.5f);
         int ink = on ? 0xFFF56558 : 0xFFE2E8F5;
-        int accentInk = on ? 0xFFFFE5B0 : 0xFFE8C98A;
+        var style = on ? ticketStyle() : null;
+        int accentInk = on ? borderInk(style, 0xFFFFE5B0) : 0xFFE8C98A;
         float r = 18.0f;
         Component main = texts.label(on ? "inventory.habitrain_core.ticket.checked"
                 : "inventory.habitrain_core.ticket.watching");
@@ -1673,7 +1702,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         g.pose().pushPose();
         try {
         g.pose().translate(cx, cy, 0.0f);
-        g.pose().mulPose(Axis.ZP.rotationDegrees(on ? -5.5f : -3.5f));
+        g.pose().mulPose(Axis.ZP.rotationDegrees(style != null ? style.ticketStampAngleDeg() : on ? -5.5f : -3.5f));
         g.pose().scale(impact, impact, 1.0f);
         GuiGeo geo = GuiGeo.begin(g);
         geo.disc(0, 0, r + 0.6f, RailArt.a(0xFF0A132C, 0.42f * a));

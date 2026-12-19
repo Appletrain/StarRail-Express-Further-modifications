@@ -2,7 +2,6 @@ package com.habitrain.core.network;
 
 import com.habitrain.core.HabiTrainCore;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -185,14 +184,14 @@ public record RoleSnapshotPayload(
     }
 
     public static void sendTo(ServerPlayer player) {
-        ServerPlayNetworking.send(player,
+        com.habitrain.core.role.snapshot.RoleSnapshotManager.INSTANCE.sendSnapshot(player,
                 com.habitrain.core.role.config.RoleSnapshotService.build());
     }
 
     public static void broadcastToAll(net.minecraft.server.MinecraftServer server) {
         RoleSnapshotPayload payload = com.habitrain.core.role.config.RoleSnapshotService.build();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            ServerPlayNetworking.send(player, payload);
+            com.habitrain.core.role.snapshot.RoleSnapshotManager.INSTANCE.sendSnapshot(player, payload);
         }
     }
 }

@@ -1,8 +1,8 @@
 package com.habitrain.core.role.capability;
 
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityApi;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityKey;
-import com.habitrain.core.api.role.v2.capability.RoleCapabilityStatus;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityApi;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityKey;
+import com.habitrain.core.api.role.v3.capability.RoleCapabilityStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

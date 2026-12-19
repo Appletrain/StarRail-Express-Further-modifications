@@ -5,19 +5,15 @@ import com.habitrain.core.game.sre.role.idiot.IdiotService;
 import com.habitrain.core.game.sre.role.sins.ServerAimTargeting;
 import com.habitrain.core.game.sre.role.sins.item.GreedPouchItem;
 import com.habitrain.core.network.DroneFxPayload;
-import io.wifi.starrailexpress.SRE;
+import io.wifi.starrailexpress.api.role.RoleItemActions;
+import io.wifi.starrailexpress.api.role.RoleRuntime;
+import io.wifi.starrailexpress.contract.combat.ThrownItem;
 import io.wifi.starrailexpress.SREConfig;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
-import io.wifi.starrailexpress.cca.SREPlayerPoisonComponent;
 import io.wifi.starrailexpress.cca.SREPlayerShopComponent;
-import io.wifi.starrailexpress.content.block.LockableButtonBlock;
 import io.wifi.starrailexpress.content.block.SmallDoorBlock;
-import io.wifi.starrailexpress.content.block_entity.LockableButtonBlockEntity;
 import io.wifi.starrailexpress.content.block_entity.SmallDoorBlockEntity;
-import io.wifi.starrailexpress.content.entity.FirecrackerEntity;
-import io.wifi.starrailexpress.content.entity.GrenadeEntity;
 import io.wifi.starrailexpress.content.entity.PlayerBodyEntity;
-import io.wifi.starrailexpress.content.entity.StickyGrenadeEntity;
 import io.wifi.starrailexpress.content.entity.TimedGrenadeEntity;
 import io.wifi.starrailexpress.content.item.KnifeItem;
 import io.wifi.starrailexpress.game.GameConstants;
@@ -52,25 +48,11 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import org.agmas.noellesroles.content.entity.ChlorineBombEntity;
-import org.agmas.noellesroles.content.entity.DecoyGrenadeEntity;
-import org.agmas.noellesroles.content.entity.FlareEntity;
-import org.agmas.noellesroles.content.entity.FlashGrenadeEntity;
-import org.agmas.noellesroles.content.entity.HallucinationAreaManager;
-import org.agmas.noellesroles.content.entity.IncendiaryGrenadeEntity;
-import org.agmas.noellesroles.content.entity.PoisonGasTankEntity;
-import org.agmas.noellesroles.content.entity.PurifyBombEntity;
-import org.agmas.noellesroles.content.entity.SlimeGrenadeEntity;
-import org.agmas.noellesroles.content.entity.SmokeGrenadeEntity;
-import org.agmas.noellesroles.content.entity.WallBreakGrenadeEntity;
-import org.agmas.noellesroles.init.HSRConstants;
-import org.agmas.noellesroles.init.ModEntities;
 import org.agmas.noellesroles.role.ModRoles;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Comparator;
 import java.util.List;
-import java.util.Set;
 
 /**
  * Classifies compatible items and executes server-authoritative belly payload interactions
@@ -81,29 +63,6 @@ public final class DronePayloadHandler {
 
     private static final TagKey<Item> SRE_GUNS_TAG = TagKey.create(
             Registries.ITEM, ResourceLocation.fromNamespaceAndPath("starrailexpress", "guns"));
-
-    private static final Set<String> LETHAL_GUN_PATHS = Set.of(
-            "revolver", "standard_revolver", "derringer", "sniper_rifle",
-            "once_revolver", "bandit_revolver", "short_shotgun", "zero_one_five_gun",
-            "sheriff_revolver", "patroller_revolver", "executioner_gun"
-    );
-
-    private static final Set<String> LETHAL_BLADE_PATHS = Set.of(
-            "knife", "throwing_knife", "ninja_knife", "ninja_shuriken",
-            "stalker_knife", "stalker_knife_offhand", "sp_knife",
-            "fire_axe", "dream_axe", "scarlet_perception_sword",
-            "hunter_weapon", "hunter_hammer", "trident", "nunchuck", "bat"
-    );
-
-    private static final Set<String> LETHAL_EXPLOSIVE_PATHS = Set.of(
-            "grenade", "sticky_grenade", "timed_grenade", "bomb",
-            "incendiary_grenade", "wall_break_grenade"
-    );
-
-    private static final Set<String> LETHAL_POISON_PATHS = Set.of(
-            "poison_vial", "scorpion", "toxin", "hedinghong",
-            "chlorine_bomb", "poison_gas_tank", "toilet_poison"
-    );
 
     public record TriggerOutcome(
             boolean executed,
@@ -149,72 +108,14 @@ public final class DronePayloadHandler {
         ResourceLocation key = BuiltInRegistries.ITEM.getKey(item);
         String path = key != null ? key.getPath() : "";
 
-        // 1. Deception / fake weapons FIRST so they never match lethal weapon tags
-        if (HabiRoleItems.isDroneFakeKnife(stack) || "fake_knife".equals(path)) {
-            return DronePayloadCategory.FAKE_BLADE;
-        }
-        if ("fake_revolver".equals(path)) {
-            return DronePayloadCategory.FAKE_GUN;
-        }
-        if ("fake_grenade".equals(path)) {
-            return DronePayloadCategory.FAKE_EXPLOSIVE;
-        }
-
-        // 2. Non-lethal control & acoustic decoys (check before TMMItemTags.GUNS for trapper_net_gun)
-        if (HabiRoleItems.isPepperSpray(stack)
-                || stack.is(Items.WIND_CHARGE)
-                || "wind_charge".equals(path)
-                || "flash_grenade".equals(path)
-                || "slime_grenade".equals(path)
-                || "trapper_net_gun".equals(path)
-                || "silence_totem".equals(path)
-                || "hallucination_bottle".equals(path)
-                || "purify_bomb".equals(path)) {
-            return DronePayloadCategory.CONTROL;
-        }
-        if ("firecracker".equals(path)
-                || "smoke_grenade".equals(path)
-                || "smoke_pellet".equals(path)
-                || "youlu_smoke".equals(path)
-                || "decoy_grenade".equals(path)
-                || "flare".equals(path)) {
-            return DronePayloadCategory.DECOY_SMOKE;
-        }
-
-        // 3. Lethal weapons (1-per-round fire-control fuse)
-        if (LETHAL_GUN_PATHS.contains(path) || stack.is(SRE_GUNS_TAG)) {
-            return DronePayloadCategory.LETHAL_GUN;
-        }
-        if (item instanceof KnifeItem || LETHAL_BLADE_PATHS.contains(path)) {
-            return DronePayloadCategory.LETHAL_BLADE;
-        }
-        if (LETHAL_EXPLOSIVE_PATHS.contains(path)) {
-            return DronePayloadCategory.LETHAL_EXPLOSIVE;
-        }
-        if (LETHAL_POISON_PATHS.contains(path)) {
-            return DronePayloadCategory.LETHAL_POISON;
-        }
-
-        // 4. Infiltration tools & general small logistics items (keys, potions, etc.)
-        return DronePayloadCategory.INFILTRATION_LOGISTICS;
+        return DronePayloadRules.classify(path, HabiRoleItems.isDroneFakeKnife(stack), HabiRoleItems.isPepperSpray(stack),
+                stack.is(Items.WIND_CHARGE), stack.is(SRE_GUNS_TAG), item instanceof KnifeItem);
     }
 
     public static int nonLethalBatteryCost(ItemStack stack, DronePayloadCategory category) {
         if (stack == null || stack.isEmpty()) return 0;
         String path = itemPath(stack);
-        return switch (category) {
-            case FAKE_GUN, FAKE_BLADE, FAKE_EXPLOSIVE, DECOY_SMOKE -> 1600; // 10%
-            case CONTROL -> ("trapper_net_gun".equals(path) || "silence_totem".equals(path)) ? 3200 : 2400; // 15%~20%
-            case INFILTRATION_LOGISTICS -> {
-                if ("blackout".equals(path) || "dream_blackout".equals(path)) yield 4000; // 25%
-                if ("crowbar".equals(path) || "repair_crowbar".equals(path) || "repair_bolt_cutter".equals(path)
-                        || "monitor_broken".equals(path) || "body_bag".equals(path)) {
-                    yield 3200; // 20%
-                }
-                yield 2400; // 15% (lockpick & precision airdrop)
-            }
-            default -> category.defaultTriggerCost();
-        };
+        return DronePayloadRules.cost(path, category);
     }
 
     public static TriggerOutcome trigger(
@@ -397,6 +298,14 @@ public final class DronePayloadHandler {
         }
     }
 
+    private static void drop(ServerLevel level, ServerPlayer operator, ThrownItem kind, Vec3 position, float speed) {
+        var projectile = RoleItemActions.projectile(level, kind);
+        projectile.setOwner(operator);
+        projectile.setPos(position.x, position.y, position.z);
+        projectile.shoot(0.0D, -1.0D, 0.0D, speed, 0.0F);
+        level.addFreshEntity(projectile);
+    }
+
     private static TriggerOutcome executeLethalExplosive(
             ServerLevel level,
             ServerPlayer operator,
@@ -416,23 +325,11 @@ public final class DronePayloadHandler {
                 dropPos, dropPos.add(0.0D, -2.0D, 0.0D));
 
         if ("sticky_grenade".equals(path)) {
-            StickyGrenadeEntity sticky = new StickyGrenadeEntity(TMMEntities.STICKY_GRENADE, level);
-            sticky.setOwner(operator);
-            sticky.setPos(dropPos.x, dropPos.y, dropPos.z);
-            sticky.shoot(0.0D, -1.0D, 0.0D, 0.65F, 0.0F);
-            level.addFreshEntity(sticky);
+            drop(level, operator, ThrownItem.STICKY, dropPos, 0.65F);
         } else if ("incendiary_grenade".equals(path)) {
-            IncendiaryGrenadeEntity incendiary = new IncendiaryGrenadeEntity(ModEntities.INCENDIARY_GRENADE, level);
-            incendiary.setOwner(operator);
-            incendiary.setPos(dropPos.x, dropPos.y, dropPos.z);
-            incendiary.shoot(0.0D, -1.0D, 0.0D, 0.55F, 0.0F);
-            level.addFreshEntity(incendiary);
+            drop(level, operator, ThrownItem.INCENDIARY, dropPos, 0.55F);
         } else if ("wall_break_grenade".equals(path)) {
-            WallBreakGrenadeEntity wallBreak = new WallBreakGrenadeEntity(ModEntities.WALL_BREAK_GRENADE, level);
-            wallBreak.setOwner(operator);
-            wallBreak.setPos(dropPos.x, dropPos.y, dropPos.z);
-            wallBreak.shoot(0.0D, -1.0D, 0.0D, 0.65F, 0.0F);
-            level.addFreshEntity(wallBreak);
+            drop(level, operator, ThrownItem.WALL_BREAK, dropPos, 0.65F);
         } else if ("timed_grenade".equals(path)) {
             TimedGrenadeEntity timed = new TimedGrenadeEntity(TMMEntities.TIMED_GRENADE, level);
             timed.setOwner(operator);
@@ -441,11 +338,7 @@ public final class DronePayloadHandler {
             timed.shoot(0.0D, -1.0D, 0.0D, 0.45F, 0.0F);
             level.addFreshEntity(timed);
         } else {
-            GrenadeEntity grenade = new GrenadeEntity(TMMEntities.GRENADE, level);
-            grenade.setOwner(operator);
-            grenade.setPos(dropPos.x, dropPos.y, dropPos.z);
-            grenade.shoot(0.0D, -1.0D, 0.0D, 0.55F, 0.0F);
-            level.addFreshEntity(grenade);
+            drop(level, operator, ThrownItem.GRENADE, dropPos, 0.55F);
         }
         return TriggerOutcome.lethalDone(true);
     }
@@ -475,11 +368,7 @@ public final class DronePayloadHandler {
     ) {
         if ("chlorine_bomb".equals(path)) {
             Vec3 dropPos = drone.position().add(0.0D, -0.15D, 0.0D);
-            ChlorineBombEntity chlorine = new ChlorineBombEntity(ModEntities.CHLORINE_BOMB, level);
-            chlorine.setOwner(operator);
-            chlorine.setPos(dropPos.x, dropPos.y, dropPos.z);
-            chlorine.shoot(0.0D, -1.0D, 0.0D, 0.5F, 0.0F);
-            level.addFreshEntity(chlorine);
+            drop(level, operator, ThrownItem.CHLORINE, dropPos, 0.5F);
             level.playSound(null, drone.blockPosition(), TMMSounds.ITEM_GRENADE_THROW,
                     SoundSource.PLAYERS, 1.0F, 1.15F);
             DroneOperatorService.broadcastFx(level, drone.getId(), DroneFxPayload.FX_POISON_STING,
@@ -489,11 +378,7 @@ public final class DronePayloadHandler {
 
         if ("poison_gas_tank".equals(path)) {
             Vec3 dropPos = drone.position().add(0.0D, -0.15D, 0.0D);
-            PoisonGasTankEntity gasTank = new PoisonGasTankEntity(ModEntities.POISON_GAS_TANK_ENTITY, level);
-            gasTank.setOwner(operator);
-            gasTank.setPos(dropPos.x, dropPos.y, dropPos.z);
-            gasTank.shoot(0.0D, -1.0D, 0.0D, 0.5F, 0.0F);
-            level.addFreshEntity(gasTank);
+            drop(level, operator, ThrownItem.GAS_TANK, dropPos, 0.5F);
             level.playSound(null, drone.blockPosition(), TMMSounds.ITEM_GRENADE_THROW,
                     SoundSource.PLAYERS, 1.0F, 1.05F);
             DroneOperatorService.broadcastFx(level, drone.getId(), DroneFxPayload.FX_POISON_STING,
@@ -508,7 +393,7 @@ public final class DronePayloadHandler {
         if (victim == null) {
             return TriggerOutcome.reject("message.habitrain_core.drone.poison_out_of_range");
         }
-        SREPlayerPoisonComponent.KEY.get(victim).setPoisonTicks(HSRConstants.toxinPoisonTime, operator.getUUID());
+        RoleItemActions.toxin(victim, operator);
         level.playSound(null, victim.blockPosition(), SoundEvents.PUFFER_FISH_STING,
                 SoundSource.PLAYERS, 0.5F, 1.65F);
         DroneOperatorService.broadcastFx(level, drone.getId(), DroneFxPayload.FX_POISON_STING,
@@ -553,21 +438,13 @@ public final class DronePayloadHandler {
         }
 
         if ("flash_grenade".equals(path)) {
-            FlashGrenadeEntity flash = new FlashGrenadeEntity(ModEntities.FLASH_GRENADE, level);
-            flash.setOwner(operator);
-            flash.setPos(pos.x, pos.y - 0.15D, pos.z);
-            flash.shoot(0.0D, -1.0D, 0.0D, 0.55F, 0.0F);
-            level.addFreshEntity(flash);
+            drop(level, operator, ThrownItem.FLASH, pos.add(0, -0.15D, 0), 0.55F);
             level.playSound(null, drone.blockPosition(), TMMSounds.ITEM_GRENADE_THROW, SoundSource.PLAYERS, 1.0F, 1.2F);
             return TriggerOutcome.nonLethal(cost, true);
         }
 
         if ("slime_grenade".equals(path)) {
-            SlimeGrenadeEntity slime = new SlimeGrenadeEntity(ModEntities.SLIME_GRENADE, level);
-            slime.setOwner(operator);
-            slime.setPos(pos.x, pos.y - 0.15D, pos.z);
-            slime.shoot(0.0D, -1.0D, 0.0D, 0.55F, 0.0F);
-            level.addFreshEntity(slime);
+            drop(level, operator, ThrownItem.SLIME, pos.add(0, -0.15D, 0), 0.55F);
             level.playSound(null, drone.blockPosition(), TMMSounds.ITEM_GRENADE_THROW, SoundSource.PLAYERS, 1.0F, 1.0F);
             return TriggerOutcome.nonLethal(cost, true);
         }
@@ -599,7 +476,7 @@ public final class DronePayloadHandler {
         if ("hallucination_bottle".equals(path)) {
             level.playSound(null, drone.blockPosition(), SoundEvents.GLASS_BREAK, SoundSource.PLAYERS, 1.2F, 0.85F);
             level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, pos.x, pos.y, pos.z, 48, 2.2D, 0.9D, 2.2D, 0.03D);
-            HallucinationAreaManager.createHallucinationArea(level, pos, 14.0D, 60, 20, operator);
+            RoleItemActions.hallucination(level, pos, 14.0D, 60, 20, operator);
             DroneOperatorService.broadcastFx(level, drone.getId(), DroneFxPayload.FX_MIST_SPRAY, pos, pos.add(0.0D, -3.5D, 0.0D));
             return TriggerOutcome.nonLethal(cost, true);
         }
@@ -616,11 +493,7 @@ public final class DronePayloadHandler {
         }
 
         if ("purify_bomb".equals(path)) {
-            PurifyBombEntity purify = new PurifyBombEntity(ModEntities.PURIFY_BOMB, level);
-            purify.setOwner(operator);
-            purify.setPos(pos.x, pos.y - 0.15D, pos.z);
-            purify.shoot(0.0D, -1.0D, 0.0D, 0.55F, 0.0F);
-            level.addFreshEntity(purify);
+            drop(level, operator, ThrownItem.PURIFY, pos.add(0, -0.15D, 0), 0.55F);
             level.playSound(null, drone.blockPosition(), TMMSounds.ITEM_GRENADE_THROW, SoundSource.PLAYERS, 1.0F, 1.25F);
             return TriggerOutcome.nonLethal(cost, true);
         }
@@ -638,46 +511,34 @@ public final class DronePayloadHandler {
     ) {
         Vec3 pos = drone.position();
         if ("smoke_grenade".equals(path) || "smoke_pellet".equals(path) || "youlu_smoke".equals(path)) {
-            SmokeGrenadeEntity smoke = new SmokeGrenadeEntity(ModEntities.SMOKE_GRENADE, level);
-            smoke.setOwner(operator);
-            smoke.setPos(pos.x, pos.y - 0.1D, pos.z);
-            smoke.shoot(0.0D, -1.0D, 0.0D, 0.4F, 0.0F);
-            level.addFreshEntity(smoke);
+            drop(level, operator, ThrownItem.SMOKE, pos.add(0, -0.1D, 0), 0.4F);
             level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, pos.x, pos.y, pos.z, 36, 1.3D, 0.8D, 1.3D, 0.02D);
             level.playSound(null, drone.blockPosition(), SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 1.3F, 0.85F);
             return TriggerOutcome.nonLethal(cost, true);
         }
 
         if ("flare".equals(path)) {
-            FlareEntity flare = new FlareEntity(ModEntities.FLARE, level);
-            flare.setOwner(operator);
-            flare.setPos(pos.x, pos.y - 0.15D, pos.z);
-            flare.shoot(0.0D, -1.0D, 0.0D, 0.65F, 0.0F);
-            level.addFreshEntity(flare);
+            drop(level, operator, ThrownItem.FLARE, pos.add(0, -0.15D, 0), 0.65F);
             level.playSound(null, drone.blockPosition(), SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 1.1F, 1.2F);
             return TriggerOutcome.nonLethal(cost, true);
         }
 
         if ("firecracker".equals(path)) {
-            FirecrackerEntity firecracker = TMMEntities.FIRECRACKER.create(level);
+            var firecracker = RoleItemActions.firecracker(level);
             if (firecracker != null) {
                 Vec3 land = blockClipEnd(level, drone, pos, new Vec3(0.0D, -1.0D, 0.0D), 12.0D);
                 firecracker.setPos(land.x, land.y + 0.05D, land.z);
                 firecracker.setYRot(drone.getYRot());
                 level.addFreshEntity(firecracker);
                 level.playSound(null, drone.blockPosition(), SoundEvents.TNT_PRIMED, SoundSource.PLAYERS, 0.9F, 1.5F);
-                if (SRE.REPLAY_MANAGER != null) {
-                    SRE.REPLAY_MANAGER.recordItemUse(operator.getUUID(), BuiltInRegistries.ITEM.getKey(payload.getItem()));
+                if (RoleRuntime.replay() != null) {
+                    RoleRuntime.replay().recordItemUse(operator.getUUID(), BuiltInRegistries.ITEM.getKey(payload.getItem()));
                 }
             }
             return TriggerOutcome.nonLethal(cost, true);
         }
 
-        DecoyGrenadeEntity decoy = new DecoyGrenadeEntity(ModEntities.DECOY_GRENADE, level);
-        decoy.setOwner(operator);
-        decoy.setPos(pos.x, pos.y - 0.15D, pos.z);
-        decoy.shoot(0.0D, -1.0D, 0.0D, 0.5F, 0.0F);
-        level.addFreshEntity(decoy);
+        drop(level, operator, ThrownItem.DECOY, pos.add(0, -0.15D, 0), 0.5F);
         level.playSound(null, drone.blockPosition(), TMMSounds.ITEM_GRENADE_THROW, SoundSource.PLAYERS, 1.0F, 1.1F);
         return TriggerOutcome.nonLethal(cost, true);
     }
@@ -711,9 +572,7 @@ public final class DronePayloadHandler {
                             pos, Vec3.atCenterOf(lowerPos.above()));
                     return TriggerOutcome.nonLethal(cost, true);
                 }
-            } else if (state.getBlock() instanceof LockableButtonBlock
-                    && level.getBlockEntity(doorPos) instanceof LockableButtonBlockEntity btn) {
-                btn.setJammed(0);
+            } else if (RoleItemActions.unjamButton(level, doorPos)) {
                 level.playSound(null, doorPos, TMMSounds.ITEM_LOCKPICK_DOOR, SoundSource.BLOCKS, 1.2F, 1.15F);
                 DroneOperatorService.broadcastFx(level, drone.getId(), DroneFxPayload.FX_DOOR_ARC,
                         pos, Vec3.atCenterOf(doorPos));
@@ -740,8 +599,8 @@ public final class DronePayloadHandler {
                     }
                     door.blast();
                     level.playSound(null, lowerPos, TMMSounds.ITEM_CROWBAR_PRY, SoundSource.BLOCKS, 2.2F, 1.0F);
-                    if (SRE.REPLAY_MANAGER != null) {
-                        SRE.REPLAY_MANAGER.recordDoorPry(operator.getUUID(), lowerPos);
+                    if (RoleRuntime.replay() != null) {
+                        RoleRuntime.replay().recordDoorPry(operator.getUUID(), lowerPos);
                     }
                     DroneOperatorService.broadcastFx(level, drone.getId(), DroneFxPayload.FX_DOOR_ARC,
                             pos, Vec3.atCenterOf(lowerPos.above()));
@@ -887,7 +746,7 @@ public final class DronePayloadHandler {
         BlockHitResult ray = traceToolTarget(level, origin, origin.add(look.scale(range)));
         if (ray.getType() == HitResult.Type.BLOCK) {
             BlockState hitState = level.getBlockState(ray.getBlockPos());
-            if (hitState.getBlock() instanceof SmallDoorBlock || hitState.getBlock() instanceof LockableButtonBlock) {
+            if (hitState.getBlock() instanceof SmallDoorBlock || RoleItemActions.lockableButton(hitState)) {
                 return ray.getBlockPos();
             }
         }
@@ -896,7 +755,7 @@ public final class DronePayloadHandler {
         double bestSq = range * range;
         for (BlockPos candidate : BlockPos.betweenClosed(center.offset(-2, -2, -2), center.offset(2, 2, 2))) {
             BlockState st = level.getBlockState(candidate);
-            if (st.getBlock() instanceof SmallDoorBlock || st.getBlock() instanceof LockableButtonBlock) {
+            if (st.getBlock() instanceof SmallDoorBlock || RoleItemActions.lockableButton(st)) {
                 Vec3 aim = Vec3.atCenterOf(candidate);
                 double dSq = aim.distanceToSqr(origin);
                 if (dSq <= bestSq) {

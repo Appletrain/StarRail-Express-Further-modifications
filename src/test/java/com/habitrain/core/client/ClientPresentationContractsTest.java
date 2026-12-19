@@ -4,7 +4,7 @@ import com.habitrain.core.api.client.input.ClientInputLockApi;
 import com.habitrain.core.api.client.session.ClientSessionLifecycle;
 import com.habitrain.core.api.client.session.ClientSessionLifecycle.ResetTrigger;
 import com.habitrain.core.api.client.session.ClientSessionLifecycle.SessionResetContext;
-import com.habitrain.core.api.role.v2.client.RoleInventoryPanelSpec;
+import com.habitrain.core.api.role.v3.client.RoleInventoryPanelSpec;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 

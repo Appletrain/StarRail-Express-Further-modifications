@@ -1,10 +1,10 @@
 package com.habitrain.core.role.client;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.client.RoleHudSpec;
-import com.habitrain.core.api.role.v2.client.RoleInstinctRule;
-import com.habitrain.core.api.role.v2.client.RoleSkinKind;
-import com.habitrain.core.api.role.v2.client.RoleSkinSpec;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.client.RoleHudSpec;
+import com.habitrain.core.api.role.v3.client.RoleInstinctRule;
+import com.habitrain.core.api.role.v3.client.RoleSkinKind;
+import com.habitrain.core.api.role.v3.client.RoleSkinSpec;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,8 +30,27 @@ class RoleClientExtensionTransactionTest {
     }
 
     @Test
+    void lateClientFailureRemovesOnlyCurrentBatchAndRestoresRevision() {
+        var first = RoleHudSpec.of("example", "retained").role(CIVILIAN).entryKey("old").build();
+        var second = RoleHudSpec.of("example", "partial").role(CIVILIAN).entryKey("new").build();
+        var rule = RoleInstinctRule.of("example", "partial").entryKey("new").viewerRole(CIVILIAN).color(10).build();
+        store.commitHud("example", first);
+        long revision = store.revision();
+        assertThrows(IllegalArgumentException.class, () -> store.publishBatch(() -> {
+            store.commitHud("example", second);
+            store.commitInstinct("example", rule);
+            store.commitHud("example", first);
+        }));
+        assertEquals(java.util.List.of(first), java.util.List.copyOf(store.huds()));
+        assertTrue(store.instincts().isEmpty());
+        assertEquals(revision, store.revision());
+        store.commitHud("example", second);
+        store.commitInstinct("example", rule);
+    }
+
+    @Test
     void duplicateHudIdInSameBatchLeavesNoResidual() {
-        ScopedRoleClientExtensionRegistrar registrar = new ScopedRoleClientExtensionRegistrar("example", store);
+        ScopedRoleClientBindings registrar = new ScopedRoleClientBindings("example", store);
         registrar.hud(RoleHudSpec.of("example", "same").entryKey("armed").role(CIVILIAN).build());
         assertThrows(IllegalArgumentException.class, () -> registrar.hud(RoleHudSpec.of("example", "same").entryKey("armed").role(CIVILIAN).build()));
 
@@ -41,7 +60,7 @@ class RoleClientExtensionTransactionTest {
 
     @Test
     void duplicateInstinctIdInSameBatchLeavesNoResidual() {
-        ScopedRoleClientExtensionRegistrar registrar = new ScopedRoleClientExtensionRegistrar("example", store);
+        ScopedRoleClientBindings registrar = new ScopedRoleClientBindings("example", store);
         registrar.instinct(RoleInstinctRule.of("example", "mark")
                 .entryKey("mark").viewerRole(CIVILIAN).color(0xFF0000).build());
         assertThrows(IllegalArgumentException.class, () -> registrar.instinct(RoleInstinctRule.of("example", "mark")
@@ -53,7 +72,7 @@ class RoleClientExtensionTransactionTest {
 
     @Test
     void validHudThenDuplicateSkinLeavesHudUndone() {
-        ScopedRoleClientExtensionRegistrar registrar = new ScopedRoleClientExtensionRegistrar("example", store);
+        ScopedRoleClientBindings registrar = new ScopedRoleClientBindings("example", store);
         registrar.hud(RoleHudSpec.of("example", "valid").entryKey("armed").role(CIVILIAN).build());
         registrar.skin(RoleSkinSpec.of("example", "dup")
                 .role(CIVILIAN).kind(RoleSkinKind.NORMAL)
@@ -69,7 +88,7 @@ class RoleClientExtensionTransactionTest {
 
     @Test
     void namespaceNotOwnedByProviderRollsBackWholeBatch() {
-        ScopedRoleClientExtensionRegistrar registrar = new ScopedRoleClientExtensionRegistrar("example", store);
+        ScopedRoleClientBindings registrar = new ScopedRoleClientBindings("example", store);
         registrar.hud(RoleHudSpec.of("example", "valid").entryKey("armed").role(CIVILIAN).build());
         assertThrows(IllegalArgumentException.class, () -> registrar.hud(RoleHudSpec.of("other", "forged").role(CIVILIAN).build()));
 
@@ -79,7 +98,7 @@ class RoleClientExtensionTransactionTest {
 
     @Test
     void duplicateWidgetIdInSameBatchLeavesNoResidual() {
-        ScopedRoleClientExtensionRegistrar registrar = new ScopedRoleClientExtensionRegistrar("example", store);
+        ScopedRoleClientBindings registrar = new ScopedRoleClientBindings("example", store);
         registrar.hudWidget(ResourceLocation.parse("example:civilian_status"), "armed", CIVILIAN,
                 (w, h, t) -> { });
         assertThrows(IllegalArgumentException.class, () -> registrar.hudWidget(ResourceLocation.parse("example:civilian_status"), "armed", CIVILIAN,
@@ -91,7 +110,7 @@ class RoleClientExtensionTransactionTest {
 
     @Test
     void nullAndEmptyActiveProvidersFailClosed() {
-        ScopedRoleClientExtensionRegistrar registrar = new ScopedRoleClientExtensionRegistrar("example", store);
+        ScopedRoleClientBindings registrar = new ScopedRoleClientBindings("example", store);
         registrar.hud(RoleHudSpec.of("example", "valid").entryKey("armed").role(CIVILIAN).build());
         registrar.commit();
 
@@ -110,7 +129,7 @@ class RoleClientExtensionTransactionTest {
 
     @Test
     void thirdPartyCanAddWidgetToUpstreamRoleWithProviderOwnedId() {
-        ScopedRoleClientExtensionRegistrar registrar = new ScopedRoleClientExtensionRegistrar("civilian_plus", store);
+        ScopedRoleClientBindings registrar = new ScopedRoleClientBindings("civilian_plus", store);
         java.util.concurrent.atomic.AtomicInteger draws = new java.util.concurrent.atomic.AtomicInteger();
         registrar.hudWidget(ResourceLocation.parse("civilian_plus:civilian_status"),
                 "armed_civilian", CIVILIAN, (w, h, t) -> draws.incrementAndGet());
@@ -131,11 +150,11 @@ class RoleClientExtensionTransactionTest {
 
     @Test
     void globalRegistryConflictRollsBackWholeBatch() {
-        ScopedRoleClientExtensionRegistrar seed =
-                new ScopedRoleClientExtensionRegistrar("habitrain_core", store);
+        ScopedRoleClientBindings seed =
+                new ScopedRoleClientBindings("habitrain_core", store);
         seed.hud(RoleHudSpec.of("habitrain_core", "existing").role(CIVILIAN).build());
         seed.commit();
-        ScopedRoleClientExtensionRegistrar registrar = new ScopedRoleClientExtensionRegistrar("habitrain_core", store);
+        ScopedRoleClientBindings registrar = new ScopedRoleClientBindings("habitrain_core", store);
         registrar.hud(RoleHudSpec.of("habitrain_core", "new").entryKey("new").role(CIVILIAN).build());
         assertThrows(IllegalArgumentException.class, () -> registrar.hud(RoleHudSpec.of("habitrain_core", "existing").role(CIVILIAN).build()));
 

@@ -1,12 +1,13 @@
 package com.habitrain.core.role.state;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.state.Persistence;
-import com.habitrain.core.api.role.v2.state.ResetCause;
-import com.habitrain.core.api.role.v2.state.RoleStateApi;
-import com.habitrain.core.api.role.v2.state.RoleStateKey;
-import com.habitrain.core.api.role.v2.state.RoleStateSpec;
-import com.habitrain.core.api.role.v2.state.StateScope;
+import com.habitrain.core.role.extension.ProviderRegistrationTransaction;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.state.Persistence;
+import com.habitrain.core.api.role.v3.state.ResetCause;
+import com.habitrain.core.api.role.v3.state.RoleStateApi;
+import com.habitrain.core.api.role.v3.state.RoleStateKey;
+import com.habitrain.core.api.role.v3.state.RoleStateSpec;
+import com.habitrain.core.api.role.v3.state.StateScope;
 import com.habitrain.core.role.config.RoleExtensionConfigService;
 import com.habitrain.core.role.extension.ManagedDeclaration;
 import com.google.gson.JsonElement;
@@ -62,6 +63,20 @@ public final class RoleStateServiceImpl implements RoleStateApi {
     private volatile RoleStateStore store = new MemoryRoleStateStore();
     private volatile boolean frozen;
     private final Map<UUID, PlayerCheckpoint> playerTransactions = new LinkedHashMap<>();
+    private record Departing(RoleKey role, PlayerCheckpoint before) {}
+    private final Map<UUID, Departing> departing = new ConcurrentHashMap<>();
+
+    /** A same-role reinitialization has already reset assignment slots when onLost runs. */
+    public void withDepartingState(UUID player, RoleKey role, Runnable notifyLost) {
+        var before = Objects.requireNonNull(playerTransactions.get(player), "Missing player transaction");
+        var view = new Departing(role, before);
+        if (departing.putIfAbsent(player, view) != null) throw new IllegalStateException("Nested onLost");
+        try {
+            notifyLost.run();
+        } finally {
+            departing.remove(player, view);
+        }
+    }
 
     /** Internal role-change boundary; only this player's PLAYER slots are captured. */
     public synchronized void beginPlayerTransaction(UUID playerId) {
@@ -121,18 +136,6 @@ public final class RoleStateServiceImpl implements RoleStateApi {
     }
 
     /**
-     * Convenience registration seam for unit tests and legacy internal callers:
-     * owns the declaration under its own id (provider = id namespace, entry id
-     * = the id itself). Production providers MUST register through
-     * {@code ProviderRegistrationTransaction} so provider-scoped gating and
-     * rollback apply; this path is not part of the public {@link RoleStateApi}.
-     */
-    public synchronized <T> RoleStateKey<T> register(RoleStateSpec<T> spec) {
-        Objects.requireNonNull(spec, "spec");
-        return registerManaged(spec.id().getNamespace(), spec.id().toString(), spec);
-    }
-
-    /**
      * Registers a state schema under its provider ownership. Called by
      * {@code ProviderRegistrationTransaction.commit}; unit tests use it as the
      * direct registration seam. Not part of the public {@link RoleStateApi}
@@ -142,8 +145,9 @@ public final class RoleStateServiceImpl implements RoleStateApi {
      * @throws IllegalStateException if the registry is frozen
      * @throws IllegalArgumentException on duplicate id+role or missing fields
      */
-    public synchronized <T> RoleStateKey<T> registerManaged(String providerId, String entryId,
+    public synchronized <T> RoleStateKey<T> registerManaged(ProviderRegistrationTransaction transaction, String entryId,
                                                             RoleStateSpec<T> spec) {
+        String providerId = transaction.providerId();
         Objects.requireNonNull(spec, "spec");
         if (frozen) {
             throw new IllegalStateException("Role state registry is frozen");
@@ -260,8 +264,11 @@ public final class RoleStateServiceImpl implements RoleStateApi {
             return spec.produceDefault();
         }
         StateSlotKey slot = StateSlotKey.of(spec, playerId, worldKey);
+        var view = slot.playerId() == null ? null : departing.get(slot.playerId());
+        var before = view != null && view.role().equals(spec.role()) && spec.resetOn().contains(ResetCause.ROLE_ASSIGNED)
+                ? view.before() : null;
         if (isTransient(spec)) {
-            Object stored = transientValues.get(slot);
+            Object stored = (before == null ? transientValues : before.memory()).get(slot);
             if (stored instanceof StoredState encoded) {
                 return encoded.isNull() ? null : decode(spec, encoded.encoded());
             }
@@ -273,11 +280,11 @@ public final class RoleStateServiceImpl implements RoleStateApi {
             }
             return spec.produceDefault();
         }
-        StoredState stored = store.read(slot);
+        StoredState stored = before == null ? store.read(slot) : before.persistent().get(slot);
         if (stored == null) {
             return spec.produceDefault();
         }
-        ReadResult<T> result = readCurrent(spec, slot, stored);
+        ReadResult<T> result = readCurrent(spec, slot, stored, before != null);
         if (!result.available()) return spec.produceDefault();
         if (result.migrated()) notifySync(spec, slot, result.state().encoded());
         return result.value();
@@ -511,6 +518,7 @@ public final class RoleStateServiceImpl implements RoleStateApi {
     /** Drops every stored value and (optionally) the schema table. Used by tests. */
     public synchronized void clear(boolean includingSpecs) {
         playerTransactions.clear();
+        departing.clear();
         transientValues.clear();
         store.clearAll();
         migrationRequired.clear();
@@ -633,8 +641,8 @@ public final class RoleStateServiceImpl implements RoleStateApi {
 
     private void notifyRemoved(RoleStateSpec<?> spec, StateSlotKey slot) {
         var sync = spec.sync();
-        if (sync == com.habitrain.core.api.role.v2.state.SyncPolicy.NONE
-                || sync == com.habitrain.core.api.role.v2.state.SyncPolicy.SERVER_ONLY) {
+        if (sync == com.habitrain.core.api.role.v3.state.SyncPolicy.NONE
+                || sync == com.habitrain.core.api.role.v3.state.SyncPolicy.SERVER_ONLY) {
             return;
         }
         publishOrDefer(slot, () -> syncService.onRemoved(spec, slot));
@@ -653,7 +661,7 @@ public final class RoleStateServiceImpl implements RoleStateApi {
         return s.scope() == slot.scope() ? s : null;
     }
 
-    /** Whether the spec's owning provider/entry passes the v2 config gate (audit P1-2). */
+    /** Whether the spec's owning provider/entry passes the v3 config gate (audit P1-2). */
     private synchronized boolean gateEnabled(RoleStateSpec<?> spec) {
         ManagedDeclaration<RoleStateSpec<?>> decl = specs.get(StorageKey.of(spec));
         if (decl == null) {
@@ -673,6 +681,10 @@ public final class RoleStateServiceImpl implements RoleStateApi {
     }
 
     private <T> ReadResult<T> readCurrent(RoleStateSpec<T> spec, StateSlotKey slot, StoredState stored) {
+        return readCurrent(spec, slot, stored, false);
+    }
+
+    private <T> ReadResult<T> readCurrent(RoleStateSpec<T> spec, StateSlotKey slot, StoredState stored, boolean snapshot) {
         try {
             if (stored.dataVersion() > spec.dataVersion()) {
                 throw new IllegalArgumentException("stored version is newer than registered schema");
@@ -680,6 +692,8 @@ public final class RoleStateServiceImpl implements RoleStateApi {
             T value = stored.isNull() ? null : decode(spec, stored.encoded());
             if (stored.dataVersion() < spec.dataVersion()) {
                 T migrated = stored.isNull() ? null : spec.migrateValue(stored.dataVersion(), value);
+                if (snapshot) return !stored.isNull() && migrated == null ? ReadResult.unavailable()
+                        : new ReadResult<>(true, migrated, stored, false);
                 if (!stored.isNull() && migrated == null) {
                     migrationRequired.add(slot);
                     LOGGER.warn("role state {} stored at v{} needs a migration chain beyond the registered one; "
@@ -694,12 +708,17 @@ public final class RoleStateServiceImpl implements RoleStateApi {
                 validatedPersistentSlots.add(slot);
                 return new ReadResult<>(true, migrated, current, true);
             }
-            migrationRequired.remove(slot);
-            validatedPersistentSlots.add(slot);
+            if (!snapshot) {
+                migrationRequired.remove(slot);
+                validatedPersistentSlots.add(slot);
+            }
             return new ReadResult<>(true, value, stored, false);
         } catch (Throwable t) {
-            migrationRequired.add(slot);
-            validatedPersistentSlots.remove(slot);
+            com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
+            if (!snapshot) {
+                migrationRequired.add(slot);
+                validatedPersistentSlots.remove(slot);
+            }
             LOGGER.warn("role state {} failed to decode v{} (opaque bytes preserved)", slot, stored.dataVersion(), t);
             return ReadResult.unavailable();
         }
@@ -747,8 +766,8 @@ public final class RoleStateServiceImpl implements RoleStateApi {
     }
 
     private static boolean sendsValues(RoleStateSpec<?> spec) {
-        return spec.sync() != com.habitrain.core.api.role.v2.state.SyncPolicy.NONE
-                && spec.sync() != com.habitrain.core.api.role.v2.state.SyncPolicy.SERVER_ONLY;
+        return spec.sync() != com.habitrain.core.api.role.v3.state.SyncPolicy.NONE
+                && spec.sync() != com.habitrain.core.api.role.v3.state.SyncPolicy.SERVER_ONLY;
     }
 
     private void notifySync(RoleStateSpec<?> spec, StateSlotKey slot, @Nullable byte[] encoded) {

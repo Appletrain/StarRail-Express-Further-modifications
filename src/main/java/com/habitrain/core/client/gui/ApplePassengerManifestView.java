@@ -1,6 +1,6 @@
 package com.habitrain.core.client.gui;
 
-import com.habitrain.core.api.role.v2.RoleFactionDisplay;
+import com.habitrain.core.api.role.v3.RoleFactionDisplay;
 import com.habitrain.core.client.EliminatedRestPromptState;
 import com.habitrain.core.game.sre.rest.ClientRestingPlayersState;
 import com.habitrain.core.client.config.ClientVisualPreferences;
@@ -16,7 +16,7 @@ import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.SREGameRoundEndComponent;
 import io.wifi.starrailexpress.cca.SREGameTimeComponent;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
-import io.wifi.starrailexpress.client.SREClient;
+import io.wifi.starrailexpress.api.role.RoleClient;
 import io.wifi.starrailexpress.client.gui.RoundTextRenderer;
 import io.wifi.starrailexpress.client.util.PinYinUtils;
 import net.fabricmc.api.EnvType;
@@ -1172,8 +1172,8 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         hash = mixHash(hash, globalTier.ordinal());
         hash = mixHash(hash, possessedUuid != null ? possessedUuid.hashCode() : 0L);
 
-        SREGameWorldComponent gameComp = SREClient.gameComponent;
-        WorldModifierComponent modComp = SREClient.modifierComponent;
+        SREGameWorldComponent gameComp = RoleClient.game();
+        WorldModifierComponent modComp = RoleClient.modifiers();
         Map<UUID, HashSet<SREModifier>> allMods = modComp != null ? modComp.getModifiers() : null;
         UUID selfUuid = mc.player.getUUID();
         boolean selfResting = EliminatedRestPromptState.isResting();
@@ -1279,7 +1279,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
             lastTelemetryMapName = null;
             return;
         }
-        SREGameWorldComponent game = SREClient.gameComponent;
+        SREGameWorldComponent game = RoleClient.game();
         if (game != null && game.isRunning()) {
             try {
                 SREGameTimeComponent timeComp = SREGameTimeComponent.KEY.get(mc.level);
@@ -1310,10 +1310,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         }
 
         GameMode gm = game != null ? game.getGameMode() : null;
-        String mapName = (SREClient.areaComponent != null && SREClient.areaComponent.mapName != null
-                && !SREClient.areaComponent.mapName.isBlank())
-                ? SREClient.areaComponent.mapName
-                : "";
+        String mapName = RoleClient.mapNameOr("");
         if (gm != lastTelemetryGameMode || !Objects.equals(mapName, lastTelemetryMapName)) {
             lastTelemetryGameMode = gm;
             lastTelemetryMapName = mapName;
@@ -1375,8 +1372,8 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         Entity cam = mc.getCameraEntity();
         UUID possessedUuid = (cam != null && cam != mc.player) ? cam.getUUID() : null;
 
-        SREGameWorldComponent gameComp = SREClient.gameComponent;
-        WorldModifierComponent modComp = SREClient.modifierComponent;
+        SREGameWorldComponent gameComp = RoleClient.game();
+        WorldModifierComponent modComp = RoleClient.modifiers();
 
         List<UUID> candidateIds = new ArrayList<>(infoMap.keySet());
         if (!infoMap.containsKey(selfUuid)) {

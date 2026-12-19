@@ -1,6 +1,7 @@
 package com.habitrain.core.client.mixin;
 
 import com.habitrain.core.client.title.HabiLoadingFramePumper;
+import com.habitrain.core.client.title.HabiReloadTimings;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -23,10 +24,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class TextureAtlasUploadMixin extends AbstractTexture {
 
     @Unique private int habitrain$uploadSpriteCounter;
+    @Unique private long habitrain$uploadStart;
 
     @Inject(method = "upload", at = @At("HEAD"))
     private void habitrain$resetAtlasUploadPumpCounter(SpriteLoader.Preparations preparations, CallbackInfo ci) {
         this.habitrain$uploadSpriteCounter = 0;
+        if (HabiReloadTimings.ENABLED) habitrain$uploadStart = System.nanoTime();
+    }
+
+    @Inject(method = "upload", at = @At("RETURN"))
+    private void habitrain$timeUpload(SpriteLoader.Preparations preparations, CallbackInfo ci) {
+        if (HabiReloadTimings.ENABLED) HabiReloadTimings.recordUpload(System.nanoTime() - habitrain$uploadStart);
     }
 
     @Inject(

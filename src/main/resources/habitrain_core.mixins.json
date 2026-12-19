@@ -12,10 +12,6 @@
         "ReplayMapWriteMixin",
         "ReplayColdPortMultiplexMixin",
         "ReplayServerSoundMixin",
-        "CoreServerPlayerAdapterMixin",
-        "CoreAbstractContainerMenuAdapterMixin",
-        "DroneBatteryInventoryMixin",
-        "CoreServerGamePacketListenerImplAdapterMixin",
-        "GreedPouchInsertMixin"
+        "CoreServerPlayerAdapterMixin"
     ]
 }

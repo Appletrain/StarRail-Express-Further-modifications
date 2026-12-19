@@ -1,7 +1,7 @@
 package com.habitrain.core.role.state;
 
-import com.habitrain.core.api.role.v2.RoleKey;
-import com.habitrain.core.api.role.v2.state.StateScope;
+import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.state.StateScope;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
