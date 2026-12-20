@@ -1,6 +1,7 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.client.config.ClientVisualPreferences;
+import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.network.OptionVotePayload;
 import com.mojang.math.Axis;
 import net.minecraft.ChatFormatting;
@@ -1149,7 +1150,15 @@ public final class VoteLaunchTransitionScreen extends Screen {
             Component fine = Component.translatable(assigningRoles
                     ? "vote.habitrain_core.transition.awaiting_sub"
                     : "vote.habitrain_core.transition.fine_print");
-            TicketArt.drawScaled(g, font, TicketArt.fit(font, fine, span / small), left, fineY, small,
+            float fineLeft = left;
+            String author = ConfigManager.getInstance().getSyncedMapAuthor(winningMapId);
+            if (!author.isBlank()) {
+                Component credit = TicketArt.fit(font,
+                        Component.translatable("vote.habitrain_core.transition.author", author), span * 0.48f / small);
+                TicketArt.drawScaled(g, font, credit, left, fineY, small, fadeTo(p.ink(), exitTextFade));
+                fineLeft += font.width(credit) * small + 8.0f * unit;
+            }
+            TicketArt.drawScaled(g, font, TicketArt.fit(font, fine, (right - fineLeft) / small), fineLeft, fineY, small,
                     fadeTo(p.inkSoft(), 0.88f * exitTextFade));
         }
 

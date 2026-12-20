@@ -59,6 +59,7 @@
         "java": ">=21",
         "fabric-api": "*",
         "starrailexpress": ">=5.1.0",
+        "starrailexpress_lifecycle_v2": "*",
         "starrailexpress_coin_api": "*",
         "playeranimator": ">=2.0.4",
         "datasync_minecraft": ">=0.10.2",

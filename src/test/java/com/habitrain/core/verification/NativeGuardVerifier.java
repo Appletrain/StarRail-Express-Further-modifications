@@ -31,8 +31,15 @@ public final class NativeGuardVerifier {
     private static final String DEATH = SRE + "contract/combat/PlayerEliminationEvents$";
 
     private static final List<Hook> HOOKS = List.of(
-            new Hook(GAME, "startGame", LIFE + "AllowStart", "allow"),
-            new Hook(GAME, "trueStartGame", LIFE + "StartResult", "confirmed"),
+            new Hook(GAME, "startGame", GAME, "allowStart"),
+            new Hook(GAME, "trueStartGame", GAME, "allowStart"),
+            new Hook(GAME, "allowStart", LIFE + "StartReservation", "reserve", "RESERVE_START"),
+            new Hook(GAME, "allowStart", LIFE + "AllowStart", "allow", "ALLOW_START"),
+            new Hook(GAME, "trueStartGame", GAME, "resolveStart"),
+            new Hook(GAME, "cancelPendingStart", GAME, "resolveStart"),
+            new Hook(GAME, "resolveStart", LIFE + "StartResolution", "resolve", "START_RESOLVED"),
+            new Hook(GAME, "resolveStart", LIFE + "StartFailure", "failed", "START_FAILED"),
+            new Hook(GAME, "resolveStart", LIFE + "StartResult", "confirmed", "START_CONFIRMED"),
             new Hook(GAME, "finalizeGame", LIFE + "Finalization", "begin", "FINALIZE_ROUND"),
             new Hook(GAME, "finalizeGame", LIFE + "WorldAction", "run", "AFTER_WIN_STATS"),
             new Hook(GAME, "recordWinStats", LIFE + "PlayerOrder", "sort"),

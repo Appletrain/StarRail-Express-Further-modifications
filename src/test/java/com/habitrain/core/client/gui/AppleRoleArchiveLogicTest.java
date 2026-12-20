@@ -327,6 +327,20 @@ class AppleRoleArchiveLogicTest {
     }
 
     @Test
+    void exactEnglishRoleIdsAndDuplicatePathsPrecedePartialMatches() {
+        ResourceLocation first = ResourceLocation.parse("test_pack:sheriff");
+        ResourceLocation second = ResourceLocation.parse("other:sheriff");
+        ResourceLocation partial = ResourceLocation.parse("test_pack:sheriff_helper");
+        assertEquals(0, RoleArchiveCatalog.identifierRank(" TEST_PACK:Sheriff ", first));
+        assertEquals(1, RoleArchiveCatalog.identifierRank(" SHERIFF ", first));
+        assertEquals(1, RoleArchiveCatalog.identifierRank(" SHERIFF ", second));
+        assertEquals(2, RoleArchiveCatalog.identifierRank(" SHERIFF ", partial));
+        assertEquals(2, RoleArchiveCatalog.identifierRank("other:sheriff", first));
+        assertTrue(RoleArchiveCatalog.matchesSearch(" TEST_PACK:Sheriff ", "警长", first.toString(), null));
+        assertFalse(RoleArchiveCatalog.matchesSearch(" TEST_PACK:Sheriff ", "警长", second.toString(), null));
+    }
+
+    @Test
     void serialCodeIsDeterministicAndFormatted() {
         String a = RoleArchiveCatalog.serialCode("habitrain_core:sin_wrath");
         String b = RoleArchiveCatalog.serialCode("habitrain_core:sin_wrath");

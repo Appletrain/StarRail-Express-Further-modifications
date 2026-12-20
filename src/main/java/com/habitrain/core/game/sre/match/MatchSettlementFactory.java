@@ -39,7 +39,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Predicate;
 
 /**
  * Builds a public {@link MatchSettlement} from SRE round-end state.
@@ -321,7 +320,6 @@ public final class MatchSettlementFactory {
 
         ServerPlayer onlinePlayer = resolveOnlinePlayer(level, uuid);
         ResourceLocation roleId = role.identifier();
-        String rolePath = roleId != null ? roleId.getPath() : "";
         String roleFull = roleId != null ? roleId.toString() : "";
         boolean isWinner = false;
 
@@ -333,27 +331,21 @@ public final class MatchSettlementFactory {
                     isWinner = true;
                 } else if (roundEnd != null && roundEnd.CustomWinnerID != null
                         && !roundEnd.CustomWinnerID.isBlank()
-                        && (roundEnd.CustomWinnerID.equals(rolePath) || roundEnd.CustomWinnerID.equals(roleFull))) {
+                        && !roundEnd.explicitWinners && GameUtils.canonicalWinner(roundEnd.CustomWinnerID).equals(roleFull)) {
                     isWinner = true;
                 } else if (roundEnd != null && roundEnd.CustomWinnerExtraRoleIds != null
-                        && (roundEnd.CustomWinnerExtraRoleIds.contains(rolePath)
-                        || roundEnd.CustomWinnerExtraRoleIds.contains(roleFull))) {
+                        && roundEnd.CustomWinnerExtraRoleIds.stream().map(GameUtils::canonicalWinner).anyMatch(roleFull::equals)) {
                     isWinner = true;
-                } else if (onlinePlayer != null && roundEnd != null) {
+                } else if (onlinePlayer != null && roundEnd != null && !roundEnd.explicitWinners) {
                     try {
-                        for (Predicate<Map.Entry<Player, String>> pred : GameUtils.CustomWinnersPredicates) {
-                            if (pred != null && pred.test(Map.entry(onlinePlayer, roundEnd.CustomWinnerID))) {
-                                isWinner = true;
-                                break;
-                            }
-                        }
+                        isWinner = GameUtils.legacyCoWinner(onlinePlayer, roundEnd.CustomWinnerID);
                     } catch (RuntimeException e) {
                         LOGGER.warn("CustomWinnersPredicates evaluation failed for {}", uuid, e);
                     }
                 }
                 break;
             case GAMBLER:
-                isWinner = "gambler".equals(rolePath);
+                isWinner = GameUtils.specialWinner(roleId, winStatus);
                 break;
             case KILLERS:
                 if (role.winWithKiller()) {
@@ -378,7 +370,7 @@ public final class MatchSettlementFactory {
                 }
                 break;
             case NIAN_SHOU:
-                isWinner = "nianshou".equals(rolePath);
+                isWinner = GameUtils.specialWinner(roleId, winStatus);
                 break;
             case LOVERS:
                 isWinner = roundEnd != null && roundEnd.CustomWinnerPlayers != null
@@ -393,7 +385,7 @@ public final class MatchSettlementFactory {
                 }
                 break;
             case RECORDER:
-                isWinner = "recorder".equals(rolePath);
+                isWinner = GameUtils.specialWinner(roleId, winStatus);
                 break;
             default:
                 break;

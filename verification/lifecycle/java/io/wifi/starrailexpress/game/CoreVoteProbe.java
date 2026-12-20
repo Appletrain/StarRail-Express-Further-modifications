@@ -16,6 +16,7 @@ import com.habitrain.core.network.MapVoteLaunchAbortPayload;
 import com.habitrain.core.network.MapVoteLaunchTransitionPayload;
 import com.habitrain.core.network.MapVoteProgressPayload;
 import com.habitrain.core.network.MapVoteStartConfirmedPayload;
+import com.habitrain.core.network.RoleStateSyncPayload;
 import com.habitrain.core.scene.network.SceneAssetPrefetchS2C;
 import com.habitrain.core.scene.server.SceneAssetStore;
 import com.habitrain.core.scene.server.ScenePreloadCoordinator;
@@ -27,6 +28,7 @@ import io.wifi.starrailexpress.SRE;
 import io.wifi.starrailexpress.api.TMMRoles;
 import io.wifi.starrailexpress.cca.AreasWorldComponent;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
+import io.wifi.starrailexpress.contract.match.GameLifecycleEvents;
 import io.wifi.starrailexpress.event.OnTrainAreaHaveReseted;
 import io.wifi.starrailexpress.game.modes.SREMurderGameMode;
 import net.fabricmc.api.ModInitializer;
@@ -113,6 +115,36 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
         });
     }
 
+    @GameTest(template = EMPTY_STRUCTURE, batch = "core_role_state_join")
+    public void rejoinPublishesOneCompleteSnapshot(GameTestHelper helper) {
+        var cookie = CommonListenerCookie.createInitial(new GameProfile(UUID.randomUUID(), "sync_rejoin"), false);
+        // The first login leaves before the end-of-tick flush. The replacement has a new listener.
+        try (var previous = new Participant(helper.getLevel(), cookie)) {
+            helper.assertTrue(previous.count(RoleStateSyncPayload.class) == 0, "Premature role-state snapshot");
+        }
+        var current = new Participant(helper.getLevel(), cookie);
+        helper.runAfterDelay(2, () -> {
+            try (current) {
+                current.channel.runPendingTasks();
+                current.channel.flushOutbound();
+                var frames = current.channel.outboundMessages().stream()
+                        .filter(ClientboundCustomPayloadPacket.class::isInstance)
+                        .map(ClientboundCustomPayloadPacket.class::cast)
+                        .map(ClientboundCustomPayloadPacket::payload)
+                        .filter(RoleStateSyncPayload.class::isInstance)
+                        .map(RoleStateSyncPayload.class::cast)
+                        .filter(packet -> packet.snapshotBegin() || packet.snapshotEnd()).toList();
+                helper.assertTrue(frames.size() == 2 && frames.getFirst().snapshotBegin()
+                        && !frames.getFirst().snapshotEnd() && frames.getLast().snapshotEnd()
+                        && !frames.getLast().snapshotBegin()
+                        && frames.getFirst().snapshotId() == frames.getLast().snapshotId()
+                        && frames.getFirst().revision() < frames.getLast().revision(),
+                        "Expected a single full role snapshot on the new connection, frames=" + frames.size());
+            }
+            helper.succeed();
+        });
+    }
+
     @GameTest(template = EMPTY_STRUCTURE)
     public void voteInsufficient(GameTestHelper helper) { verify(helper, "insufficient"); }
 
@@ -145,7 +177,7 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
                     SceneAssetCodec.estimateUncompressedSize(data), bytes.length, 1, 1, map, 1L);
             helper.assertTrue(assets.saveAsset(map, bytes, descriptor), "Could not prepare scene");
             var roster = List.of(staying.getUUID());
-            MapVoteLoadCoordinator.beginLoad(world, map, "vote_probe");
+            beginVoteStart(world, map, "vote_probe");
             ForcedReadyJoinGate.snapshot(roster);
             GameUtils.setForcedReadyPlayers(roster);
             GameUtils.trueStartGame(world, mode, 100);
@@ -193,11 +225,11 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
             var roster = List.of(staying.getUUID());
             var retired = new ArrayList<ServerTaskInfoClasses.ServerTaskInfo>();
             for (int stage = 0; stage < 3; stage++) {
-                MapVoteLoadCoordinator.beginLoad(world, "probe", "vote_probe");
-                helper.assertTrue(gate.nativeStart(ServerMatchContext.dimension(world)), "No reservation");
+                beginVoteStart(world, "probe", "vote_probe");
                 ForcedReadyJoinGate.snapshot(roster);
                 GameUtils.setForcedReadyPlayers(roster);
                 GameUtils.beginStart(world, mode, 100);
+                reservePending(world);
                 ServerTaskInfoClasses.ServerTaskInfo task = switch (stage) {
                     case 0 -> new ServerTaskInfoClasses.FullTrainResetTask(areas, world, mode, 100);
                     case 1 -> new ServerTaskInfoClasses.OnlySomeBlockResetTask(new ArrayList<>(), world, mode, 100, areas);
@@ -259,11 +291,11 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
             ResetTickBudget.configureForTesting(() -> fakeClock.addAndGet(10_000_000L), 5_000_000L, 2_500_000L, 4_000_000L, 2_000_000L);
 
             // 1) Cold reset progress climbs monotonically across bake ticks, then cancels mid-bake cleanly.
-            MapVoteLoadCoordinator.beginLoad(world, "vote_s2_cold", "vote_s2_probe");
-            helper.assertTrue(gate.nativeStart(ServerMatchContext.dimension(world)), "No reservation for cold start");
+            beginVoteStart(world, "vote_s2_cold", "vote_s2_probe");
             ForcedReadyJoinGate.snapshot(roster);
             GameUtils.setForcedReadyPlayers(roster);
             GameUtils.beginStart(world, mode, 100);
+            reservePending(world);
             var coldTask = new ServerTaskInfoClasses.FullTrainResetTask(areas, world, mode, 100);
             GameUtils.queueResetTask(null, coldTask);
             MapVoteLoadCoordinator.tickSecond(world.getServer());
@@ -295,11 +327,11 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
 
             // 2) Retry cold reset to completion and verify monotonic progress all the way through STARTING.
             int priorProgressCount = staying.progressValues().size();
-            MapVoteLoadCoordinator.beginLoad(world, "vote_s2_cold", "vote_s2_probe");
-            helper.assertTrue(gate.nativeStart(ServerMatchContext.dimension(world)), "Retry reservation blocked");
+            beginVoteStart(world, "vote_s2_cold", "vote_s2_probe");
             ForcedReadyJoinGate.snapshot(roster);
             GameUtils.setForcedReadyPlayers(roster);
             GameUtils.beginStart(world, mode, 100);
+            reservePending(world);
             var retryTask = new ServerTaskInfoClasses.FullTrainResetTask(areas, world, mode, 100);
             GameUtils.queueResetTask(null, retryTask);
 
@@ -403,7 +435,7 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
             int attempts = 0;
             for (var map : List.of("vote_missing", "vote_broken")) {
                 var roster = List.of(staying.getUUID());
-                MapVoteLoadCoordinator.beginLoad(world, map, "vote_probe");
+                beginVoteStart(world, map, "vote_probe");
                 ForcedReadyJoinGate.snapshot(roster);
                 GameUtils.setForcedReadyPlayers(roster);
                 areas.mapName = map;
@@ -420,6 +452,97 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
         } finally {
             areas.mapName = previous;
             GameUtils.stopGame(world);
+            MapVoteLoadCoordinator.reset(world);
+        }
+        helper.succeed();
+    }
+
+    private static void beginVoteStart(ServerLevel world, String map, String mode) {
+        MapVoteLoadCoordinator.beginLoad(world, map, mode);
+        if (!ServerMatchContext.GATE.start(ServerMatchContext.dimension(world))) {
+            throw new IllegalStateException("Vote hand-off refused");
+        }
+    }
+
+    private static void reservePending(ServerLevel world) {
+        if (!GameLifecycleEvents.RESERVE_START.invoker().reserve(world, GameLifecycleManager.current().request, false)) {
+            throw new IllegalStateException("No reservation");
+        }
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void voteAndCommandRace(GameTestHelper helper) {
+        var world = helper.getLevel();
+        var gate = ServerMatchContext.GATE;
+        String dimension = ServerMatchContext.dimension(world);
+        var mode = ordinaryMode();
+        var game = SREGameWorldComponent.KEY.get(world);
+        var previous = game.gameMode;
+        var initial = settlements;
+        try (var player = new Participant(world, "vote_race")) {
+            var roster = List.of(player.getUUID());
+            for (int i = 0; i < 10; i++) {
+                helper.assertTrue(gate.vote(dimension), "Vote blocked at " + i);
+                var reservation = gate.snapshot();
+                GameUtils.setForcedReadyPlayers(roster);
+                GameUtils.trueStartGame(world, mode, 100);
+                helper.assertTrue(gate.snapshot().equals(reservation) && !GameUtils.isStartingGame
+                        && GameLifecycleManager.current() == null, "Native start stole the vote");
+                beginVoteStart(world, "race_" + i, "vote_probe");
+                ForcedReadyJoinGate.snapshot(roster);
+                GameUtils.setForcedReadyPlayers(roster);
+                GameUtils.trueStartGame(world, mode, 100);
+                GameUtils.initializeGame(world);
+                ServerMatchContext.tick(world.getServer());
+                helper.assertTrue(gate.isCurrent(reservation) && gate.snapshot().phase() == SingleMatchGate.Phase.RUNNING,
+                        "Vote lost its reservation");
+                advanceLoadClock(world);
+                GameUtils.finalizeGame(world);
+                helper.assertTrue(gate.snapshot().phase() == SingleMatchGate.Phase.LOBBY && settlements == initial + i + 1,
+                        "Stale reservation or duplicate settlement at " + i);
+            }
+        } finally {
+            if (game.getGameStatus() != SREGameWorldComponent.GameStatus.INACTIVE) GameUtils.finalizeGame(world);
+            game.gameMode = previous;
+            MapVoteLoadCoordinator.reset(world);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE)
+    public void staleFailureAfterReplacement(GameTestHelper helper) {
+        var world = helper.getLevel();
+        var gate = ServerMatchContext.GATE;
+        var mode = ordinaryMode();
+        var runs = new java.util.concurrent.atomic.AtomicInteger();
+        var unrelated = new ServerTaskInfoClasses.SchedulerTask(1, runs::incrementAndGet);
+        GameUtils.serverTaskQueue.add(unrelated);
+        try {
+            beginVoteStart(world, "aborted", "vote_probe");
+            GameUtils.beginStart(world, mode, 100);
+            reservePending(world);
+            var old = GameLifecycleManager.current();
+            RuntimeException injected = new IllegalStateException("start failure");
+            try {
+                GameUtils.cancelPendingStart(old, injected);
+            } catch (RuntimeException actual) {
+                if (actual != injected) throw actual;
+            }
+            helper.assertTrue(gate.snapshot().phase() == SingleMatchGate.Phase.LOBBY, "Failure kept the gate");
+            beginVoteStart(world, "replacement", "vote_probe");
+            GameUtils.beginStart(world, mode, 100);
+            reservePending(world);
+            var replacement = gate.snapshot();
+            GameLifecycleEvents.START_RESOLVED.invoker().resolve(world, old.request, false);
+            GameLifecycleEvents.START_FAILED.invoker().failed(world, injected);
+            GameUtils.cancelPendingStart(old, null);
+            GameUtils.tickResetQueue(world.getServer());
+            GameUtils.tickResetQueue(world.getServer());
+            helper.assertTrue(gate.snapshot().equals(replacement) && GameUtils.isStartingGame && runs.get() == 1
+                    && MapVoteLoadCoordinator.isLoading(world), "Stale result affected replacement or lobby task");
+        } finally {
+            GameUtils.cancelPendingStart(GameLifecycleManager.current(), null);
+            GameUtils.serverTaskQueue.remove(unrelated);
             MapVoteLoadCoordinator.reset(world);
         }
         helper.succeed();
@@ -457,7 +580,7 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
         try (var staying = new Participant(world, "vote_stay")) {
             var roster = List.of(staying.getUUID());
             for (int attempt = 1; attempt <= 3; attempt++) {
-                MapVoteLoadCoordinator.beginLoad(world, "probe_" + attempt, "vote_probe");
+                beginVoteStart(world, "probe_" + attempt, "vote_probe");
                 ForcedReadyJoinGate.snapshot(roster);
                 GameUtils.setForcedReadyPlayers(roster);
                 GameUtils.trueStartGame(world, mode, 100);
@@ -516,7 +639,7 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
         var startingCleanups = cancelledCleanups;
         try (var player = new Participant(world, "quick_end")) {
             var roster = List.of(player.getUUID());
-            MapVoteLoadCoordinator.beginLoad(world, "quick_end", "vote_probe");
+            beginVoteStart(world, "quick_end", "vote_probe");
             ForcedReadyJoinGate.snapshot(roster);
             GameUtils.setForcedReadyPlayers(roster);
             GameUtils.trueStartGame(world, ordinaryMode(), 100);
@@ -525,8 +648,10 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
             if (failBeforeEnd) {
                 var failure = new IllegalStateException("injected before OnGameEnd");
                 try {
-                    MatchEventBridge.finalizeNativeRound(world, () -> { throw failure; });
-                    helper.fail("Missing finalization exception");
+                    try (var scope = new GameLifecycleEvents.FinalizationScope()) {
+                        helper.assertTrue(MatchEventBridge.beginNativeFinalization(world, scope), "Finalization refused");
+                        throw failure; // Do not mark a failed attempt completed.
+                    }
                 } catch (RuntimeException actual) {
                     if (actual != failure) throw actual;
                 }
@@ -566,7 +691,7 @@ public final class CoreVoteProbe implements FabricGameTest, ModInitializer {
         };
         try (var staying = new Participant(world, "vote_stay"); var leaving = new Participant(world, "vote_leave")) {
             var roster = List.of(staying.getUUID(), leaving.getUUID());
-            MapVoteLoadCoordinator.beginLoad(world, "probe", "vote_probe");
+            beginVoteStart(world, "probe", "vote_probe");
             ForcedReadyJoinGate.snapshot(roster);
             GameUtils.setForcedReadyPlayers(roster);
             var players = world.getServer().getPlayerList();

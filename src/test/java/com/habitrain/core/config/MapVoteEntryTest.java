@@ -16,6 +16,7 @@ class MapVoteEntryTest {
     void profileOverrideRoundTripsWithAllInformationSheetFields() {
         MapVoteEntry entry = MapVoteEntry.createDefault();
         entry.displayName = "中央车站";
+        entry.author = "乘务组";
         entry.minPlayers = 4;
         entry.maxPlayers = 12;
         entry.profile = MapVoteProfileSettings.createDefault();
@@ -26,12 +27,27 @@ class MapVoteEntryTest {
         MapVoteEntry decoded = MapVoteEntry.fromJson(entry.toJson());
 
         assertEquals("中央车站", decoded.displayName);
+        assertEquals("乘务组", decoded.author);
         assertEquals(4, decoded.minPlayers);
         assertEquals(12, decoded.maxPlayers);
         assertNotNull(decoded.profile);
         assertEquals("适合中型大厅的双层地图", decoded.profile.description);
         assertEquals(List.of("双层", "近战"), decoded.profile.tags);
         assertEquals("previews/station.png", decoded.profile.previewPath);
+    }
+
+    @Test
+    void authorOnlyDoesNotOverrideInheritedMapInformation() {
+        MapVoteEntry map = MapVoteEntry.createDefault();
+        assertEquals("", MapVoteEntry.fromJson(map.toJson()).author);
+        map.author = "  列车\n设计组  ";
+        var encoded = map.toJson();
+        assertEquals("列车设计组", MapVoteEntry.fromJson(encoded).author);
+        assertFalse(encoded.has("profile"));
+        map.author = " ";
+        assertFalse(map.toJson().has("author"));
+        assertEquals("a".repeat(64), MapVoteEntry.normalizeAuthor("a".repeat(65)));
+        assertEquals("a".repeat(63), MapVoteEntry.normalizeAuthor("a".repeat(63) + "🚂"));
     }
 
     @Test

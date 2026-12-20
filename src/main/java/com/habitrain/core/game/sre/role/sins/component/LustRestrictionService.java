@@ -58,9 +58,9 @@ public final class LustRestrictionService {
                 refresh(serverPlayer.serverLevel(), null);
             }
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+        com.habitrain.core.internal.ServerDisconnect.round((handler, server) -> {
             ServerPlayer leaving = handler.player;
-            // The disconnect event can run while the departing player is still in both player lists.
+            // The departing player can still be in both player lists.
             refresh(leaving.serverLevel(), leaving);
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
@@ -91,11 +91,20 @@ public final class LustRestrictionService {
     }
 
     static void recordDeath(@Nullable ResourceKey<Level> dimension, @Nullable UUID playerId) {
-        if (dimension == null || playerId == null) return;
+        recordDeath(dimension, playerId, false);
+    }
+
+    /** Count a recovery only if this scan actually inserted the death for this match. */
+    static synchronized boolean recordDeath(@Nullable ResourceKey<Level> dimension, @Nullable UUID playerId, boolean recovered) {
+        if (dimension == null || playerId == null) return false;
         // Spectator checks during a rest transfer must not move an existing death to the lobby.
-        if (DEATH_MATCHES.putIfAbsent(playerId, dimension) == null) {
-            ROUNDS.computeIfAbsent(dimension, ignored -> new LustRestrictionState()).died(playerId);
-        }
+        if (DEATH_MATCHES.containsKey(playerId)) return false;
+        var state = ROUNDS.computeIfAbsent(dimension, ignored -> new LustRestrictionState());
+        state.died(playerId);
+        if (recovered) state.recoveredDeath();
+        // Publish the lookup key last. Readers never see a newly claimed death without its state.
+        DEATH_MATCHES.put(playerId, dimension);
+        return true;
     }
 
     static boolean isConfirmedDeadId(@Nullable UUID playerId) {
@@ -232,8 +241,7 @@ public final class LustRestrictionService {
             // Covers joining an existing match and death paths that did not emit OnPlayerDeath.
             for (ServerPlayer player : level.players()) {
                 if (!isConfirmedDeadId(player.getUUID()) && eliminatedParticipant(level, player)) {
-                    recordDeath(level.dimension(), player.getUUID());
-                    ROUNDS.get(level.dimension()).recoveredDeath();
+                    recordDeath(level.dimension(), player.getUUID(), true);
                 }
             }
             project(level, null, true);

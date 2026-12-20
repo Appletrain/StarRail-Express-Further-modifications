@@ -19,6 +19,7 @@ public final class SingleMatchGate {
     private Snapshot snapshot = new Snapshot(serverId, 0, "", Phase.LOBBY);
     private boolean nativeClaimed;
     private boolean nativeConfirmed;
+    private UUID request;
 
     public synchronized Snapshot snapshot() { return snapshot; }
     public synchronized boolean isNativeMatch() { return nativeClaimed; }
@@ -29,6 +30,7 @@ public final class SingleMatchGate {
     }
     public synchronized void reset() {
         serverId = UUID.randomUUID();
+        request = null;
         nativeClaimed = nativeConfirmed = false;
         snapshot = new Snapshot(serverId, ++sequence, "", Phase.LOBBY);
     }
@@ -65,6 +67,21 @@ public final class SingleMatchGate {
         nativeConfirmed = true;
         return true;
     }
+    /** Only the vote adapter may hand a VOTING/LOADING reservation to an SRE start. */
+    public synchronized boolean reserveNative(String dimension, UUID id, boolean confirmation) {
+        if (id == null || snapshot.phase() == Phase.VOTING || snapshot.phase() == Phase.LOADING) return false;
+        if (nativeClaimed && !id.equals(request)) return false;
+        boolean accepted = confirmation ? nativeConfirm(dimension) : nativeStart(dimension);
+        if (accepted) request = id;
+        return accepted;
+    }
+
+    /** Consume the matching result before calling any listener which could re-enter or replace this round. */
+    public synchronized Snapshot resolveNative(String dimension, UUID id) {
+        if (!owns(dimension) || request == null || !request.equals(id)) return null;
+        request = null;
+        return snapshot;
+    }
     public synchronized boolean owns(String dimension) {
         return snapshot.phase() != Phase.LOBBY && snapshot.dimension().equals(dimension);
     }
@@ -85,6 +102,7 @@ public final class SingleMatchGate {
     public synchronized void release(String dimension) {
         if (!owns(dimension)) return;
         phase(Phase.CLEANUP);
+        request = null;
         nativeClaimed = nativeConfirmed = false;
         snapshot = new Snapshot(serverId, snapshot.roundId(), "", Phase.LOBBY);
     }

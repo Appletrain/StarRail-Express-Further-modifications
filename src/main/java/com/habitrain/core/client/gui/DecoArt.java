@@ -562,13 +562,13 @@ final class DecoArt {
                                  boolean selected, float hover, float compressRatio,
                                  float alpha, boolean lightweight, boolean stackedCascade) {
         drawRosterTicket(g, font, entry, index, x, y, w, h,
-                selected ? 1.0f : 0.0f, hover, compressRatio, alpha, lightweight, stackedCascade);
+                selected ? 1.0f : 0.0f, hover, compressRatio, alpha, lightweight, stackedCascade, false);
     }
 
     static void drawRosterTicket(GuiGraphics g, Font font, Object entry, int index,
                                  float x, float y, float w, float h,
                                  float selectRatio, float hover, float compressRatio,
-                                 float alpha, boolean lightweight, boolean stackedCascade) {
+                                 float alpha, boolean lightweight, boolean stackedCascade, boolean showRoleId) {
         if (alpha <= 0.01f || w <= 16.0f || h <= 10.0f) return;
 
         float sel = clamp01(selectRatio);
@@ -668,8 +668,9 @@ final class DecoArt {
             String subPlain = faction.getString().isEmpty()
                     ? RoleUtils.getRoleOrModifierOrItemTypeName(entry).getString()
                     : faction.getString();
-            String serial = RoleArchiveCatalog.serialCode(RoleArchiveCatalog.safeIdentifierString(entry));
-            String combined = textMaxW >= 78 ? (subPlain + " \u00B7 " + serial) : subPlain;
+            String id = RoleArchiveCatalog.safeIdentifierString(entry);
+            String combined = showRoleId ? id
+                    : textMaxW >= 78 ? (subPlain + " \u00B7 " + RoleArchiveCatalog.serialCode(id)) : subPlain;
             float subScale = TicketArt.crisp(0.70f);
             float subY = nameY + nameH + (stackedCascade ? 1.4f : 1.2f);
             Component fittedSub = TicketArt.fit(font, Component.literal(combined), textMaxW / subScale);

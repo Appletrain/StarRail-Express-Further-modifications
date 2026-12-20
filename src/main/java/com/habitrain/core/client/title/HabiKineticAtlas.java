@@ -85,23 +85,28 @@ public final class HabiKineticAtlas {
             this.repeat = repeat;
         }
 
-        static CpuImage fromBufferedImage(BufferedImage img, boolean repeat) {
+        /** Takes exclusive ownership of a finished Java2D raster. Never draw into it again. */
+        static CpuImage takeArgb(BufferedImage img) {
             int w = img.getWidth();
             int h = img.getHeight();
-            int[] src = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
-            int[] dst = new int[src.length];
+            var raster = img.getRaster();
+            if (img.getType() != BufferedImage.TYPE_INT_ARGB || raster.getParent() != null
+                    || !(raster.getDataBuffer() instanceof DataBufferInt buffer)
+                    || buffer.getOffset() != 0 || buffer.getData().length != w * h) {
+                throw new IllegalArgumentException("Expected a standalone, tightly packed ARGB raster");
+            }
+            int[] pixels = buffer.getData();
             if (IS_LITTLE_ENDIAN) {
-                for (int i = 0; i < src.length; i++) {
-                    int argb = src[i];
-                    dst[i] = (argb & 0xFF00FF00) | ((argb & 0x00FF0000) >>> 16) | ((argb & 0x000000FF) << 16);
+                for (int i = 0; i < pixels.length; i++) {
+                    int argb = pixels[i];
+                    pixels[i] = (argb & 0xFF00FF00) | ((argb & 0x00FF0000) >>> 16) | ((argb & 0x000000FF) << 16);
                 }
             } else {
-                for (int i = 0; i < src.length; i++) {
-                    int argb = src[i];
-                    dst[i] = ((argb & 0x00FFFFFF) << 8) | ((argb >>> 24) & 0xFF);
+                for (int i = 0; i < pixels.length; i++) {
+                    pixels[i] = Integer.rotateLeft(pixels[i], 8);
                 }
             }
-            return new CpuImage(w, h, dst, repeat);
+            return new CpuImage(w, h, pixels, false);
         }
 
         static CpuImage silhouetteFrom(CpuImage src, int rgb) {
@@ -1280,7 +1285,7 @@ public final class HabiKineticAtlas {
             drawSpaced(g, lines.get(i), 4f, by, letterSpacing);
         }
         g.dispose();
-        return new CpuPrebakedText(key, CpuImage.fromBufferedImage(img, false), logW, logH);
+        return new CpuPrebakedText(key, CpuImage.takeArgb(img), logW, logH);
     }
 
     private static String makeTextCacheKey(FontFace face, String text, int sizePx, float letterSpacing, int maxWrapW) {
@@ -1357,7 +1362,7 @@ public final class HabiKineticAtlas {
         painter.accept(g);
         g.dispose();
 
-        CpuImage faceCpu = CpuImage.fromBufferedImage(faceImg, false);
+        CpuImage faceCpu = CpuImage.takeArgb(faceImg);
         CpuImage maskCpu = makeMask ? CpuImage.silhouetteFrom(faceCpu, 0xFFFFFF) : null;
         return new CpuSlab(faceCpu, maskCpu, w, h, ax, ay, sideRgb, yc, y0, y1, adv, titleX, plate);
     }
@@ -1371,7 +1376,7 @@ public final class HabiKineticAtlas {
         g.scale(scale, scale);
         painter.accept(g);
         g.dispose();
-        return CpuImage.fromBufferedImage(img, false);
+        return CpuImage.takeArgb(img);
     }
 
     // ── Zero-Allocation ASCII Glyph Atlas Rendering ──────────────────────────
@@ -1434,7 +1439,7 @@ public final class HabiKineticAtlas {
             );
         }
         g.dispose();
-        return new CpuAsciiAtlas(CpuImage.fromBufferedImage(img, false), fontPx, asc, desc, cells);
+        return new CpuAsciiAtlas(CpuImage.takeArgb(img), fontPx, asc, desc, cells);
     }
 
     /** Truncates an ASCII string cleanly with "..." using the pre-baked glyph atlas (zero GPU uploads). */
@@ -1702,10 +1707,6 @@ public final class HabiKineticAtlas {
             case SANS_CN -> fontSansCn;
             case MONO -> fontMono;
         };
-    }
-
-    static StaticGlTexture uploadUnmanaged(BufferedImage img, boolean repeat) {
-        return uploadCpuImage(CpuImage.fromBufferedImage(img, repeat));
     }
 
     static void setupHints(Graphics2D g) {

@@ -17,7 +17,6 @@ import com.habitrain.core.role.behavior.RoleEventDispatcher;
 import io.wifi.starrailexpress.contract.combat.PlayerEliminationEvents;
 import io.wifi.starrailexpress.contract.combat.PlayerEliminationEvents.Kill;
 import io.wifi.starrailexpress.contract.match.GameLifecycleEvents;
-import io.wifi.starrailexpress.game.GameUtils;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import org.agmas.noellesroles.component.DeathPenaltyComponent;
@@ -28,13 +27,15 @@ public final class MatchLifecycleHooks {
     private MatchLifecycleHooks() {}
 
     public static void register() {
-        GameLifecycleEvents.ALLOW_START.register((level, confirmation) -> {
+        GameLifecycleEvents.RESERVE_START.register((level, request, confirmation) -> {
             String dimension = ServerMatchContext.dimension(level);
-            return confirmation ? ServerMatchContext.GATE.nativeConfirm(dimension)
-                    : ServerMatchContext.GATE.nativeStart(dimension);
+            var gate = ServerMatchContext.GATE;
+            boolean accepted = gate.reserveNative(dimension, request, confirmation);
+            if (!accepted) HabiTrainCore.LOGGER.info("Rejected {} for {} during {} (request {})",
+                    confirmation ? "confirmation" : "start", dimension, gate.snapshot().phase(), request);
+            return accepted;
         });
-        GameLifecycleEvents.START_CONFIRMED.register(MatchLifecycleHooks::confirmed);
-        GameLifecycleEvents.START_FAILED.register(MatchLifecycleHooks::failed);
+        GameLifecycleEvents.START_RESOLVED.register(MatchLifecycleHooks::confirmed);
         GameLifecycleEvents.STATUS_CHANGED.register(MatchLifecycleHooks::onStatus);
         GameLifecycleEvents.ON_CONFIRMED_ROSTER.register(player -> ForcedReadyJoinGate.contains(player.getUUID()));
         GameLifecycleEvents.KEEP_START_POSITION.register(TestRound::opening);
@@ -86,40 +87,25 @@ public final class MatchLifecycleHooks {
         return attempt;
     }
 
-    private static void confirmed(ServerLevel world, boolean started) {
+    private static void confirmed(ServerLevel world, java.util.UUID request, boolean started) {
+        var gate = ServerMatchContext.GATE;
+        var reservation = gate.resolveNative(ServerMatchContext.dimension(world), request);
+        if (reservation == null) return;
         try {
-            if (!started) {
-                ServerMatchContext.release(world);
-                ForcedReadyJoinGate.clear();
-            }
             MapVoteLoadCoordinator.onGameStartConfirmed(world, started);
         } catch (RuntimeException | LinkageError error) {
             HabiTrainCore.LOGGER.error("Game start confirmation failed", error);
             try {
-                MapVoteLoadCoordinator.onGameStartConfirmed(world, false);
+                if (gate.isCurrent(reservation)) MapVoteLoadCoordinator.onGameStartConfirmed(world, false);
             } catch (RuntimeException | LinkageError abortError) {
                 HabiTrainCore.LOGGER.error("Map vote abort failed", abortError);
             }
-        }
-    }
-
-    private static void failed(ServerLevel world, Throwable failure) {
-        try {
-            var gate = ServerMatchContext.GATE;
-            String dimension = ServerMatchContext.dimension(world);
-            if (gate.owns(dimension) && gate.snapshot().phase() == SingleMatchGate.Phase.STARTING) {
-                GameUtils.isStartingGame = false;
-                for (var pending : GameUtils.serverTaskQueue) {
-                    pending.cancelled = true;
-                    pending.onCleanup();
-                }
-                GameUtils.serverTaskQueue.clear();
-                MapVoteLoadCoordinator.reset(world);
-                gate.release(dimension);
+        } finally {
+            if (!started && gate.isCurrent(reservation)) {
+                HabiTrainCore.LOGGER.debug("Releasing aborted start {} round {}", request, reservation.roundId());
+                gate.release(reservation);
                 ForcedReadyJoinGate.clear();
             }
-        } catch (RuntimeException | Error cleanupFailure) {
-            failure.addSuppressed(cleanupFailure);
         }
     }
 

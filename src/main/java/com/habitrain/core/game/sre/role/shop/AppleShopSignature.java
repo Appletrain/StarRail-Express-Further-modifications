@@ -6,14 +6,18 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
 
 /** Slot identity includes stack components, not just the underlying vanilla item ID. */
-public record AppleShopSignature(ItemStack stack, int basePrice, String type, String currency, int weight) {
+public record AppleShopSignature(ItemStack stack, int basePrice, String type, String currency, int weight,
+                                 String offerId) {
+    public AppleShopSignature(ItemStack stack, int basePrice, String type, String currency, int weight) {
+        this(stack, basePrice, type, currency, weight, null);
+    }
     public static AppleShopSignature of(ShopEntry entry) {
         return of(entry, entry.price());
     }
 
     public static AppleShopSignature of(ShopEntry entry, int basePrice) {
         return new AppleShopSignature(entry.stack().copy(), basePrice, entry.type().name(),
-                entry.currency().name(), entry.weight());
+                entry.currency().name(), entry.weight(), entry.offerId());
     }
 
     /** Zero-allocation match against a live ShopEntry without copying its ItemStack. */
@@ -27,6 +31,7 @@ public record AppleShopSignature(ItemStack stack, int basePrice, String type, St
         }
         ItemStack entryStack = entry.stack();
         return stack.getCount() == entryStack.getCount()
+                && java.util.Objects.equals(offerId, entry.offerId())
                 && type.equals(entry.type().name())
                 && currency.equals(entry.currency().name())
                 && ItemStack.isSameItemSameComponents(stack, entryStack);
@@ -36,13 +41,14 @@ public record AppleShopSignature(ItemStack stack, int basePrice, String type, St
     public boolean equals(Object other) {
         return other instanceof AppleShopSignature that && basePrice == that.basePrice
                 && weight == that.weight && type.equals(that.type) && currency.equals(that.currency)
+                && java.util.Objects.equals(offerId, that.offerId)
                 && stack.getCount() == that.stack.getCount()
                 && ItemStack.isSameItemSameComponents(stack, that.stack);
     }
 
     @Override
     public int hashCode() {
-        return java.util.Objects.hash(basePrice, type, currency, weight, stack.getCount(),
+        return java.util.Objects.hash(basePrice, type, currency, weight, offerId, stack.getCount(),
                 ItemStack.hashItemAndComponents(stack));
     }
 
@@ -53,11 +59,13 @@ public record AppleShopSignature(ItemStack stack, int basePrice, String type, St
         tag.putString("type", type);
         tag.putString("currency", currency);
         tag.putInt("weight", weight);
+        if (offerId != null) tag.putString("offer_id", offerId);
         return tag;
     }
 
     public static AppleShopSignature load(CompoundTag tag, HolderLookup.Provider registries) {
         return new AppleShopSignature(ItemStack.parseOptional(registries, tag.getCompound("stack")),
-                tag.getInt("base"), tag.getString("type"), tag.getString("currency"), tag.getInt("weight"));
+                tag.getInt("base"), tag.getString("type"), tag.getString("currency"), tag.getInt("weight"),
+                tag.contains("offer_id", 8) ? tag.getString("offer_id") : null);
     }
 }

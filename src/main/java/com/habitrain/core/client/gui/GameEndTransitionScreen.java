@@ -4,6 +4,7 @@ import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.mvp.MvpStillPose;
 import com.habitrain.core.network.GameEndTransitionPayload;
 import io.wifi.starrailexpress.index.TMMItems;
+import io.wifi.starrailexpress.game.WinnerIds;
 import com.mojang.authlib.GameProfile;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.Window;
@@ -1899,10 +1900,10 @@ public final class GameEndTransitionScreen extends Screen {
     private String winSubtitle() {
         boolean custom = "CUSTOM".equals(this.winStatusName) || "CUSTOM_COMPONENT".equals(this.winStatusName);
         String id = custom
-                ? shortOptionId(this.customWinnerId).toLowerCase(Locale.ROOT)
+                ? this.customWinnerId.toLowerCase(Locale.ROOT)
                 : ("TIME".equals(this.winStatusName) ? "time" : this.upstreamWinnerId());
         Language language = Language.getInstance();
-        String key = "gameend.habitrain_core.tag." + id;
+        String key = WinnerIds.translationKey("gameend.habitrain_core.tag.", id);
         if (!id.isBlank() && language.has(key)) {
             return language.getOrDefault(key);
         }
@@ -1949,12 +1950,12 @@ public final class GameEndTransitionScreen extends Screen {
             }
         }
         if (customWin && !this.customWinnerId.isBlank()) {
-            String winnerId = shortOptionId(this.customWinnerId).toLowerCase(Locale.ROOT);
-            String winKey = "announcement.star.win." + winnerId;
+            String winnerId = this.customWinnerId.toLowerCase(Locale.ROOT);
+            String winKey = WinnerIds.translationKey("announcement.star.win.", winnerId);
             if (Language.getInstance().has(winKey)) {
                 return Component.translatable(winKey);
             }
-            String roleKey = "announcement.star.role." + winnerId;
+            String roleKey = WinnerIds.translationKey("announcement.star.role.", winnerId);
             if (Language.getInstance().has(roleKey)) {
                 return Component.translatable("gameend.habitrain_core.win.custom", Component.translatable(roleKey));
             }
@@ -2145,11 +2146,4 @@ public final class GameEndTransitionScreen extends Screen {
         return Mth.clamp((Util.getMillis() - this.exitStartAtMillis) / (float) EXIT_MILLIS, 0.0f, 1.0f);
     }
 
-    private static String shortOptionId(String optionId) {
-        if (optionId == null) {
-            return "";
-        }
-        int split = optionId.lastIndexOf(':');
-        return split >= 0 && split + 1 < optionId.length() ? optionId.substring(split + 1) : optionId;
-    }
 }

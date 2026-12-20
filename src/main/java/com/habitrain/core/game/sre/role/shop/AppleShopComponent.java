@@ -1,5 +1,6 @@
 package com.habitrain.core.game.sre.role.shop;
 
+import io.wifi.starrailexpress.network.original.StoreOfferBuyPayload;
 import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.game.sre.role.HabiRoundSession;
 import io.wifi.starrailexpress.api.RoleComponent;
@@ -97,8 +98,24 @@ public final class AppleShopComponent implements RoleComponent, ServerTickingCom
     }
 
     public void buy(int index, long revision, int frame) {
+        buy(index, revision, frame, null);
+    }
+
+    public void buy(StoreOfferBuyPayload order, long revision, int frame) {
+        if (order != null) buy(-1, revision, frame, order);
+    }
+
+    private void buy(int index, long revision, int frame, @Nullable StoreOfferBuyPayload order) {
         if (!(player instanceof ServerPlayer) || purchaseQuote != null) return;
         var entries = currentEntries();
+        if (order != null && entries != null && order.key().role().toString().equals(state.role())) {
+            for (int i = 0; i < entries.size(); i++) {
+                if (order.key().id().equals(entries.get(i).offerId())) {
+                    index = i;
+                    break;
+                }
+            }
+        }
         if (entries == null || !matchesShop(entries) || index < 0 || index >= entries.size()) {
             rejectQuote();
             return;
@@ -117,7 +134,9 @@ public final class AppleShopComponent implements RoleComponent, ServerTickingCom
         purchaseIndex = index;
         purchaseQuote = quote;
         try {
-            SREPlayerShopComponent.KEY.get(player).tryBuy(index);
+            var shop = SREPlayerShopComponent.KEY.get(player);
+            if (order == null) shop.tryBuy(index);
+            else shop.buyDisplayed(order);
         } finally {
             purchaseQuote = null;
             purchaseIndex = -1;

@@ -49,14 +49,15 @@ public final class RoleCommerceHooks {
         EconomyEvents.ALLOW_PURCHASE.register((ctx, price) -> {
             if (!(ctx.offer() instanceof ShopEntry entry)) return true;
             var buyer = ctx.buyer();
-            int tempered = TemperanceVirtue.temperanceQuote(buyer, entry);
+            String entryKey = TemperanceVirtue.entryKeyOf(buyer, entry);
+            int tempered = TemperanceVirtue.temperanceQuote(buyer, entryKey, entry.price());
             if (RoleEventDispatcher.INSTANCE.gateBuy(buyer, entry, ctx.slotIndex(), price) == Decision.DENY) {
                 entry.setFailedMessage(Component.translatable("message.tip.purchase_failed"));
                 return false;
             }
             // Capture the quote before onBuy and keep it scoped to this transaction, including free purchases.
             ctx.afterSuccess().accept(() -> {
-                TemperanceVirtue.onSuccessfulBuyWithTemperedBase(buyer, entry, tempered);
+                TemperanceVirtue.onSuccessfulBuyWithTemperedBase(buyer, entry, tempered, entryKey);
                 RoleEventDispatcher.INSTANCE.notifyBuy(buyer, entry, ctx.slotIndex(), price);
             });
             return true;

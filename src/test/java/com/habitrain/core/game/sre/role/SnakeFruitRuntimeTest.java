@@ -4,6 +4,9 @@ import com.habitrain.core.client.gui.AppleShopPriceDisplay;
 import com.habitrain.core.game.sre.role.shop.ApplePriceState;
 import com.habitrain.core.game.sre.role.shop.AppleShopStateCodec;
 import com.habitrain.core.game.sre.role.shop.AppleShopSignature;
+import com.habitrain.core.network.AppleShopBuyPayload;
+import io.wifi.starrailexpress.network.original.StoreOfferBuyPayload;
+import io.wifi.starrailexpress.shop.OfferKey;
 import io.wifi.starrailexpress.util.ShopEntry;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
@@ -137,6 +140,35 @@ class SnakeFruitRuntimeTest {
         AppleShopStateCodec.write(server, 1, tag, registries);
         AppleShopStateCodec.read(client, tag, registries);
         assertEquals(990, client.quote("test:target", 0, signature, 90000).price());
+    }
+
+    @Test void sameStackAndPriceDoNotAllowAppleQuotesToMoveBetweenOffers() {
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var stack = HabiRoleItems.createRedApple();
+        var first = new ShopEntry("refresh", stack.copy(), 100, ShopEntry.Type.TOOL);
+        var second = new ShopEntry("extend", stack.copy(), 100, ShopEntry.Type.TOOL);
+        var saved = AppleShopSignature.of(first).save(registries);
+        var loaded = AppleShopSignature.load(saved, registries);
+        assertTrue(loaded.matches(first));
+        assertFalse(loaded.matches(second));
+        assertNotEquals(loaded, AppleShopSignature.of(second));
+        saved.remove("offer_id");
+        assertFalse(AppleShopSignature.load(saved, registries).matches(first));
+    }
+
+    @Test void boundAppleQuoteCarriesTheDisplayedOfferAndFrame() {
+        var role = net.minecraft.resources.ResourceLocation.parse("example:watch");
+        var order = new StoreOfferBuyPayload(new OfferKey(role, "extend"), 500, java.util.UUID.randomUUID());
+        var packet = new AppleShopBuyPayload.Bound(order, 0x123456789L, -1);
+        var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        try {
+            AppleShopBuyPayload.Bound.CODEC.encode(buf, packet);
+            assertEquals(packet, AppleShopBuyPayload.Bound.CODEC.decode(buf));
+            assertEquals(0, buf.readableBytes());
+            assertNotEquals(AppleShopBuyPayload.TYPE, packet.type());
+        } finally {
+            buf.release();
+        }
     }
 
     @Test void quotePacketRoundTripsWithoutAnyClientSuppliedPrice() {

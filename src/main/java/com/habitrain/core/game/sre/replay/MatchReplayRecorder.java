@@ -1,5 +1,7 @@
 package com.habitrain.core.game.sre.replay;
 
+import com.habitrain.core.network.RoleWireIds;
+
 import com.habitrain.core.api.match.MatchEvents;
 import com.habitrain.core.api.match.MatchSettlement;
 import com.habitrain.core.api.match.MatchWinFaction;
@@ -44,7 +46,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -147,7 +148,7 @@ public final class MatchReplayRecorder {
             }
         });
         ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, previous, next) -> leave(player, previous));
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> leave(handler.player, handler.player.serverLevel()));
+        com.habitrain.core.internal.ServerDisconnect.round((handler, server) -> leave(handler.player, handler.player.serverLevel()));
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
             Round r = current;
             if (r == null || r.level != level) return;
@@ -435,7 +436,7 @@ public final class MatchReplayRecorder {
         var deferred = new DeferredSummary(
                 r.id, anchor, at, r.label, bounded(settlement.modeId(), 128),
                 win == null ? "NONE" : win.name(), settlement.winKind(),
-                bounded(cca.CustomWinnerID, 128), title(cca.CustomWinnerTitle, level), title(cca.CustomWinnerSubtitle, level),
+                RoleWireIds.display(cca.CustomWinnerID), title(cca.CustomWinnerTitle, level), title(cca.CustomWinnerSubtitle, level),
                 cca.CustomWinnerColor, r.bounds, people, r.events, r.spans, mvp, r.kills,
                 r.limited || r.visual.tape.limited(), r.droneTracks(ids),
                 r.blockDeltas, rawEntityTracks, r.skillEvents, detachedSounds, mainElapsed
@@ -864,7 +865,7 @@ public final class MatchReplayRecorder {
             return resolve(raw, snapshot, () -> {
                 SRERole value = snapshot == null ? raw
                         : snapshot.find(RoleKey.of(raw.identifier())).map(EffectiveRole::role).orElse(raw);
-                return new Role(bounded(value.identifier().toString(), 128), value.color());
+                return new Role(RoleWireIds.display(value.identifier().toString()), value.color());
             });
         }
 
@@ -914,7 +915,7 @@ public final class MatchReplayRecorder {
         if (raw == null || raw.identifier() == null) return EMPTY_ROLE;
         var snapshot = RoleSnapshotManager.INSTANCE.current();
         SRERole value = snapshot == null ? raw : snapshot.find(RoleKey.of(raw.identifier())).map(EffectiveRole::role).orElse(raw);
-        return new Role(bounded(value.identifier().toString(), 128), value.color());
+        return new Role(RoleWireIds.display(value.identifier().toString()), value.color());
     }
 
     private static String bounded(String text, int max) {

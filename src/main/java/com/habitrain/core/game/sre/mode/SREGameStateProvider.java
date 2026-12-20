@@ -1,19 +1,17 @@
 package com.habitrain.core.game.sre.mode;
 
 import com.habitrain.core.api.GameStateProvider;
-import io.wifi.starrailexpress.cca.SREGameRoundEndComponent;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.game.GameUtils;
 import net.minecraft.server.level.ServerLevel;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.Objects;
+import java.util.List;
 import java.util.UUID;
 
 /**
  * SRE 绑定实现的 GameStateProvider。
- * 封装 SREGameRoundEndComponent 的直接读写。
+ * 由 SRE 统一裁决任务胜利，拒绝时不改结算数据。
  */
 public final class SREGameStateProvider implements GameStateProvider {
 
@@ -33,23 +31,7 @@ public final class SREGameStateProvider implements GameStateProvider {
         if (game == null || !allowsCustomWinWrite(game.getGameStatus())) {
             return;
         }
-        SREGameRoundEndComponent roundEnd = SREGameRoundEndComponent.KEY.get(level);
-        if (roundEnd != null) {
-            String normalizedId = customWinnerId == null ? "" : customWinnerId;
-            if (roundEnd.CustomWinnerPlayers == null) {
-                roundEnd.CustomWinnerPlayers = new ArrayList<>();
-            } else if ((roundEnd.getWinStatus() != GameUtils.WinStatus.CUSTOM
-                    && roundEnd.getWinStatus() != GameUtils.WinStatus.CUSTOM_COMPONENT)
-                    || !Objects.equals(roundEnd.CustomWinnerID, normalizedId)) {
-                roundEnd.CustomWinnerPlayers.clear();
-            }
-            roundEnd.CustomWinnerID = normalizedId;
-            if (winnerPlayerId != null && !roundEnd.CustomWinnerPlayers.contains(winnerPlayerId)) {
-                roundEnd.CustomWinnerPlayers.add(winnerPlayerId);
-            }
-            roundEnd.setWinStatus(GameUtils.WinStatus.CUSTOM);
-            roundEnd.sync();
-        }
+        GameUtils.requestCustomEnd(level, customWinnerId, 0, winnerPlayerId == null ? List.of() : List.of(winnerPlayerId), null);
     }
 
     /** No-op when the match is already stopping/inactive or status is missing. */

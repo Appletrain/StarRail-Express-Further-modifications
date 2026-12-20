@@ -4,6 +4,7 @@ import com.habitrain.core.api.match.replay.LastMatchReplay;
 import com.habitrain.core.client.gui.OptionVoteTexts;
 import com.habitrain.core.scene.replay.ReplayDeathIcons;
 import com.habitrain.core.scene.replay.ReplayStagePlan;
+import io.wifi.starrailexpress.game.WinnerIds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
@@ -36,10 +37,12 @@ final class ReplayBoardTexts {
         }
         Language language = Language.getInstance();
         if (custom && !replay.customWinId().isBlank()) {
-            String id = shortId(replay.customWinId());
-            if (language.has("announcement.star.win." + id)) return Component.translatable("announcement.star.win." + id);
-            if (language.has("announcement.star.role." + id)) {
-                return Component.translatable("gameend.habitrain_core.win.custom", Component.translatable("announcement.star.role." + id));
+            String id = replay.customWinId();
+            String winKey = WinnerIds.translationKey("announcement.star.win.", id);
+            String roleKey = WinnerIds.translationKey("announcement.star.role.", id);
+            if (language.has(winKey)) return Component.translatable(winKey);
+            if (language.has(roleKey)) {
+                return Component.translatable("gameend.habitrain_core.win.custom", Component.translatable(roleKey));
             }
             return Component.translatable("gameend.habitrain_core.win.custom", Component.literal(id));
         }
@@ -55,8 +58,8 @@ final class ReplayBoardTexts {
         }
         String status = replay.winStatus();
         boolean custom = "CUSTOM".equals(status) || "CUSTOM_COMPONENT".equals(status);
-        String id = custom ? shortId(replay.customWinId()) : "TIME".equals(status) ? "time" : upstreamWinnerId(status);
-        String key = "gameend.habitrain_core.tag." + id;
+        String id = custom ? replay.customWinId() : "TIME".equals(status) ? "time" : upstreamWinnerId(status);
+        String key = WinnerIds.translationKey("gameend.habitrain_core.tag.", id);
         if (!id.isBlank() && Language.getInstance().has(key)) return Component.translatable(key);
         return mode(replay.modeId());
     }
@@ -97,10 +100,9 @@ final class ReplayBoardTexts {
 
     static Component role(String roleId) {
         if (roleId == null || roleId.isBlank()) return Component.literal("?");
-        String id = shortId(roleId);
-        String key = "announcement.star.role." + id;
+        String key = WinnerIds.translationKey("announcement.star.role.", roleId);
         if (Language.getInstance().has(key)) return Component.translatable(key);
-        return Component.literal(id.replace('_', ' '));
+        return Component.literal(roleId.replace('_', ' '));
     }
 
     /** Death reason / weapon label for briefings and summaries. */

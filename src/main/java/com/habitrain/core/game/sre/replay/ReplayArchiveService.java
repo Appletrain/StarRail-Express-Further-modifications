@@ -16,7 +16,6 @@ import com.habitrain.core.scene.replay.ReplayMapCapture;
 import com.habitrain.core.scene.server.SceneBandwidthGovernor;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -95,7 +94,7 @@ public final class ReplayArchiveService {
                 if (server.getTickCount() % 5 == 0) s.exports.poll(server);
             }
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((h, server) -> {
+        com.habitrain.core.internal.ServerDisconnect.connection((h, server) -> {
             State s = state;
             if (s != null) {
                 UUID id = h.player.getUUID();

@@ -169,6 +169,7 @@ public final class RoleArchiveCatalog {
     private FilterMode mode = FilterMode.ALL;
     private int categoryIndex = 0;
     private String searchQuery = "";
+    private boolean hasExcludedRoleMatches;
     private @Nullable SRERole pinnedVisibleRole;
 
     public RoleArchiveCatalog() {
@@ -241,6 +242,10 @@ public final class RoleArchiveCatalog {
         this.searchQuery = query == null ? "" : query.trim();
     }
 
+    public boolean hasExcludedRoleMatches() {
+        return hasExcludedRoleMatches;
+    }
+
     public Set<String> filterFlags() {
         return filterFlags;
     }
@@ -262,6 +267,10 @@ public final class RoleArchiveCatalog {
 
     public void resetAllFilters() {
         this.searchQuery = "";
+        clearSearchScope();
+    }
+
+    public void clearSearchScope() {
         this.mode = FilterMode.ALL;
         this.filterFlags.clear();
         this.categoryIndex = 0;
@@ -320,23 +329,34 @@ public final class RoleArchiveCatalog {
     /** 重算所有符合当前模式与搜索词的条目，并刷新各分类角标计数与当前过滤列表。 */
     public void refresh(@Nullable Minecraft mc) {
         filteredEntries.clear();
+        hasExcludedRoleMatches = false;
         categoryCounts.clear();
         for (Category c : CATEGORIES) {
             categoryCounts.put(c.id(), 0);
         }
 
-        List<Object> modeMatched = new ArrayList<>();
+        List<SRERole> matchingRoles = new ArrayList<>();
         Set<Object> seen = new LinkedHashSet<>();
 
+        Category activeCat = currentCategory();
         for (SRERole role : availableRoles) {
-            if (!visible(role) || !matchesRoleMode(mc, role) || shouldHideOrphanRole(mc, role)) continue;
+            // Never use hidden roles for match counts or the wider-search hint.
+            if (!visible(role) || shouldHideOrphanRole(mc, role)) continue;
             String name = RoleUtils.getRoleName(role).getString();
             String id = role.identifier() != null ? role.identifier().toString() : "";
-            if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(role)) {
-                modeMatched.add(role);
+            if (!matchesSearch(searchQuery, name, id, PinYinUtils::contains)) continue;
+            boolean inMode = matchesRoleMode(mc, role);
+            if (!searchQuery.isEmpty() && (!inMode || !activeCat.filter().test(role))) {
+                hasExcludedRoleMatches = true;
             }
+            if (inMode && seen.add(role)) matchingRoles.add(role);
+        }
+        if (!searchQuery.isEmpty()) {
+            // Stable for duplicate paths and all other matches. Modifiers and items still follow roles.
+            matchingRoles.sort(java.util.Comparator.comparingInt(role -> identifierRank(searchQuery, role.identifier())));
         }
 
+        List<Object> modeMatched = new ArrayList<>(matchingRoles);
         for (SREModifier mod : HMLModifiers.MODIFIERS) {
             if (!matchesModifierMode(mc, mod)) continue;
             String name = mod.getName().getString();
@@ -371,7 +391,6 @@ public final class RoleArchiveCatalog {
             }
         }
 
-        Category activeCat = currentCategory();
         for (Object item : modeMatched) {
             for (Category c : CATEGORIES) {
                 if (c.filter().test(item)) {
@@ -461,6 +480,13 @@ public final class RoleArchiveCatalog {
 
     static boolean isInnocentType(int type) {
         return type == 0 || type == 1;
+    }
+
+    static int identifierRank(String query, @Nullable ResourceLocation id) {
+        if (id == null || query.isBlank()) return 2;
+        String term = query.trim();
+        if (term.equalsIgnoreCase(id.toString())) return 0;
+        return term.equalsIgnoreCase(id.getPath()) ? 1 : 2;
     }
 
     /** 纯函数检索判定：匹配中文名、ID 或拼音首字母/全拼。 */

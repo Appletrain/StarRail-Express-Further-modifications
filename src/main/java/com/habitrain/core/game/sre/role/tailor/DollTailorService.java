@@ -86,7 +86,7 @@ public final class DollTailorService {
                         sendLinks(player, false);
                     }
                 });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+        com.habitrain.core.internal.ServerDisconnect.round((handler, server) -> {
             LAST_SENT_LINKS.remove(handler.player.getUUID());
             releasePlayer(handler.player);
         });

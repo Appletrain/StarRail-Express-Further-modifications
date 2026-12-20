@@ -144,8 +144,9 @@ public final class MapVoteLoadCoordinator {
      */
     public static void onGameStartConfirmed(ServerLevel level, boolean started) {
         if (level == null) return;
-        if (!started) CustomTaskBlockScanner.cancelPending(level);
         LoadState st = LOADS.get(level.dimension());
+        if (st != null && !ServerMatchContext.GATE.isCurrent(st.reservation)) return;
+        if (!started) CustomTaskBlockScanner.cancelPending(level);
         if (st == null) {
             // 非投票触发的开局（普通 SRE 轮次）：不广播，避免误播"进入游戏"转场。
             return;

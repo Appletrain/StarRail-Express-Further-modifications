@@ -37,7 +37,7 @@ public record GameEndTransitionPayload(String winStatusName, String modeId, Stri
     public GameEndTransitionPayload {
         winStatusName = GameEndTransitionPayload.bounded(winStatusName, 32);
         modeId = GameEndTransitionPayload.bounded(modeId, 64);
-        customWinnerId = GameEndTransitionPayload.bounded(customWinnerId, 128);
+        customWinnerId = RoleWireIds.display(customWinnerId);
         customTitleJson = GameEndTransitionPayload.bounded(customTitleJson, 4096);
         mvpPlayers = mvpPlayers == null || mvpPlayers.isEmpty()
                 ? List.of()

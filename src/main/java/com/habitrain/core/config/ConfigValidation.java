@@ -137,6 +137,14 @@ public final class ConfigValidation {
                         throw new IllegalArgumentException("无效的地图配置项: " + k);
                     }
                     JsonObject mapObj = e.getValue().getAsJsonObject();
+                    if (mapObj.has("author")) {
+                        var author = mapObj.get("author");
+                        if (!author.isJsonPrimitive() || !author.getAsJsonPrimitive().isString()
+                                || author.getAsString().length() > MapVoteEntry.MAX_AUTHOR_LENGTH
+                                || !MapVoteEntry.normalizeAuthor(author.getAsString()).equals(author.getAsString().strip())) {
+                            throw new IllegalArgumentException("地图作者须为不超过 " + MapVoteEntry.MAX_AUTHOR_LENGTH + " 字符的单行文本");
+                        }
+                    }
                     int minPlayers = mapObj.has("minPlayers") ? integer(mapObj.get("minPlayers").getAsString(), "最小人数") : 0;
                     int maxPlayers = mapObj.has("maxPlayers") ? integer(mapObj.get("maxPlayers").getAsString(), "最大人数") : 0;
                     if (minPlayers < 0 || maxPlayers < 0 || (maxPlayers > 0 && minPlayers > maxPlayers)) {

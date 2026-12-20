@@ -1049,6 +1049,7 @@ public final class TicketShopRenderer {
         ShopEntry entry = slotIdx >= 0 && slotIdx < liveEntries.size()
                 ? liveEntries.get(slotIdx) : widget.entry;
         Price price = priceOf(widget, slotIdx, entry);
+        widget.rememberDisplayedOffer(entry, price.effective());
 
         boolean scissored = frame.shouldScissorCards();
         boolean inViewport = !scissored || frame.containsInViewport(mouseX, mouseY);

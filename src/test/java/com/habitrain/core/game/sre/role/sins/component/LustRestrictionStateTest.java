@@ -76,6 +76,37 @@ class LustRestrictionStateTest {
         assertFalse(LustRestrictionService.isExemptId(VICTIM));
     }
 
+    @Test void recoveryLosingTheDeathClaimDoesNotRequireARoundAtTheDestination() {
+        LustRestrictionService.recordDeath(Level.NETHER, VICTIM);
+        assertTrue(LustRestrictionService.markExemptId(VICTIM));
+        // The event has won the claim. The scanner must not dereference an absent lobby round.
+        assertFalse(LustRestrictionService.recordDeath(Level.OVERWORLD, VICTIM, true));
+        assertFalse(LustRestrictionService.recordDeath(Level.NETHER, VICTIM, true));
+        assertTrue(LustRestrictionService.isConfirmedDeadId(VICTIM));
+        assertTrue(LustRestrictionService.isExemptId(VICTIM));
+        assertTrue(LustRestrictionService.clearDeathOnRevival(VICTIM));
+        assertTrue(LustRestrictionService.recordDeath(Level.OVERWORLD, VICTIM, true));
+        assertFalse(LustRestrictionService.isExemptId(VICTIM));
+    }
+
+    @Test void eventAndScanCannotBothClaimTheSameDeath() throws Exception {
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var start = new java.util.concurrent.CyclicBarrier(2);
+            var event = pool.submit(() -> {
+                start.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return LustRestrictionService.recordDeath(Level.OVERWORLD, VICTIM, false);
+            });
+            var scan = pool.submit(() -> {
+                start.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return LustRestrictionService.recordDeath(Level.OVERWORLD, VICTIM, true);
+            });
+            assertNotEquals(event.get(), scan.get());
+            assertTrue(LustRestrictionService.isConfirmedDeadId(VICTIM));
+            assertTrue(LustRestrictionService.clearDeathOnRevival(VICTIM));
+            assertFalse(LustRestrictionService.clearDeathOnRevival(VICTIM));
+        }
+    }
+
     @Test void genuineRevivalInvalidatesExemptionBeforeNextDeath() {
         var round = new LustRestrictionState();
         round.died(VICTIM);

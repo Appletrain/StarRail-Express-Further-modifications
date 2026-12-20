@@ -105,6 +105,7 @@ public class ConfigManager implements ConfigQueryService, SceneConfigBridge {
         clientThreadIds.add(Thread.currentThread().threadId());
         ClientConfigSession s = new ClientConfigSession(localSnapshot, store);
         s.remote = true;
+        s.mirrorRevision = -1;
         s.baseRevision = -1;
         sharedClientSession = s;
     }
@@ -776,6 +777,16 @@ public class ConfigManager implements ConfigQueryService, SceneConfigBridge {
 
     public ModeMapVoteSettings getModeMapVoteSettings() {
         return repository().getModeMapVote();
+    }
+
+    /** Use the JOIN / save acknowledgement snapshot, never local settings or unsaved menu edits. */
+    public String getSyncedMapAuthor(String mapId) {
+        ClientConfigSession session = currentClientSession();
+        if (session == null || !session.remote || session.mirrorRevision < 0 || mapId == null || mapId.isBlank()) {
+            return "";
+        }
+        MapVoteEntry entry = session.mirror.getModeMapVote().maps.get(mapId);
+        return entry == null ? "" : entry.author;
     }
 
     public void setModeMapVoteSettings(ModeMapVoteSettings settings) {

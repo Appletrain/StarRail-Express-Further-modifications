@@ -1,14 +1,83 @@
 package com.habitrain.core.game.sre.mode;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class RepairModeManagerTest {
+    private static final String PENDING = "habitrain_repair_pending_restores.dat";
+
+    @Test
+    void unreadableStoreSurvivesShutdownAndDoesNotPoisonNextWorld(@TempDir Path world) throws Exception {
+        Path path = Files.createDirectories(world.resolve("data")).resolve(PENDING);
+        byte[] damaged = {1, 2, 3, 4};
+        Files.write(path, damaged);
+        try {
+            RepairModeManager.bindWorldStore(world, RegistryAccess.EMPTY);
+            assertFalse(RepairModeManager.savePendingRestores());
+            assertArrayEquals(damaged, Files.readAllBytes(path));
+            RepairModeManager.bindWorldStore(world.resolve("next"), RegistryAccess.EMPTY);
+            assertTrue(RepairModeManager.savePendingRestores());
+            assertArrayEquals(damaged, Files.readAllBytes(path));
+        } finally {
+            RepairModeManager.bindWorldStore(null, null);
+        }
+    }
+
+    @Test
+    void failedWriteRetriesWithSourceParticipationAndNoCreativeGrant(@TempDir Path world) throws Exception {
+        var player = UUID.randomUUID();
+        var participation = new RepairModeManager.DeferredParticipation(Level.NETHER, true);
+        var pending = new RepairModeManager.PendingRestoreRecord(GameType.CREATIVE, true, null, participation);
+        try {
+            RepairModeManager.bindWorldStore(world, RegistryAccess.EMPTY);
+            var obstruction = Files.createFile(world.resolve("data"));
+            RepairModeManager.putPendingRestoreForTest(player, pending);
+            assertFalse(RepairModeManager.savePendingRestores());
+            assertTrue(RepairModeManager.hasPendingRestoreForTest(player));
+            Files.delete(obstruction);
+            assertTrue(RepairModeManager.savePendingRestores());
+            RepairModeManager.bindWorldStore(world, RegistryAccess.EMPTY);
+            var actual = RepairModeManager.peekPendingRestoreForTest(player);
+            assertEquals(GameType.ADVENTURE, actual.priorGameType);
+            assertTrue(actual.needsCreativeRevoke);
+            assertEquals(participation, actual.withCreativeRevoked().participation);
+            assertFalse(actual.participation.restore(player, null));
+        } finally {
+            RepairModeManager.bindWorldStore(null, null);
+        }
+    }
+
+    @Test
+    void duplicateSnapshotCannotBeSilentlyResaved(@TempDir Path world) throws Exception {
+        var id = UUID.randomUUID();
+        var pending = new RepairModeManager.PendingRestoreRecord(GameType.ADVENTURE, true, null);
+        var root = RepairModeManager.writePendingMapTag(java.util.Map.of(id, pending), RegistryAccess.EMPTY);
+        var rows = root.getList("Entries", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        rows.add(rows.getCompound(0).copy());
+        Path path = Files.createDirectories(world.resolve("data")).resolve(PENDING);
+        net.minecraft.nbt.NbtIo.writeCompressed(root, path);
+        byte[] original = Files.readAllBytes(path);
+        try {
+            RepairModeManager.bindWorldStore(world, RegistryAccess.EMPTY);
+            assertFalse(RepairModeManager.hasPendingRestoreForTest(id));
+            assertFalse(RepairModeManager.savePendingRestores());
+            assertArrayEquals(original, Files.readAllBytes(path));
+        } finally {
+            RepairModeManager.bindWorldStore(null, null);
+        }
+    }
 
     // enter() needs a live ServerPlayer + ParticipationComponent; covered by fail-closed
     // branches in RepairModeManager.enter source, not mocked here.

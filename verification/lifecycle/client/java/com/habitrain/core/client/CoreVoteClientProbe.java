@@ -90,6 +90,7 @@ public final class CoreVoteClientProbe implements ClientModInitializer {
     private CompletableFuture<Void> serverCheck;
     private CompletableFuture<VoteResult> result;
     private int settlements;
+    private int completedWorlds;
     private Class<? extends ServerTaskInfoClasses.ServerTaskInfo> cancelAt;
     private boolean reachedReset;
 
@@ -146,6 +147,8 @@ public final class CoreVoteClientProbe implements ClientModInitializer {
             case VISUAL_START -> {
                 if (client.level == null || client.player == null || client.screen != null) return;
                 check(!ReplayVisualClient.recording(), "Stale replay session");
+                check(SREGameWorldComponent.KEY.get(client.level).getRoles().isEmpty(), "Old role mirror on join");
+                checkIdle();
                 submit(client, visual::start);
                 advance(Step.VISUAL_LEAVE);
             }
@@ -258,7 +261,18 @@ public final class CoreVoteClientProbe implements ClientModInitializer {
             case LEAVE -> {
                 client.level.disconnect();
                 client.disconnect(new TitleScreen());
-                finish(client, "PASS");
+                check(client.level == null && client.getConnection() == null && SRE.SERVER == null,
+                        "Connection survived world exit");
+                check(!ReplayVisualClient.recording() && !VoteLaunchSession.isActive()
+                        && !VoteLaunchOverlayState.isActive(), "Replay or vote mirror survived world exit");
+                check(settlements == 1, "Unexpected callback on disconnect");
+                SRE.LOGGER.info("Completed vote world {} with one settlement", ++completedWorlds);
+                if (completedWorlds < 2) {
+                    settlements = 0;
+                    attempt = Attempt.MISSING;
+                    result = null;
+                    advance(Step.OPEN);
+                } else finish(client, "PASS");
             }
         }
     }
@@ -295,6 +309,7 @@ public final class CoreVoteClientProbe implements ClientModInitializer {
     private void start(ServerLevel level, String map) {
         var roster = List.of(level.players().getFirst().getUUID());
         MapVoteLoadCoordinator.beginLoad(level, map, mode.identifier.toString());
+        check(ServerMatchContext.GATE.start(ServerMatchContext.dimension(level)), "Vote hand-off failed");
         ForcedReadyJoinGate.snapshot(roster);
         GameUtils.setForcedReadyPlayers(roster);
         mode.fail = attempt == Attempt.FAILURE;

@@ -64,11 +64,17 @@ public final class C2SReceiverRegistrar {
         ServerPlayNetworking.registerGlobalReceiver(AppleShopBuyPayload.TYPE, (payload, context) ->
                 runOnServer(context.server(), () -> {
                     ServerPlayer player = context.player();
+                    if (player == null || !C2SRateLimiter.tryAcquire(player.getUUID(), "apple_shop_buy", 100)) return;
+                    io.wifi.starrailexpress.cca.SREPlayerShopComponent.KEY.get(player).rejectLegacyOrder();
+                }));
+        ServerPlayNetworking.registerGlobalReceiver(AppleShopBuyPayload.Bound.TYPE, (payload, context) ->
+                runOnServer(context.server(), () -> {
+                    ServerPlayer player = context.player();
                     if (player == null || payload == null) return;
                     if (!C2SRateLimiter.tryAcquire(player.getUUID(), "apple_shop_buy", 100)) return;
                     var shop = com.habitrain.core.game.sre.role.shop.AppleShopComponent.KEY.get(player);
                     if (shop != null) {
-                        shop.buy(payload.index(), payload.revision(), payload.frame());
+                        shop.buy(payload.order(), payload.revision(), payload.frame());
                     }
                 }));
         com.habitrain.core.config.ShaderRuleRevalidation.init();

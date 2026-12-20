@@ -12,6 +12,47 @@ import static org.junit.jupiter.api.Assertions.*;
 class ConfigRepairRegressionTest {
     @TempDir Path directory;
 
+    @Test void boardingPassReadsOnlySyncedAuthorEvenWhileEditingOrChangingServers() {
+        var manager = new ConfigManager(new ConfigStore(directory.resolve("credit.json").toFile()));
+        manager.markClientConnected();
+        manager.applySyncFromJson("""
+                {"_habitrain_config_revision":1,"modeMapVote":{"maps":{
+                    "season/station":{"author":"设计组"},"harbor":{"author":"Harbor Crew"}
+                }}}
+                """);
+        manager.beginClientEditing();
+        manager.getModeMapVoteSettings().maps.get("season/station").author = "Draft";
+        assertEquals("设计组", manager.getSyncedMapAuthor("season/station"));
+        assertEquals("Harbor Crew", manager.getSyncedMapAuthor("harbor"));
+        assertEquals("", manager.getSyncedMapAuthor("unknown"));
+        manager.applySyncFromJson("""
+                {"_habitrain_config_revision":2,"modeMapVote":{"maps":{
+                    "season/station":{},"harbor":{"author":"Updated"}
+                }}}
+                """);
+        assertEquals("", manager.getSyncedMapAuthor("season/station"));
+        assertEquals("Updated", manager.getSyncedMapAuthor("harbor"));
+        manager.markClientConnected();
+        assertEquals("", manager.getSyncedMapAuthor("harbor"));
+    }
+
+    @Test void mapAuthorPatchChecksLimitsAndCanBeClearedWithoutErasingTheProfile() {
+        var before = JsonParser.parseString("""
+                {"modeMapVote":{"maps":{"station":{"profile":{"description":"station intro"}}}}}
+                """).getAsJsonObject();
+        var after = before.deepCopy();
+        var map = after.getAsJsonObject("modeMapVote").getAsJsonObject("maps").getAsJsonObject("station");
+        map.addProperty("author", "Station Crew");
+        var scope = ConfigUpdateScope.FULL_MOD_MENU;
+        var saved = ConfigPatch.apply(before, ConfigPatch.diff(before, after), scope, "");
+        assertEquals(after, saved);
+        assertEquals(before, ConfigPatch.apply(saved, ConfigPatch.diff(saved, before), scope, ""));
+        map.addProperty("author", "x".repeat(65));
+        assertThrows(IllegalArgumentException.class, () -> ConfigPatch.apply(before, ConfigPatch.diff(before, after), scope, ""));
+        map.addProperty("author", "A\nB");
+        assertThrows(IllegalArgumentException.class, () -> ConfigPatch.apply(before, ConfigPatch.diff(before, after), scope, ""));
+    }
+
     @Test void persistedRevisionRetriesOnlyFailedRefreshersWithoutRewriting() throws Exception {
         var calls = new java.util.ArrayList<ConfigManager.RuntimeModule>();
         Path file = directory.resolve("runtime.json");

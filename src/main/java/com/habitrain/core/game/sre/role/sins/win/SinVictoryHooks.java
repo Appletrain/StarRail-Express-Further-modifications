@@ -4,14 +4,13 @@ import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.game.sre.role.sins.SevenSins;
 import com.habitrain.core.game.sre.role.sins.component.GreedComponent;
 import io.wifi.starrailexpress.api.SRERole;
-import io.wifi.starrailexpress.cca.SREGameRoundEndComponent;
+import io.wifi.starrailexpress.game.GameUtils;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.event.AllowGameEnd;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import org.agmas.noellesroles.utils.RoleUtils;
 
-import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -117,10 +116,8 @@ public final class SinVictoryHooks {
     public static void triggerCustomSinWin(ServerLevel level, SRERole role, ServerPlayer winner) {
         if (level == null || role == null) return;
         try {
-            String path = role.getIdentifier().getPath();
-            RoleUtils.customWinnerWin(level, path, role.getColor());
-            HabiTrainCore.LOGGER.info("[SinVictoryHooks] customWinnerWin path={} color={} winner={}",
-                    path, role.getColor(), winner != null ? winner.getUUID() : null);
+            GameUtils.requestCustomEnd(level, role.identifier().toString(), role.getColor(),
+                    winner == null ? List.of() : List.of(winner.getUUID()), null);
         } catch (Throwable t) {
             HabiTrainCore.LOGGER.error("[SinVictoryHooks] triggerCustomSinWin failed for {}",
                     role.getIdentifier(), t);
@@ -161,19 +158,6 @@ public final class SinVictoryHooks {
      */
     public static void triggerSlothWin(ServerLevel level, ServerPlayer sloth) {
         if (level == null || sloth == null || SevenSins.SLOTH == null) return;
-        try {
-            SREGameRoundEndComponent roundEnd = SREGameRoundEndComponent.KEY.get(level);
-            if (roundEnd != null) {
-                if (roundEnd.CustomWinnerPlayers == null) {
-                    roundEnd.CustomWinnerPlayers = new ArrayList<>();
-                } else {
-                    roundEnd.CustomWinnerPlayers.clear();
-                }
-                roundEnd.CustomWinnerPlayers.add(sloth.getUUID());
-            }
-        } catch (Throwable t) {
-            HabiTrainCore.LOGGER.warn("[SinVictoryHooks] set CustomWinnerPlayers for sloth failed", t);
-        }
         triggerCustomSinWin(level, SevenSins.SLOTH, sloth);
     }
 
@@ -183,22 +167,6 @@ public final class SinVictoryHooks {
     public static void triggerGreedWin(ServerLevel level, ServerPlayer greed) {
         if (level == null) return;
         ServerPlayer winner = greed != null ? greed : findAliveGreedPlayer(level);
-        try {
-            SREGameRoundEndComponent roundEnd = SREGameRoundEndComponent.KEY.get(level);
-            if (roundEnd != null) {
-                if (roundEnd.CustomWinnerPlayers == null) {
-                    roundEnd.CustomWinnerPlayers = new ArrayList<>();
-                } else {
-                    roundEnd.CustomWinnerPlayers.clear();
-                }
-                if (winner != null) {
-                    roundEnd.CustomWinnerPlayers.add(winner.getUUID());
-                }
-            }
-        } catch (Throwable t) {
-            HabiTrainCore.LOGGER.warn("[SinVictoryHooks] set CustomWinnerPlayers for greed failed", t);
-        }
-
         if (SevenSins.GREED != null) {
             triggerCustomSinWin(level, SevenSins.GREED, winner);
         }

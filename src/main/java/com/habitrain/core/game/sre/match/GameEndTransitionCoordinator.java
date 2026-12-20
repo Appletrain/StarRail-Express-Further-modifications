@@ -55,6 +55,7 @@ public final class GameEndTransitionCoordinator {
                     roundEnd.CustomWinnerExtraRoleIds.clear();
                 }
                 roundEnd.CustomWinnerID = "";
+                roundEnd.explicitWinners = false;
                 roundEnd.CustomWinnerTitle = null;
                 roundEnd.CustomWinnerSubtitle = null;
                 roundEnd.CustomWinnerColor = 0;
@@ -250,7 +251,8 @@ public final class GameEndTransitionCoordinator {
         }
         boolean custom = winStatus == GameUtils.WinStatus.CUSTOM;
         boolean component = winStatus == GameUtils.WinStatus.CUSTOM_COMPONENT;
-        String customWinnerId = custom && roundEnd != null && roundEnd.CustomWinnerID != null && !roundEnd.CustomWinnerID.isBlank() ? roundEnd.CustomWinnerID : "";
+        String customWinnerId = (custom || component) && roundEnd != null
+                ? GameUtils.canonicalWinner(roundEnd.CustomWinnerID) : "";
         int customWinnerColor = (custom || component) && roundEnd != null ? roundEnd.CustomWinnerColor : 0;
         String customTitleJson = "";
         if (component && roundEnd != null && roundEnd.CustomWinnerTitle != null) {

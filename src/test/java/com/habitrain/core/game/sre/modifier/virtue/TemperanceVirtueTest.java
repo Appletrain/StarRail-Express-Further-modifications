@@ -24,6 +24,19 @@ class TemperanceVirtueTest {
     }
 
     @Test
+    void sameItemSamePriceOffersAndRoleChangesDoNotShareDecay() {
+        UUID buyer = UUID.randomUUID();
+        ResourceLocation role = ResourceLocation.parse("example:watch");
+        String first = TemperanceVirtue.offerKey(role, "refresh");
+        String second = TemperanceVirtue.offerKey(role, "extend");
+        String other = TemperanceVirtue.offerKey(ResourceLocation.parse("other:watch"), "refresh");
+        TemperancePurchaseState.recordPurchase(buyer, first, 100);
+        assertEquals(90, TemperanceVirtue.computeTemperedBase(100, TemperancePurchaseState.getLastPrice(buyer, first)));
+        assertEquals(100, TemperanceVirtue.computeTemperedBase(100, TemperancePurchaseState.getLastPrice(buyer, second)));
+        assertEquals(100, TemperanceVirtue.computeTemperedBase(100, TemperancePurchaseState.getLastPrice(buyer, other)));
+    }
+
+    @Test
     void firstBuyRecordsCapturedPreOnBuyTemperedBaseAndDecaysAccuratelyAcrossConsecutiveBuys() {
         UUID player = UUID.randomUUID();
         ResourceLocation knifeId = ResourceLocation.parse("starrailexpress:knife");

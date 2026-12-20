@@ -189,7 +189,7 @@ public final class DroneOperatorService {
                 HabiRoleItems.reclaimDroneItems(player);
             }
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> clearPlayer(handler.player));
+        com.habitrain.core.internal.ServerDisconnect.round((handler, server) -> clearPlayer(handler.player));
         ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, from, to) -> clearPlayer(player));
         com.habitrain.core.game.sre.match.MatchEventBridge.CLEANUP.register((level, published) -> onGameEnd(level));
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {

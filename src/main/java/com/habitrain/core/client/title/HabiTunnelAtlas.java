@@ -1511,7 +1511,7 @@ public final class HabiTunnelAtlas {
         g.scale(scale, scale);
         painter.accept(g);
         g.dispose();
-        return HabiKineticAtlas.CpuImage.fromBufferedImage(img, false);
+        return HabiKineticAtlas.CpuImage.takeArgb(img);
     }
 
     private HabiKineticAtlas.StaticGlTexture uploadOwnedCpu(HabiKineticAtlas.CpuImage cpu) {

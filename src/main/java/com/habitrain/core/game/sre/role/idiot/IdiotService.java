@@ -78,7 +78,7 @@ public final class IdiotService {
                 }
             }
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> clearPlayer(handler.player));
+        com.habitrain.core.internal.ServerDisconnect.round((handler, server) -> clearPlayer(handler.player));
         ServerLifecycleEvents.SERVER_STOPPING.register(IdiotService::reset);
     }
 

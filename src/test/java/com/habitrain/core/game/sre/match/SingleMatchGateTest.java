@@ -4,6 +4,30 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SingleMatchGateTest {
+    @Test void lateOrUnclaimedConfirmationCannotAdoptAnotherRequest() {
+        var gate = new SingleMatchGate();
+        var first = java.util.UUID.randomUUID();
+        var second = java.util.UUID.randomUUID();
+        assertTrue(gate.vote("a"));
+        assertFalse(gate.reserveNative("a", first, false));
+        assertTrue(gate.load("a"));
+        assertFalse(gate.reserveNative("a", first, true));
+        assertTrue(gate.start("a"));
+        assertTrue(gate.reserveNative("a", first, false));
+        assertFalse(gate.reserveNative("a", second, true));
+        assertFalse(gate.reserveNative("b", first, true));
+        assertTrue(gate.reserveNative("a", first, true));
+        assertFalse(gate.reserveNative("a", first, true));
+        assertNull(gate.resolveNative("a", second));
+        var reservation = gate.resolveNative("a", first);
+        assertEquals(gate.snapshot(), reservation);
+        assertNull(gate.resolveNative("a", first));
+        gate.release(reservation);
+        assertTrue(gate.reserveNative("a", second, true));
+        assertNull(gate.resolveNative("a", first));
+        gate.release(reservation);
+        assertEquals(gate.snapshot(), gate.resolveNative("a", second));
+    }
     @Test void publicIdentitySurvivesHandoffsButNeverLobbyOrRestart() {
         var gate = new SingleMatchGate();
         assertTrue(gate.snapshot().round("a").isEmpty());

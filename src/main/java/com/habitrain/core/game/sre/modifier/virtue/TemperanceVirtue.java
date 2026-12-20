@@ -4,6 +4,7 @@ import com.habitrain.core.HabiTrainCore;
 import com.habitrain.core.game.sre.modifier.HabiModifiers;
 import com.habitrain.core.network.TemperanceStateSyncPayload;
 import io.wifi.starrailexpress.cca.DynamicShopComponent;
+import io.wifi.starrailexpress.cca.SREGameWorldComponent;
 import io.wifi.starrailexpress.event.OnGameEnd;
 import io.wifi.starrailexpress.event.OnGameStarted;
 import io.wifi.starrailexpress.util.ShopEntry;
@@ -86,6 +87,17 @@ public final class TemperanceVirtue {
         return entryKeyOf(id, entry.price(), entry.type(), entry.currency(), entry.weight());
     }
 
+    public static String entryKeyOf(Player player, ShopEntry entry) {
+        if (player == null || entry == null || entry.offerId() == null) return entryKeyOf(entry);
+        var game = SREGameWorldComponent.KEY.getNullable(player.level());
+        var role = game == null ? null : game.getRole(player);
+        return role == null ? entryKeyOf(entry) : offerKey(role.identifier(), entry.offerId());
+    }
+
+    static String offerKey(ResourceLocation role, String offerId) {
+        return "offer|" + role + "|" + offerId;
+    }
+
     public static String entryKeyOf(ResourceLocation id, int price, Object type, Object currency, double weight) {
         if (id == null) return null;
         return id + "|" + price + "|" + type + "|" + currency + "|" + weight;
@@ -119,7 +131,7 @@ public final class TemperanceVirtue {
 
     public static int temperanceQuote(Player player, ShopEntry entry) {
         if (entry == null) return 0;
-        return temperanceQuote(player, entryKeyOf(entry), entry.price());
+        return temperanceQuote(player, entryKeyOf(player, entry), entry.price());
     }
 
     /**
@@ -136,7 +148,7 @@ public final class TemperanceVirtue {
     public static int effectiveBuyPrice(Player player, ShopEntry entry, int basePrice) {
         if (entry == null) return 0;
         ResourceLocation id = itemIdOf(entry);
-        int tempered = temperanceQuote(player, entryKeyOf(entry), basePrice);
+        int tempered = temperanceQuote(player, entryKeyOf(player, entry), basePrice);
         try {
             DynamicShopComponent dyn = DynamicShopComponent.KEY.get(player);
             if (dyn != null && id != null) {
@@ -152,9 +164,13 @@ public final class TemperanceVirtue {
      * BEFORE {@code entry.onBuy(player)} ran, then sync entry-level state to the client.
      */
     public static void onSuccessfulBuyWithTemperedBase(Player player, ShopEntry entry, int capturedTemperedBase) {
+        onSuccessfulBuyWithTemperedBase(player, entry, capturedTemperedBase, entryKeyOf(player, entry));
+    }
+
+    public static void onSuccessfulBuyWithTemperedBase(Player player, ShopEntry entry, int capturedTemperedBase,
+                                                       String entryKey) {
         if (player == null || entry == null || !hasTemperance(player)) return;
         ResourceLocation id = itemIdOf(entry);
-        String entryKey = entryKeyOf(entry);
         if (id == null || entryKey == null) return;
         int recorded = capturedTemperedBase >= 0
                 ? capturedTemperedBase

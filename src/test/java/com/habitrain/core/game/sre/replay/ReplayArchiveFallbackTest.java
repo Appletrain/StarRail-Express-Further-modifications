@@ -249,6 +249,13 @@ class ReplayArchiveFallbackTest {
         assertArrayEquals(voice, latest.voice());
     }
 
+    @Test void firstSettlementAfterRestoreCanReplaceAnArchiveFromALaterWorldTick() {
+        assertTrue(ReplayBoardService.acceptsAnchor(1_444, true, 900));
+        assertFalse(ReplayBoardService.acceptsAnchor(1_444, false, 900));
+        assertTrue(ReplayBoardService.acceptsAnchor(900, false, 900));
+        assertTrue(ReplayBoardService.acceptsAnchor(900, false, 901));
+    }
+
     @Test void encodeArchivePacketProducesValidPacketWithManifest() {
         UUID round = UUID.randomUUID();
         UUID participant = UUID.randomUUID();

@@ -180,7 +180,7 @@ public abstract class SREGameModeBase extends AbstractGameMode {
     }
 
     /**
-     * 检查是否有 SRE 对局处于 STARTING / ACTIVE / STOPPING。
+     * 检查是否有 SRE 对局处于 STARTING / INITIATING / ACTIVE / STOPPING。
      * STARTING 阶段 isRunning()=false，但已不应对新玩家拉进大厅群。
      */
     public static boolean isAnySreGameStartingOrRunning(MinecraftServer server) {
@@ -190,6 +190,7 @@ public abstract class SREGameModeBase extends AbstractGameMode {
                 if (gameWorld == null) continue;
                 var status = gameWorld.getGameStatus();
                 if (status == SREGameWorldComponent.GameStatus.STARTING
+                        || status == SREGameWorldComponent.GameStatus.INITIATING
                         || status == SREGameWorldComponent.GameStatus.ACTIVE
                         || status == SREGameWorldComponent.GameStatus.STOPPING) {
                     return true;

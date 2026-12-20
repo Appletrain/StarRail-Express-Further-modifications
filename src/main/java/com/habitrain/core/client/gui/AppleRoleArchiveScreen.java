@@ -436,6 +436,9 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
     // 右栏（内廓真裁切棉浆档案长卷 + 名字与阵营下方的章节跳转标签栏）
     private int heroW, heroTopH, tagBarLocalY, tagBarH;
+    private int idX, idY, idW, idH;
+    private @Nullable SRERole displayedIdRole;
+    private long copiedIdUntil;
     private List<TagChipRect> tagChipRects = List.of();
     private int contentX, contentY, contentW, contentH, detailSbX;
 
@@ -817,7 +820,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         searchBox = new EditBox(this.font, searchX + 14, searchY + (searchH - 8) / 2,
                 Math.max(20, searchW - 26), 10, Component.translatable("screen.noellesroles.search.placeholder"));
         searchBox.setBordered(false);
-        searchBox.setMaxLength(64);
+        searchBox.setMaxLength(256);
         searchBox.setHint(Component.translatable("screen.noellesroles.search.placeholder").withStyle(ChatFormatting.GRAY));
         searchBox.setTextColor(DecoArt.INK_BRIGHT);
         searchBox.setValue(existing);
@@ -892,8 +895,6 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private void onSearchChanged(String text) {
         catalog.setSearchQuery(text);
         applyListChange(true);
-        boolean emptySearch = catalog.filteredEntries().isEmpty() && !catalog.searchQuery().isEmpty();
-        searchBox.setTextColor(emptySearch ? 0xFFFF9A8E : DecoArt.INK_BRIGHT);
     }
 
     private void resetAllFilters() {
@@ -917,10 +918,17 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         recomputeCategoryScrollBounds();
         recomputeListScrollBounds();
         listChangedAtMs = Util.getMillis();
-        if (selectedEntry != null && !catalog.filteredEntries().contains(selectedEntry)) {
+        Object first = catalog.filteredEntries().isEmpty() ? null : catalog.filteredEntries().getFirst();
+        if (searchBox != null) {
+            searchBox.setTextColor(first == null && !catalog.searchQuery().isEmpty() ? 0xFFFF9A8E : DecoArt.INK_BRIGHT);
+        }
+        if (first instanceof SRERole role && RoleArchiveCatalog.identifierRank(catalog.searchQuery(), role.identifier()) < 2) {
+            selectEntry(first, false, false);
+            // The same role can remain selected after searching while another chapter is scrolled into view.
+            if (detailTargetScroll > 0.0f || detailScroll > 0.0f) jumpToSection(0, false);
+        } else if (selectedEntry != null && !catalog.filteredEntries().contains(selectedEntry)) {
             catalog.clearHistory();
-            Object fallback = catalog.filteredEntries().isEmpty() ? null : catalog.filteredEntries().getFirst();
-            selectEntry(fallback, false, false);
+            selectEntry(first, false, false);
         } else if (selectedEntry == null && !catalog.filteredEntries().isEmpty()) {
             selectEntry(catalog.filteredEntries().getFirst(), false, false);
         }
@@ -1072,6 +1080,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         }
 
         selectedEntry = normalized;
+        copiedIdUntil = 0L;
         displayedDetailEntry = normalized;
         selectedAtMs = now;
         edgeFx.onEntryChanged(normalized, now);
@@ -1384,6 +1393,28 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
     private void renderScreenTooltips(GuiGraphics g, int screenMx, int screenMy, int liftY) {
         if (backdrop.lamp().hitTest(screenMx, screenMy, this.width, this.height)) {
+            return;
+        }
+        int x = Math.round(screenMx + cameraPanX);
+        int y = screenMy - liftY;
+        if (hitRoleId(x, y)) {
+            Component tip = Component.literal(displayedIdRole.identifier().toString()).append("\n")
+                    .append(Component.translatable(Util.getMillis() < copiedIdUntil
+                            ? "screen.habitrain_core.role_archive.copied"
+                            : "screen.habitrain_core.role_archive.copy_id").withStyle(ChatFormatting.GRAY));
+            g.renderTooltip(font, font.split(tip, Math.max(72, width / 2 - 24)), screenMx, screenMy);
+            return;
+        }
+        if (hitSearchAll(x, y)) {
+            Component tip = Component.translatable("screen.habitrain_core.role_archive.filtered_hint");
+            g.renderTooltip(font, font.split(tip, Math.max(72, width / 2 - 24)), screenMx, screenMy);
+            return;
+        }
+        int ticket = rosterTicketAt(x, y);
+        if (ticket >= 0 && catalog.filteredEntries().get(ticket) instanceof SRERole role
+                && role.identifier() != null && RoleArchiveCatalog.visible(role)) {
+            g.renderTooltip(font, font.split(Component.literal(role.identifier().toString()),
+                    Math.max(72, width / 2 - 24)), screenMx, screenMy);
             return;
         }
         if (hoveredBookmarkIdx >= 0 && hoveredBookmarkIdx < detailTabs.size()) {
@@ -1776,10 +1807,18 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 ? Component.translatable("screen.habitrain_core.role_archive.col_roster")
                 : Component.translatable(catalog.currentCategory().labelKey());
         int headMaxW = Math.max(18, badgeX - 4 - (rosterX + pad + 2));
-        DecoArt.text(g, this.font, TicketArt.fit(this.font, rosterHeading, headMaxW),
-                rosterX + pad + 2, headTextY, DecoArt.a(ruleHi, alpha), false);
-        DecoArt.text(g, this.font, countLabel, badgeX + 4, headTextY,
-                DecoArt.a(DecoArt.mix(DecoArt.INK_SOFT, 0xFF8AA4C6, dark * 0.75f), (0.92f - 0.16f * dark) * alpha), false);
+        if (catalog.hasExcludedRoleMatches()) {
+            int buttonW = rosterW - pad * 2;
+            Component label = Component.translatable("screen.habitrain_core.role_archive.search_all");
+            DecoArt.drawBrassPlateButton(g, font, rosterX + pad, panelY + pad, buttonW, colHeadH,
+                    TicketArt.fit(font, label, buttonW - 8), hitSearchAll(mx, my) ? 1.0f : 0.0f,
+                    DecoArt.BRASS_BRIGHT, alpha, false);
+        } else {
+            DecoArt.text(g, this.font, TicketArt.fit(this.font, rosterHeading, headMaxW),
+                    rosterX + pad + 2, headTextY, DecoArt.a(ruleHi, alpha), false);
+            DecoArt.text(g, this.font, countLabel, badgeX + 4, headTextY,
+                    DecoArt.a(DecoArt.mix(DecoArt.INK_SOFT, 0xFF8AA4C6, dark * 0.75f), (0.92f - 0.16f * dark) * alpha), false);
+        }
 
         List<Object> entries = catalog.filteredEntries();
         int stride = Math.max(1, cardH + cardGap);
@@ -1838,7 +1877,8 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                     g.pose().mulPose(Axis.ZP.rotationDegrees(angle));
                     g.pose().translate(-x - w * 0.5f, -drawY - cardH * 0.5f, 0.0f);
                     DecoArt.drawRosterTicket(g, this.font, entry, s, x, drawY,
-                            w, cardH, selAnim, hv, 0.0f, alpha * in, lightweight, true);
+                            w, cardH, selAnim, hv, 0.0f, alpha * in, lightweight, true,
+                            entry instanceof SRERole && !catalog.searchQuery().isEmpty());
                 } finally {
                     g.pose().popPose();
                 }
@@ -2069,6 +2109,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
     private void renderDetailColumn(GuiGraphics g, int mx, int my, long now, float dt,
                                     float alpha, float rawSwitch01, float clampCycle01) {
+        displayedIdRole = null;
         if (alpha <= 0.01f) return;
         Object detailTarget = selectedEntry != null ? selectedEntry : displayedDetailEntry;
 
@@ -2418,18 +2459,30 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         float titleRightBound = wantStatusStamp && stampEnv != null
                 ? Math.max(tx + 36.0f, statusCx - stampEnv[0] * 0.5f - 5.0f)
                 : Math.max(tx + 44.0f, postLeftEdge - 5.0f);
-        float codeRightBound = Math.max(titleRightBound, postLeftEdge - 5.0f);
+        float codeRightBound = target instanceof SRERole
+                ? titleRightBound : Math.max(titleRightBound, postLeftEdge - 5.0f);
 
         // Tier 1: 档案序列号与注册 ID 眉题
         String id = RoleArchiveCatalog.safeIdentifierString(target);
-        String serialLine = "DOSSIER " + RoleArchiveCatalog.serialCode(id)
-                + "  \u00B7  " + RoleArchiveCatalog.factionEnglishCode(target)
-                + (compact ? "" : "  \u00B7  " + id);
+        Component serialLine = target instanceof SRERole
+                ? Component.literal("ID · " + id)
+                : DecoArt.oswald("DOSSIER " + RoleArchiveCatalog.serialCode(id)
+                        + "  \u00B7  " + RoleArchiveCatalog.factionEnglishCode(target)
+                        + (compact ? "" : "  \u00B7  " + id));
         float codeScale = DecoArt.oswaldScale(0.65f);
-        Component codeComp = TicketArt.fit(this.font, DecoArt.oswald(serialLine),
+        Component codeComp = TicketArt.fit(this.font, serialLine,
                 Math.max(24.0f, (codeRightBound - tx) / codeScale));
-        DecoArt.scaled(g, this.font, codeComp, tx, hy + (compact ? 1.5f : 2.5f), codeScale,
-                DecoArt.a(DecoArt.paperInkMuted(), 0.92f * alpha), false);
+        float codeY = hy + (compact ? 1.5f : 2.5f);
+        if (bindInteractiveChips && target instanceof SRERole role && role.identifier() != null) {
+            displayedIdRole = role;
+            idX = Math.round(tx);
+            idY = Math.round(codeY) - 1;
+            idW = Math.round(font.width(codeComp) * codeScale);
+            idH = Math.round(font.lineHeight * codeScale) + 2;
+        }
+        boolean hoverId = bindInteractiveChips && hitRoleId(mx, my);
+        DecoArt.scaled(g, this.font, codeComp, tx, codeY, codeScale,
+                DecoArt.a(hoverId ? DecoArt.paperInkTitle() : DecoArt.paperInkMuted(), 0.92f * alpha), false);
 
         // Tier 2: 醒目角色主标题
         Component rawName = RoleUtils.getRoleOrModifierOrItemName(target);
@@ -2579,6 +2632,17 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
     // ==================== 交互输入 ====================
 
+    private boolean hitRoleId(int x, int y) {
+        return displayedIdRole != null && displayedIdRole == selectedEntry
+                && inRect(x, y, contentX, contentY, contentW, contentH) && inRect(x, y, idX, idY, idW, idH)
+                && RoleArchiveCatalog.visible(displayedIdRole);
+    }
+
+    private boolean hitSearchAll(int x, int y) {
+        return catalog.hasExcludedRoleMatches()
+                && inRect(x, y, rosterX + pad, panelY + pad, rosterW - pad * 2, colHeadH);
+    }
+
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
         if (closingAtMs >= 0L) return true;
@@ -2617,6 +2681,20 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         int x = (int) Math.round(worldMx);
         int y = sy;
         boolean leftColumnOpen = cameraPanX < Math.max(24.0f, detailStagePanX * 0.55f);
+
+        if (hitRoleId(x, y)) {
+            minecraft.keyboardHandler.setClipboard(displayedIdRole.identifier().toString());
+            copiedIdUntil = Util.getMillis() + 1500L;
+            ArchiveSounds.apply();
+            return true;
+        }
+        if (hitSearchAll(x, y)) {
+            catalog.clearSearchScope();
+            applyListChange(true);
+            scrollCategoryIntoView(false);
+            ArchiveSounds.apply();
+            return true;
+        }
 
         // 职业列表底部的唯一搜索框（在所有机位下均可直接点击输入与清空）
         if (!catalog.searchQuery().isEmpty() && inRect(x, y, clearX, clearY, clearSize, clearSize)) {

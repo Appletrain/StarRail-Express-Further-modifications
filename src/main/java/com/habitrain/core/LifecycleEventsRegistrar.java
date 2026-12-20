@@ -54,8 +54,9 @@ public final class LifecycleEventsRegistrar {
      */
     private static final java.util.Map<java.util.UUID, TrackedView> LAST_VIEW =
             new java.util.concurrent.ConcurrentHashMap<>();
-    private static final java.util.Set<java.util.UUID> PENDING_ROLE_STATE =
-            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    // Keep the recipient identity until the end of this tick. A reconnect can reuse a UUID.
+    private static final java.util.concurrent.ConcurrentMap<java.util.UUID, ServerPlayer> PENDING_ROLE_STATE =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     /** A player's observation identity: camera entity + dimension. */
     private record TrackedView(java.util.UUID camera, net.minecraft.resources.ResourceKey<Level> dimension) {}
@@ -182,7 +183,6 @@ public final class LifecycleEventsRegistrar {
             if (roleCfg.lastSaveError() != null) roleCfg.save();
         });
         cleanup.run("config server reference", () -> ConfigManager.getInstance().setServer(null));
-        cleanup.run("starting game flag", () -> io.wifi.starrailexpress.game.GameUtils.isStartingGame = false);
         cleanup.run("world cleanup enumeration", () -> {
             for (ServerLevel level : server.getAllLevels()) {
                 cleanup.run("mode " + level.dimension().location(), () -> {
@@ -317,13 +317,10 @@ public final class LifecycleEventsRegistrar {
                 } else {
                     com.habitrain.core.network.RoleManifestPayload.sendTo(player);
                 }
-                // 角色状态 v3 全量同步（audit P0-2）：在 manifest/snapshot 之后推送
-                // 该玩家有权接收的所有当前 slot（OWNER/OWNER_AND_TRACKING/ALL，
-                // NONE/SERVER_ONLY 由 syncService 过滤），否则迟加入/重连玩家只能
-                // 等到下一次状态变化才看到正确值。
-                ((com.habitrain.core.role.state.RoleStateServiceImpl)
-                        com.habitrain.core.api.role.v3.state.RoleStateApi.instance())
-                        .sendCurrentStateTo(player.getUUID());
+                // Fabric JOIN precedes PlayerList's UUID index. The role-state sender looks
+                // recipients up in that index, so sending here silently drops the snapshot.
+                // Resolve permissions only after login, including any changes in this tick.
+                PENDING_ROLE_STATE.put(player.getUUID(), player);
             } catch (Exception e) {
                 LOGGER.debug("Role manifest/snapshot/state send on JOIN skipped", e);
             }
@@ -396,17 +393,19 @@ public final class LifecycleEventsRegistrar {
         // 维度变化已由 AFTER_PLAYER_CHANGE_WORLD 处理。PENDING_ROLE_STATE +
         // EntityTrackingEvents 负责旁观者 tracking 边沿。
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (!PENDING_ROLE_STATE.isEmpty()) {
+                for (var entry : java.util.Map.copyOf(PENDING_ROLE_STATE).entrySet()) {
+                    var id = entry.getKey();
+                    var expected = entry.getValue();
+                    if (PENDING_ROLE_STATE.remove(id, expected) && server.getPlayerList().getPlayer(id) == expected
+                            && expected.connection != null && expected.connection.isAcceptingMessages()) {
+                        sendCurrentRoleState(expected);
+                    }
+                }
+            }
             try {
                 com.habitrain.core.scene.server.SceneCaptureService.getInstance().tick(server);
                 com.habitrain.core.scene.server.SceneStagingService.getInstance().tick(server);
-                // CORE-09：先快照再移除，避免 clear() 丢弃并发写入的待同步 UUID
-                if (!PENDING_ROLE_STATE.isEmpty()) {
-                    java.util.List<java.util.UUID> batch = new java.util.ArrayList<>(PENDING_ROLE_STATE);
-                    PENDING_ROLE_STATE.removeAll(batch);
-                    for (java.util.UUID pendingId : batch) {
-                        sendCurrentRoleStateUuid(pendingId);
-                    }
-                }
                 for (net.minecraft.server.level.ServerPlayer p : server.getPlayerList().getPlayers()) {
                     java.util.UUID id = p.getUUID();
                     net.minecraft.resources.ResourceKey<Level> dim = p.level() == null ? null : p.level().dimension();
@@ -439,34 +438,29 @@ public final class LifecycleEventsRegistrar {
         EntityTrackingEvents.START_TRACKING.register((trackedEntity, observer) -> {
             if (trackedEntity instanceof net.minecraft.world.entity.player.Player
                     && observer != null && observer.isSpectator()) {
-                PENDING_ROLE_STATE.add(observer.getUUID());
+                PENDING_ROLE_STATE.putIfAbsent(observer.getUUID(), observer);
             }
         });
         EntityTrackingEvents.STOP_TRACKING.register((trackedEntity, observer) -> {
             if (trackedEntity instanceof net.minecraft.world.entity.player.Player
                     && observer != null && observer.isSpectator()) {
-                PENDING_ROLE_STATE.add(observer.getUUID());
+                PENDING_ROLE_STATE.putIfAbsent(observer.getUUID(), observer);
             }
         });
         // 玩家断线：通知激活的 GameMode 处理。
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+        com.habitrain.core.internal.ServerDisconnect.round((handler, server) -> {
             ServerPlayer player = handler.getPlayer();
             if (player == null) return;
             LifecycleCleanup cleanup = new LifecycleCleanup("player disconnect " + player.getUUID());
             cleanup.run("sloth sleeping", () -> com.habitrain.core.game.sre.role.sins.component.SlothComponent.onPlayerDisconnect(player.getUUID()));
             cleanup.run("mode callback", () -> GameModeRegistry.resolveActiveForPlayer(player)
                     .ifPresent(mode -> mode.onPlayerLeave(player)));
-            cleanup.run("voice pending", () -> SREGameModeBase.removePendingVoiceJoin(player.getUUID()));
             cleanup.run("effects", () -> EffectOwnershipTracker.clearPlayer(player.getUUID()));
             cleanup.run("slowness", () -> SlownessReapplyManager.unregisterAllLevels(player.getUUID()));
-            cleanup.run("repair mode", () -> RepairModeManager.onPlayerDisconnect(player.getUUID(), server));
             cleanup.run("vote", () -> {
                 ServerLevel voteLevel = OptionVoteManager.resolveActiveVoteLevel(player);
                 if (voteLevel != null) OptionVoteManager.onVoterDisconnected(voteLevel, player.getUUID());
             });
-            cleanup.run("role force queue", () -> com.habitrain.core.api.role.v3.RoleForceApi.instance().clear(player.getUUID()));
-            cleanup.run("role actions", () -> ((com.habitrain.core.role.action.RoleActionServiceImpl)
-                    com.habitrain.core.api.role.v3.action.RoleActionApi.instance()).onPlayerDisconnect(player.getUUID()));
             cleanup.run("role capabilities", () -> {
                 com.habitrain.core.role.capability.ServerVoicePermissions.remove(player.getUUID());
                 if (com.habitrain.core.api.role.v3.capability.RoleCapabilityApi.instance()
@@ -474,8 +468,21 @@ public final class LifecycleEventsRegistrar {
                     caps.onPlayerDisconnect(player.getUUID());
                 }
             });
+            cleanup.report(LOGGER);
+        });
+        com.habitrain.core.internal.ServerDisconnect.connection((handler, server) -> {
+            ServerPlayer player = handler.getPlayer();
+            LifecycleCleanup cleanup = new LifecycleCleanup("connection cleanup " + player.getUUID());
+            cleanup.run("repair mode", () -> RepairModeManager.onPlayerDisconnect(player.getUUID(), server));
+            cleanup.run("role actions", () -> ((com.habitrain.core.role.action.RoleActionServiceImpl)
+                    com.habitrain.core.api.role.v3.action.RoleActionApi.instance()).onPlayerDisconnect(player.getUUID()));
+            cleanup.run("voice pending", () -> SREGameModeBase.removePendingVoiceJoin(player.getUUID()));
+            cleanup.run("role force queue", () -> com.habitrain.core.api.role.v3.RoleForceApi.instance().clear(player.getUUID()));
             cleanup.run("handshake", () -> com.habitrain.core.role.config.RoleHandshakeGate.INSTANCE.clear(player.getUUID()));
-            cleanup.run("role view", () -> { LAST_VIEW.remove(player.getUUID()); PENDING_ROLE_STATE.remove(player.getUUID()); });
+            cleanup.run("role view", () -> {
+                LAST_VIEW.remove(player.getUUID());
+                PENDING_ROLE_STATE.remove(player.getUUID(), player);
+            });
             cleanup.run("rate windows", () -> com.habitrain.core.network.C2SRateLimiter.clear(player.getUUID()));
             cleanup.run("config requests", () -> com.habitrain.core.C2SReceiverRegistrar.clearConfigUpdateHistory(player.getUUID()));
             cleanup.run("shader report", () -> com.habitrain.core.config.ShaderRuleRevalidation.clearPlayer(player.getUUID()));
@@ -557,23 +564,20 @@ public final class LifecycleEventsRegistrar {
         if (observer == null) {
             return;
         }
-        sendCurrentRoleStateUuid(observer.getUUID());
-    }
-
-    private static void sendCurrentRoleStateUuid(java.util.UUID playerId) {
-        if (playerId == null) {
-            return;
-        }
         try {
-            var server = com.habitrain.core.role.state.RuntimeRoleServer.INSTANCE.server();
-            var observer = server == null ? null : server.getPlayerList().getPlayer(playerId);
-            if (observer != null) org.agmas.harpymodloader.component.WorldModifierComponent.KEY.syncWith(observer, (org.ladysnake.cca.api.v3.component.ComponentProvider) (Object) observer.level());
-            ((com.habitrain.core.role.state.RoleStateServiceImpl)
-                    com.habitrain.core.api.role.v3.state.RoleStateApi.instance())
-                    .sendCurrentStateTo(playerId);
+            org.agmas.harpymodloader.component.WorldModifierComponent.KEY.syncWith(observer,
+                    (org.ladysnake.cca.api.v3.component.ComponentProvider) (Object) observer.level());
         } catch (Throwable t) {
             com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
-            LOGGER.debug("role-state tracking resync skipped", t);
+            LOGGER.warn("Modifier view resync failed for {}", observer.getUUID(), t);
+        }
+        try {
+            ((com.habitrain.core.role.state.RoleStateServiceImpl)
+                    com.habitrain.core.api.role.v3.state.RoleStateApi.instance())
+                    .sendCurrentStateTo(observer.getUUID());
+        } catch (Throwable t) {
+            com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
+            LOGGER.warn("Role-state resync failed for {}", observer.getUUID(), t);
         }
     }
 }

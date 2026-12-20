@@ -143,7 +143,13 @@ public final class SREModeStartAdapter {
         }
         boolean accepted = false;
         try {
-            if (fromVote) forceReadyParticipants(level);
+            if (fromVote) {
+                var gate = ServerMatchContext.GATE;
+                if (!gate.start(ServerMatchContext.dimension(level))) {
+                    throw new IllegalStateException("Vote no longer owns this start");
+                }
+                forceReadyParticipants(level);
+            }
             GameUtils.startGame(level, nativeMode, GameConstants.getInTicks(nativeMode.defaultStartTime, 0));
             accepted = isSreGameStarted(level);
             if (!accepted) throw new IllegalStateException("SRE did not accept start for " + nativeMode.identifier);

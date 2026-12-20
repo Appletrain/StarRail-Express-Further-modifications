@@ -18,7 +18,7 @@ public final class NetworkRegistrar {
         TaskConfigPayload.register(); count++;
         ActiveTaskPayload.register(); count++;
         ConfigUpdatePayload.register(); count++;
-        AppleShopBuyPayload.register(); count++;
+        AppleShopBuyPayload.register(); count += 2;
         TemperanceStateSyncPayload.register(); count++;
         ConfigResultPayload.register(); count++;
         ShaderReportRequestPayload.register(); count++;

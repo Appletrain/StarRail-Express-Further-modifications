@@ -31,16 +31,19 @@ public final class MapVoteProfileScreen extends Screen {
     private final String originalPreviewPath;
 
     private String draftDisplayName;
+    private String draftAuthor;
     private String draftDescription;
     private String draftTags;
     private String draftMinPlayers;
     private String draftMaxPlayers;
     private boolean profileOverride;
+    private boolean profileContentEdited;
     private MapVotePreviewFilePicker.PreparedPreview pendingPreview;
     private Component uploadStatus = Component.empty();
     private boolean showingInheritedStatus;
 
     private EditBox displayNameField;
+    private EditBox authorField;
     private EditBox descriptionField;
     private EditBox tagsField;
     private EditBox minPlayersField;
@@ -72,6 +75,7 @@ public final class MapVoteProfileScreen extends Screen {
         MapVoteEntry entry = settings().maps.get(this.mapId);
         this.draftDisplayName = entry != null && entry.displayName != null
                 ? entry.displayName : "";
+        this.draftAuthor = entry == null ? "" : entry.author;
         this.draftMinPlayers = String.valueOf(entry != null ? Math.max(0, entry.minPlayers) : 0);
         this.draftMaxPlayers = String.valueOf(entry != null ? Math.max(0, entry.maxPlayers) : 0);
         this.profileOverride = entry != null && entry.profile != null;
@@ -127,6 +131,7 @@ public final class MapVoteProfileScreen extends Screen {
 
         displayNameField = editBox("config.habitrain_core.map_profile.display_name", 64, draftDisplayName);
         displayNameField.setHint(Component.literal(mapId));
+        authorField = editBox("config.habitrain_core.map_profile.author", MapVoteEntry.MAX_AUTHOR_LENGTH, draftAuthor);
         descriptionField = editBox("config.habitrain_core.map_profile.description",
                 MapVoteProfileSettings.MAX_DESCRIPTION_LENGTH, draftDescription);
         descriptionField.setResponder(ignored -> onProfileContentEdited());
@@ -169,6 +174,7 @@ public final class MapVoteProfileScreen extends Screen {
     private void snapshotDraft() {
         if (displayNameField == null) return;
         draftDisplayName = displayNameField.getValue();
+        draftAuthor = authorField.getValue();
         draftDescription = descriptionField.getValue();
         draftTags = tagsField.getValue();
         draftMinPlayers = minPlayersField.getValue();
@@ -182,6 +188,7 @@ public final class MapVoteProfileScreen extends Screen {
     }
 
     private void onProfileContentEdited() {
+        profileContentEdited = true;
         if (editable && !saving && !profileOverride) {
             profileOverride = true;
             if (showingInheritedStatus) {
@@ -206,6 +213,7 @@ public final class MapVoteProfileScreen extends Screen {
         if (displayNameField == null) return;
         boolean canEdit = editable && !saving;
         displayNameField.setEditable(canEdit);
+        authorField.setEditable(canEdit);
         minPlayersField.setEditable(canEdit);
         maxPlayersField.setEditable(canEdit);
         descriptionField.setEditable(canEdit);
@@ -260,7 +268,7 @@ public final class MapVoteProfileScreen extends Screen {
         contentTop = HEADER_H + 4;
         contentBottom = Math.max(contentTop + 1, height - FOOTER_H - 4);
         int viewportHeight = contentBottom - contentTop;
-        int bodyHeight = 252;
+        int bodyHeight = 288;
         scrollMaximum = Math.max(0, bodyHeight - viewportHeight);
         scrollOffset = Mth.clamp(scrollOffset, 0, scrollMaximum);
         int bodyY = contentTop - (int) scrollOffset;
@@ -307,6 +315,9 @@ public final class MapVoteProfileScreen extends Screen {
                 left, y + 10, MenuTheme.TEXT_PRIMARY, false);
         layoutField(displayNameField, left, y + 32, fieldWidth);
         drawLabel(graphics, "config.habitrain_core.map_profile.display_name", left, y + 21, fieldWidth);
+        layoutField(authorField, left, y + 68, fieldWidth);
+        drawLabel(graphics, "config.habitrain_core.map_profile.author", left, y + 57, fieldWidth);
+        y += 36;
 
         int half = Math.max(44, (fieldWidth - 10) / 2);
         layoutField(minPlayersField, left, y + 68, half);
@@ -377,7 +388,7 @@ public final class MapVoteProfileScreen extends Screen {
     }
 
     private List<EditBox> fields() {
-        return List.of(displayNameField, minPlayersField, maxPlayersField,
+        return List.of(displayNameField, authorField, minPlayersField, maxPlayersField,
                 descriptionField, tagsField);
     }
 
@@ -405,6 +416,7 @@ public final class MapVoteProfileScreen extends Screen {
         ModeMapVoteSettings voteSettings = settings();
         MapVoteEntry entry = voteSettings.maps.get(mapId);
         if (entry == null && (profileOverride || !displayNameField.getValue().isBlank()
+                || !authorField.getValue().isBlank()
                 || parsePlayers(minPlayersField.getValue()) != 0 || parsePlayers(maxPlayersField.getValue()) != 0)) {
             entry = MapVoteEntry.createDefault();
             voteSettings.maps.put(mapId, entry);
@@ -415,16 +427,18 @@ public final class MapVoteProfileScreen extends Screen {
                 ? originalPreviewPath : (pendingPreview != null ? "" : defaultPreviewPath(mapId));
         if (entry != null) {
             entry.displayName = displayNameField.getValue().trim();
+            entry.author = MapVoteEntry.normalizeAuthor(authorField.getValue());
             entry.minPlayers = parsePlayers(minPlayersField.getValue());
             entry.maxPlayers = parsePlayers(maxPlayersField.getValue());
-            if (profileOverride) {
+            if (!profileOverride) {
+                entry.profile = null;
+            } else if (entry.profile == null || profileContentEdited || pendingPreview != null) {
+                // An author-only edit must not trim the existing description or rewrite a blank preview path.
                 MapVoteProfileSettings profile = MapVoteProfileSettings.createDefault();
                 profile.description = descriptionField.getValue().trim();
                 profile.tags = MapVoteProfileSettings.normalizedTags(parseTags(tagsField.getValue()));
                 profile.previewPath = preservedPreviewPath;
                 entry.profile = profile;
-            } else {
-                entry.profile = null;
             }
         }
 

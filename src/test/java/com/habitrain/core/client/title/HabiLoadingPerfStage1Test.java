@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -102,7 +103,9 @@ class HabiLoadingPerfStage1Test {
         // Pixel 1: A=0xFF, R=0xAA, G=0xBB, B=0xCC
         img.setRGB(1, 0, 0xFFAABBCC);
 
-        HabiKineticAtlas.CpuImage cpu = HabiKineticAtlas.CpuImage.fromBufferedImage(img, false);
+        int[] original = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
+        HabiKineticAtlas.CpuImage cpu = HabiKineticAtlas.CpuImage.takeArgb(img);
+        assertSame(original, cpu.packedRgba);
         ByteBuffer nativeBuf = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder());
         nativeBuf.asIntBuffer().put(cpu.packedRgba);
 
@@ -128,6 +131,17 @@ class HabiLoadingPerfStage1Test {
         assertEquals((byte) 0x24, silBuf.get(5));
         assertEquals((byte) 0x3B, silBuf.get(6));
         assertEquals((byte) 0xFF, silBuf.get(7));
+    }
+
+    @Test
+    void neverSwizzleSharedOrPremultipliedPixels() {
+        BufferedImage parent = new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB);
+        parent.setRGB(1, 1, 0x80112233);
+        assertThrows(IllegalArgumentException.class,
+                () -> HabiKineticAtlas.CpuImage.takeArgb(parent.getSubimage(1, 1, 2, 2)));
+        assertEquals(0x80112233, parent.getRGB(1, 1));
+        assertThrows(IllegalArgumentException.class, () -> HabiKineticAtlas.CpuImage.takeArgb(
+                new BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB_PRE)));
     }
 
     @Test

@@ -86,7 +86,8 @@ public final class ReplayBoardService {
     private static final Set<UUID> PUBLISHING_ROUNDS = ConcurrentHashMap.newKeySet();
     private static long nextPublication, lastPublication;
 
-    private record Published(LastMatchSummaryS2C packet, int bytes, String digest, ReplayMapCapture.Result map, VoiceSource voice) {}
+    private record Published(LastMatchSummaryS2C packet, int bytes, String digest, ReplayMapCapture.Result map,
+                             VoiceSource voice, boolean fromArchive) {}
 
     /** Immutable in-memory snapshot of the latest published round used as a fallback when disk archive is absent or pending. */
     record LatestFallback(LastMatchSummaryS2C packet, String digest, @Nullable ReplayMapCapture.Result map, byte[] voice) {
@@ -186,7 +187,7 @@ public final class ReplayBoardService {
                 announce(handler.player);
             }
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, s) -> {
+        com.habitrain.core.internal.ServerDisconnect.connection((handler, s) -> {
             UUID id = handler.player.getUUID();
             TRANSFERS.remove(id);
             VOICE_TRANSFERS.remove(id);
@@ -406,13 +407,20 @@ public final class ReplayBoardService {
         }
     }
 
+    // Restored recordings use the previous world's clock. A restored or rolled-back
+    // world can settle a newer match at an earlier tick than the archived board.
+    static boolean acceptsAnchor(long currentTick, boolean fromArchive, long nextTick) {
+        return fromArchive || nextTick >= currentTick;
+    }
+
     private static void publishReady(MinecraftServer owner, LastMatchReplay summary,
                                      CompletableFuture<ReplayMapCapture.Result> map, ReplayTracks.Encoding encoded,
                                      VoiceSource voiceSource, @Nullable Published preEncoded,
                                      @Nullable ReplayMapCapture.Result preResolved, @Nullable byte[] reusableTrailer,
                                      long sequence) {
         if (server != owner || sequence <= lastPublication) return;
-        if (latest != null && latest.packet.replay().playbackAnchorTick() > summary.playbackAnchorTick()) return;
+        if (latest != null && !acceptsAnchor(latest.packet.replay().playbackAnchorTick(), latest.fromArchive,
+                summary.playbackAnchorTick())) return;
         lastPublication = sequence;
         byte[] tracks = encoded.bytes();
         var resolved = map == null || map.isCompletedExceptionally() ? null : map.getNow(null);
@@ -506,7 +514,7 @@ public final class ReplayBoardService {
         var packet = makePacket(s, tracks, map, tracksThinned, reusableTrailer);
         int bytes = packet.prepareBroadcast();
         String digest = ReplayArchiveData.digest(ReplayArchiveData.encode(packet));
-        return new Published(packet, bytes, digest, map, voice);
+        return new Published(packet, bytes, digest, map, voice, false);
     }
 
     private static LastMatchSummaryS2C makePacket(LastMatchReplay s, byte[] tracks, ReplayMapCapture.Result map,
@@ -551,7 +559,7 @@ public final class ReplayBoardService {
         if (owner == null || packet == null || map == null) return;
         int bytes = packet.prepareBroadcast();
         String digest = ReplayArchiveData.digest(ReplayArchiveData.encode(packet));
-        Published restored = new Published(packet, bytes, digest, map, new VoiceSource(voice, true));
+        Published restored = new Published(packet, bytes, digest, map, new VoiceSource(voice, true), true);
         dispatch(owner, () -> {
             if (server != owner || latest != null) return;
             installRevision(restored, true);

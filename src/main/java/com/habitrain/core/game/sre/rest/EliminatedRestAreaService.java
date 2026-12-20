@@ -116,7 +116,7 @@ public final class EliminatedRestAreaService {
         OnGameStarted.EVENT.register(EliminatedRestAreaService::clearRoundStateForLevel);
         OnGameEnd.EVENT.register((level, gameWorld) -> clearRoundStateForLevel(level));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> clearRoundState());
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+        com.habitrain.core.internal.ServerDisconnect.round((handler, server) -> {
             ServerPlayer player = handler.getPlayer();
             if (player != null) {
                 boolean wasResting = isResting(player);

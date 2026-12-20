@@ -303,7 +303,7 @@ public final class CoreRoleExtensionProvider implements RoleBehaviorBootstrap {
                         .componentKey(PrideComponent.KEY)
                         .canSeeCoin()
                         .build())
-                .visibility(RoleVisibilityProfile.builder().canUseInstinct().build())
+                .visibility(RoleVisibilityProfile.builder().canUseInstinct().instinctNightVision().build())
                 .roleFactory(d -> new PrideRole(d.key().location(),
                         d.presentation().color(), false, false,
                         d.presentation().moodType(), d.maxSprintTime(), d.canSeeTime()))
@@ -380,7 +380,7 @@ public final class CoreRoleExtensionProvider implements RoleBehaviorBootstrap {
                         .componentKey(GreedComponent.KEY)
                         .canSeeCoin()
                         .build())
-                .visibility(RoleVisibilityProfile.builder().canUseInstinct().build())
+                .visibility(RoleVisibilityProfile.builder().canUseInstinct().instinctNightVision().build())
                 .roleFactory(d -> new GreedRole(d.key().location(),
                         d.presentation().color(), false, false,
                         d.presentation().moodType(), d.maxSprintTime(), d.canSeeTime()))
@@ -426,7 +426,7 @@ public final class CoreRoleExtensionProvider implements RoleBehaviorBootstrap {
                         .componentKey(LustComponent.KEY)
                         .canSeeCoin()
                         .build())
-                .visibility(RoleVisibilityProfile.builder().canUseInstinct().build())
+                .visibility(RoleVisibilityProfile.builder().canUseInstinct().instinctNightVision().build())
                 .skill(RoleSkillSpec.of(RoleSkill.skill(
                         HabiTrainCore.id("sin_lust_coin_gift"),
                         "skill.habitrain_core.sin_lust.coin_gift",

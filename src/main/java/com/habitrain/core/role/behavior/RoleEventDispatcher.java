@@ -69,7 +69,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.BlockHitResult;
 import org.agmas.harpymodloader.events.ModdedRoleAssigned;
 import org.agmas.harpymodloader.events.OnGamePlayerRolesConfirm;
-import org.agmas.noellesroles.utils.RoleUtils;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -756,14 +755,6 @@ public final class RoleEventDispatcher {
             dispatchOnRolesConfirmAll(level, roleAssignments);
         });
 
-        OnGameEnd.EVENT.register((level, gameWorldComponent) -> {
-            WinPatch pendingWin = getPendingWinPatch(level);
-            if (pendingWin != null && !isPostStatsWinnerPatch(pendingWin) && hasWinnerListMutations(pendingWin)) {
-                clearPendingWinPatch(level);
-                applyCustomWinners(level, pendingWin);
-            }
-        });
-
         com.habitrain.core.game.sre.match.MatchEventBridge.WINNERS_FINALIZED.register((level, settlement) -> {
             // Use the same immutable winners that addons consume, after recordWinStats.
             WinOutcome metadata = readWinOutcome(level);
@@ -785,8 +776,7 @@ public final class RoleEventDispatcher {
         });
 
         // Sole habitrain AllowGameEnd listener. RolePatch overlay is input to
-        // foldWin; DENY maps to NONE (do not end). applyWinPatch is the only SRE
-        // writer of SREGameRoundEndComponent on this chain.
+        // foldWin; DENY maps to NONE. Stage patches only for the outcome that passes the stop gate.
         AllowGameEnd.EVENT.register((level, proposed, loose) -> {
             String name = proposed == null ? null : proposed.name();
             WinFoldResult fold = foldWin(level, name, loose);
@@ -1053,12 +1043,6 @@ public final class RoleEventDispatcher {
         setPendingWinPatch(level, null);
     }
 
-    /**
-     * Translates a folded {@link WinPatch} into an upstream {@link GameUtils.WinStatus}.
-     * Writes custom winners onto the round-end component when the patch is custom,
-     * including {@code RoleUtils.customWinnerWin} / {@code CustomWinnerID} for SRE
-     * roles that resolve from {@link WinPatch#customId()}.
-     */
     /** True when a folded WinPatch carries player-level winner mutations (including additive winners on a faction win). */
     public static boolean hasWinnerListMutations(@Nullable WinPatch patch) {
         if (patch == null || patch.op() == WinPatchOp.NO_CHANGE) return false;
@@ -1098,19 +1082,22 @@ public final class RoleEventDispatcher {
             return GameUtils.WinStatus.NOT_MODIFY;
         }
         return switch (patch.op()) {
-            case DECLARE_CUSTOM, REPLACE_WINNERS, ADD_WINNER, REMOVE_WINNER -> {
-                if (!applyCustomWinners(level, patch)) {
-                    yield GameUtils.WinStatus.NONE;
-                }
-                setPendingWinPatch(level, patch);
-                if (patch.op() == WinPatchOp.ADD_WINNER || patch.op() == WinPatchOp.REMOVE_WINNER) {
-                    yield GameUtils.WinStatus.NOT_MODIFY;
-                }
+            case DECLARE_CUSTOM, REPLACE_WINNERS -> {
+                if (level == null) yield GameUtils.WinStatus.NONE;
+                String key = GameUtils.canonicalWinner(patch.customId());
+                var id = key.contains(":") ? ResourceLocation.tryParse(key) : null;
+                SRERole role = id == null ? null : TMMRoles.getRole(id);
+                var reason = patch.reason() == null || patch.reason().isBlank() ? null : Component.literal(patch.reason());
+                GameUtils.requestCustomEnd(level, key, role == null ? 0 : role.getColor(), patch.winners(), reason);
                 yield GameUtils.WinStatus.CUSTOM;
             }
+            case ADD_WINNER, REMOVE_WINNER -> {
+                if (level != null) GameUtils.afterEndApproval(level, () -> setPendingWinPatch(level, patch));
+                yield GameUtils.WinStatus.NOT_MODIFY;
+            }
             case DECLARE_FACTION_WIN -> {
-                if (!patch.winners().isEmpty()) {
-                    setPendingWinPatch(level, patch);
+                if (level != null && !patch.winners().isEmpty()) {
+                    GameUtils.afterEndApproval(level, () -> setPendingWinPatch(level, patch));
                 }
                 yield factionStatus(patch.faction());
             }
@@ -1183,46 +1170,16 @@ public final class RoleEventDispatcher {
                 }
             }
             if (patch.customId() != null && !patch.customId().isBlank()) {
-                ResourceLocation parsedId = ResourceLocation.tryParse(patch.customId());
-                roundEnd.CustomWinnerID = (parsedId != null && patch.customId().indexOf(':') >= 0)
-                        ? parsedId.getPath() : patch.customId();
+                roundEnd.CustomWinnerID = GameUtils.canonicalWinner(patch.customId());
             }
             if (patch.reason() != null && !patch.reason().isBlank()) {
                 roundEnd.CustomWinnerSubtitle = Component.literal(patch.reason());
             }
-            applySreCustomWinnerHelper(level, roundEnd, patch);
             roundEnd.sync();
             return true;
         } catch (Throwable t) {
             LOGGER.warn("failed to apply custom winners from WinPatch", t);
             return false;
-        }
-    }
-
-    /**
-     * Applies {@code RoleUtils.customWinnerWin}
-     * plus restoring the role path as {@code CustomWinnerID}. Only runs
-     * when {@code customId} resolves to a TMM role (declarative RolePatch overlay). v3
-     * sin ids such as {@code sin_pride} are left to {@code CustomWinnerRole.win()}.
-     */
-    private static void applySreCustomWinnerHelper(ServerLevel level, SREGameRoundEndComponent roundEnd,
-                                                   WinPatch patch) {
-        if (patch.customId() == null || patch.customId().isBlank()) {
-            return;
-        }
-        ResourceLocation id = ResourceLocation.tryParse(patch.customId());
-        if (id == null) {
-            return;
-        }
-        try {
-            SRERole role = TMMRoles.getRole(id);
-            if (role == null || role.identifier() == null) {
-                return;
-            }
-            RoleUtils.customWinnerWin(level, role.identifier().getPath(), role.getColor());
-            roundEnd.CustomWinnerID = role.identifier().getPath();
-        } catch (Throwable t) {
-            LOGGER.warn("failed to invoke RoleUtils.customWinnerWin for {}", id, t);
         }
     }
 

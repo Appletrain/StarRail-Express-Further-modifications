@@ -32,7 +32,8 @@ final class TicketShopItem extends StoreItemWidget implements AppleShopPriceDisp
             super.onPress();
             return;
         }
-        ClientPlayNetworking.send(new AppleShopBuyPayload(widget.index,
+        var order = displayedOrder(ClientPlayNetworking.canSend(AppleShopBuyPayload.Bound.TYPE));
+        if (order != null) ClientPlayNetworking.send(new AppleShopBuyPayload.Bound(order,
                 habitrain$renderedOffer.revision(), habitrain$renderedOffer.frame()));
     }
 
