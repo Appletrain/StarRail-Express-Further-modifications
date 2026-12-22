@@ -91,6 +91,19 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
     }
 
     @Override protected boolean isGameActive() { return habitrain$gameRunning(); }
+    @Override public boolean isRoundInventoryActive() { return habitrain$gameRunning(); }
+    @Override public int getLowerContentBottomY() {
+        if (!habitrain$gameView()) {
+            return super.getLowerContentBottomY();
+        }
+        if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null && habitrain$playerStrip.isVisible()) {
+            int stripTop = habitrain$playerStrip.topOrNegative();
+            if (stripTop >= 0) {
+                return stripTop + TicketShopLayout.PLAYER_STRIP_HEIGHT;
+            }
+        }
+        return this.y + TicketShopLayout.HOTBAR_HEIGHT;
+    }
 
     @Override public List<ShopEntry> getShopEntries() {
         if (EliminatedRestPromptState.isResting()) return List.of();
