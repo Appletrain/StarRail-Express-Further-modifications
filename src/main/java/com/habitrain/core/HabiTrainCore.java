@@ -85,6 +85,7 @@ public class HabiTrainCore implements ModInitializer {
         io.wifi.starrailexpress.api.GameMode.registerDeathScope(new com.habitrain.core.game.sre.role.sins.EnvyDeathLoot());
         io.wifi.starrailexpress.contract.combat.ItemCooldownModifierApi.MODIFY_CHARGE_DURATION.register(
                 (player, item, ticks) -> item instanceof io.wifi.starrailexpress.content.item.KnifeItem
+                        && !(item instanceof org.agmas.noellesroles.content.item.FakeKnifeItem)
                         && player != null && com.habitrain.core.game.sre.role.HabiRoleItems.playerHasBouquet(player)
                         ? ticks + 6 : ticks);
         io.wifi.starrailexpress.cca.SREPlayerTaskComponent.setInteractionDurationScale(

@@ -275,6 +275,33 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
             return row.id();
         }
 
+        @Override
+        public @Nullable Component seatLabel() {
+            var info = seatInfo();
+            var game = io.wifi.starrailexpress.api.role.RoleClient.game();
+            boolean resting = com.habitrain.core.game.sre.rest.ClientRestingPlayersState.isResting(row.id());
+            boolean visibleTeammate = game != null && game.isVisibleTeammate(row.id());
+            return resolveSeatLabel(info, resting, visibleTeammate);
+        }
+
+        static @Nullable Component resolveSeatLabel(
+                @Nullable PlayerInfo info,
+                boolean resting,
+                boolean visibleTeammate
+        ) {
+            if (info != null) {
+                var mode = info.getGameMode();
+                if (resting || (mode != net.minecraft.world.level.GameType.ADVENTURE
+                        && mode != net.minecraft.world.level.GameType.SURVIVAL)) {
+                    return Component.translatable("hud.general.dead").withStyle(net.minecraft.ChatFormatting.RED);
+                }
+            }
+            if (visibleTeammate) {
+                return Component.translatable("hud.general.killer_friend").withStyle(net.minecraft.ChatFormatting.GOLD);
+            }
+            return null;
+        }
+
         void renderBadge(GuiGraphics graphics, int x, int y, int size) {
             row.panel().badgeRenderer().renderBadge(graphics, row.id(), x, y, size);
         }
@@ -284,6 +311,13 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
             var skin = info == null ? DefaultPlayerSkin.get(row.id()) : info.getSkin();
             PlayerFaceRenderer.draw(graphics, skin.texture(), getX(), getY(), 16);
             renderBadge(graphics, getX(), getY(), 16);
+            var label = seatLabel();
+            if (label != null) {
+                var mc = Minecraft.getInstance();
+                if (mc != null && mc.font != null) {
+                    graphics.drawCenteredString(mc.font, label, getX() + 8, getY() + 17, 0xFFFFFF);
+                }
+            }
         }
     }
 

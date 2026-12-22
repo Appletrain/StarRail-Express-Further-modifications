@@ -358,7 +358,9 @@ public final class DollTailorService {
         if (!ServerAimTargeting.isAliveParticipant(attacker) || isCasting(attacker) || !doll.complete()
                 || !owns(doll) || attacker.distanceToSqr(doll) > 16 || !attacker.hasLineOfSight(doll)) return;
         var knife = attacker.getMainHandItem();
-        if (!(knife.getItem() instanceof KnifeItem) || attacker.getCooldowns().isOnCooldown(knife.getItem())
+        if (!(knife.getItem() instanceof KnifeItem)
+                || knife.getItem() instanceof org.agmas.noellesroles.content.item.FakeKnifeItem
+                || attacker.getCooldowns().isOnCooldown(knife.getItem())
                 || KillerKnifeDurability.isDepleted(knife)) return;
         Vec3 start = attacker.getEyePosition();
         if (doll.getBoundingBox().inflate(.15).clip(start, start.add(attacker.getLookAngle().scale(4))).isEmpty()) return;

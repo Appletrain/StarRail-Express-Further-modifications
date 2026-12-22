@@ -312,5 +312,35 @@ class AppleInventoryPlayerStripTest {
 
         widget.renderBadge(null, 9, 3, 16);
         assertEquals(targetId + "@9,3:16", badgeCall.get());
+
+        // Alive visible killer teammate shows killer_friend label; dead/resting takes priority over teammate
+        PlayerInfo aliveInfo = new PlayerInfo(new GameProfile(targetId, "TargetAlex"), false) {
+            @Override public net.minecraft.world.level.GameType getGameMode() {
+                return net.minecraft.world.level.GameType.ADVENTURE;
+            }
+        };
+        Component allyLabel = TicketRolePanels.PanelPlayerWidget.resolveSeatLabel(aliveInfo, false, true);
+        assertNotNull(allyLabel);
+        assertTrue(allyLabel.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc
+                && "hud.general.killer_friend".equals(tc.getKey()),
+                "Alive visible killer teammate must surface hud.general.killer_friend for ALLY strip badge");
+        assertNull(TicketRolePanels.PanelPlayerWidget.resolveSeatLabel(aliveInfo, false, false));
+
+        Component restingLabel = TicketRolePanels.PanelPlayerWidget.resolveSeatLabel(aliveInfo, true, true);
+        assertNotNull(restingLabel);
+        assertTrue(restingLabel.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc
+                && "hud.general.dead".equals(tc.getKey()),
+                "Resting teammate must be shown as dead");
+
+        PlayerInfo spectatorInfo = new PlayerInfo(new GameProfile(targetId, "TargetAlex"), false) {
+            @Override public net.minecraft.world.level.GameType getGameMode() {
+                return net.minecraft.world.level.GameType.SPECTATOR;
+            }
+        };
+        Component spectatorLabel = TicketRolePanels.PanelPlayerWidget.resolveSeatLabel(spectatorInfo, false, true);
+        assertNotNull(spectatorLabel);
+        assertTrue(spectatorLabel.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc
+                && "hud.general.dead".equals(tc.getKey()),
+                "Spectator teammate must be shown as dead");
     }
 }

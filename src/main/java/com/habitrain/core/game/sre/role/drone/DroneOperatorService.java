@@ -1867,6 +1867,7 @@ public final class DroneOperatorService {
         }
         ItemStack knife = attacker.getMainHandItem();
         if (!(knife.getItem() instanceof KnifeItem)
+                || knife.getItem() instanceof org.agmas.noellesroles.content.item.FakeKnifeItem
                 || attacker.getCooldowns().isOnCooldown(knife.getItem())
                 || KillerKnifeDurability.isDepleted(knife)) {
             return;
