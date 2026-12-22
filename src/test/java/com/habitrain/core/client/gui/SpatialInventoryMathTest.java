@@ -1,7 +1,9 @@
 package com.habitrain.core.client.gui;
 
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3d;
+import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
 import static com.habitrain.core.client.gui.SpatialInventoryMath.*;
@@ -165,5 +167,39 @@ class SpatialInventoryMathTest {
         double recovering = pullDistance(free, 0, .016);
         assertTrue(recovering > 0 && recovering < free);
         assertEquals(0, clearance(eye, delta, (a, b) -> Double.NaN));
+    }
+
+    @Test
+    void wavingArmStaysClearOfPlayerHeadForBothArmsAndModels() {
+        for (boolean right : new boolean[]{true, false}) {
+            float pivotX = right ? -5f : 5f;
+            float innerLocalX = right ? 1f : -1f;
+            float tipLocalX = right ? -1f : 1f;
+            for (boolean slim : new boolean[]{false, true}) {
+                float pivotY = slim ? 2.5f : 2f;
+                for (int step = 1; step <= 20; step++) {
+                    float wave = step / 20f;
+                    float xRot = wave * WAVE_ARM_X_ROT;
+                    for (int phase = 0; phase < 32; phase++) {
+                        float seconds = (float) (phase * Math.PI * 2.0 / (32.0 * 13.0));
+                        float zRot = wave * waveArmZRot(right, seconds);
+                        Quaternionf rot = new Quaternionf().rotationZYX(zRot, 0f, xRot);
+                        for (float vy = -2f; vy <= 10f; vy += 0.5f) {
+                            for (float vz : new float[]{-2f, 0f, 2f}) {
+                                Vector3f p = new Vector3f(innerLocalX, vy, vz).rotate(rot).add(pivotX, pivotY, 0f);
+                                boolean insideHead = Math.abs(p.x) < 4f && p.y > -8f && p.y < 0f && Math.abs(p.z) < 4f;
+                                assertFalse(insideHead, () -> "Arm clipped head at " + p + " (right=" + right
+                                        + ", slim=" + slim + ", wave=" + wave + ", zRot=" + zRot + ")");
+                            }
+                        }
+                        if (step == 20) {
+                            Vector3f tip = new Vector3f(tipLocalX, 10f, 0f).rotate(rot).add(pivotX, pivotY, 0f);
+                            assertTrue(right ? tip.x < -7f : tip.x > 7f,
+                                    () -> "Raised hand should wave outward on its own side: " + tip);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

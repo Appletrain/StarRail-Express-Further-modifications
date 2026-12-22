@@ -184,7 +184,8 @@ public final class HabiTunnelAtlas {
 
     private @Nullable CompletableFuture<CpuTierA> tierACpuFuture;
     private @Nullable CompletableFuture<Void> tierBCpuFuture;
-    private final AtomicReferenceArray<CpuFloatingItem> pendingFloating = new AtomicReferenceArray<>(TOTAL_FLOATING);
+    // Each baker owns its own slots. A late write after disposal cannot reach the next session.
+    private volatile AtomicReferenceArray<CpuFloatingItem> pendingFloating = new AtomicReferenceArray<>(TOTAL_FLOATING);
 
     private final List<HabiKineticAtlas.StaticGlTexture> owned = new ArrayList<>();
 
@@ -235,7 +236,9 @@ public final class HabiTunnelAtlas {
         final int gen;
         final CompletableFuture<CpuTierA> aFuture;
         final CompletableFuture<Void> bFuture;
+        final AtomicReferenceArray<CpuFloatingItem> slots;
         synchronized (preloadLock) {
+            if (shuttingDown || ready) return;
             gen = generation.get();
             if (preloadStartedGen == gen) {
                 return;
@@ -245,9 +248,7 @@ public final class HabiTunnelAtlas {
             bFuture = new CompletableFuture<>();
             tierACpuFuture = aFuture;
             tierBCpuFuture = bFuture;
-            for (int i = 0; i < TOTAL_FLOATING; i++) {
-                pendingFloating.set(i, null);
-            }
+            slots = pendingFloating;
         }
 
         Thread baker = new Thread(() -> {
@@ -265,8 +266,8 @@ public final class HabiTunnelAtlas {
                 long t0 = System.nanoTime();
                 CpuTierA tierA = bakeTierACpu(fontDisplay, fontSansCn, fontMono);
                 double tierAMs = (System.nanoTime() - t0) / 1_000_000.0;
+                if (!aFuture.complete(tierA) || generation.get() != gen) return;
                 HabiLoadingPerfMonitor.getInstance().recordAtlasCpuBake("TunnelAtlas", "tierA", tierAMs, true);
-                aFuture.complete(tierA);
 
                 long t1 = System.nanoTime();
                 for (int i = 0; i < STAMP_DEFS.length; i++) {
@@ -276,7 +277,7 @@ public final class HabiTunnelAtlas {
                     }
                     CpuFloatingItem item = buildStampCpu(STAMP_DEFS[i], i, fontSansCn, fontMono);
                     if (generation.get() == gen) {
-                        pendingFloating.set(i, item);
+                        slots.set(i, item);
                     }
                 }
                 for (int i = 0; i < TICKET_DEFS.length; i++) {
@@ -286,12 +287,12 @@ public final class HabiTunnelAtlas {
                     }
                     CpuFloatingItem item = buildTicketCpu(TICKET_DEFS[i], i, fontSansCn, fontMono);
                     if (generation.get() == gen) {
-                        pendingFloating.set(STAMP_DEFS.length + i, item);
+                        slots.set(STAMP_DEFS.length + i, item);
                     }
                 }
                 double tierBMs = (System.nanoTime() - t1) / 1_000_000.0;
+                if (!bFuture.complete(null) || generation.get() != gen) return;
                 HabiLoadingPerfMonitor.getInstance().recordAtlasCpuBake("TunnelAtlas", "tierB", tierBMs, true);
-                bFuture.complete(null);
             } catch (Throwable t) {
                 HabiTrainCore.LOGGER.warn("[HabiTunnelAtlas] Background CPU rasterization failed", t);
                 aFuture.completeExceptionally(t);
@@ -301,6 +302,18 @@ public final class HabiTunnelAtlas {
         baker.setDaemon(true);
         baker.setPriority(Thread.NORM_PRIORITY - 1);
         baker.start();
+    }
+
+    /** Poll from the render loop. The synchronous entry point below remains available to other callers. */
+    double pumpWorldEntryUploads(HabiKineticAtlas baseAtlas, double budgetMs, int maxItems) {
+        if (shuttingDown || ready) return 0.0;
+        if (!tierAReady) {
+            preloadAsync(baseAtlas);
+            synchronized (preloadLock) {
+                if (tierACpuFuture == null || !tierACpuFuture.isDone() || tierACpuFuture.isCancelled()) return 0.0;
+            }
+        }
+        return ensureTierAAndPumpTierB(baseAtlas, budgetMs, maxItems);
     }
 
     /**
@@ -474,8 +487,9 @@ public final class HabiTunnelAtlas {
     }
 
     public void dispose() {
-        generation.incrementAndGet();
         synchronized (preloadLock) {
+            generation.incrementAndGet();
+            pendingFloating = new AtomicReferenceArray<>(TOTAL_FLOATING);
             preloadStartedGen = -1;
             if (tierACpuFuture != null) {
                 tierACpuFuture.cancel(false);
@@ -485,9 +499,6 @@ public final class HabiTunnelAtlas {
                 tierBCpuFuture.cancel(false);
                 tierBCpuFuture = null;
             }
-        }
-        for (int i = 0; i < TOTAL_FLOATING; i++) {
-            pendingFloating.set(i, null);
         }
         for (HabiKineticAtlas.StaticGlTexture tex : owned) {
             if (tex != null) tex.close();

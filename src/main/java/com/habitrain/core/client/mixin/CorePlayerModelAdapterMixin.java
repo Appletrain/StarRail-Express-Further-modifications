@@ -1,6 +1,7 @@
 package com.habitrain.core.client.mixin;
 
 import com.habitrain.core.client.gui.SpatialInventoryController;
+import com.habitrain.core.client.gui.SpatialInventoryMath;
 import io.wifi.starrailexpress.contract.client.PlayerPoseRenderRegistry;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
@@ -71,13 +72,12 @@ public abstract class CorePlayerModelAdapterMixin <T extends LivingEntity> exten
             arm.xRot = Mth.lerp(reachWeight, arm.xRot, reach);
             arm.yRot = Mth.lerp(reachWeight, arm.yRot, sweep);
         }
-        // Facing the lens: raise the hand and wave.
+        // Facing the lens: raise the hand and wave outward so the raised arm clears the head.
         float wave = weight * SpatialInventoryController.waveWeight() * (motion > .01f ? 1 : 0);
         if (wave > 0) {
-            float side = right ? 1 : -1;
-            arm.xRot = Mth.lerp(wave, arm.xRot, -2.8f);
+            arm.xRot = Mth.lerp(wave, arm.xRot, SpatialInventoryMath.WAVE_ARM_X_ROT);
             arm.yRot = Mth.lerp(wave, arm.yRot, 0);
-            arm.zRot = Mth.lerp(wave, arm.zRot, side * (.16f + .3f * Mth.sin(time * 13f)));
+            arm.zRot = Mth.lerp(wave, arm.zRot, SpatialInventoryMath.waveArmZRot(right, time));
         }
         PlayerModel<?> model = (PlayerModel<?>) (Object) this;
         model.rightSleeve.copyFrom(rightArm);

@@ -234,6 +234,7 @@ public final class HabiKineticUiController {
 
     public void onWorldJoinedOrShutdown(boolean shutdownExecutor) {
         vanillaTitleScreenActive = false;
+        cachedTitleEntries = List.of();
         stationRenderer.onWorldJoinedOrShutdown(shutdownExecutor);
     }
 
@@ -358,9 +359,12 @@ public final class HabiKineticUiController {
         }
 
         HabiKineticAtlas atlas = HabiKineticAtlas.getInstance();
-        double uploadMs = atlas.ensureStation01Prepared();
         HabiTunnelAtlas tunnelAtlas = HabiTunnelAtlas.getInstance();
-        uploadMs += tunnelAtlas.ensureTierAAndPumpTierB(atlas, 1.5, 2);
+        tunnelAtlas.preloadAsync(atlas);
+        double uploadMs = atlas.pumpWorldEntryUploads(1.5);
+        if (atlas.isStation01Ready()) {
+            uploadMs += tunnelAtlas.pumpWorldEntryUploads(atlas, 1.5, 2);
+        }
 
         HabiBootSession boot = HabiBootSession.getInstance();
         HabiBootAudioEngine.Telemetry tel = HabiBootAudioEngine.getInstance()
@@ -368,9 +372,16 @@ public final class HabiKineticUiController {
 
         gfx.beginFrame(mc);
         try {
-            worldEntryRenderer.render(gfx, atlas, tunnelAtlas, session, tel);
+            if (atlas.isStation01Ready() && tunnelAtlas.isTierAReady()) {
+                worldEntryRenderer.render(gfx, atlas, tunnelAtlas, session, tel);
+            } else if (atlas.isStation01Ready() && session.getPhase() == HabiWorldEntrySession.Phase.START) {
+                stationRenderer.renderStationScene(gfx, atlas, boot.getStationElapsed(),
+                        session.getPointerX(), session.getPointerY(), tel);
+            } else {
+                renderEntryProgress(session);
+            }
             // Smoothly slide Station 01 left menu out across 0.00..0.38s of Act 1
-            if (session.getPhase() == HabiWorldEntrySession.Phase.START && !menuEntries.isEmpty()) {
+            if (atlas.isStation01Ready() && session.getPhase() == HabiWorldEntrySession.Phase.START && !menuEntries.isEmpty()) {
                 double menuFade = session.getMenuFade();
                 if (menuFade < 0.995) {
                     double mouseVx = gfx.guiToVirtualX(mc, mouseX);
@@ -396,6 +407,21 @@ public final class HabiKineticUiController {
         if (fromScreenPass) {
             worldEntryRenderedThisFrame = true;
         }
+    }
+
+    // A cold direct connection may have neither atlas. Keep the actual session clock and progress.
+    private void renderEntryProgress(HabiWorldEntrySession session) {
+        double opacity = entryProgressOpacity(session);
+        gfx.fillRect(gfx.viewLeft(), gfx.viewTop(), gfx.viewWidth(), gfx.viewHeight(),
+                HabiKineticGfx.withAlpha(0x03050C, opacity));
+        gfx.fillRect(720, 540, 480, 4, HabiKineticGfx.withAlpha(0x383741, opacity));
+        gfx.fillRect(720, 540, 480 * session.getProgress(), 4, HabiKineticGfx.withAlpha(0xF4D894, opacity));
+    }
+
+    static double entryProgressOpacity(HabiWorldEntrySession session) {
+        if (session.getPhase() != HabiWorldEntrySession.Phase.END) return 1.0;
+        double elapsed = session.getPhaseT() - HabiWorldEntrySession.END_PORTAL_START;
+        return Math.clamp(1.0 - elapsed / HabiWorldEntrySession.END_PORTAL_DUR, 0.0, 1.0);
     }
 
     // ── World Generation & Receiving Level Unified Kinetic Screens ───────────

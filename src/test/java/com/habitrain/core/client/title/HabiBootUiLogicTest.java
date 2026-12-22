@@ -24,6 +24,20 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class HabiBootUiLogicTest {
+    @Test
+    void worldEntryReleasesBootOwnershipButRemembersArrival() {
+        HabiBootSession boot = HabiBootSession.getInstance();
+        try {
+            boot.onWorldJoined();
+            boot.ensureTitleScreenEntered();
+            assertEquals(HabiBootSession.Phase.STATION_01, boot.getPhase());
+            boot.onWorldJoined();
+            assertEquals(HabiBootSession.Phase.IDLE, boot.getPhase());
+            assertTrue(boot.hasArrivedOnce());
+        } finally {
+            boot.onLeaveTitleFlow();
+        }
+    }
 
     @Test
     void bundledAudioStemsDecodeWithExact100BpmLengths() throws Exception {

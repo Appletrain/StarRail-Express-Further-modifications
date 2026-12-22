@@ -97,4 +97,20 @@ class ReplayVisualClientCapTest {
         ReplayVisualClient.resetSession();
         assertNull(ReplayVisualClient.stoppedRoundForTest());
     }
+
+    @Test
+    void recordingNoticeShownOncePerConnectionAndResetsOnDisconnect() {
+        UUID round1 = UUID.randomUUID();
+        UUID round2 = UUID.randomUUID();
+
+        assertTrue(ReplayVisualClient.handleSession(new VisualPackets.Session(round1, true)));
+        assertTrue(ReplayVisualClient.consumeRecordingNotice(), "first round in connection shows notice");
+
+        assertTrue(ReplayVisualClient.handleSession(new VisualPackets.Session(round2, true)));
+        assertFalse(ReplayVisualClient.consumeRecordingNotice(), "subsequent rounds in same connection stay quiet");
+
+        ReplayVisualClient.resetSession();
+        assertTrue(ReplayVisualClient.handleSession(new VisualPackets.Session(UUID.randomUUID(), true)));
+        assertTrue(ReplayVisualClient.consumeRecordingNotice(), "reconnecting resets notice state");
+    }
 }

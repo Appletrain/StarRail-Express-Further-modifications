@@ -1651,63 +1651,69 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         pendingTooltipAccent = DecoArt.BRASS_BRIGHT;
         hoveredOverflowPlayerUuid = null;
 
-        // 1. 半透午夜车厢渐晕底幕 + 实时 3D 台灯光照场计算（速览态中心 ~0.58 alpha 兼顾观察车厢，交互态沉至 ~0.68 alpha）
-        ArchiveMaterial.beginFrame(screenW, screenH, lightweight);
-        backdrop.lamp().step(screenW, screenH, lampAimX, lampAimY, dt, openProgress, anim);
-        renderCarriageVignette(g, screenW, screenH, overlay, interactiveBlend);
-
-        float liftY = anim ? (1.0f - overlay) * -6.0f : 0.0f;
-
-        g.pose().pushPose();
-        if (Math.abs(liftY) > 0.01f) {
-            g.pose().translate(0.0f, liftY, 0.0f);
-        }
+        boolean manageDepth = !ArchiveHardware3D.isFrameDepthManaged();
+        if (manageDepth) ArchiveHardware3D.beginFrame3D();
         try {
-            // 2. 摩洛哥深蓝皮革夹板 + 象牙棉浆点名舱单主纸 + 左/右键解锁流光脉冲
-            DecoArt.drawOpenLedger(g,
-                    geometry.ledgerX(), geometry.ledgerY(), geometry.ledgerW(), geometry.ledgerH(),
-                    -100.0f, overlay, lightweight);
+            // 1. 半透午夜车厢渐晕底幕 + 实时 3D 台灯光照场计算（速览态中心 ~0.58 alpha 兼顾观察车厢，交互态沉至 ~0.68 alpha）
+            ArchiveMaterial.beginFrame(screenW, screenH, lightweight);
+            backdrop.lamp().step(screenW, screenH, lampAimX, lampAimY, dt, openProgress, anim);
+            renderCarriageVignette(g, screenW, screenH, overlay, interactiveBlend);
 
-            if (unlockPulse > 0.01f) {
-                renderUnlockBrassSheen(g, geometry, unlockPulse, overlay);
+            float liftY = anim ? (1.0f - overlay) * -6.0f : 0.0f;
+
+            g.pose().pushPose();
+            if (Math.abs(liftY) > 0.01f) {
+                g.pose().translate(0.0f, liftY, 0.0f);
+            }
+            try {
+                // 2. 摩洛哥深蓝皮革夹板 + 象牙棉浆点名舱单主纸 + 左/右键解锁流光脉冲
+                DecoArt.drawOpenLedger(g,
+                        geometry.ledgerX(), geometry.ledgerY(), geometry.ledgerW(), geometry.ledgerH(),
+                        -100.0f, overlay, lightweight);
+
+                if (unlockPulse > 0.01f) {
+                    renderUnlockBrassSheen(g, geometry, unlockPulse, overlay);
+                }
+
+                DecoArt.drawDossierStackedSheet(g,
+                        geometry.sheetX(), geometry.sheetY(), geometry.sheetW(), geometry.sheetH(),
+                        overlay);
+
+                // 顶部正中程序化 3D 五阶铸造黄铜大夹扣（开卷或左/右键解锁脉冲时真实张合咬合）
+                float clampW = Mth.clamp(geometry.sheetW() * 0.24f, 82.0f, 142.0f);
+                float clampCx = geometry.ledgerX() + geometry.ledgerW() * 0.5f;
+                float clampJawProgress = unlockPulseAtMs >= 0L
+                        ? DecoArt.window(now, unlockPulseAtMs, UNLOCK_PULSE_MS)
+                        : (elapsedOpen < OPEN_MS ? DecoArt.window(elapsedOpen, 0L, OPEN_MS) : 1.0f);
+                boolean overClamp = liveHover
+                        && hmx >= clampCx - clampW * 0.5f && hmx <= clampCx + clampW * 0.5f
+                        && hmy >= geometry.sheetY() - 16 && hmy <= geometry.sheetY() + 14;
+                clampHover = anim ? DecoArt.approach(clampHover, overClamp ? 1.0f : 0.0f, dt, 16.0f) : (overClamp ? 1.0f : 0.0f);
+                DecoArt.drawBrassClipboardClamp(g, clampCx, geometry.sheetY(), clampW, clampJawProgress, clampHover, overlay);
+
+                // 3. 舱单顶栏（抬头 + 黄铜局内计时与阵营态势条 + F6/关闭铭牌按钮）
+                renderHeader(g, font, geometry, hmx, hmy, dt, overlay, interactiveBlend, anim);
+
+                // 4. 筛选与拼音检索工具条
+                renderToolbar(g, font, geometry, hmx, hmy, dt, overlay, interactiveBlend, anim, searchBoxWidgetRenderer);
+
+                // 5. 乘员卧铺登记票卡网格（响应式 2~3 列 + 瀑布错峰滑入 + 三级独立阻尼悬停）
+                renderPassengerGrid(g, font, geometry, now, hmx, hmy, dt, overlay, interactiveMode, anim);
+
+                // 6. 底栏黄铜状态引导铭牌
+                renderFooterPlaque(g, font, geometry, overlay, interactiveMode, unlockPulse);
+            } finally {
+                g.pose().popPose();
             }
 
-            DecoArt.drawDossierStackedSheet(g,
-                    geometry.sheetX(), geometry.sheetY(), geometry.sheetW(), geometry.sheetH(),
-                    overlay);
+            // 7. 受光门控的丁达尔焦外空气微尘（严格位于台账之上、前景 3D 台灯之下，F6 简洁模式自动关闭）
+            backdrop.renderAtmosphericDust(g, screenW, screenH, dt, timeSec, overlay, lightweight);
 
-            // 顶部正中程序化 3D 五阶铸造黄铜大夹扣（开卷或左/右键解锁脉冲时真实张合咬合）
-            float clampW = Mth.clamp(geometry.sheetW() * 0.24f, 82.0f, 142.0f);
-            float clampCx = geometry.ledgerX() + geometry.ledgerW() * 0.5f;
-            float clampJawProgress = unlockPulseAtMs >= 0L
-                    ? DecoArt.window(now, unlockPulseAtMs, UNLOCK_PULSE_MS)
-                    : (elapsedOpen < OPEN_MS ? DecoArt.window(elapsedOpen, 0L, OPEN_MS) : 1.0f);
-            boolean overClamp = liveHover
-                    && hmx >= clampCx - clampW * 0.5f && hmx <= clampCx + clampW * 0.5f
-                    && hmy >= geometry.sheetY() - 16 && hmy <= geometry.sheetY() + 14;
-            clampHover = anim ? DecoArt.approach(clampHover, overClamp ? 1.0f : 0.0f, dt, 16.0f) : (overClamp ? 1.0f : 0.0f);
-            DecoArt.drawBrassClipboardClamp(g, clampCx, geometry.sheetY(), clampW, clampJawProgress, clampHover, overlay);
-
-            // 3. 舱单顶栏（抬头 + 黄铜局内计时与阵营态势条 + F6/关闭铭牌按钮）
-            renderHeader(g, font, geometry, hmx, hmy, dt, overlay, interactiveBlend, anim);
-
-            // 4. 筛选与拼音检索工具条
-            renderToolbar(g, font, geometry, hmx, hmy, dt, overlay, interactiveBlend, anim, searchBoxWidgetRenderer);
-
-            // 5. 乘员卧铺登记票卡网格（响应式 2~3 列 + 瀑布错峰滑入 + 三级独立阻尼悬停）
-            renderPassengerGrid(g, font, geometry, now, hmx, hmy, dt, overlay, interactiveMode, anim);
-
-            // 6. 底栏黄铜状态引导铭牌
-            renderFooterPlaque(g, font, geometry, overlay, interactiveMode, unlockPulse);
+            // 8. 左上角前景 3D 旋压黄铜阅读台灯
+            backdrop.renderLampForeground(g, screenW, screenH, lampAimX, lampAimY, overlay);
         } finally {
-            g.pose().popPose();
+            if (manageDepth) ArchiveHardware3D.endFrame3D();
         }
-
-        // 7. 受光门控的丁达尔焦外空气微尘（严格位于台账之上、前景 3D 台灯之下，F6 简洁模式自动关闭）
-        backdrop.renderAtmosphericDust(g, screenW, screenH, dt, timeSec, overlay, lightweight);
-
-        // 8. 左上角前景 3D 旋压黄铜阅读台灯
-        backdrop.renderLampForeground(g, screenW, screenH, lampAimX, lampAimY, overlay);
 
         // 9. 交互态顶层折叠词条浮层与棉浆纸摘要 Tooltip
         if (liveHover) {

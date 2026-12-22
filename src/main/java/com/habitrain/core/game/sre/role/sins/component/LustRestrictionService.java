@@ -301,7 +301,7 @@ public final class LustRestrictionService {
         if (hidden || penalty.penaltyExpiry == 0) {
             player.sendSystemMessage(Component.translatable(hidden
                     ? "message.habitrain_core.sin_lust.death_hidden"
-                    : "message.habitrain_core.sin_lust.death_unhidden"));
+                    : "message.habitrain_core.sin_lust.death_unhidden"), true);
         }
         return true;
     }

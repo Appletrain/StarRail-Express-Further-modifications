@@ -111,6 +111,7 @@ public class ClientLifecycleHandler {
                         ClientSessionResetPolicy.reloadLocalConfigOnDisconnect(integratedHost),
                         false,
                         true);
+                PassengerManifestController.shutdown();
                 com.habitrain.core.scene.client.SceneProjectionDiagnostics.reset();
                 com.habitrain.core.client.render.TaskOverlayDrawer.clearCache();
                 com.habitrain.core.client.gui.menu.page.SceneMotionPage.clearSessionState();

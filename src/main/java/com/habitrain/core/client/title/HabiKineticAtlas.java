@@ -500,6 +500,29 @@ public final class HabiKineticAtlas {
         return uploadStation01Steps(budgetMs, false);
     }
 
+    /** World entry can draw a texture-free frame while either background pack is unfinished. */
+    double pumpWorldEntryUploads(double budgetMs) {
+        if (shuttingDown || isStation01Ready()) return 0.0;
+        preloadAsync();
+        if (!zeroReady) {
+            synchronized (preloadLock) {
+                if (zeroCpuFuture == null || !zeroCpuFuture.isDone() || zeroCpuFuture.isCancelled()) return 0.0;
+            }
+            // Don't combine a whole Station 00 upload and the first Station 01 batch in one frame.
+            return ensureZeroPrepared();
+        }
+        if (uploadingSt01Pack == null) {
+            CompletableFuture<CpuStation01Pack> future;
+            synchronized (preloadLock) {
+                future = st01CpuFuture;
+            }
+            if (future == null || !future.isDone() || future.isCancelled()) return 0.0;
+            // Preserve synchronous recovery only for a failed bake.
+            if (future.isCompletedExceptionally()) return ensureStation01Prepared();
+        }
+        return pumpStation01Uploads(budgetMs);
+    }
+
     /** Ensures both Station 00 and Station 01 atlases are completely uploaded on the render thread. */
     public double ensureStation01Prepared() {
         if (shuttingDown) return 0.0;

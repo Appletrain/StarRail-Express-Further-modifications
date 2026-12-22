@@ -37,6 +37,7 @@ public final class ReplayVisualClient {
     private static volatile UUID round;
     private static volatile UUID stoppedRound;
     private static UUID pausedRound;
+    private static boolean recordingNoticeShown;
     private static final byte[] EMPTY = new byte[0];
     private static final byte[] EMPTY_HUD = new VisualFrames.Hud(1, 1, List.of()).encode();
     private static final byte[] EMPTY_OUTLINES = new byte[]{0, 0};
@@ -108,7 +109,7 @@ public final class ReplayVisualClient {
     private ReplayVisualClient() {}
     public static void register() {
         ClientPlayNetworking.registerGlobalReceiver(VisualPackets.Session.TYPE, (packet, context) -> {
-            if (handleSession(packet)) {
+            if (handleSession(packet) && consumeRecordingNotice()) {
                 context.player().displayClientMessage(Component.literal("本局第一人称视角和对局界面将在赛后供所有玩家观看"), false);
             }
         });
@@ -118,8 +119,8 @@ public final class ReplayVisualClient {
             if (video != null && video.running() && video.roundId().equals(packet.round())) video.visuals.accept(packet);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            if (client.isSameThread()) reset();
-            else client.execute(ReplayVisualClient::reset);
+            if (client.isSameThread()) resetSession();
+            else client.execute(ReplayVisualClient::resetSession);
         });
         ClientTickEvents.END_CLIENT_TICK.register(ReplayVisualClient::tick);
     }
@@ -150,9 +151,17 @@ public final class ReplayVisualClient {
         round = packet.round();
         return true;
     }
+    static boolean consumeRecordingNotice() {
+        if (recordingNoticeShown) {
+            return false;
+        }
+        recordingNoticeShown = true;
+        return true;
+    }
+
     static UUID activeRoundForTest() { return round; }
     static UUID stoppedRoundForTest() { return stoppedRound; }
-    static void resetForTest() { reset(); }
+    static void resetForTest() { resetSession(); }
 
     /** Round-end client fallback: stop uploading if Session(false) was missed, without clearing stoppedRound. */
     public static void onClientGameFinished() {
@@ -166,6 +175,7 @@ public final class ReplayVisualClient {
 
     /** Connection/world-switch session reset. */
     public static void resetSession() {
+        recordingNoticeShown = false;
         reset();
     }
 

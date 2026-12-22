@@ -273,13 +273,18 @@ public final class HabiWorldEntrySession {
         }
         if (mc != null) {
             Runnable glCleanup = () -> {
+                // JOIN defers title cleanup while the cutscene is active. An in-world interruption
+                // skips completeAndCleanup, so finish that handoff here on the render thread.
+                if (isActive()) return;
+                if (finishJoinOnAbort(mc.level != null, returningToTitleScreen, preserveAtlasForConfirm)) {
+                    releaseJoinedWorldResources();
+                    return;
+                }
                 if (!preserveAtlasForConfirm) {
                     HabiTunnelAtlas.getInstance().dispose();
                 }
                 if (returningToTitleScreen && !HabiKineticUiController.isVanillaTitleScreenActive()) {
                     HabiBootSession.getInstance().ensureTitleScreenEntered(mc);
-                } else if (mc.level != null && HabiBootSession.getInstance().getPhase() == HabiBootSession.Phase.IDLE) {
-                    HabiKineticAtlas.getInstance().dispose();
                 }
             };
             if (mc.isSameThread()) {
@@ -626,11 +631,19 @@ public final class HabiWorldEntrySession {
                 HabiLoadingPerfMonitor.SessionKind.WORLD_ENTRY, "completed");
         resetInternalState();
         if (mc != null && mc.isSameThread()) {
-            HabiBootSession.getInstance().onWorldJoined();
-            HabiKineticUiController.getInstance().onWorldJoinedOrShutdown(false);
-            HabiTunnelAtlas.getInstance().dispose();
-            HabiKineticAtlas.getInstance().dispose();
+            releaseJoinedWorldResources();
         }
+    }
+
+    static boolean finishJoinOnAbort(boolean inWorld, boolean returningToTitle, boolean preserveForConfirm) {
+        return inWorld && !returningToTitle && !preserveForConfirm;
+    }
+
+    private static void releaseJoinedWorldResources() {
+        HabiBootSession.getInstance().onWorldJoined();
+        HabiKineticUiController.getInstance().onWorldJoinedOrShutdown(false);
+        HabiTunnelAtlas.getInstance().dispose();
+        HabiKineticAtlas.getInstance().dispose();
     }
 
     // ── Queries for Mixins & Renderer ────────────────────────────────────────

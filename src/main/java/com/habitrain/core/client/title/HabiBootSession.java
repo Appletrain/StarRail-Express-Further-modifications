@@ -419,9 +419,8 @@ public final class HabiBootSession {
     public void onWorldJoined() {
         this.activeReload = null;
         this.arrivedOnce = true;
-        if (phase != Phase.STATION_01) {
-            phase = Phase.IDLE;
-        }
+        // arrivedOnce restores Station 01 on return. In-game reloads own only a temporary atlas.
+        phase = Phase.IDLE;
         HabiLoadingPerfMonitor.getInstance().finishSession(
                 HabiLoadingPerfMonitor.SessionKind.GAME_BOOT, "world_joined");
         HabiBootAudioEngine.getInstance().fadeOutAndReleaseStems();

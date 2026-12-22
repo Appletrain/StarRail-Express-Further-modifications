@@ -1,7 +1,9 @@
 package com.habitrain.core.game.sre.match;
 
 import io.wifi.starrailexpress.contract.match.GameLifecycleEvents.FinalizationScope;
+import io.wifi.starrailexpress.contract.match.MatchCheckpointEvents;
 import com.habitrain.core.api.match.MatchEvents;
+import com.habitrain.core.api.match.MatchRollbackEvents;
 import com.habitrain.core.api.match.MatchSettlement;
 import com.habitrain.core.game.sre.map.MapVoteLoadCoordinator;
 import com.habitrain.core.game.sre.mode.ForcedReadyJoinGate;
@@ -49,8 +51,23 @@ public final class MatchEventBridge {
                 }
             });
     private static boolean registered;
+    private static boolean checkpointBridgeRegistered;
 
     private MatchEventBridge() {}
+
+    /** Bridges L1 {@link MatchCheckpointEvents} onto public L2 {@link MatchRollbackEvents}. */
+    public static synchronized void registerCheckpointBridge() {
+        if (checkpointBridgeRegistered) {
+            return;
+        }
+        checkpointBridgeRegistered = true;
+        MatchCheckpointEvents.CAPTURED.register((windowId, level) ->
+                MatchRollbackEvents.SNAPSHOT.invoker().onRollbackSnapshot(windowId, level));
+        MatchCheckpointEvents.RESTORED.register((windowId, level, restoredPlayers) ->
+                MatchRollbackEvents.RESTORE.invoker().onRollbackRestore(windowId, level, restoredPlayers));
+        MatchCheckpointEvents.DISCARDED.register((windowId, level) ->
+                MatchRollbackEvents.DISCARD.invoker().onRollbackDiscard(windowId, level));
+    }
 
     public static synchronized void register() {
         if (registered) {
@@ -58,6 +75,7 @@ public final class MatchEventBridge {
         }
         registered = true;
         try {
+            registerCheckpointBridge();
             OnGameStarted.EVENT.register(level -> {
                 if (level == null) {
                     return;

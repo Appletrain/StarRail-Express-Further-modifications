@@ -15,9 +15,21 @@ public final class SpatialInventoryMath {
     static final int DURATION_MS = 300;
     /** The camera glides out over a longer, decelerating dolly so it settles softly behind the shoulder. */
     static final int OPEN_MS = 560;
+    /** Raised slightly forward so the greeting hand stays clear of the head and headgear. */
+    public static final float WAVE_ARM_X_ROT = -2.58f;
     private static final double MIN_PULL = 0.80;
 
     private SpatialInventoryMath() {}
+
+    /**
+     * Outward z-rotation for a raised waving arm.
+     * Because {@link #WAVE_ARM_X_ROT} flips the local arm axis upward, negative zRot angles the
+     * right arm outward (-X) and positive zRot angles the left arm outward (+X).
+     */
+    public static float waveArmZRot(boolean right, float seconds) {
+        float outward = right ? -1f : 1f;
+        return outward * (0.50f + 0.20f * (float) Math.sin(seconds * 13.0));
+    }
 
     static int pixelScale(int pixelWidth, int pixelHeight, int textureLimit) {
         int limit = Math.min(4, textureLimit / Math.max(WIDTH, HEIGHT));

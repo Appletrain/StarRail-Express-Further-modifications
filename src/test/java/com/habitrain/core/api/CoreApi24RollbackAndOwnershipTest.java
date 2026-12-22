@@ -1,8 +1,10 @@
 package com.habitrain.core.api;
 
 import com.habitrain.core.api.match.MatchRollbackEvents;
+import com.habitrain.core.game.sre.match.MatchEventBridge;
 import com.habitrain.core.misc.EffectOwnershipBridgeImpl;
 import com.habitrain.core.misc.EffectOwnershipTracker;
+import io.wifi.starrailexpress.contract.match.MatchCheckpointEvents;
 import net.minecraft.core.Holder;
 import net.minecraft.world.effect.MobEffect;
 import org.junit.jupiter.api.Test;
@@ -72,5 +74,29 @@ class CoreApi24RollbackAndOwnershipTest {
                 "restore:" + windowId + ":1",
                 "discard:" + windowId
         ), events);
+    }
+
+    @Test
+    void l1MatchCheckpointEventsBridgeToCoreMatchRollbackEvents() {
+        MatchEventBridge.registerCheckpointBridge();
+        List<String> bridged = new ArrayList<>();
+        UUID windowId = UUID.randomUUID();
+        UUID playerId = UUID.randomUUID();
+
+        MatchRollbackEvents.SNAPSHOT.register((id, level) -> {
+            if (windowId.equals(id)) bridged.add("snap");
+        });
+        MatchRollbackEvents.RESTORE.register((id, level, players) -> {
+            if (windowId.equals(id)) bridged.add("restore:" + players.size());
+        });
+        MatchRollbackEvents.DISCARD.register((id, level) -> {
+            if (windowId.equals(id)) bridged.add("discard");
+        });
+
+        MatchCheckpointEvents.CAPTURED.invoker().onCheckpointCaptured(windowId, null);
+        MatchCheckpointEvents.RESTORED.invoker().onCheckpointRestored(windowId, null, Set.of(playerId));
+        MatchCheckpointEvents.DISCARDED.invoker().onCheckpointDiscarded(windowId, null);
+
+        assertEquals(List.of("snap", "restore:1", "discard"), bridged);
     }
 }
