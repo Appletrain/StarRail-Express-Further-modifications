@@ -13,12 +13,14 @@ import com.habitrain.core.network.SlothSleepRosterPayload;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.wifi.starrailexpress.contract.client.PlayerSeat;
 import io.wifi.starrailexpress.api.role.RoleSeats;
+import io.wifi.starrailexpress.client.util.PinYinUtils;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.PlayerInfo;
@@ -41,9 +43,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiPredicate;
 
 /**
  * 「星夜快车 · 乘员坐席滑轨」（Star-Night Express · Horizontal Crew Seat Rail）.
@@ -64,7 +68,12 @@ import java.util.UUID;
  * </ul>
  */
 public final class AppleInventoryPlayerStrip {
-    public static final int STRIP_HEIGHT = TicketShopLayout.PLAYER_STRIP_HEIGHT; // 50px
+    public static final int STRIP_HEIGHT = TicketShopLayout.PLAYER_STRIP_HEIGHT; // 50px unified seat rail + right search bay
+    public static final int SEARCH_WELL_HEIGHT = 16;
+    public static final int SEARCH_BAY_IDEAL_WIDTH = 104;
+    public static final int SEARCH_BAY_MEDIUM_WIDTH = 92;
+    public static final int SEARCH_BAY_COMPACT_WIDTH = 84;
+    public static final int SEARCH_BAY_MIN_WIDTH = 68;
     public static final int HEADER_HEIGHT = 12;
     public static final int CARD_WIDTH = 34;
     public static final int CARD_HEIGHT = 34;
@@ -75,10 +84,17 @@ public final class AppleInventoryPlayerStrip {
     public static final int ARROW_GUTTER_WIDTH = 12;
     public static final int SCROLL_PAD_X = ARROW_GUTTER_WIDTH + 1;
     public static final int EDGE_FADE_WIDTH = 16;
+    private static final int MIN_OVERFLOW_STRIP_WIDTH = CARD_PITCH + (CARD_WIDTH / 2) + 2 * SCROLL_PAD_X; // 81px (1.5 seats)
+    private static final int SIX_OVERFLOW_STRIP_WIDTH = 6 * CARD_PITCH + (CARD_WIDTH / 2) + 2 * SCROLL_PAD_X; // 271px (6.5 seats)
+    private static final int MAX_OVERFLOW_STRIP_WIDTH = MAX_FULL_SLOTS * CARD_PITCH + (CARD_WIDTH / 2) + 2 * SCROLL_PAD_X; // 309px (7.5 seats)
     public static final long SNAP_IDLE_MS = 120L;
+    public static final long NO_MATCH_SHAKE_MS = 220L;
+    public static final long FOCUS_SWEEP_MS = 320L;
+    public static final long FILTER_PULSE_MS = 220L;
 
     private static final float SCROLL_DAMP_RATE = 18.0f;
     private static final float HOVER_DAMP_RATE = 18.0f;
+    private static final float CARD_GLIDE_RATE = 20.0f;
 
     // Palette homologous with TicketShopRenderer
     private static final int CASE_TOP = 0xF2111A30;
@@ -88,6 +104,13 @@ public final class AppleInventoryPlayerStrip {
     private static final int HEADER_BOT = 0xFF0B1325;
     private static final int WELL_TOP = 0x9004070E;
     private static final int WELL_BOT = 0xA6060B16;
+    private static final int SEARCH_WELL_TOP = 0xCC050914;
+    private static final int SEARCH_WELL_BOT = 0xD8080E1D;
+    private static final int SEARCH_EMPTY_TOP = 0xCC1A0B10;
+    private static final int SEARCH_EMPTY_BOT = 0xD612080C;
+    private static final int SEARCH_BORDER_IDLE = 0x848A6A35;
+    private static final int SEARCH_BORDER_EMPTY = 0xFFD96B6B;
+    private static final int SEARCH_DANGER_TEXT = 0xFFE69D9D;
 
     private static final int PLAQUE_READY_TOP = 0xFF1F3259;
     private static final int PLAQUE_READY_BOT = 0xFF13203B;
@@ -124,18 +147,28 @@ public final class AppleInventoryPlayerStrip {
             int trackLeft,
             int trackTop,
             int trackWidth,
-            int trackHeight
+            int trackHeight,
+            int searchBayWidth
     ) {
         public static final StripGeometry EMPTY = new StripGeometry(
                 false, 0, 0, 0, 0,
                 0, 0, 0, 0,
                 CARD_WIDTH, CARD_HEIGHT, CARD_GAP, CARD_PITCH,
                 0, 0, false, 0,
-                0, 0, 0, 0
+                0, 0, 0, 0,
+                0
         );
 
         public int right() {
             return left + width;
+        }
+
+        public int combinedWidth() {
+            return width + searchBayWidth;
+        }
+
+        public int combinedRight() {
+            return left + width + searchBayWidth;
         }
 
         public int bottom() {
@@ -170,6 +203,54 @@ public final class AppleInventoryPlayerStrip {
         }
     }
 
+    /**
+     * Pure-function geometry record for the fused right-hand brass search bay sharing the 50px seat rail row.
+     */
+    public record SearchTabGeometry(
+            boolean visible,
+            int tabLeft,
+            int tabTop,
+            int tabWidth,
+            int tabHeight,
+            int wellX,
+            int wellY,
+            int wellW,
+            int wellH,
+            int editX,
+            int editY,
+            int editW,
+            int editH,
+            int clearX,
+            int clearY,
+            int clearSize,
+            int badgeLeft,
+            int badgeRight,
+            int hintY
+    ) {
+        public static final SearchTabGeometry EMPTY = new SearchTabGeometry(
+                false, 0, 0, 0, 0,
+                0, 0, 0, 0,
+                0, 0, 0, 0,
+                0, 0, 0,
+                0, 0, 0
+        );
+
+        public int tabRight() { return tabLeft + tabWidth; }
+        public int tabBottom() { return tabTop + tabHeight; }
+
+        public boolean containsTab(double mx, double my) {
+            return visible && mx >= tabLeft && mx < tabRight() && my >= tabTop && my < tabBottom();
+        }
+
+        public boolean containsWell(double mx, double my) {
+            return visible && mx >= wellX && mx < wellX + wellW && my >= wellY && my < wellY + wellH;
+        }
+
+        public boolean containsClear(double mx, double my) {
+            return visible && mx >= clearX && mx < clearX + clearSize && my >= clearY && my < clearY + clearSize;
+        }
+    }
+
     public static float resolveTrayScale(int screenW, int screenH) {
         return TicketInventoryLayer.layoutScale(screenW, screenH, 1.4f);
     }
@@ -185,14 +266,77 @@ public final class AppleInventoryPlayerStrip {
             int candidateCount,
             float trayScale
     ) {
-        return solveGeometry(screenW, screenH, hotbarY, candidateCount, trayScale, 0);
+        return solveGeometry(screenW, screenH, hotbarY, candidateCount, candidateCount, trayScale, 0);
     }
 
     static StripGeometry solveGeometry(int screenW, int screenH, int hotbarY, int candidateCount,
                                        float trayScale, int minLeft) {
-        if (candidateCount <= 0 || screenW < 140 || screenH < 100) {
+        return solveGeometry(screenW, screenH, hotbarY, candidateCount, candidateCount, trayScale, minLeft);
+    }
+
+    /**
+     * Anchors the outer leather case width (and fused right-hand search bay width) on {@code totalCandidateCount}
+     * so live search filtering never shrinks or shifts the strip horizontally under the player's cursor, while
+     * computing scroll range and centering from {@code visibleCandidateCount}.
+     */
+    static StripGeometry solveGeometry(int screenW, int screenH, int hotbarY,
+                                       int totalCandidateCount, int visibleCandidateCount,
+                                       float trayScale, int minLeft) {
+        return solveGeometry(screenW, screenH, hotbarY, totalCandidateCount, visibleCandidateCount,
+                trayScale, minLeft, true);
+    }
+
+    private record StripWidthPlan(int outerWidth, int viewportWidth, int maxFullSlots, int searchBayWidth) {}
+
+    private static int resolveSearchBayWidth(int availableSpan, boolean includeSearchBay) {
+        if (!includeSearchBay || availableSpan < MIN_OVERFLOW_STRIP_WIDTH + SEARCH_BAY_MIN_WIDTH) {
+            return 0;
+        }
+        if (availableSpan >= MAX_OVERFLOW_STRIP_WIDTH + SEARCH_BAY_IDEAL_WIDTH) {
+            return SEARCH_BAY_IDEAL_WIDTH;
+        }
+        if (availableSpan >= SIX_OVERFLOW_STRIP_WIDTH + SEARCH_BAY_MEDIUM_WIDTH) {
+            return SEARCH_BAY_MEDIUM_WIDTH;
+        }
+        if (availableSpan >= MIN_OVERFLOW_STRIP_WIDTH + SEARCH_BAY_COMPACT_WIDTH) {
+            return SEARCH_BAY_COMPACT_WIDTH;
+        }
+        return availableSpan - MIN_OVERFLOW_STRIP_WIDTH;
+    }
+
+    private static StripWidthPlan solveWidthsInSpan(int availableSpan, int anchorCount, boolean includeSearchBay) {
+        int minStripWidth = CARD_WIDTH + 2 * SCROLL_PAD_X;
+        int searchBayWidth = resolveSearchBayWidth(availableSpan, includeSearchBay);
+        int maxStripOuterWidth = Math.max(minStripWidth, availableSpan - searchBayWidth);
+        int overflowSlots = (maxStripOuterWidth - 2 * SCROLL_PAD_X - CARD_WIDTH / 2) / CARD_PITCH;
+        int anchorSpan = anchorCount * CARD_PITCH - CARD_GAP;
+        boolean anchorScrollable = anchorCount > MAX_FULL_SLOTS || anchorSpan + 2 * PAD_X > maxStripOuterWidth;
+        int maxFullSlots = Mth.clamp(overflowSlots, 1, MAX_FULL_SLOTS);
+
+        int outerWidth;
+        int viewportWidth;
+        if (anchorScrollable) {
+            // N + 0.5 seat widths inside viewport, flanked by dedicated 12px arrow gutters outside scissor bounds
+            int desiredViewportW = maxFullSlots * CARD_PITCH + (CARD_WIDTH / 2);
+            outerWidth = Math.min(maxStripOuterWidth, desiredViewportW + 2 * SCROLL_PAD_X);
+            viewportWidth = outerWidth - 2 * SCROLL_PAD_X;
+        } else {
+            maxFullSlots = Math.max(maxFullSlots, anchorCount);
+            int minComfortableOuter = Math.min(maxStripOuterWidth, 164);
+            outerWidth = Math.min(maxStripOuterWidth, Math.max(minComfortableOuter, anchorSpan + 2 * PAD_X));
+            viewportWidth = Math.max(anchorSpan, outerWidth - 2 * PAD_X);
+        }
+        return new StripWidthPlan(outerWidth, viewportWidth, maxFullSlots, searchBayWidth);
+    }
+
+    private static StripGeometry solveGeometry(int screenW, int screenH, int hotbarY,
+                                               int totalCandidateCount, int visibleCandidateCount,
+                                               float trayScale, int minLeft, boolean includeSearchBay) {
+        if (totalCandidateCount <= 0 || screenW < 140 || screenH < 100) {
             return StripGeometry.EMPTY;
         }
+        int anchorCount = Math.max(1, totalCandidateCount);
+        int visibleCount = Mth.clamp(visibleCandidateCount, 0, anchorCount);
         float cleanTrayScale = Math.max(0.65f, trayScale);
         int rawTop = hotbarY + TicketShopLayout.HOTBAR_HEIGHT + TicketShopLayout.HOTBAR_PLAYER_GAP;
         int maxTop = Math.max(hotbarY + TicketShopLayout.HOTBAR_HEIGHT + 2,
@@ -202,38 +346,36 @@ public final class AppleInventoryPlayerStrip {
         int trayTopThreshold = screenH - Math.round(34.0f * cleanTrayScale);
         boolean sharesRowWithTray = (top + STRIP_HEIGHT) >= trayTopThreshold;
         int rightReserve = sharesRowWithTray ? Math.round(88.0f * cleanTrayScale) : 10;
-
-        // Keep the centered width until shifting right would cross the screen or stamp album.
         int safeRight = screenW - rightReserve;
-        int centeredWidth = screenW - 2 * rightReserve;
-        int minWidth = CARD_WIDTH + 2 * SCROLL_PAD_X;
-        int maxOuterWidth = Math.min(screenW - 10, Math.max(minWidth, Math.min(centeredWidth, safeRight - minLeft)));
-        int overflowSlots = (maxOuterWidth - 2 * SCROLL_PAD_X - CARD_WIDTH / 2) / CARD_PITCH;
-        int fullSpan = candidateCount * CARD_PITCH - CARD_GAP;
-        boolean scrollable = candidateCount > MAX_FULL_SLOTS || fullSpan + 2 * PAD_X > maxOuterWidth;
-        int maxFullSlots = Mth.clamp(overflowSlots, 1, MAX_FULL_SLOTS);
 
-        int outerWidth;
-        int viewportWidth;
-        if (scrollable) {
-            // N + 0.5 seat widths inside viewport, flanked by dedicated 12px arrow gutters outside scissor bounds
-            int desiredViewportW = maxFullSlots * CARD_PITCH + (CARD_WIDTH / 2);
-            outerWidth = Math.min(maxOuterWidth, desiredViewportW + 2 * SCROLL_PAD_X);
-            viewportWidth = outerWidth - 2 * SCROLL_PAD_X;
-        } else {
-            maxFullSlots = Math.max(maxFullSlots, candidateCount);
-            int minComfortableOuter = Math.min(maxOuterWidth, 164);
-            outerWidth = Math.min(maxOuterWidth, Math.max(minComfortableOuter, fullSpan + 2 * PAD_X));
-            viewportWidth = Math.max(fullSpan, outerWidth - 2 * PAD_X);
+        int defaultLeftReserve = screenW >= 360 ? 22 : 10;
+        int leftFloor = Math.max(minLeft, defaultLeftReserve);
+        int baseSpan = Math.max(0, safeRight - defaultLeftReserve);
+
+        // Shift right as a unified [SeatRail | SearchBay] before narrowing seats or the search bay
+        StripWidthPlan plan = solveWidthsInSpan(baseSpan, anchorCount, includeSearchBay);
+        if (minLeft > defaultLeftReserve) {
+            int narrowedSpan = Math.max(0, safeRight - minLeft);
+            if (plan.outerWidth() + plan.searchBayWidth() > narrowedSpan) {
+                plan = solveWidthsInSpan(narrowedSpan, anchorCount, includeSearchBay);
+            }
         }
 
-        int left = Math.min(safeRight - outerWidth, Math.max(minLeft, (screenW - outerWidth) / 2));
+        int outerWidth = plan.outerWidth();
+        int viewportWidth = plan.viewportWidth();
+        int maxFullSlots = plan.maxFullSlots();
+        int searchBayWidth = plan.searchBayWidth();
+        int combinedWidth = outerWidth + searchBayWidth;
+
+        int left = Math.min(safeRight - combinedWidth, Math.max(leftFloor, (screenW - combinedWidth) / 2));
+        if (left < minLeft) {
+            left = minLeft;
+        }
         int vpLeft = left + (outerWidth - viewportWidth) / 2;
         int vpTop = top + HEADER_HEIGHT;
-        int maxScrollPx = scrollable ? Math.max(0, fullSpan - viewportWidth) : 0;
-        if (maxScrollPx == 0) {
-            scrollable = false;
-        }
+        int visibleSpan = visibleCount > 0 ? visibleCount * CARD_PITCH - CARD_GAP : 0;
+        int maxScrollPx = Math.max(0, visibleSpan - viewportWidth);
+        boolean scrollable = maxScrollPx > 0;
 
         int trackLeft = vpLeft + 3;
         int trackTop = top + STRIP_HEIGHT - 4;
@@ -244,9 +386,113 @@ public final class AppleInventoryPlayerStrip {
                 left, top, outerWidth, STRIP_HEIGHT,
                 vpLeft, vpTop, viewportWidth, CARD_HEIGHT,
                 CARD_WIDTH, CARD_HEIGHT, CARD_GAP, CARD_PITCH,
-                maxFullSlots, candidateCount, scrollable, maxScrollPx,
-                trackLeft, trackTop, trackWidth, 2
+                maxFullSlots, visibleCount, scrollable, maxScrollPx,
+                trackLeft, trackTop, trackWidth, 2,
+                searchBayWidth
         );
+    }
+
+    /**
+     * Pure-function geometry solver for the fused right-hand brass search bay sharing the 50px seat rail row.
+     * Width is reserved atomically by {@link #solveGeometry} so the combined console clears both the left
+     * {@link AppleInventoryCrewDocket} and bottom-right {@link TicketMenuTray} stamp album without jumping on focus.
+     */
+    public static SearchTabGeometry solveSearchTabGeometry(
+            StripGeometry geo,
+            int screenW,
+            int screenH,
+            float trayScale
+    ) {
+        if (geo == null || !geo.visible() || geo.searchBayWidth() < SEARCH_BAY_MIN_WIDTH
+                || screenW < 140 || screenH < 100) {
+            return SearchTabGeometry.EMPTY;
+        }
+        int tabLeft = geo.right();
+        int tabTop = geo.top();
+        int tabWidth = geo.searchBayWidth();
+        int tabHeight = geo.height();
+
+        int padX = tabWidth < 80 ? 5 : 6;
+        int wellH = Math.min(SEARCH_WELL_HEIGHT, Math.max(12, tabHeight - HEADER_HEIGHT - 18));
+        int wellY = tabTop + HEADER_HEIGHT + 4;
+        int wellX = tabLeft + padX;
+        int wellW = Math.max(36, tabWidth - padX * 2);
+
+        int clearSize = tabWidth < 76 ? 10 : 11;
+        int clearX = wellX + wellW - clearSize - 1;
+        int clearY = wellY + (wellH - clearSize) / 2;
+        int editX = wellX + 14;
+        int editY = wellY + Math.max(2, (wellH - 8) / 2);
+        int editW = Math.max(16, clearX - editX - 1);
+        int editH = 9;
+
+        int badgeLeft = tabLeft + 5;
+        int badgeRight = tabLeft + tabWidth - 5;
+        int hintY = wellY + wellH + 1;
+
+        return new SearchTabGeometry(
+                true,
+                tabLeft, tabTop, tabWidth, tabHeight,
+                wellX, wellY, wellW, wellH,
+                editX, editY, editW, editH,
+                clearX, clearY, clearSize,
+                badgeLeft, badgeRight, hintY
+        );
+    }
+
+    public static boolean matchesSeatSearch(@Nullable String query, @Nullable String playerName) {
+        return matchesSeatSearch(query, playerName, PinYinUtils::contains);
+    }
+
+    public static boolean matchesSeatSearch(
+            @Nullable String query,
+            @Nullable String playerName,
+            @Nullable BiPredicate<String, String> pinyinMatcher
+    ) {
+        if (query == null || query.isBlank()) {
+            return true;
+        }
+        if (playerName == null || playerName.isEmpty()) {
+            return false;
+        }
+        String trimmed = query.trim();
+        if (playerName.toLowerCase(Locale.ROOT).contains(trimmed.toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        if (pinyinMatcher != null) {
+            try {
+                return pinyinMatcher.test(trimmed, playerName);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    public static float stepDamped(float current, float target, float dtSeconds, float rate, boolean lightweight) {
+        if (lightweight || Math.abs(target - current) < 0.004f) {
+            return target;
+        }
+        float alpha = 1.0f - (float) Math.exp(-rate * Mth.clamp(dtSeconds, 0.001f, 0.08f));
+        return Mth.lerp(alpha, current, target);
+    }
+
+    public static float computeNoMatchShakeOffsetX(long elapsedMs, boolean lightweight) {
+        if (lightweight || elapsedMs < 0L || elapsedMs >= NO_MATCH_SHAKE_MS) {
+            return 0.0f;
+        }
+        float u = elapsedMs / (float) NO_MATCH_SHAKE_MS;
+        float envelope = (float) Math.pow(1.0f - u, 1.55f);
+        return Mth.sin(u * Mth.PI * 3.5f) * 2.4f * envelope;
+    }
+
+    public static float computeFocusSweepProgress(long elapsedMs, boolean lightweight) {
+        if (lightweight || elapsedMs < 0L || elapsedMs >= FOCUS_SWEEP_MS) {
+            return -1.0f;
+        }
+        float u = elapsedMs / (float) FOCUS_SWEEP_MS;
+        float inv = 1.0f - u;
+        return 1.0f - inv * inv * inv;
     }
 
     /**
@@ -327,10 +573,31 @@ public final class AppleInventoryPlayerStrip {
 
     // ---- Instance State ----
     private final List<Button> adoptedWidgets = new ArrayList<>();
+    private final List<Button> filteredWidgets = new ArrayList<>();
+    private final List<SeatPresentation> filteredSeats = new ArrayList<>();
     private final Map<Button, Float> hoverProgress = new IdentityHashMap<>();
+    private final Map<Button, Float> cardVisualX = new IdentityHashMap<>();
+    private final Map<Button, Float> cardVisualAlpha = new IdentityHashMap<>();
     private final Set<Button> hiddenPaginationWidgets = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Button> hiddenAdoptedWidgets = Collections.newSetFromMap(new IdentityHashMap<>());
     private StripGeometry geometry = StripGeometry.EMPTY;
+    private SearchTabGeometry searchTab = SearchTabGeometry.EMPTY;
+    private @Nullable InGameInventoryChoreography choreography;
+
+    private @Nullable EditBox searchEditBox;
+    private String searchQuery = "";
+    private boolean suppressingSearchResponder;
+    private boolean draggingSearchText;
+    private boolean wasSearchFocused;
+    private float searchFocusAnim;
+    private float searchHoverAnim;
+    private float clearAnim;
+    private float clearHoverAnim;
+    private float noMatchAnim;
+    private float filterBadgeAnim;
+    private long focusSweepStartMs = -1L;
+    private long noMatchShakeStartMs = -1L;
+    private long filterPulseStartMs = -1L;
 
     private @Nullable Component pendingFrameHint;
     private int pendingFrameHintColor = RailArt.CHAMPAGNE;
@@ -357,12 +624,42 @@ public final class AppleInventoryPlayerStrip {
     private int lastPointerX = Integer.MIN_VALUE;
     private int lastPointerY = Integer.MIN_VALUE;
 
+    public void bindChoreography(@Nullable InGameInventoryChoreography choreography) {
+        this.choreography = choreography;
+    }
+
     public void onScreenInit() {
         adoptedWidgets.clear();
+        filteredWidgets.clear();
+        filteredSeats.clear();
         hiddenPaginationWidgets.clear();
         hiddenAdoptedWidgets.clear();
         hoverProgress.clear();
+        cardVisualX.clear();
+        cardVisualAlpha.clear();
         geometry = StripGeometry.EMPTY;
+        searchTab = SearchTabGeometry.EMPTY;
+        if (searchEditBox != null) {
+            searchEditBox.setFocused(false);
+            suppressingSearchResponder = true;
+            try {
+                searchEditBox.setValue("");
+            } finally {
+                suppressingSearchResponder = false;
+            }
+        }
+        searchQuery = "";
+        draggingSearchText = false;
+        wasSearchFocused = false;
+        searchFocusAnim = 0.0f;
+        searchHoverAnim = 0.0f;
+        clearAnim = 0.0f;
+        clearHoverAnim = 0.0f;
+        noMatchAnim = 0.0f;
+        filterBadgeAnim = 0.0f;
+        focusSweepStartMs = -1L;
+        noMatchShakeStartMs = -1L;
+        filterPulseStartMs = -1L;
         activeHint = null;
         draggingTrack = false;
         draggingPan = false;
@@ -378,6 +675,7 @@ public final class AppleInventoryPlayerStrip {
 
     public void onRemoved() {
         pendingFrameHint = null;
+        searchEditBox = null;
         onScreenInit();
         scrollX = 0.0f;
         targetScrollX = 0.0f;
@@ -422,7 +720,13 @@ public final class AppleInventoryPlayerStrip {
         hiddenAdoptedWidgets.clear();
         hiddenPaginationWidgets.clear();
         adoptedWidgets.clear();
+        filteredWidgets.clear();
+        filteredSeats.clear();
+        cardVisualX.clear();
+        cardVisualAlpha.clear();
+        blurSearch();
         geometry = StripGeometry.EMPTY;
+        searchTab = SearchTabGeometry.EMPTY;
         activeHint = null;
         pendingFrameHint = null;
     }
@@ -477,7 +781,11 @@ public final class AppleInventoryPlayerStrip {
                     }
                 }
             }
+            filteredWidgets.clear();
+            filteredSeats.clear();
+            blurSearch();
             geometry = StripGeometry.EMPTY;
+            searchTab = SearchTabGeometry.EMPTY;
             pendingFrameHint = null;
             activeHint = null;
             return hadRolePresence;
@@ -501,14 +809,45 @@ public final class AppleInventoryPlayerStrip {
             }
         }
 
+        rebuildFilteredSeats(false);
         geometry = layout(screen, hotbarY, trayScale, 0);
         return hadRolePresence != hasRoleContent();
     }
 
+    private void rebuildFilteredSeats(boolean userEdited) {
+        filteredWidgets.clear();
+        filteredSeats.clear();
+        String trimmed = searchQuery == null ? "" : searchQuery.trim();
+        boolean filtering = !trimmed.isEmpty();
+        for (Button widget : adoptedWidgets) {
+            SeatPresentation seat = inspectSeat(widget);
+            if (!filtering || matchesSeatSearch(trimmed, seat.playerName())) {
+                filteredWidgets.add(widget);
+                filteredSeats.add(seat);
+            }
+        }
+        if (adoptedWidgets.isEmpty()) {
+            blurSearch();
+        }
+        if (userEdited) {
+            long now = Util.getMillis();
+            targetScrollX = 0.0f;
+            if (ClientVisualPreferences.isLightweightInventory()) {
+                scrollX = 0.0f;
+            }
+            lastScrollInputMs = -1L;
+            focusedIndex = -1;
+            filterPulseStartMs = now;
+            if (filtering && filteredWidgets.isEmpty() && !adoptedWidgets.isEmpty()) {
+                noMatchShakeStartMs = now;
+            }
+        }
+    }
+
     private StripGeometry layout(Screen screen, int hotbarY, float trayScale, int minLeft) {
-        int effectiveCount = adoptedWidgets.size();
-        if (effectiveCount > 0) {
-            return solveGeometry(screen.width, screen.height, hotbarY, effectiveCount, trayScale, minLeft);
+        int totalCount = adoptedWidgets.size();
+        if (totalCount > 0) {
+            return solveGeometry(screen.width, screen.height, hotbarY, totalCount, filteredWidgets.size(), trayScale, minLeft);
         } else if (activeHint != null) {
             // Empty-roster hint state (e.g. Lust/Sloth/Doll Tailor with 0 current targets)
             return solveEmptyHintGeometry(screen.width, screen.height, hotbarY, trayScale, minLeft);
@@ -523,6 +862,7 @@ public final class AppleInventoryPlayerStrip {
         long now = Util.getMillis();
         this.lastDt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.001f, 0.08f);
         this.lastFrameMs = now;
+        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
 
         geometry = layout(screen, hotbarY, trayScale, 0);
         if (geometry.visible() && docket != null) {
@@ -532,6 +872,15 @@ public final class AppleInventoryPlayerStrip {
             }
         }
 
+        searchTab = (geometry.visible() && hasSearchBar())
+                ? solveSearchTabGeometry(geometry, screen.width, screen.height, trayScale)
+                : SearchTabGeometry.EMPTY;
+        if (searchTab.visible()) {
+            ensureSearchEditBox();
+        } else {
+            blurSearch();
+        }
+
         if (geometry.visible()) {
             int maxScroll = geometry.maxScrollPx();
             targetScrollX = Mth.clamp(targetScrollX, 0.0f, maxScroll);
@@ -539,22 +888,21 @@ public final class AppleInventoryPlayerStrip {
                 targetScrollX = computeSnapTarget(targetScrollX, maxScroll);
                 lastScrollInputMs = -1L;
             }
-            scrollX = stepDampedScroll(scrollX, targetScrollX, lastDt,
-                    ClientVisualPreferences.isLightweightInventory());
+            scrollX = stepDampedScroll(scrollX, targetScrollX, lastDt, lightweight);
             scrollX = Mth.clamp(scrollX, 0.0f, maxScroll);
         } else {
             scrollX = 0.0f;
             targetScrollX = 0.0f;
         }
 
-        if (focusedIndex >= adoptedWidgets.size()) {
-            focusedIndex = adoptedWidgets.isEmpty() ? -1 : adoptedWidgets.size() - 1;
+        if (focusedIndex >= filteredWidgets.size()) {
+            focusedIndex = filteredWidgets.isEmpty() ? -1 : filteredWidgets.size() - 1;
         }
     }
 
     private static StripGeometry solveEmptyHintGeometry(int screenW, int screenH, int hotbarY, float trayScale,
                                                         int minLeft) {
-        StripGeometry base = solveGeometry(screenW, screenH, hotbarY, 4, trayScale, minLeft);
+        StripGeometry base = solveGeometry(screenW, screenH, hotbarY, 4, 4, trayScale, minLeft, false);
         if (!base.visible()) {
             return StripGeometry.EMPTY;
         }
@@ -564,7 +912,8 @@ public final class AppleInventoryPlayerStrip {
                 base.viewportLeft(), base.viewportTop(), base.viewportWidth(), base.viewportHeight(),
                 CARD_WIDTH, CARD_HEIGHT, CARD_GAP, CARD_PITCH,
                 base.maxFullSlots(), 0, false, 0,
-                base.trackLeft(), base.trackTop(), base.trackWidth(), 0
+                base.trackLeft(), base.trackTop(), base.trackWidth(), 0,
+                0
         );
     }
 
@@ -588,12 +937,99 @@ public final class AppleInventoryPlayerStrip {
         return geometry.visible() ? geometry.top() : -1;
     }
 
+    public boolean hasSearchBar() {
+        return !adoptedWidgets.isEmpty();
+    }
+
+    public boolean isSearchFocused() {
+        return searchEditBox != null && searchEditBox.isFocused();
+    }
+
+    public void blurSearch() {
+        if (searchEditBox != null) {
+            searchEditBox.setFocused(false);
+        }
+        draggingSearchText = false;
+    }
+
+    public boolean focusSearch() {
+        if (!geometry.visible() || !searchTab.visible() || !hasSearchBar()) {
+            return false;
+        }
+        ensureSearchEditBox();
+        if (searchEditBox == null) {
+            return false;
+        }
+        searchEditBox.setFocused(true);
+        focusSweepStartMs = Util.getMillis();
+        return true;
+    }
+
+    public SearchTabGeometry searchTabGeometry() {
+        return searchTab;
+    }
+
     public boolean contains(double mouseX, double mouseY) {
-        return geometry.contains(mouseX, mouseY);
+        return geometry.contains(mouseX, mouseY)
+                || (hasSearchBar() && searchTab.containsTab(mouseX, mouseY));
     }
 
     public Collection<Button> adoptedWidgets() {
         return adoptedWidgets;
+    }
+
+    private void ensureSearchEditBox() {
+        if (!searchTab.visible()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.font == null) {
+            return;
+        }
+        if (searchEditBox == null) {
+            searchEditBox = new EditBox(mc.font, searchTab.editX(), searchTab.editY(),
+                    searchTab.editW(), searchTab.editH(), Component.empty());
+            searchEditBox.setBordered(false);
+            searchEditBox.setMaxLength(48);
+            searchEditBox.setTextColor(RailArt.CHAMPAGNE);
+            searchEditBox.setTextColorUneditable(RailArt.TEXT_MUTED);
+            searchEditBox.setResponder(this::onSearchQueryChanged);
+            if (!searchQuery.isEmpty()) {
+                suppressingSearchResponder = true;
+                try {
+                    searchEditBox.setValue(searchQuery);
+                } finally {
+                    suppressingSearchResponder = false;
+                }
+            }
+        } else {
+            searchEditBox.setX(searchTab.editX());
+            searchEditBox.setY(searchTab.editY());
+            searchEditBox.setWidth(searchTab.editW());
+            searchEditBox.setHeight(searchTab.editH());
+        }
+    }
+
+    private void onSearchQueryChanged(String nextText) {
+        if (suppressingSearchResponder) {
+            return;
+        }
+        String sanitized = nextText == null ? "" : nextText;
+        if (sanitized.equals(this.searchQuery)) {
+            return;
+        }
+        this.searchQuery = sanitized;
+        rebuildFilteredSeats(true);
+    }
+
+    private void clearSearchQuery(boolean keepFocus) {
+        if (searchEditBox != null) {
+            searchEditBox.setValue("");
+            searchEditBox.setFocused(keepFocus);
+        } else {
+            onSearchQueryChanged("");
+        }
+        noMatchShakeStartMs = -1L;
     }
 
     // ==================== Rendering ====================
@@ -606,6 +1042,12 @@ public final class AppleInventoryPlayerStrip {
         Font font = mc.font;
         boolean lightweight = ClientVisualPreferences.isLightweightInventory();
 
+        float stripAlpha = choreography != null ? choreography.playerStripAlpha() : 1.0f;
+        if (stripAlpha <= 0.04f) {
+            return;
+        }
+        float stripOffsetY = (lightweight || choreography == null) ? 0.0f : choreography.playerStripOffsetY();
+
         float x = geometry.left();
         float y = geometry.top();
         float w = geometry.width();
@@ -614,6 +1056,7 @@ public final class AppleInventoryPlayerStrip {
         float vy = geometry.viewportTop();
         float vw = geometry.viewportWidth();
         float vh = geometry.viewportHeight();
+        boolean showSearchTab = hasSearchBar() && searchTab.visible();
 
         if (lastPointerX != Integer.MIN_VALUE && (mouseX != lastPointerX || mouseY != lastPointerY)) {
             focusedIndex = -1;
@@ -621,194 +1064,532 @@ public final class AppleInventoryPlayerStrip {
         lastPointerX = mouseX;
         lastPointerY = mouseY;
 
-        GuiGeo geo = GuiGeo.begin(g);
-
-        // 1. Three-layer soft drop shadow (flat 1px offset in lightweight mode)
-        if (!lightweight) {
-            for (int i = 3; i >= 1; i--) {
-                float sp = i * 1.15f;
-                geo.convexV(RailArt.chamfer(x - sp * 0.45f, y + sp * 0.65f + 0.8f,
-                                w + sp * 0.9f, h + sp * 0.8f, 3.8f + i * 0.4f),
-                        y + 1.0f, y + h + sp + 1.5f,
-                        RailArt.a(0xFF000000, 0.14f - i * 0.03f),
-                        RailArt.a(0xFF000000, 0.24f - i * 0.04f));
-            }
-        } else {
-            geo.convexV(RailArt.chamfer(x + 1.0f, y + 1.5f, w, h, 3.5f),
-                    y + 1.5f, y + h + 1.5f, 0x3E000000, 0x3E000000);
-        }
-
-        // 2. Outer Midnight Morocco Leather Case + Top Leather Catchlight
-        geo.convexV(RailArt.chamfer(x, y, w, h, 3.5f), y, y + h, CASE_TOP, CASE_BOTTOM);
-
-        // 3. Top 11.5px Nameplate Header Bar
-        float headH = HEADER_HEIGHT - 0.5f;
-        geo.convexV(new float[]{
-                x + 3.5f, y,
-                x + w - 3.5f, y,
-                x + w, y + 3.5f,
-                x + w, y + headH,
-                x, y + headH,
-                x, y + 3.5f
-        }, y, y + headH, HEADER_TOP, HEADER_BOT);
-        if (!lightweight) {
-            geo.line(x + 4.2f, y + 0.9f, x + w - 4.2f, y + 0.9f, 0.55f, 0x26FFFFFF);
-        }
-        geo.line(x + 4.0f, y + headH, x + w - 4.0f, y + headH, 0.65f, RailArt.a(RailArt.BRASS, 0.72f));
-
-        // 4. Double Brushed-Brass Border & Four Corner Micro-Rivets
-        geo.outline(RailArt.chamfer(x + 0.4f, y + 0.4f, w - 0.8f, h - 0.8f, 3.5f), 0.9f, RailArt.BRASS_DIM);
-        if (!lightweight) {
-            geo.outline(RailArt.chamfer(x + 1.7f, y + 1.7f, w - 3.4f, h - 3.4f, 2.6f), 0.55f, CASE_INNER_TRIM);
-            float rInset = 3.8f;
-            for (float rx : new float[]{x + rInset, x + w - rInset}) {
-                for (float ry : new float[]{y + rInset, y + h - rInset}) {
-                    geo.disc(rx, ry, 0.95f, 0x88050811);
-                    geo.disc(rx, ry, 0.62f, RailArt.a(RailArt.BRASS_LIGHT, 0.78f));
-                }
-            }
-        }
-
-        // 5. Recessed Seat Rail Well (extends cleanly around the inner bottom scroll track without breaking outer trim)
-        float wellX = x + 3.2f;
-        float wellY = vy - 0.4f;
-        float wellW = w - 6.4f;
-        float wellH = h - HEADER_HEIGHT - 1.6f;
-        geo.convexV(RailArt.chamfer(wellX, wellY, wellW, wellH, 2.0f), wellY, wellY + wellH, WELL_TOP, WELL_BOT);
-        geo.rectV(wellX + 1.5f, wellY, wellX + wellW - 1.5f, wellY + 1.6f, 0x5E000000, 0x00000000);
-        geo.outline(RailArt.chamfer(wellX + 0.25f, wellY + 0.25f, wellW - 0.5f, wellH - 0.5f, 2.0f),
-                0.5f, 0x368A6A35);
-
-        // Subtle Art Deco brass guide-rail filigree inside empty flanking pockets when candidateCount is small
-        if (!geometry.scrollable() && !adoptedWidgets.isEmpty() && !lightweight) {
-            float firstCardX = geometry.cardScreenX(0, 0);
-            float lastCardRight = geometry.cardScreenX(adoptedWidgets.size() - 1, 0) + CARD_WIDTH;
-            float railCy = vy + vh * 0.5f;
-            if (firstCardX - wellX >= 14.0f) {
-                float rl0 = wellX + 4.5f;
-                float rl1 = firstCardX - 4.5f;
-                geo.line(rl0, railCy - 2.2f, rl1, railCy - 2.2f, 0.45f, 0x2E8A6A35);
-                geo.line(rl0, railCy + 2.2f, rl1, railCy + 2.2f, 0.45f, 0x2E8A6A35);
-                geo.diamond((rl0 + rl1) * 0.5f, railCy, 1.8f, 1.1f, 0x42D0A658);
-            }
-            if ((wellX + wellW) - lastCardRight >= 14.0f) {
-                float rr0 = lastCardRight + 4.5f;
-                float rr1 = wellX + wellW - 4.5f;
-                geo.line(rr0, railCy - 2.2f, rr1, railCy - 2.2f, 0.45f, 0x2E8A6A35);
-                geo.line(rr0, railCy + 2.2f, rr1, railCy + 2.2f, 0.45f, 0x2E8A6A35);
-                geo.diamond((rr0 + rr1) * 0.5f, railCy, 1.8f, 1.1f, 0x42D0A658);
-            }
-        }
-
-        // 6. Recessed 1.6px Brushed-Brass Proportional Scroll Track inside well bottom (preserves outer brass frame)
-        if (geometry.scrollable() && geometry.maxScrollPx() > 0) {
-            float tx = geometry.trackLeft();
-            float ty = geometry.trackTop() + 0.2f;
-            float tw = geometry.trackWidth();
-            geo.rect(tx, ty, tx + tw, ty + 1.5f, 0xC403050B);
-            float totalSpan = Math.max(1.0f, geometry.candidateCount() * geometry.cardPitch() - geometry.cardGap());
-            float thumbW = Mth.clamp(tw * (vw / totalSpan), 16.0f, tw);
-            float travel = Math.max(0.0f, tw - thumbW);
-            float ratio = Mth.clamp(scrollX / Math.max(1.0f, geometry.maxScrollPx()), 0.0f, 1.0f);
-            float thumbX = tx + travel * ratio;
-            int cL = draggingTrack ? 0xFFFFF4D2 : RailArt.BRASS;
-            int cR = draggingTrack ? RailArt.CHAMPAGNE : RailArt.BRASS_LIGHT;
-            geo.rectH(thumbX, ty, thumbX + thumbW, ty + 1.5f, cL, cR);
-        } else {
-            float midX = x + w * 0.5f;
-            float baseLineY = y + h - 3.1f;
-            geo.line(wellX + 10.0f, baseLineY, wellX + wellW - 10.0f, baseLineY, 0.45f, 0x2E8A6A35);
-            geo.diamond(midX, baseLineY, 1.8f, 1.0f, 0x55D0A658);
-        }
-
-        geo.end();
-
-        // 7. Top Bar Prompt & Right Seat Range Counter (crisp integer-pixel aligned)
-        renderHeaderTexts(g, font, x, y, w);
-
-        // 8. Empty-state prompt inside well when candidateCount == 0
-        if (adoptedWidgets.isEmpty()) {
-            if (activeHint != null) {
-                float emptyScale = TicketArt.crispFor(activeHint.getString(), 0.78f);
-                TicketArt.drawCentered(g, font, activeHint,
-                        TicketArt.snap(x + w * 0.5f),
-                        TicketArt.snap(vy + (vh - font.lineHeight * emptyScale) * 0.5f),
-                        emptyScale, brightenHintInk(activeHintColor));
-            }
-            RenderSystem.enableDepthTest();
-            return;
-        }
-
-        // 9. Scissored 34x34 Brass Crew Seat Plaques (disjoint from left/right 12px chevron gutters)
-        int roundedScroll = Math.round(scrollX);
-        int scLeft = geometry.viewportLeft();
-        int scTop = geometry.viewportTop() - 1; // +1px ceiling for hover lift without piercing header divider
-        int scRight = geometry.viewportRight();
-        int scBot = geometry.viewportBottom();
-
-        boolean overArrowGutter = geometry.scrollable() && geometry.maxScrollPx() > 0
-                && ((scrollX > 1.0f && isOverLeftArrow(mouseX, mouseY))
-                || (scrollX < geometry.maxScrollPx() - 1.0f && isOverRightArrow(mouseX, mouseY)));
-        boolean pointerInViewport = !pointerBlocked && !overArrowGutter && geometry.containsInViewport(mouseX, mouseY);
-        long nowMs = Util.getMillis();
-        float pulse = lightweight ? 0.5f : (0.5f + 0.5f * Mth.sin(nowMs * 0.0055f));
-
-        g.enableScissor(scLeft, scTop, scRight, scBot);
+        g.pose().pushPose();
+        GuiGeo.pushAlpha(stripAlpha);
         try {
-            for (int i = 0; i < adoptedWidgets.size(); i++) {
-                int cardX = geometry.cardScreenX(i, roundedScroll);
-                if (cardX + CARD_WIDTH <= scLeft || cardX >= scRight) {
-                    continue;
-                }
-                Button widget = adoptedWidgets.get(i);
-                SeatPresentation seat = inspectSeat(widget);
-
-                boolean cardHovered = pointerInViewport
-                        && mouseX >= Math.max(scLeft, cardX)
-                        && mouseX < Math.min(scRight, cardX + CARD_WIDTH)
-                        && mouseY >= vy - 1 && mouseY < vy + CARD_HEIGHT;
-                boolean cardFocused = (i == focusedIndex);
-                boolean highlighted = cardHovered || cardFocused;
-
-                if (cardHovered) {
-                    this.hoveredIndex = i;
-                    this.hoveredSeat = seat;
-                } else if (cardFocused && this.hoveredSeat == null) {
-                    this.hoveredIndex = i;
-                    this.hoveredSeat = seat;
-                }
-
-                float prevH = hoverProgress.getOrDefault(widget, 0.0f);
-                float targetH = highlighted ? 1.0f : 0.0f;
-                float hoverT = (lightweight || Math.abs(targetH - prevH) < 0.01f)
-                        ? targetH
-                        : Mth.lerp(1.0f - (float) Math.exp(-HOVER_DAMP_RATE * lastDt), prevH, targetH);
-                hoverProgress.put(widget, hoverT);
-
-                renderSinglePlaque(g, font, cardX, vy, hoverT, pulse, lightweight, highlighted, seat);
+            if (Math.abs(stripOffsetY) > 0.01f) {
+                g.pose().translate(0.0f, stripOffsetY, 0.0f);
             }
-            g.flush();
+
+            GuiGeo geo = GuiGeo.begin(g);
+            float totalW = showSearchTab ? (w + searchTab.tabWidth()) : w;
+            float seamX = x + w;
+
+            // 1. Unified three-layer soft drop shadow (seat rail + seamlessly fused right-hand search bay)
+            if (!lightweight) {
+                for (int i = 3; i >= 1; i--) {
+                    float sp = i * 1.15f;
+                    int sTop = RailArt.a(0xFF000000, 0.14f - i * 0.03f);
+                    int sBot = RailArt.a(0xFF000000, 0.24f - i * 0.04f);
+                    geo.convexV(RailArt.chamfer(x - sp * 0.45f, y + sp * 0.65f + 0.8f,
+                                    totalW + sp * 0.9f, h + sp * 0.8f, 3.8f + i * 0.4f),
+                            y + 1.0f, y + h + sp + 1.5f, sTop, sBot);
+                }
+            } else {
+                geo.convexV(RailArt.chamfer(x + 1.0f, y + 1.5f, totalW, h, 3.5f),
+                        y + 1.5f, y + h + 1.5f, 0x3E000000, 0x3E000000);
+            }
+
+            // 2. Unified Outer Midnight Morocco Leather Case
+            geo.convexV(RailArt.chamfer(x, y, totalW, h, 3.5f), y, y + h, CASE_TOP, CASE_BOTTOM);
+
+            // 3. Continuous Top 11.5px Nameplate Header Bar spanning Seat Rail + Right Search Bay
+            float headH = HEADER_HEIGHT - 0.5f;
+            geo.convexV(new float[]{
+                    x + 3.5f, y,
+                    x + totalW - 3.5f, y,
+                    x + totalW, y + 3.5f,
+                    x + totalW, y + headH,
+                    x, y + headH,
+                    x, y + 3.5f
+            }, y, y + headH, HEADER_TOP, HEADER_BOT);
+            if (!lightweight) {
+                geo.line(x + 4.2f, y + 0.9f, x + totalW - 4.2f, y + 0.9f, 0.55f, 0x26FFFFFF);
+            }
+            geo.line(x + 4.0f, y + headH, x + totalW - 4.0f, y + headH, 0.65f, RailArt.a(RailArt.BRASS, 0.72f));
+
+            // 4. Unified Double Brushed-Brass Border & Four Outer Corner Micro-Rivets
+            geo.outline(RailArt.chamfer(x + 0.4f, y + 0.4f, totalW - 0.8f, h - 0.8f, 3.5f), 0.9f, RailArt.BRASS_DIM);
+            if (!lightweight) {
+                geo.outline(RailArt.chamfer(x + 1.7f, y + 1.7f, totalW - 3.4f, h - 3.4f, 2.6f), 0.55f, CASE_INNER_TRIM);
+                float rInset = 3.8f;
+                for (float rx : new float[]{x + rInset, x + totalW - rInset}) {
+                    for (float ry : new float[]{y + rInset, y + h - rInset}) {
+                        geo.disc(rx, ry, 0.95f, 0x88050811);
+                        geo.disc(rx, ry, 0.62f, RailArt.a(RailArt.BRASS_LIGHT, 0.78f));
+                    }
+                }
+            }
+
+            // Vertical antique-brass mullion separating Seat Rail & Right Search Bay
+            if (showSearchTab) {
+                geo.line(seamX, y + 2.2f, seamX, y + headH - 0.6f, 0.55f, 0x488A6A35);
+                geo.line(seamX, y + headH + 1.4f, seamX, y + h - 2.6f, 0.65f, 0x568A6A35);
+                if (!lightweight) {
+                    geo.diamond(seamX, y + headH, 1.45f, 1.45f, RailArt.a(RailArt.BRASS, 0.82f));
+                }
+            }
+
+            // 5. Recessed Seat Rail Well (extends cleanly around the inner bottom scroll track without breaking outer trim)
+            float wellX = x + 3.2f;
+            float wellY = vy - 0.4f;
+            float wellW = showSearchTab ? (w - 5.6f) : (w - 6.4f);
+            float wellH = h - HEADER_HEIGHT - 1.6f;
+            geo.convexV(RailArt.chamfer(wellX, wellY, wellW, wellH, 2.0f), wellY, wellY + wellH, WELL_TOP, WELL_BOT);
+            geo.rectV(wellX + 1.5f, wellY, wellX + wellW - 1.5f, wellY + 1.6f, 0x5E000000, 0x00000000);
+            geo.outline(RailArt.chamfer(wellX + 0.25f, wellY + 0.25f, wellW - 0.5f, wellH - 0.5f, 2.0f),
+                    0.5f, 0x368A6A35);
+
+            // 5b. Twin Recessed Right-Hand Search Bay Well
+            if (showSearchTab) {
+                float bayX = seamX + 2.4f;
+                float bayW = searchTab.tabWidth() - 5.6f;
+                geo.convexV(RailArt.chamfer(bayX, wellY, bayW, wellH, 2.0f), wellY, wellY + wellH, WELL_TOP, WELL_BOT);
+                geo.rectV(bayX + 1.5f, wellY, bayX + bayW - 1.5f, wellY + 1.6f, 0x5E000000, 0x00000000);
+                geo.outline(RailArt.chamfer(bayX + 0.25f, wellY + 0.25f, bayW - 0.5f, wellH - 0.5f, 2.0f),
+                        0.5f, 0x368A6A35);
+                float baseLineY = y + h - 3.1f;
+                geo.line(bayX + 6.0f, baseLineY, bayX + bayW - 6.0f, baseLineY, 0.45f, 0x2E8A6A35);
+                geo.diamond(bayX + bayW * 0.5f, baseLineY, 1.5f, 0.9f, 0x50D0A658);
+            }
+
+            // Subtle filter-change brass shimmer pulse along top rim of seat well
+            long nowMs = Util.getMillis();
+            if (!lightweight && filterPulseStartMs > 0L) {
+                long fElapsed = nowMs - filterPulseStartMs;
+                if (fElapsed >= 0L && fElapsed < FILTER_PULSE_MS) {
+                    float u = fElapsed / (float) FILTER_PULSE_MS;
+                    float glow = Mth.sin(u * Mth.PI);
+                    int shimmer = RailArt.a(RailArt.BRASS_LIGHT, 0.34f * glow);
+                    float midWell = wellX + wellW * 0.5f;
+                    geo.rectH(wellX + 3.0f, wellY + 0.5f, midWell, wellY + 1.5f, 0x00F4D894, shimmer);
+                    geo.rectH(midWell, wellY + 0.5f, wellX + wellW - 3.0f, wellY + 1.5f, shimmer, 0x00F4D894);
+                }
+            }
+
+            // Subtle Art Deco brass guide-rail filigree inside empty flanking pockets when candidateCount is small
+            if (!geometry.scrollable() && !filteredWidgets.isEmpty() && !lightweight) {
+                float firstCardX = geometry.cardScreenX(0, 0);
+                float lastCardRight = geometry.cardScreenX(filteredWidgets.size() - 1, 0) + CARD_WIDTH;
+                float railCy = vy + vh * 0.5f;
+                if (firstCardX - wellX >= 14.0f) {
+                    float rl0 = wellX + 4.5f;
+                    float rl1 = firstCardX - 4.5f;
+                    geo.line(rl0, railCy - 2.2f, rl1, railCy - 2.2f, 0.45f, 0x2E8A6A35);
+                    geo.line(rl0, railCy + 2.2f, rl1, railCy + 2.2f, 0.45f, 0x2E8A6A35);
+                    geo.diamond((rl0 + rl1) * 0.5f, railCy, 1.8f, 1.1f, 0x42D0A658);
+                }
+                if ((wellX + wellW) - lastCardRight >= 14.0f) {
+                    float rr0 = lastCardRight + 4.5f;
+                    float rr1 = wellX + wellW - 4.5f;
+                    geo.line(rr0, railCy - 2.2f, rr1, railCy - 2.2f, 0.45f, 0x2E8A6A35);
+                    geo.line(rr0, railCy + 2.2f, rr1, railCy + 2.2f, 0.45f, 0x2E8A6A35);
+                    geo.diamond((rr0 + rr1) * 0.5f, railCy, 1.8f, 1.1f, 0x42D0A658);
+                }
+            }
+
+            // 6. Recessed 1.6px Brushed-Brass Proportional Scroll Track inside well bottom (preserves outer brass frame)
+            if (geometry.scrollable() && geometry.maxScrollPx() > 0) {
+                float tx = geometry.trackLeft();
+                float ty = geometry.trackTop() + 0.2f;
+                float tw = geometry.trackWidth();
+                geo.rect(tx, ty, tx + tw, ty + 1.5f, 0xC403050B);
+                float totalSpan = Math.max(1.0f, geometry.candidateCount() * geometry.cardPitch() - geometry.cardGap());
+                float thumbW = Mth.clamp(tw * (vw / totalSpan), 16.0f, tw);
+                float travel = Math.max(0.0f, tw - thumbW);
+                float ratio = Mth.clamp(scrollX / Math.max(1.0f, geometry.maxScrollPx()), 0.0f, 1.0f);
+                float thumbX = tx + travel * ratio;
+                int cL = draggingTrack ? 0xFFFFF4D2 : RailArt.BRASS;
+                int cR = draggingTrack ? RailArt.CHAMPAGNE : RailArt.BRASS_LIGHT;
+                geo.rectH(thumbX, ty, thumbX + thumbW, ty + 1.5f, cL, cR);
+            } else {
+                float midX = x + w * 0.5f;
+                float baseLineY = y + h - 3.1f;
+                geo.line(wellX + 10.0f, baseLineY, wellX + wellW - 10.0f, baseLineY, 0.45f, 0x2E8A6A35);
+                geo.diamond(midX, baseLineY, 1.8f, 1.0f, 0x55D0A658);
+            }
+
+            geo.end();
+
+            // 7. Top Bar Prompt & Right Seat Range / Match Counter (crisp integer-pixel aligned)
+            if (stripAlpha >= 0.12f) {
+                renderHeaderTexts(g, font, x, y, w, stripAlpha);
+            }
+
+            // 7b. Fused Right-Hand Brass Search Bay Header, Input Well & Status Row
+            if (showSearchTab) {
+                renderSearchTabContent(g, font, mouseX, mouseY, nowMs, stripAlpha, stripOffsetY, lightweight);
+            }
+
+            // 8. Empty-state prompt inside well when adoptedWidgets == 0 OR search has 0 matches
+            if (adoptedWidgets.isEmpty()) {
+                if (activeHint != null && stripAlpha >= 0.12f) {
+                    float emptyScale = TicketArt.crispFor(activeHint.getString(), 0.78f);
+                    Component fittedHint = TicketArt.fit(font, activeHint, Math.max(24.0f, (vw - 8.0f) / emptyScale));
+                    TicketArt.drawCentered(g, font, fittedHint,
+                            TicketArt.snap(x + w * 0.5f),
+                            TicketArt.snap(vy + (vh - font.lineHeight * emptyScale) * 0.5f),
+                            emptyScale, RailArt.a(brightenHintInk(activeHintColor), stripAlpha));
+                }
+                RenderSystem.enableDepthTest();
+                return;
+            }
+            if (filteredWidgets.isEmpty()) {
+                if (stripAlpha >= 0.12f) {
+                    Component emptyTitle = Component.translatable("inventory.habitrain_core.player_strip.search_empty");
+                    Component emptySub = Component.translatable("inventory.habitrain_core.player_strip.search_empty_hint");
+                    float titleScale = TicketArt.crispFor(emptyTitle.getString(), 0.78f);
+                    float subScale = TicketArt.crispFor(emptySub.getString(), 0.68f);
+                    float centerX = x + w * 0.5f;
+                    boolean twoLine = w >= 128;
+                    int titleCol = RailArt.a(SEARCH_DANGER_TEXT, stripAlpha);
+                    int subCol = RailArt.a(RailArt.TEXT_MUTED, stripAlpha);
+                    if (twoLine) {
+                        TicketArt.drawCentered(g, font, TicketArt.fit(font, emptyTitle, (vw - 12.0f) / titleScale),
+                                TicketArt.snap(centerX), TicketArt.snap(vy + 7.5f), titleScale, titleCol);
+                        TicketArt.drawCentered(g, font, TicketArt.fit(font, emptySub, (vw - 12.0f) / subScale),
+                                TicketArt.snap(centerX), TicketArt.snap(vy + 19.5f), subScale, subCol);
+                    } else {
+                        TicketArt.drawCentered(g, font, TicketArt.fit(font, emptyTitle, (vw - 8.0f) / titleScale),
+                                TicketArt.snap(centerX),
+                                TicketArt.snap(vy + (vh - font.lineHeight * titleScale) * 0.5f),
+                                titleScale, titleCol);
+                    }
+                }
+                RenderSystem.enableDepthTest();
+                return;
+            }
+
+            // 9. Scissored 34x34 Brass Crew Seat Plaques (disjoint from left/right 12px chevron gutters)
+            int roundedScroll = Math.round(scrollX);
+            int scOffsetY = Math.round(stripOffsetY);
+            int scLeft = geometry.viewportLeft();
+            int scTop = geometry.viewportTop() - 1 + scOffsetY;
+            int scRight = geometry.viewportRight();
+            int scBot = geometry.viewportBottom() + scOffsetY;
+
+            boolean overArrowGutter = geometry.scrollable() && geometry.maxScrollPx() > 0
+                    && ((scrollX > 1.0f && isOverLeftArrow(mouseX, mouseY))
+                    || (scrollX < geometry.maxScrollPx() - 1.0f && isOverRightArrow(mouseX, mouseY)));
+            boolean pointerInViewport = !pointerBlocked && !overArrowGutter && geometry.containsInViewport(mouseX, mouseY);
+            float pulse = lightweight ? 0.5f : (0.5f + 0.5f * Mth.sin(nowMs * 0.0055f));
+            boolean soleSearchMatch = !searchQuery.trim().isEmpty() && filteredWidgets.size() == 1;
+
+            g.enableScissor(scLeft, scTop, scRight, scBot);
+            try {
+                for (int i = 0; i < filteredWidgets.size(); i++) {
+                    // Interpolate in unscrolled content-space so normal wheel/drag scrolling has zero double damping
+                    float targetContentX = geometry.cardScreenX(i, 0) - geometry.viewportLeft();
+                    Button widget = filteredWidgets.get(i);
+                    float prevContentX = cardVisualX.getOrDefault(widget, targetContentX);
+                    float visContentX = (lightweight || Math.abs(targetContentX - prevContentX) < 0.25f)
+                            ? targetContentX
+                            : stepDamped(prevContentX, targetContentX, lastDt, CARD_GLIDE_RATE, false);
+                    cardVisualX.put(widget, visContentX);
+
+                    float prevAlpha = cardVisualAlpha.getOrDefault(widget, lightweight ? 1.0f : 0.28f);
+                    float visAlpha = stepDamped(prevAlpha, 1.0f, lastDt, 18.0f, lightweight);
+                    cardVisualAlpha.put(widget, visAlpha);
+
+                    int drawX = Math.round(geometry.viewportLeft() + visContentX - roundedScroll);
+                    if (drawX + CARD_WIDTH <= scLeft || drawX >= scRight) {
+                        continue;
+                    }
+                    SeatPresentation seat = i < filteredSeats.size() ? filteredSeats.get(i) : inspectSeat(widget);
+
+                    boolean cardHovered = pointerInViewport
+                            && mouseX >= Math.max(scLeft, drawX)
+                            && mouseX < Math.min(scRight, drawX + CARD_WIDTH)
+                            && mouseY >= vy - 1 && mouseY < vy + CARD_HEIGHT;
+                    boolean cardFocused = (i == focusedIndex);
+                    boolean highlighted = cardHovered || cardFocused || soleSearchMatch;
+
+                    if (cardHovered) {
+                        this.hoveredIndex = i;
+                        this.hoveredSeat = seat;
+                    } else if (cardFocused && this.hoveredSeat == null) {
+                        this.hoveredIndex = i;
+                        this.hoveredSeat = seat;
+                    }
+
+                    float prevH = hoverProgress.getOrDefault(widget, 0.0f);
+                    float targetH = (cardHovered || cardFocused) ? 1.0f : (soleSearchMatch ? 0.55f : 0.0f);
+                    float hoverT = (lightweight || Math.abs(targetH - prevH) < 0.01f)
+                            ? targetH
+                            : Mth.lerp(1.0f - (float) Math.exp(-HOVER_DAMP_RATE * lastDt), prevH, targetH);
+                    hoverProgress.put(widget, hoverT);
+
+                    float enterSlideY = lightweight ? 0.0f : (1.0f - visAlpha) * 2.5f;
+                    float combinedAlpha = stripAlpha * visAlpha;
+                    GuiGeo.pushAlpha(visAlpha);
+                    try {
+                        renderSinglePlaque(g, font, drawX, vy + enterSlideY, hoverT, pulse,
+                                lightweight, highlighted, soleSearchMatch, combinedAlpha, widget, seat);
+                    } finally {
+                        GuiGeo.popAlpha();
+                    }
+                }
+                g.flush();
+            } finally {
+                g.disableScissor();
+            }
+
+            // 10. 14px Midnight Edge Gradient Masks & Clickable Micro-Brass Chevrons ‹ / ›
+            if (geometry.scrollable() && geometry.maxScrollPx() > 0) {
+                renderScrollEdgeMasksAndChevrons(g, mouseX, mouseY, pulse, lightweight);
+            }
         } finally {
-            g.disableScissor();
+            GuiGeo.popAlpha();
+            g.pose().popPose();
+            RenderSystem.enableDepthTest();
         }
-
-        // 10. 14px Midnight Edge Gradient Masks & Clickable Micro-Brass Chevrons ‹ / ›
-        if (geometry.scrollable() && geometry.maxScrollPx() > 0) {
-            renderScrollEdgeMasksAndChevrons(g, mouseX, mouseY, pulse, lightweight);
-        }
-
-        RenderSystem.enableDepthTest();
     }
 
-    private void renderHeaderTexts(GuiGraphics g, Font font, float x, float y, float w) {
+    private void renderSearchTabContent(
+            GuiGraphics g,
+            Font font,
+            int mouseX,
+            int mouseY,
+            long nowMs,
+            float stripAlpha,
+            float stripOffsetY,
+            boolean lightweight
+    ) {
+        boolean focused = isSearchFocused();
+        if (focused && !wasSearchFocused) {
+            focusSweepStartMs = nowMs;
+        }
+        wasSearchFocused = focused;
+
+        boolean hasQuery = !searchQuery.isEmpty();
+        boolean hasTrimmed = !searchQuery.trim().isEmpty();
+        boolean noMatch = hasTrimmed && filteredWidgets.isEmpty() && !adoptedWidgets.isEmpty();
+        boolean soleSearchMatch = hasTrimmed && filteredWidgets.size() == 1;
+        boolean hoveredBay = !pointerBlocked && searchTab.containsTab(mouseX, mouseY);
+        boolean hoveredWell = !pointerBlocked && searchTab.containsWell(mouseX, mouseY);
+        boolean hoveredClear = !pointerBlocked && hasQuery && searchTab.containsClear(mouseX, mouseY);
+
+        searchFocusAnim = stepDamped(searchFocusAnim, focused ? 1.0f : 0.0f, lastDt, 18.0f, lightweight);
+        searchHoverAnim = stepDamped(searchHoverAnim, ((hoveredWell || hoveredBay) && !focused) ? 1.0f : 0.0f,
+                lastDt, 18.0f, lightweight);
+        clearAnim = stepDamped(clearAnim, hasQuery ? 1.0f : 0.0f, lastDt, 20.0f, lightweight);
+        clearHoverAnim = stepDamped(clearHoverAnim, hoveredClear ? 1.0f : 0.0f, lastDt, 20.0f, lightweight);
+        noMatchAnim = stepDamped(noMatchAnim, noMatch ? 1.0f : 0.0f, lastDt, 18.0f, lightweight);
+        filterBadgeAnim = stepDamped(filterBadgeAnim, hasTrimmed ? 1.0f : 0.0f, lastDt, 18.0f, lightweight);
+
+        float shakeX = noMatchShakeStartMs > 0L
+                ? computeNoMatchShakeOffsetX(nowMs - noMatchShakeStartMs, lightweight)
+                : 0.0f;
+
+        float wx = searchTab.wellX() + shakeX;
+        float wy = searchTab.wellY();
+        float ww = searchTab.wellW();
+        float wh = searchTab.wellH();
+
+        float highlightT = Math.max(searchFocusAnim, searchHoverAnim * 0.42f);
+        int bgTop = GuiGeo.lerpColor(SEARCH_WELL_TOP, SEARCH_EMPTY_TOP, noMatchAnim);
+        int bgBot = GuiGeo.lerpColor(SEARCH_WELL_BOT, SEARCH_EMPTY_BOT, noMatchAnim);
+        int baseRim = GuiGeo.lerpColor(SEARCH_BORDER_IDLE, RailArt.BRASS_LIGHT, highlightT);
+        int rimCol = GuiGeo.lerpColor(baseRim, SEARCH_BORDER_EMPTY, noMatchAnim);
+
+        GuiGeo geo = GuiGeo.begin(g);
+        // Subtle outer warm halo on focus
+        if (!lightweight && searchFocusAnim > 0.03f) {
+            int halo = RailArt.a(noMatch ? SEARCH_BORDER_EMPTY : RailArt.BRASS_LIGHT, 0.22f * searchFocusAnim);
+            geo.outline(RailArt.chamfer(wx - 0.9f, wy - 0.9f, ww + 1.8f, wh + 1.8f, 2.5f), 0.95f, halo);
+        }
+        // Recessed velvet input slot
+        geo.convexV(RailArt.chamfer(wx, wy, ww, wh, 2.1f), wy, wy + wh, bgTop, bgBot);
+        geo.rectV(wx + 1.8f, wy + 0.6f, wx + ww - 1.8f, wy + 2.2f, 0x58000000, 0x00000000);
+
+        // Diagonal gilt focus sweep animation across well
+        float sweepU = focusSweepStartMs > 0L ? computeFocusSweepProgress(nowMs - focusSweepStartMs, lightweight) : -1.0f;
+        if (sweepU >= 0.0f && sweepU < 1.0f) {
+            float bandW = 18.0f;
+            float cx = wx - bandW + (ww + bandW * 2.0f) * sweepU;
+            float x0T = Mth.clamp(cx - bandW * 0.5f + 4.5f, wx + 1.2f, wx + ww - 1.2f);
+            float x1T = Mth.clamp(cx + bandW * 0.5f + 4.5f, wx + 1.2f, wx + ww - 1.2f);
+            float x0B = Mth.clamp(cx - bandW * 0.5f - 4.5f, wx + 1.2f, wx + ww - 1.2f);
+            float x1B = Mth.clamp(cx + bandW * 0.5f - 4.5f, wx + 1.2f, wx + ww - 1.2f);
+            if (x1T > x0T && x1B > x0B) {
+                int sheen = RailArt.a(RailArt.BRASS_LIGHT, 0.16f * Mth.sin(sweepU * Mth.PI));
+                geo.quad(x0T, wy + 0.9f, sheen, x1T, wy + 0.9f, sheen,
+                        x1B, wy + wh - 0.9f, sheen, x0B, wy + wh - 0.9f, sheen);
+            }
+        }
+
+        geo.outline(RailArt.chamfer(wx + 0.25f, wy + 0.25f, ww - 0.5f, wh - 0.5f, 2.1f),
+                focused ? 0.95f : 0.72f, rimCol);
+
+        // Geometric vector magnifying glass on the left inside well
+        float gx = wx + 6.5f;
+        float gy = wy + wh * 0.5f - 0.6f;
+        int iconCol = GuiGeo.lerpColor(
+                GuiGeo.lerpColor(RailArt.BRASS_DIM, RailArt.BRASS_LIGHT, highlightT),
+                SEARCH_BORDER_EMPTY,
+                noMatchAnim);
+        geo.ring(gx, gy, 1.75f, 2.55f, iconCol);
+        geo.line(gx + 1.65f, gy + 1.65f, gx + 3.45f, gy + 3.45f, 0.95f, iconCol);
+
+        // Animated clear 'x' button inside right edge of well
+        if (clearAnim > 0.03f) {
+            float ccx = searchTab.clearX() + shakeX + searchTab.clearSize() * 0.5f;
+            float ccy = searchTab.clearY() + searchTab.clearSize() * 0.5f;
+            if (clearHoverAnim > 0.03f) {
+                int pillBg = RailArt.a(0xFF4A2028, 0.58f * clearAnim * clearHoverAnim);
+                geo.convexV(RailArt.chamfer(searchTab.clearX() + shakeX + 0.8f, searchTab.clearY() + 0.8f,
+                                searchTab.clearSize() - 1.6f, searchTab.clearSize() - 1.6f, 1.5f),
+                        searchTab.clearY(), searchTab.clearY() + searchTab.clearSize(), pillBg, pillBg);
+            }
+            float r = 1.4f + 0.65f * clearAnim;
+            int xCol = RailArt.a(GuiGeo.lerpColor(RailArt.TEXT_MUTED, SEARCH_DANGER_TEXT, clearHoverAnim),
+                    0.92f * clearAnim);
+            geo.line(ccx - r, ccy - r, ccx + r, ccy + r, 0.95f, xCol);
+            geo.line(ccx + r, ccy - r, ccx - r, ccy + r, 0.95f, xCol);
+        }
+        geo.end();
+
+        // Top nameplate bar inside the right-hand search bay: title (left) + live match counter (right)
+        if (stripAlpha >= 0.12f) {
+            float headMidY = searchTab.tabTop() + (HEADER_HEIGHT - 0.5f) * 0.5f;
+            String badgeText = filteredWidgets.size() + "/" + adoptedWidgets.size();
+            float badgeScale = TicketArt.crispAscii(0.75f);
+            float badgeW = font.width(badgeText) * badgeScale;
+            float availHeaderW = searchTab.badgeRight() - searchTab.badgeLeft();
+            if (badgeW > availHeaderW) {
+                badgeScale = TicketArt.crispAscii(0.65f);
+                badgeW = font.width(badgeText) * badgeScale;
+            }
+            float badgeX = searchTab.badgeRight() - badgeW;
+            int counterTint = GuiGeo.lerpColor(RailArt.TEXT_MUTED, RailArt.BRASS_LIGHT,
+                    Math.max(filterBadgeAnim, highlightT * 0.55f));
+            int badgeCol = RailArt.a(noMatch ? SEARCH_DANGER_TEXT : counterTint,
+                    stripAlpha * (hasTrimmed ? 0.96f : 0.82f));
+            if (((badgeCol >>> 24) & 0xFF) >= 8) {
+                TicketArt.drawScaled(g, font, Component.literal(badgeText),
+                        TicketArt.snap(badgeX),
+                        TicketArt.snap(searchTab.tabTop() + (HEADER_HEIGHT - 0.5f - font.lineHeight * badgeScale) * 0.5f + 0.5f),
+                        badgeScale, badgeCol);
+            }
+
+            Component titleComp = Component.translatable("inventory.habitrain_core.player_strip.search_title");
+            String titleStr = titleComp.getString();
+            float titleScale = TicketArt.crispFor(titleStr, 0.75f);
+            float titleW = font.width(titleStr) * titleScale;
+            float titleStartX = searchTab.badgeLeft() + 5.0f;
+            if (titleStartX + titleW + 4.0f <= badgeX) {
+                int pipCol = GuiGeo.lerpColor(RailArt.BRASS_DIM, RailArt.BRASS_LIGHT, Math.max(filterBadgeAnim, highlightT));
+                GuiGeo pip = GuiGeo.begin(g);
+                pip.diamond(searchTab.badgeLeft() + 1.5f, headMidY, 1.5f, 1.5f, noMatch ? SEARCH_BORDER_EMPTY : pipCol);
+                pip.end();
+                int titleCol = RailArt.a(GuiGeo.lerpColor(RailArt.CHAMPAGNE, RailArt.BRASS_LIGHT, highlightT * 0.5f),
+                        stripAlpha * 0.92f);
+                if (((titleCol >>> 24) & 0xFF) >= 8) {
+                    TicketArt.drawScaled(g, font, titleComp,
+                            TicketArt.snap(titleStartX),
+                            TicketArt.snap(searchTab.tabTop() + (HEADER_HEIGHT - 0.5f - font.lineHeight * titleScale) * 0.5f + 0.5f),
+                            titleScale, titleCol);
+                }
+            }
+        }
+
+        // Placeholder text & EditBox rendering (guarded by stripAlpha so enter/exit fades never flash opaque text)
+        if (searchEditBox != null && stripAlpha >= 0.45f) {
+            int editDrawX = Math.round(searchTab.editX() + shakeX);
+            int editDrawY = searchTab.editY();
+            searchEditBox.setX(editDrawX);
+            searchEditBox.setY(editDrawY);
+            searchEditBox.setWidth(searchTab.editW());
+            searchEditBox.setHeight(searchTab.editH());
+            searchEditBox.setTextColor(noMatch ? SEARCH_DANGER_TEXT : RailArt.CHAMPAGNE);
+
+            if (searchQuery.isEmpty()) {
+                boolean showSlashCue = !focused && searchTab.editW() >= 36;
+                float slashReserve = showSlashCue ? 11.0f : 0.0f;
+                Component phComp = Component.translatable("inventory.habitrain_core.player_strip.search_placeholder");
+                String phRaw = phComp.getString();
+                float phScale = TicketArt.crispFor(phRaw, 0.78f);
+                int hintOffset = focused ? 3 : 0;
+                float availW = Math.max(10.0f, (wx + ww - 3.0f - slashReserve) - (editDrawX + hintOffset));
+                Component fittedPh = TicketArt.fit(font, phComp, availW / phScale);
+                int phColor = focused ? 0x6A7E8AA4 : 0xB8919BB3;
+                TicketArt.drawScaled(g, font, fittedPh,
+                        TicketArt.snap(editDrawX + hintOffset),
+                        TicketArt.snap(wy + (wh - font.lineHeight * phScale) * 0.5f + 0.5f),
+                        phScale, phColor);
+
+                // Subtle [/] keycap cue on the right inside the idle well when unfocused & roomy
+                if (showSlashCue) {
+                    String slashCue = "/";
+                    float cueScale = TicketArt.crispAscii(0.75f);
+                    int cueW = Math.round(font.width(slashCue) * cueScale);
+                    float capW = cueW + 5.0f;
+                    float capH = 9.0f;
+                    float capX = wx + ww - capW - 2.5f;
+                    float capY = wy + (wh - capH) * 0.5f;
+                    GuiGeo cueGeo = GuiGeo.begin(g);
+                    cueGeo.convexV(RailArt.chamfer(capX, capY, capW, capH, 1.2f), capY, capY + capH,
+                            0x66162038, 0x770E1628);
+                    cueGeo.outline(RailArt.chamfer(capX, capY, capW, capH, 1.2f), 0.55f,
+                            RailArt.a(RailArt.BRASS_DIM, 0.55f + 0.30f * searchHoverAnim));
+                    cueGeo.end();
+                    TicketArt.drawCentered(g, font, Component.literal(slashCue),
+                            TicketArt.snap(capX + capW * 0.5f),
+                            TicketArt.snap(capY + (capH - 7.0f * cueScale) * 0.5f),
+                            cueScale, GuiGeo.lerpColor(RailArt.TEXT_MUTED, RailArt.BRASS_LIGHT, searchHoverAnim));
+                }
+            }
+
+            // Render EditBox at shifted pose (subtracting stripOffsetY from EditBox coordinates is handled by pose translate!)
+            searchEditBox.render(g, mouseX, Math.round(mouseY - stripOffsetY), 0.0f);
+        }
+
+        // Lower contextual micro-status hint inside the recessed right-hand bay
+        if (stripAlpha >= 0.35f) {
+            Component statusComp;
+            int statusBaseCol;
+            if (noMatch) {
+                statusComp = Component.translatable("inventory.habitrain_core.player_strip.search_status_empty");
+                statusBaseCol = SEARCH_DANGER_TEXT;
+            } else if (soleSearchMatch) {
+                statusComp = Component.translatable("inventory.habitrain_core.player_strip.search_status_enter");
+                statusBaseCol = RailArt.BRASS_LIGHT;
+            } else if (focused || hasTrimmed) {
+                statusComp = Component.translatable("inventory.habitrain_core.player_strip.search_status_active");
+                statusBaseCol = RailArt.TEXT_MUTED;
+            } else {
+                statusComp = Component.translatable("inventory.habitrain_core.player_strip.search_status_idle");
+                statusBaseCol = GuiGeo.lerpColor(0xFF838EA6, RailArt.BRASS_LIGHT, searchHoverAnim * 0.55f);
+            }
+            float statusScale = TicketArt.crispFor(statusComp.getString(), 0.68f);
+            float maxStatusW = Math.max(24.0f, searchTab.tabWidth() - 12.0f);
+            Component fittedStatus = TicketArt.fit(font, statusComp, maxStatusW / statusScale);
+            int statusCol = RailArt.a(statusBaseCol, stripAlpha * (noMatch || soleSearchMatch ? 0.94f : 0.78f));
+            if (((statusCol >>> 24) & 0xFF) >= 8) {
+                float hintTop = searchTab.hintY();
+                float hintBot = searchTab.tabBottom() - 4.0f;
+                float statusY = hintTop + Math.max(0.0f, (hintBot - hintTop - font.lineHeight * statusScale) * 0.5f);
+                TicketArt.drawCentered(g, font, fittedStatus,
+                        TicketArt.snap(searchTab.tabLeft() + searchTab.tabWidth() * 0.5f),
+                        TicketArt.snap(statusY),
+                        statusScale, statusCol);
+            }
+        }
+    }
+
+    private void renderHeaderTexts(GuiGraphics g, Font font, float x, float y, float w, float stripAlpha) {
         String counterStr = buildSeatCounterString();
         float counterScale = TicketArt.crispFor(counterStr, 0.78f);
         float counterW = counterStr.isEmpty() ? 0.0f : font.width(counterStr) * counterScale;
         if (!counterStr.isEmpty()) {
-            TicketArt.drawScaled(g, font, Component.literal(counterStr),
-                    TicketArt.snap(x + w - 6.0f - counterW),
-                    TicketArt.snap(y + (HEADER_HEIGHT - 0.5f - font.lineHeight * counterScale) * 0.5f + 0.5f),
-                    counterScale, RailArt.a(RailArt.BRASS_LIGHT, 0.90f));
+            boolean noMatch = !searchQuery.trim().isEmpty() && filteredWidgets.isEmpty() && !adoptedWidgets.isEmpty();
+            int counterColor = RailArt.a(noMatch ? SEARCH_DANGER_TEXT : RailArt.BRASS_LIGHT, 0.90f * stripAlpha);
+            if (((counterColor >>> 24) & 0xFF) >= 8) {
+                TicketArt.drawScaled(g, font, Component.literal(counterStr),
+                        TicketArt.snap(x + w - 6.0f - counterW),
+                        TicketArt.snap(y + (HEADER_HEIGHT - 0.5f - font.lineHeight * counterScale) * 0.5f + 0.5f),
+                        counterScale, counterColor);
+            }
         }
 
         Component prompt = resolveHeaderPrompt();
@@ -822,17 +1603,19 @@ public final class AppleInventoryPlayerStrip {
             if (font.width(shown) > maxLogical) {
                 shown = font.plainSubstrByWidth(shown, maxLogical - font.width("…")) + "…";
             }
-            int promptInk = activeHint != null ? brightenHintInk(activeHintColor) : RailArt.CHAMPAGNE;
-            int pipColor = activeHint != null ? GuiGeo.lerpColor(promptInk, RailArt.BRASS, 0.35f) : RailArt.BRASS;
+            int promptInk = RailArt.a(activeHint != null ? brightenHintInk(activeHintColor) : RailArt.CHAMPAGNE, stripAlpha);
+            int pipColor = activeHint != null ? GuiGeo.lerpColor(brightenHintInk(activeHintColor), RailArt.BRASS, 0.35f) : RailArt.BRASS;
             // Small brass diamond pip + crisp prompt
             GuiGeo pip = GuiGeo.begin(g);
             pip.diamond(x + 7.5f, y + 5.8f, 1.9f, 1.9f, pipColor);
             pip.end();
 
-            TicketArt.drawScaled(g, font, Component.literal(shown),
-                    TicketArt.snap(x + 12.0f),
-                    TicketArt.snap(y + (HEADER_HEIGHT - 0.5f - font.lineHeight * promptScale) * 0.5f + 0.5f),
-                    promptScale, promptInk);
+            if (((promptInk >>> 24) & 0xFF) >= 8) {
+                TicketArt.drawScaled(g, font, Component.literal(shown),
+                        TicketArt.snap(x + 12.0f),
+                        TicketArt.snap(y + (HEADER_HEIGHT - 0.5f - font.lineHeight * promptScale) * 0.5f + 0.5f),
+                        promptScale, promptInk);
+            }
         }
     }
 
@@ -841,13 +1624,18 @@ public final class AppleInventoryPlayerStrip {
         if (total <= 0) {
             return "";
         }
-        if (!geometry.scrollable() || geometry.maxScrollPx() <= 0) {
-            return Component.translatable("inventory.habitrain_core.player_strip.seat_count", total).getString();
+        int visible = filteredWidgets.size();
+        if (!searchQuery.trim().isEmpty()) {
+            return Component.translatable("inventory.habitrain_core.player_strip.search_match_count",
+                    visible, total).getString();
         }
-        int first = Mth.clamp((Math.round(scrollX) + CARD_WIDTH / 3) / CARD_PITCH + 1, 1, total);
+        if (!geometry.scrollable() || geometry.maxScrollPx() <= 0) {
+            return Component.translatable("inventory.habitrain_core.player_strip.seat_count", visible).getString();
+        }
+        int first = Mth.clamp((Math.round(scrollX) + CARD_WIDTH / 3) / CARD_PITCH + 1, 1, visible);
         int last = Mth.clamp((Math.round(scrollX) + geometry.viewportWidth() - CARD_WIDTH / 3) / CARD_PITCH + 1,
-                first, total);
-        return first + "-" + last + "/" + total;
+                first, visible);
+        return first + "-" + last + "/" + visible;
     }
 
     private @Nullable Component resolveHeaderPrompt() {
@@ -914,6 +1702,9 @@ public final class AppleInventoryPlayerStrip {
             float pulse,
             boolean lightweight,
             boolean highlighted,
+            boolean soleSearchMatch,
+            float plaqueAlpha,
+            Button widget,
             SeatPresentation seat
     ) {
         float liftY = lightweight ? 0.0f : (-1.0f * hoverT);
@@ -995,13 +1786,16 @@ public final class AppleInventoryPlayerStrip {
                 }
             }
 
-            // Outer chamfered plaque outline (+ breathing inner line when marked/selected)
+            // Outer chamfered plaque outline (+ breathing inner line when marked/selected/sole search match)
             float thick = (highlighted || seat.badgeKind() == SeatBadgeKind.MARKED
                     || seat.badgeKind() == SeatBadgeKind.SELECTED) ? 1.05f : 0.65f;
-            geo.outline(RailArt.chamfer(0.35f, 0.35f, w - 0.7f, h - 0.7f, 2.2f), thick, borderCol);
-            if (seat.badgeKind() == SeatBadgeKind.MARKED || seat.badgeKind() == SeatBadgeKind.SELECTED) {
+            int finalBorderCol = soleSearchMatch
+                    ? GuiGeo.lerpColor(borderCol, RailArt.CHAMPAGNE, 0.45f + 0.45f * pulse)
+                    : borderCol;
+            geo.outline(RailArt.chamfer(0.35f, 0.35f, w - 0.7f, h - 0.7f, 2.2f), thick, finalBorderCol);
+            if (seat.badgeKind() == SeatBadgeKind.MARKED || seat.badgeKind() == SeatBadgeKind.SELECTED || soleSearchMatch) {
                 geo.outline(RailArt.chamfer(1.4f, 1.4f, w - 2.8f, h - 2.8f, 1.5f),
-                        0.45f, RailArt.a(borderCol, 0.48f));
+                        0.45f, RailArt.a(finalBorderCol, soleSearchMatch ? (0.40f + 0.30f * pulse) : 0.48f));
             }
 
             geo.end();
@@ -1010,16 +1804,23 @@ public final class AppleInventoryPlayerStrip {
             int iconX = Math.round((w - 16.0f) * 0.5f);
             int iconY = 3;
             if (hasIcon) {
-                g.renderItem(seat.iconStack(), iconX, iconY);
+                if (plaqueAlpha >= 0.25f) {
+                    g.renderItem(seat.iconStack(), iconX, iconY);
+                }
             } else if (seat.skinTexture() != null) {
                 float bright = (seat.badgeKind() == SeatBadgeKind.DEAD) ? 0.38f : (seat.dimmed() ? 0.48f : 1.0f);
-                if (bright < 0.99f) {
-                    g.setColor(bright, bright, bright, 1.0f);
+                boolean tinted = bright < 0.99f || plaqueAlpha < 0.99f;
+                if (tinted) {
+                    RenderSystem.enableBlend();
+                    g.setColor(bright, bright, bright, plaqueAlpha);
                 }
                 PlayerFaceRenderer.draw(g, seat.skinTexture(), iconX, iconY, 16);
-                if (bright < 0.99f) {
+                if (tinted) {
                     g.setColor(1.0f, 1.0f, 1.0f, 1.0f);
                 }
+            }
+            if (widget instanceof TicketRolePanels.PanelPlayerWidget panelWidget && plaqueAlpha >= 0.25f) {
+                panelWidget.renderBadge(g, iconX, iconY, 16);
             }
 
             // Dead / eliminated dark-red diagonal slash centered across portrait bezel
@@ -1051,8 +1852,11 @@ public final class AppleInventoryPlayerStrip {
                 float ty = seat.progress01() >= 0.0f
                         ? 21.8f
                         : (21.4f + Math.max(0.0f, (11.8f - 8.0f * tagScale) * 0.5f));
-                TicketArt.drawCentered(g, font, renderedLabel,
-                        TicketArt.snap(w * 0.5f), TicketArt.snap(ty), tagScale, lowerInk);
+                int finalLowerInk = RailArt.a(lowerInk, plaqueAlpha);
+                if (((finalLowerInk >>> 24) & 0xFF) >= 8) {
+                    TicketArt.drawCentered(g, font, renderedLabel,
+                            TicketArt.snap(w * 0.5f), TicketArt.snap(ty), tagScale, finalLowerInk);
+                }
             }
         } finally {
             g.pose().popPose();
@@ -1128,14 +1932,22 @@ public final class AppleInventoryPlayerStrip {
      */
     public void renderOverlay(GuiGraphics g) {
         if (!geometry.visible() || pointerBlocked || hoveredIndex < 0
-                || hoveredIndex >= adoptedWidgets.size() || hoveredSeat == null) {
+                || hoveredIndex >= filteredWidgets.size() || hoveredSeat == null) {
+            return;
+        }
+        float stripAlpha = choreography != null ? choreography.playerStripAlpha() : 1.0f;
+        if (stripAlpha < 0.85f) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
         boolean lightweight = ClientVisualPreferences.isLightweightInventory();
         int roundedScroll = Math.round(scrollX);
-        int cardX = geometry.cardScreenX(hoveredIndex, roundedScroll);
+        Button hoveredWidget = filteredWidgets.get(hoveredIndex);
+        int cardX = Math.round(geometry.viewportLeft()
+                + cardVisualX.getOrDefault(hoveredWidget,
+                (float) (geometry.cardScreenX(hoveredIndex, 0) - geometry.viewportLeft()))
+                - roundedScroll);
         float anchorCx = Mth.clamp(cardX + CARD_WIDTH * 0.5f,
                 geometry.viewportLeft() + 10.0f, geometry.viewportRight() - 10.0f);
 
@@ -1196,6 +2008,14 @@ public final class AppleInventoryPlayerStrip {
 
         float tagX = Mth.clamp(anchorCx - tagW * 0.5f, 6.0f, g.guiWidth() - tagW - 6.0f);
 
+        // Keep below-strip hover nametags clear of the bottom-right stamp album
+        float trayScale = resolveTrayScale(g.guiWidth(), g.guiHeight());
+        float stampAlbumLeft = g.guiWidth() - Math.round(86.0f * trayScale);
+        float stampAlbumTop = g.guiHeight() - Math.round(28.0f * trayScale);
+        if (anchorBelow && tagY + tagH > stampAlbumTop - 2.0f && tagX + tagW > stampAlbumLeft - 2.0f) {
+            tagX = Math.max(6.0f, stampAlbumLeft - tagW - 3.0f);
+        }
+
         g.pose().pushPose();
         try {
             g.pose().translate(0.0f, 0.0f, 210.0f);
@@ -1252,9 +2072,32 @@ public final class AppleInventoryPlayerStrip {
     // ==================== Input Handling ====================
 
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (!geometry.visible() || pointerBlocked || !geometry.contains(mouseX, mouseY)) {
+        if (!geometry.visible() || pointerBlocked) {
             return false;
         }
+        // 0. Fused right-hand brass search bay (clear 'x' or recessed search well)
+        if (hasSearchBar() && searchTab.visible() && searchTab.containsTab(mouseX, mouseY)) {
+            if (button == 0 && !searchQuery.isEmpty() && searchTab.containsClear(mouseX, mouseY)) {
+                clearSearchQuery(true);
+                ArchiveSounds.toggle();
+                return true;
+            }
+            ensureSearchEditBox();
+            if (searchEditBox != null) {
+                boolean newlyFocused = !searchEditBox.isFocused();
+                searchEditBox.setFocused(true);
+                if (newlyFocused) {
+                    focusSweepStartMs = Util.getMillis();
+                }
+                searchEditBox.mouseClicked(mouseX, mouseY, button);
+                draggingSearchText = (button == 0 && searchTab.containsWell(mouseX, mouseY));
+            }
+            return true;
+        }
+        if (!geometry.contains(mouseX, mouseY)) {
+            return false;
+        }
+        blurSearch();
         // 1. Left / Right micro-brass edge chevrons
         if (button == 0 && geometry.scrollable() && geometry.maxScrollPx() > 0) {
             if (scrollX > 1.0f && isOverLeftArrow(mouseX, mouseY)) {
@@ -1305,6 +2148,10 @@ public final class AppleInventoryPlayerStrip {
         if (button != 0 || !geometry.visible()) {
             return false;
         }
+        if (draggingSearchText && searchEditBox != null && searchEditBox.isFocused()) {
+            searchEditBox.mouseDragged(mouseX, mouseY, button, 0.0, 0.0);
+            return true;
+        }
         if (draggingTrack && geometry.scrollable()) {
             updateScrollFromTrackX(mouseX);
             return true;
@@ -1329,6 +2176,10 @@ public final class AppleInventoryPlayerStrip {
         if (button != 0) {
             return false;
         }
+        if (draggingSearchText) {
+            draggingSearchText = false;
+            return true;
+        }
         int deferredClick = (draggingPan && !panMoved) ? pendingClickIndex : -1;
         boolean handled = draggingTrack || (draggingPan && panMoved) || deferredClick >= 0;
         if (draggingPan && panMoved && geometry.scrollable()) {
@@ -1349,7 +2200,7 @@ public final class AppleInventoryPlayerStrip {
         if (!geometry.visible() || !geometry.scrollable() || geometry.maxScrollPx() <= 0 || pointerBlocked) {
             return false;
         }
-        if (!geometry.contains(mouseX, mouseY) && !allowGlobalFallback) {
+        if (!contains(mouseX, mouseY) && !allowGlobalFallback) {
             return false;
         }
         double combined = (-scrollYDelta) + scrollXDelta;
@@ -1361,25 +2212,82 @@ public final class AppleInventoryPlayerStrip {
     }
 
     public boolean keyPressed(int keyCode) {
+        return keyPressed(keyCode, 0, 0);
+    }
+
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (!geometry.visible() || adoptedWidgets.isEmpty() || pointerBlocked) {
+            return false;
+        }
+        if (isSearchFocused() && searchEditBox != null) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                if (!searchQuery.isEmpty()) {
+                    clearSearchQuery(false);
+                    ArchiveSounds.toggle();
+                    return true;
+                }
+                blurSearch();
+                return false;
+            }
+            if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+                if (filteredWidgets.size() == 1) {
+                    blurSearch();
+                    dispatchClickToUnderlyingWidget(0, 0);
+                    return true;
+                }
+                if (focusedIndex >= 0 && focusedIndex < filteredWidgets.size()) {
+                    blurSearch();
+                    dispatchClickToUnderlyingWidget(focusedIndex, 0);
+                    return true;
+                }
+                blurSearch();
+                if (!filteredWidgets.isEmpty()) {
+                    focusedIndex = 0;
+                    ensureIndexVisible(0);
+                }
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_TAB || keyCode == GLFW.GLFW_KEY_UP || keyCode == GLFW.GLFW_KEY_DOWN) {
+                blurSearch();
+                if (!filteredWidgets.isEmpty()) {
+                    focusedIndex = 0;
+                    ensureIndexVisible(0);
+                }
+                return true;
+            }
+            searchEditBox.keyPressed(keyCode, scanCode, modifiers);
+            // Consume inventory/hotbar/archive hotkeys (E, U, 1-9, Space, etc.) while typing in search box
+            return true;
+        }
+        if (keyCode == GLFW.GLFW_KEY_SLASH && hasSearchBar() && searchTab.visible()) {
+            return focusSearch();
+        }
+        if (filteredWidgets.isEmpty()) {
             return false;
         }
         if (keyCode == GLFW.GLFW_KEY_LEFT || keyCode == GLFW.GLFW_KEY_RIGHT) {
             int dir = keyCode == GLFW.GLFW_KEY_LEFT ? -1 : 1;
             if (focusedIndex < 0) {
-                focusedIndex = dir > 0 ? 0 : adoptedWidgets.size() - 1;
+                focusedIndex = dir > 0 ? 0 : filteredWidgets.size() - 1;
             } else {
-                focusedIndex = Mth.clamp(focusedIndex + dir, 0, adoptedWidgets.size() - 1);
+                focusedIndex = Mth.clamp(focusedIndex + dir, 0, filteredWidgets.size() - 1);
             }
             ensureIndexVisible(focusedIndex);
             return true;
         }
         if ((keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER || keyCode == GLFW.GLFW_KEY_SPACE)
-                && focusedIndex >= 0 && focusedIndex < adoptedWidgets.size()) {
+                && focusedIndex >= 0 && focusedIndex < filteredWidgets.size()) {
             dispatchClickToUnderlyingWidget(focusedIndex, 0);
             return true;
         }
         return false;
+    }
+
+    public boolean charTyped(char codePoint, int modifiers) {
+        if (!geometry.visible() || !hasSearchBar() || pointerBlocked || !isSearchFocused() || searchEditBox == null) {
+            return false;
+        }
+        return searchEditBox.charTyped(codePoint, modifiers);
     }
 
     private void nudgeScroll(float deltaPx) {
@@ -1393,7 +2301,7 @@ public final class AppleInventoryPlayerStrip {
     }
 
     private void ensureIndexVisible(int index) {
-        if (!geometry.scrollable() || index < 0 || index >= adoptedWidgets.size()) {
+        if (!geometry.scrollable() || index < 0 || index >= filteredWidgets.size()) {
             return;
         }
         int cardRelLeft = index * CARD_PITCH;
@@ -1421,8 +2329,12 @@ public final class AppleInventoryPlayerStrip {
             if (scrollX < geometry.maxScrollPx() - 1.0f && isOverRightArrow(mouseX, mouseY)) return -1;
         }
         int roundedScroll = Math.round(scrollX);
-        for (int i = 0; i < adoptedWidgets.size(); i++) {
-            int cx = geometry.cardScreenX(i, roundedScroll);
+        for (int i = 0; i < filteredWidgets.size(); i++) {
+            Button widget = filteredWidgets.get(i);
+            int cx = Math.round(geometry.viewportLeft()
+                    + cardVisualX.getOrDefault(widget,
+                    (float) (geometry.cardScreenX(i, 0) - geometry.viewportLeft()))
+                    - roundedScroll);
             int visLeft = Math.max(geometry.viewportLeft(), cx);
             int visRight = Math.min(geometry.viewportRight(), cx + CARD_WIDTH);
             if (visRight - visLeft >= 6
@@ -1435,11 +2347,14 @@ public final class AppleInventoryPlayerStrip {
     }
 
     private void dispatchClickToUnderlyingWidget(int index, int button) {
-        if (index < 0 || index >= adoptedWidgets.size()) {
+        if (index < 0 || index >= filteredWidgets.size()) {
             return;
         }
-        Button target = adoptedWidgets.get(index);
-        int cardX = geometry.cardScreenX(index, Math.round(scrollX));
+        Button target = filteredWidgets.get(index);
+        int cardX = Math.round(geometry.viewportLeft()
+                + cardVisualX.getOrDefault(target,
+                (float) (geometry.cardScreenX(index, 0) - geometry.viewportLeft()))
+                - Math.round(scrollX));
         int cardY = geometry.viewportTop();
         int oldX = target.getX();
         int oldY = target.getY();

@@ -16,17 +16,20 @@ import com.habitrain.core.network.DollTailorActionPayload;
 import com.habitrain.core.network.DollTailorStatePayload;
 import com.habitrain.core.network.SlothSleepRosterPayload;
 import io.wifi.starrailexpress.client.gui.screen.ingame.LimitedInventoryScreen;
+import io.wifi.starrailexpress.contract.client.PlayerSeat;
 import io.wifi.starrailexpress.game.GameUtils;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
+import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.agmas.noellesroles.client.PlayerPaginationHelper;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -57,7 +60,7 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
         Registry.register(LUST);
     }
 
-    private record Candidate(PlayerAvatarGridSpec panel, UUID id, boolean alive, Object entry) {}
+    record Candidate(PlayerAvatarGridSpec panel, UUID id, boolean alive, Object entry) {}
 
     private final LimitedInventoryScreen screen;
     private final PlayerPaginationHelper<Candidate> pagination;
@@ -77,6 +80,21 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
             @Override public String getPrevTranslationKey() { return "hud.pagination.prev"; }
             @Override public String getNextTranslationKey() { return "hud.pagination.next"; }
         });
+        pagination.setEntryNameResolver(TicketRolePanels::candidateName);
+    }
+
+    private static String candidateName(Candidate candidate) {
+        if (candidate == null) {
+            return null;
+        }
+        return switch (candidate.entry()) {
+            case SlothSleepRosterPayload.Entry entry -> entry.playerName();
+            case DollTailorStatePayload.Entry entry -> entry.name();
+            case LustComponent.CharmEntry entry -> entry.name();
+            case net.minecraft.client.multiplayer.PlayerInfo info ->
+                    info.getProfile() != null ? info.getProfile().getName() : null;
+            default -> null;
+        };
     }
 
     @Override
@@ -226,20 +244,46 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
         return button;
     }
 
-    private static final class PanelPlayerWidget extends Button {
+    static final class PanelPlayerWidget extends Button implements PlayerSeat {
         private final Candidate row;
+
         PanelPlayerWidget(int x, int y, Candidate row, Runnable select) {
-            super(x, y, 16, 16, Component.literal(((net.minecraft.client.multiplayer.PlayerInfo) row.entry())
-                    .getProfile().getName()), button -> select.run(), DEFAULT_NARRATION);
+            super(x, y, 16, 16, Component.literal(playerName(row)), button -> select.run(), DEFAULT_NARRATION);
             this.row = row;
         }
 
+        private static String playerName(Candidate row) {
+            if (row.entry() instanceof PlayerInfo info && info.getProfile() != null && info.getProfile().getName() != null) {
+                return info.getProfile().getName();
+            }
+            return row.id().toString();
+        }
+
+        @Override
+        public @Nullable PlayerInfo seatInfo() {
+            var mc = Minecraft.getInstance();
+            var connection = mc == null ? null : mc.getConnection();
+            var live = connection == null ? null : connection.getPlayerInfo(row.id());
+            if (live != null) {
+                return live;
+            }
+            return row.entry() instanceof PlayerInfo info ? info : null;
+        }
+
+        @Override
+        public UUID seatId() {
+            return row.id();
+        }
+
+        void renderBadge(GuiGraphics graphics, int x, int y, int size) {
+            row.panel().badgeRenderer().renderBadge(graphics, row.id(), x, y, size);
+        }
+
         @Override protected void renderWidget(GuiGraphics graphics, int x, int y, float delta) {
-            var connection = Minecraft.getInstance().getConnection();
-            var info = connection == null ? null : connection.getPlayerInfo(row.id());
+            var info = seatInfo();
             var skin = info == null ? DefaultPlayerSkin.get(row.id()) : info.getSkin();
             PlayerFaceRenderer.draw(graphics, skin.texture(), getX(), getY(), 16);
-            row.panel().badgeRenderer().renderBadge(graphics, row.id(), getX(), getY(), 16);
+            renderBadge(graphics, getX(), getY(), 16);
         }
     }
 

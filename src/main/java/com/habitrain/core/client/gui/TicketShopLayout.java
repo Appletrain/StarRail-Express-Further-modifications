@@ -6,7 +6,7 @@ import java.util.Optional;
 
 /**
  * Four-segment unidirectional vertical flow for the in-game inventory:
- * {@code TopMargin (20) -> ShopBox -> Gap (8) -> HotbarStrip (32) -> Gap (8) -> PlayerStrip (50) -> BottomMargin (8)}.
+ * {@code TopMargin (23) -> ShopBox -> Gap (8) -> HotbarStrip (32) -> Gap (8) -> PlayerStrip (50) -> BottomMargin (8)}.
  *
  * <p>Uses balanced column convergence ({@code columns = (count + totalRows - 1) / totalRows}) so last rows
  * never leave huge asymmetric dead zones, clamps {@code visibleRows} to {@code 1..3} with internal
@@ -51,6 +51,7 @@ public record TicketShopLayout(
     public static final int HOTBAR_HEIGHT = com.habitrain.core.api.client.menu.InventoryShopLayoutAccess.HOTBAR_HEIGHT;
     public static final int SHOP_HOTBAR_GAP = 8;
     public static final int HOTBAR_PLAYER_GAP = com.habitrain.core.api.client.menu.InventoryShopLayoutAccess.HOTBAR_PLAYER_GAP;
+    /** Horizontal crew seat rail height (the fused right-hand search bay shares this 50px row). */
     public static final int PLAYER_STRIP_HEIGHT = 50;
     /** Lower stack height beneath the shop when a role player-selection strip is present (32 + 8 + 50 = 90). */
     public static final int ROLE_SELECTION_BOTTOM = HOTBAR_HEIGHT + HOTBAR_PLAYER_GAP + PLAYER_STRIP_HEIGHT;

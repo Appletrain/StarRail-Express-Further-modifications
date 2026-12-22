@@ -1,7 +1,17 @@
 package com.habitrain.core.client.gui;
 
+import com.habitrain.core.api.role.v3.client.RoleInventoryPanelSpec;
+import com.habitrain.core.client.gui.AppleInventoryPlayerStrip.SearchTabGeometry;
 import com.habitrain.core.client.gui.AppleInventoryPlayerStrip.StripGeometry;
+import com.mojang.authlib.GameProfile;
+import io.wifi.starrailexpress.contract.client.PlayerSeat;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -47,8 +57,8 @@ class AppleInventoryPlayerStripTest {
                     // 2. Zero collision with bottom-right TicketMenuTray closed stamp album (80x22 + 6 margin)
                     int stampAlbumLeft = sw - Math.round(86.0f * trayScale);
                     int stampAlbumTop = sh - Math.round(28.0f * trayScale);
-                    boolean overlapsTray = strip.right() > stampAlbumLeft && strip.bottom() > stampAlbumTop;
-                    assertFalse(overlapsTray, "PlayerStrip must never collide with bottom-right stamp album: " + ctx);
+                    boolean overlapsTray = strip.combinedRight() > stampAlbumLeft && strip.bottom() > stampAlbumTop;
+                    assertFalse(overlapsTray, "PlayerStrip + right search bay must never collide with bottom-right stamp album: " + ctx);
 
                     // 2b. Bottom scroll track stays strictly inside recessed well above the outer bottom brass border
                     assertTrue(strip.trackTop() + strip.trackHeight() <= strip.bottom() - 2,
@@ -108,13 +118,16 @@ class AppleInventoryPlayerStripTest {
                         centered.top(), centered.bottom());
                 StripGeometry strip = AppleInventoryPlayerStrip.solveGeometry(sw, sh, hotbarY, 19, trayScale, minLeft);
                 assertTrue(strip.left() >= minLeft);
-                assertTrue(strip.right() <= sw - 10);
+                assertTrue(strip.combinedRight() <= sw - 10);
                 if (minLeft <= centered.left()) assertEquals(centered, strip);
                 if (slide == 1.0f && sw <= 480) {
                     assertTrue(strip.left() > centered.left());
                     assertTrue(strip.left() > docket.docketX() + docket.docketW());
-                    if (sw == 480) assertEquals(centered.width(), strip.width());
-                    if (sw <= 427) assertTrue(strip.width() < centered.width());
+                    assertTrue(strip.width() < centered.width());
+                }
+                if (slide == 1.0f && sw == 640) {
+                    assertEquals(centered.width(), strip.width());
+                    assertEquals(centered.searchBayWidth(), strip.searchBayWidth());
                 }
                 int lastX = strip.cardScreenX(18, strip.maxScrollPx());
                 assertEquals(strip.viewportRight(), lastX + AppleInventoryPlayerStrip.CARD_WIDTH);
@@ -127,9 +140,12 @@ class AppleInventoryPlayerStripTest {
     void narrowRowReservesStampAlbumEvenWhenFewerThanThreeSeatsFit() {
         StripGeometry strip = AppleInventoryPlayerStrip.solveGeometry(320, 240, 142, 19, 0.75f, 160);
         assertTrue(strip.left() >= 160);
-        assertTrue(strip.right() <= 320 - Math.round(86 * 0.75f));
+        assertTrue(strip.combinedRight() <= 320 - Math.round(86 * 0.75f));
         assertTrue(strip.viewportWidth() >= AppleInventoryPlayerStrip.CARD_WIDTH);
         assertTrue(strip.scrollable());
+        // Ultra-starved 94px corridor hides the right search bay rather than crushing the last remaining seat
+        assertEquals(0, strip.searchBayWidth());
+        assertFalse(AppleInventoryPlayerStrip.solveSearchTabGeometry(strip, 320, 240, 0.75f).visible());
     }
 
     @Test
@@ -153,5 +169,148 @@ class AppleInventoryPlayerStripTest {
             cur = next;
         }
         assertEquals(96.0f, cur, 0.5f);
+    }
+
+    @Test
+    void fusedRightSearchBaySharesStripRowAndClearsDocketStampAlbumAcrossResolutions() {
+        int[][] viewports = {
+                {640, 336},
+                {683, 356},
+                {480, 270},
+                {960, 540},
+                {427, 240}
+        };
+
+        for (int[] vp : viewports) {
+            int sw = vp[0];
+            int sh = vp[1];
+            float trayScale = Math.max(0.75f, Math.min(1.4f, Math.min(sw / 460.0f, sh / 268.0f)));
+            int stampAlbumLeft = sw - Math.round(86.0f * trayScale);
+            int stampAlbumTop = sh - Math.round(28.0f * trayScale);
+
+            for (int shopItems : new int[]{0, 4, 11, 24}) {
+                int hotbarY = shopItems == 0
+                        ? TicketShopLayout.solveHotbarYWithoutShop(sh, true)
+                        : TicketShopLayout.fit(sw, sh, shopItems, true).orElseThrow().hotbarY();
+
+                for (int players : new int[]{1, 5, 8, 18}) {
+                    String ctx = sw + "x" + sh + ", shop=" + shopItems + ", players=" + players;
+                    StripGeometry strip = AppleInventoryPlayerStrip.solveGeometry(sw, sh, hotbarY, players, trayScale);
+                    SearchTabGeometry tab = AppleInventoryPlayerStrip.solveSearchTabGeometry(strip, sw, sh, trayScale);
+
+                    assertTrue(tab.visible(), ctx);
+                    assertEquals(strip.right(), tab.tabLeft(), "Search bay must fuse directly onto strip right edge: " + ctx);
+                    assertEquals(strip.top(), tab.tabTop(), "Search bay must align vertically with strip top: " + ctx);
+                    assertEquals(strip.bottom(), tab.tabBottom(), "Search bay must share exact 50px strip height: " + ctx);
+                    assertEquals(strip.combinedRight(), tab.tabRight(), ctx);
+                    assertTrue(tab.tabWidth() >= AppleInventoryPlayerStrip.SEARCH_BAY_MIN_WIDTH, ctx);
+                    assertTrue(tab.tabRight() <= sw - 8, "Search bay must stay inside screen right margin: " + ctx);
+                    assertTrue(tab.tabBottom() <= sh - 4, "Search bay must stay above screen bottom: " + ctx);
+
+                    // Zero collision with bottom-right TicketMenuTray stamp album
+                    boolean overlapsTray = tab.tabRight() > stampAlbumLeft
+                            && tab.tabBottom() > stampAlbumTop;
+                    assertFalse(overlapsTray, "Right-side search bay must never collide with stamp album: " + ctx);
+
+                    // Clean hit-test separation at the vertical brass mullion seam
+                    assertFalse(tab.containsTab(strip.right() - 1, strip.top() + 10), ctx);
+                    assertTrue(tab.containsTab(strip.right(), strip.top() + 10), ctx);
+
+                    // Internal layout invariants: recessed input well, clear button, header counter & lower hint row
+                    assertTrue(tab.wellX() >= tab.tabLeft() + 4, ctx);
+                    assertTrue(tab.wellX() + tab.wellW() <= tab.tabRight() - 4, ctx);
+                    assertTrue(tab.wellY() >= tab.tabTop() + AppleInventoryPlayerStrip.HEADER_HEIGHT + 2, ctx);
+                    assertTrue(tab.editX() + tab.editW() <= tab.clearX(), ctx);
+                    assertTrue(tab.clearX() + tab.clearSize() <= tab.wellX() + tab.wellW(), ctx);
+                    assertTrue(tab.hintY() >= tab.wellY() + tab.wellH(), ctx);
+                    assertTrue(tab.hintY() < tab.tabBottom() - 4, ctx);
+                    assertTrue(tab.badgeLeft() < tab.badgeRight() && tab.badgeRight() <= tab.tabRight(), ctx);
+                }
+            }
+        }
+    }
+
+    @Test
+    void filteringPreservesOuterStripWidthAndAnchorsSearchTabWithoutJumping() {
+        int sw = 640;
+        int sh = 360;
+        int hotbarY = TicketShopLayout.fit(sw, sh, 11, true).orElseThrow().hotbarY();
+        float trayScale = 1.0f;
+
+        StripGeometry full = AppleInventoryPlayerStrip.solveGeometry(sw, sh, hotbarY, 18, 18, trayScale, 0);
+        SearchTabGeometry fullTab = AppleInventoryPlayerStrip.solveSearchTabGeometry(full, sw, sh, trayScale);
+        assertTrue(full.scrollable());
+        assertTrue(fullTab.visible());
+
+        for (int visible : new int[]{12, 7, 3, 1, 0}) {
+            StripGeometry filtered = AppleInventoryPlayerStrip.solveGeometry(sw, sh, hotbarY, 18, visible, trayScale, 0);
+            SearchTabGeometry filteredTab = AppleInventoryPlayerStrip.solveSearchTabGeometry(filtered, sw, sh, trayScale);
+            assertEquals(full.left(), filtered.left(), "Strip left must stay anchored while typing");
+            assertEquals(full.width(), filtered.width(), "Strip outer width must stay anchored while typing");
+            assertEquals(full.searchBayWidth(), filtered.searchBayWidth(), "Right search bay width must stay anchored");
+            assertEquals(fullTab, filteredTab, "Right search bay geometry must stay rock-steady while typing");
+            assertEquals(full.viewportLeft(), filtered.viewportLeft());
+            assertEquals(full.viewportWidth(), filtered.viewportWidth());
+            assertEquals(visible, filtered.candidateCount());
+            assertEquals(visible > full.maxFullSlots(), filtered.scrollable());
+        }
+    }
+
+    @Test
+    void seatSearchMatchingAndAnimationsRespectLightweightMode() {
+        assertTrue(AppleInventoryPlayerStrip.matchesSeatSearch("", "Alex"));
+        assertTrue(AppleInventoryPlayerStrip.matchesSeatSearch("  ", "Alex"));
+        assertTrue(AppleInventoryPlayerStrip.matchesSeatSearch("mike", "Mike_99"));
+        assertTrue(AppleInventoryPlayerStrip.matchesSeatSearch("小明", "列车员小明"));
+        assertTrue(AppleInventoryPlayerStrip.matchesSeatSearch("xm", "列车员小明",
+                (q, target) -> "列车员小明".equals(target) && ("xm".equals(q) || "xiaoming".equals(q))));
+        assertTrue(AppleInventoryPlayerStrip.matchesSeatSearch("xiaoming", "列车员小明",
+                (q, target) -> "列车员小明".equals(target) && ("xm".equals(q) || "xiaoming".equals(q))));
+        assertFalse(AppleInventoryPlayerStrip.matchesSeatSearch("ghost", "Mike_99"));
+        assertFalse(AppleInventoryPlayerStrip.matchesSeatSearch("a", null));
+        // Resilient when optional Pinyin engine is unavailable on isolated test classpath
+        assertFalse(AppleInventoryPlayerStrip.matchesSeatSearch("xm", "列车员小明", (q, t) -> {
+            throw new NoClassDefFoundError("simulated missing pinyin");
+        }));
+
+        // Lightweight (F6) disables shake/sweep and snaps damping
+        assertEquals(0.0f, AppleInventoryPlayerStrip.computeNoMatchShakeOffsetX(40L, true), 1.0e-5f);
+        assertEquals(-1.0f, AppleInventoryPlayerStrip.computeFocusSweepProgress(60L, true), 1.0e-5f);
+        assertEquals(1.0f, AppleInventoryPlayerStrip.stepDamped(0.0f, 1.0f, 0.016f, 18.0f, true), 1.0e-5f);
+
+        // Animated mode produces bounded shake & monotonic sweep
+        assertTrue(Math.abs(AppleInventoryPlayerStrip.computeNoMatchShakeOffsetX(35L, false)) > 0.1f);
+        assertEquals(0.0f, AppleInventoryPlayerStrip.computeNoMatchShakeOffsetX(
+                AppleInventoryPlayerStrip.NO_MATCH_SHAKE_MS, false), 1.0e-5f);
+        assertTrue(AppleInventoryPlayerStrip.computeFocusSweepProgress(120L, false) > 0.0f);
+        assertEquals(-1.0f, AppleInventoryPlayerStrip.computeFocusSweepProgress(
+                AppleInventoryPlayerStrip.FOCUS_SWEEP_MS, false), 1.0e-5f);
+    }
+
+    @Test
+    void defaultPanelPlayerWidgetImplementsPlayerSeatAndIsAdoptedByStrip() {
+        UUID targetId = UUID.fromString("00000000-0000-0000-0000-000000005272");
+        PlayerInfo info = new PlayerInfo(new GameProfile(targetId, "TargetAlex"), false);
+        AtomicReference<String> badgeCall = new AtomicReference<>();
+        var spec = new RoleInventoryPanelSpec.PlayerAvatarGridSpec(
+                ResourceLocation.fromNamespaceAndPath("habi_role_port", "instant_killer"),
+                10,
+                Component.literal("瞬杀师选人"),
+                player -> true,
+                (self, id, alive) -> true,
+                (graphics, id, x, y, size) -> badgeCall.set(id + "@" + x + "," + y + ":" + size),
+                (self, id) -> {}
+        );
+        var candidate = new TicketRolePanels.Candidate(spec, targetId, true, info);
+        var widget = new TicketRolePanels.PanelPlayerWidget(0, 0, candidate, () -> {});
+
+        assertInstanceOf(PlayerSeat.class, widget);
+        assertSame(info, widget.seatInfo());
+        assertEquals(targetId, widget.seatId());
+        assertTrue(AppleInventoryPlayerStrip.isAdoptableTargetButton(widget),
+                "Default RoleInventoryPanelSpec avatar buttons must be adopted by AppleInventoryPlayerStrip");
+
+        widget.renderBadge(null, 9, 3, 16);
+        assertEquals(targetId + "@9,3:16", badgeCall.get());
     }
 }

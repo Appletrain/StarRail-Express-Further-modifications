@@ -280,6 +280,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         habitrain$tray.bindChoreography(habitrain$choreography);
         habitrain$shop.bindChoreography(habitrain$choreography);
         habitrain$crewDocket.bindChoreography(habitrain$choreography);
+        habitrain$playerStrip.bindChoreography(habitrain$choreography);
         habitrain$crewDocket.onScreenInit();
         int leftReserve = habitrain$resolveShopLeftReserve();
         habitrain$lastShopLeftReserve = leftReserve;
@@ -688,6 +689,8 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
                 habitrain$tray.renderStrip(graphics, this.x, this.y, mouseX, mouseY);
                 if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null) {
                     habitrain$playerStrip.renderStrip(graphics, mouseX, mouseY);
+                } else {
+                    renderPaginationBackdrops(graphics, mouseX, mouseY, delta);
                 }
                 if (habitrain$crewDocket != null) {
                     habitrain$crewDocket.renderBackgroundLayer(graphics, mouseX, mouseY, delta);
@@ -820,6 +823,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         }
         if (habitrain$gameView()) {
             if (habitrain$tray.mouseClicked(mouseX, mouseY, button)) {
+                if (habitrain$playerStrip != null) habitrain$playerStrip.blurSearch();
                 this.setFocused(habitrain$tray);
                 return true;
             }
@@ -829,14 +833,18 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
             }
             if (habitrain$crewDocket != null
                     && habitrain$crewDocket.mouseClicked(this, mouseX, mouseY, button)) {
+                if (habitrain$playerStrip != null) habitrain$playerStrip.blurSearch();
                 return true;
             }
             if (habitrain$expandedShop && habitrain$shop.shouldConsumeNonViewportClick(mouseX, mouseY, button)) {
+                if (habitrain$playerStrip != null) habitrain$playerStrip.blurSearch();
                 return true;
             }
-            if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null
-                    && habitrain$playerStrip.mouseClicked(mouseX, mouseY, button)) {
-                return true;
+            if (habitrain$isPlayerStripActive() && habitrain$playerStrip != null) {
+                if (habitrain$playerStrip.mouseClicked(mouseX, mouseY, button)) {
+                    return true;
+                }
+                habitrain$playerStrip.blurSearch();
             }
         }
         if (habitrain$ticketView()) {
@@ -1011,6 +1019,12 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
             setFocused(habitrain$ticket);
             return true;
         }
+        if (habitrain$gameView() && habitrain$isPlayerStripActive() && habitrain$playerStrip != null
+                && habitrain$playerStrip.isSearchFocused()) {
+            if (habitrain$playerStrip.keyPressed(key, scanCode, modifiers)) {
+                return true;
+            }
+        }
         if (habitrain$gameView() && habitrain$tray.keyPressed(key, scanCode, modifiers)) {
             setFocused(habitrain$tray);
             return true;
@@ -1021,10 +1035,22 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         }
         if (habitrain$gameView() && !this.isMenuOpen
                 && habitrain$isPlayerStripActive() && habitrain$playerStrip != null
-                && habitrain$playerStrip.keyPressed(key)) {
+                && habitrain$playerStrip.keyPressed(key, scanCode, modifiers)) {
             return true;
         }
         return super.keyPressed(key, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char codePoint, int modifiers) {
+        if (habitrain$isClosingAnimated()) {
+            return false;
+        }
+        if (habitrain$gameView() && habitrain$isPlayerStripActive() && habitrain$playerStrip != null
+                && habitrain$playerStrip.charTyped(codePoint, modifiers)) {
+            return true;
+        }
+        return super.charTyped(codePoint, modifiers);
     }
 
     @Override
