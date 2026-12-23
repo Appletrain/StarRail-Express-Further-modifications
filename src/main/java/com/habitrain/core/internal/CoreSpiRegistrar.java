@@ -10,6 +10,7 @@ import com.habitrain.core.game.sre.rest.RestAreaBridgeImpl;
 import com.habitrain.core.game.sre.bridge.SreExtraSlotReclaimBridge;
 import com.habitrain.core.game.sre.bridge.SreRuntimeBridgeImpl;
 import com.habitrain.core.misc.EffectOwnershipBridgeImpl;
+import com.habitrain.core.sync.PlayerSyncService;
 import com.habitrain.core.role.catalog.RoleVisibilityBridgeImpl;
 import com.habitrain.core.scene.server.SceneAssetStore;
 import com.habitrain.core.scene.server.SceneCaptureService;
@@ -67,9 +68,10 @@ public final class CoreSpiRegistrar {
         CoreSpi.installRestArea(RestAreaBridgeImpl.INSTANCE);
         CoreSpi.installRoleVisibility(RoleVisibilityBridgeImpl.INSTANCE);
         CoreSpi.installEffectOwnership(EffectOwnershipBridgeImpl.INSTANCE);
+        CoreSpi.installPlayerSync(PlayerSyncService::snapshot);
         installRoleServices();
         LOGGER.info("Core SPI 已装配：SreRuntime / ExtraSlotReclaim / TaskPoolCache / Scene / MenuGate / Vote / "
-                + "RestArea / RoleVisibility / EffectOwnership / Role");
+                + "RestArea / RoleVisibility / EffectOwnership / PlayerSync / Role");
     }
 
     /**

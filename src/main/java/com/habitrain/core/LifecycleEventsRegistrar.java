@@ -64,6 +64,8 @@ public final class LifecycleEventsRegistrar {
     private LifecycleEventsRegistrar() {}
 
     public static void init() {
+        ServerLifecycleEvents.SERVER_STARTED.register(com.habitrain.core.sync.PlayerSyncService::start);
+        ServerTickEvents.END_SERVER_TICK.register(com.habitrain.core.sync.PlayerSyncService::tick);
         // 服务器启动后加载配置
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             com.habitrain.core.internal.ServerFileTasks.start(server);
@@ -166,6 +168,7 @@ public final class LifecycleEventsRegistrar {
     /** 审核 S-02 / CORE-02 / CORE-07：{@code SERVER_STOPPING} 的实际清理逻辑（注册处已包 try/catch）。 */
     private static void onServerStopping(net.minecraft.server.MinecraftServer server) {
         LifecycleCleanup cleanup = new LifecycleCleanup("server stopping");
+        cleanup.run("player sync", () -> com.habitrain.core.sync.PlayerSyncService.stop(server));
         cleanup.run("file tasks", com.habitrain.core.internal.ServerFileTasks::shutdown);
         cleanup.run("map suggestions", CommandRegistrar::clearMapSuggestions);
         cleanup.run("scene capture", () -> com.habitrain.core.scene.server.SceneCaptureService.getInstance().shutdown());

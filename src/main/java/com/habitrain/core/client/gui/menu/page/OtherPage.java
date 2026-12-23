@@ -21,6 +21,7 @@ public class OtherPage implements ConfigPage {
     private static final int GAP = 8;
 
     private final Font font;
+    private final ConfigMenuScreen root;
     private final boolean editable;
     private final ScrollArea area = new ScrollArea(0, 0, 1, 1);
     private final List<Hit> hits = new ArrayList<>();
@@ -33,6 +34,7 @@ public class OtherPage implements ConfigPage {
 
     public OtherPage(ConfigMenuScreen root, Font font, boolean editable) {
         this.font = font;
+        this.root = root;
         this.editable = editable;
         ConfigManager config = ConfigManager.getInstance();
         knifeDurabilityEnabled = config.isKnifeDurabilityEnabled();
@@ -56,6 +58,12 @@ public class OtherPage implements ConfigPage {
             int cy = contentStartY + PAD;
             int cardX = x + PAD;
             int cardW = Math.max(180, w - PAD * 2 - 5);
+            var label = net.minecraft.network.chat.Component.translatable("screen.habitrain_core.sync.title");
+            MenuTheme.panel(g, cardX, cy, cardW, 32);
+            g.drawString(font, label, cardX + 12, cy + 12, MenuTheme.BRASS_HI, false);
+            g.drawString(font, "›", cardX + cardW - 18, cy + 12, MenuTheme.BRASS_HI, false);
+            hits.add(new Hit(4, cardX, cy, cardW, 32));
+            cy += 32 + GAP;
 
             cy = renderToggleCard(g, cardX, cy, cardW, 1,
                     "杀手刀耐久规则",
@@ -104,7 +112,10 @@ public class OtherPage implements ConfigPage {
                 MenuPermissions.showDeniedMessage();
                 return true;
             }
-            if (hit.action() == 1) {
+            if (hit.action() == 4) {
+                net.minecraft.client.Minecraft.getInstance().setScreen(
+                        new com.habitrain.core.client.gui.menu.PlayerSyncScreen(root));
+            } else if (hit.action() == 1) {
                 knifeDurabilityEnabled = !knifeDurabilityEnabled;
                 ConfigManager.getInstance().setKnifeDurabilityEnabled(knifeDurabilityEnabled);
             } else if (hit.action() == 2) {

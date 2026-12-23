@@ -1,0 +1,4 @@
+**
+!src/main/java/com/habitrain/core/sync/SyncRelay.java
+!src/main/java/com/habitrain/core/sync/SyncReplica.java
+!src/main/java/com/habitrain/core/sync/SyncTransport.java

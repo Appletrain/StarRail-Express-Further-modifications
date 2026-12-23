@@ -52,6 +52,7 @@ public final class CoreSpi {
     /** 未装配时的可见性桥接：不过滤（过滤型能力，未装配时退化为「未过滤」而非「全空」）。*/
     private static final RoleVisibilityBridge NOOP_ROLE_VISIBILITY = new RoleVisibilityBridge() {};
     private static final EffectOwnershipBridge NOOP_EFFECT_OWNERSHIP = new EffectOwnershipBridge() {};
+    private static final PlayerSyncBridge NOOP_PLAYER_SYNC = server -> Optional.empty();
 
     private static volatile BoundItemBridge boundItems;
     private static final AtomicBoolean BOUND_ITEMS_INSTALLED = new AtomicBoolean();
@@ -71,6 +72,7 @@ public final class CoreSpi {
     private static volatile RestAreaBridge restArea = NOOP_REST_AREA;
     private static volatile RoleVisibilityBridge roleVisibility = NOOP_ROLE_VISIBILITY;
     private static volatile EffectOwnershipBridge effectOwnership = NOOP_EFFECT_OWNERSHIP;
+    private static volatile PlayerSyncBridge playerSync = NOOP_PLAYER_SYNC;
 
     private static final AtomicBoolean SRE_RUNTIME_INSTALLED = new AtomicBoolean();
     private static final AtomicBoolean TASK_POOL_CACHE_INSTALLED = new AtomicBoolean();
@@ -87,6 +89,7 @@ public final class CoreSpi {
     private static final AtomicBoolean REST_AREA_INSTALLED = new AtomicBoolean();
     private static final AtomicBoolean ROLE_VISIBILITY_INSTALLED = new AtomicBoolean();
     private static final AtomicBoolean EFFECT_OWNERSHIP_INSTALLED = new AtomicBoolean();
+    private static final AtomicBoolean PLAYER_SYNC_INSTALLED = new AtomicBoolean();
 
     @SuppressWarnings("removal")
     private static void rethrowIfFatal(Throwable t) {
@@ -172,6 +175,10 @@ public final class CoreSpi {
         installNonNull("EffectOwnershipBridge", bridge, EFFECT_OWNERSHIP_INSTALLED, () -> effectOwnership = bridge);
     }
 
+    public static void installPlayerSync(PlayerSyncBridge bridge) {
+        installNonNull("PlayerSyncBridge", bridge, PLAYER_SYNC_INSTALLED, () -> playerSync = bridge);
+    }
+
     /**
      * API-TV-03：拒绝装配 null 桥接（防止 INSTALLED 被置为 true 但实际仍是 NOOP/null），
      * 并保持「先判重、再判生命周期作用域、执行成功后再置位」的不变量。
@@ -251,6 +258,10 @@ public final class CoreSpi {
         return EFFECT_OWNERSHIP_INSTALLED.get();
     }
 
+    public static boolean isPlayerSyncInstalled() {
+        return PLAYER_SYNC_INSTALLED.get();
+    }
+
     // ==================== 桥接访问器（未装配时返回安全 no-op 实现）====================
 
     public static SceneInstanceBridge sceneInstances() {
@@ -302,6 +313,10 @@ public final class CoreSpi {
     /** 药水效果所有权桥接（未装配时返回 NOOP）。*/
     public static EffectOwnershipBridge effectOwnership() {
         return effectOwnership;
+    }
+
+    public static PlayerSyncBridge playerSync() {
+        return playerSync;
     }
 
     // ==================== SRE 运行时查询 ====================
@@ -594,6 +609,7 @@ public final class CoreSpi {
         restArea = NOOP_REST_AREA;
         roleVisibility = NOOP_ROLE_VISIBILITY;
         effectOwnership = NOOP_EFFECT_OWNERSHIP;
+        playerSync = NOOP_PLAYER_SYNC;
         SRE_RUNTIME_INSTALLED.set(false);
         TASK_POOL_CACHE_INSTALLED.set(false);
         EXTRA_SLOT_RECLAIM_INSTALLED.set(false);
@@ -603,6 +619,7 @@ public final class CoreSpi {
         REST_AREA_INSTALLED.set(false);
         ROLE_VISIBILITY_INSTALLED.set(false);
         EFFECT_OWNERSHIP_INSTALLED.set(false);
+        PLAYER_SYNC_INSTALLED.set(false);
         SCENE_INSTANCES_INSTALLED.set(false);
         SCENE_RUNTIME_INSTALLED.set(false);
         SCENE_ASSETS_INSTALLED.set(false);

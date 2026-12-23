@@ -1,0 +1,19 @@
+services:
+  sync:
+    build:
+      context: ../..
+      dockerfile: docker/player-sync/Dockerfile
+    restart: unless-stopped
+    environment:
+      HABI_SYNC_PASSWORD: ${HABI_SYNC_PASSWORD:?Set HABI_SYNC_PASSWORD}
+    secrets:
+      - cluster
+    volumes:
+      - records:/srv/data
+    ports:
+      - "28465:28465"
+secrets:
+  cluster:
+    file: ./habitrain_sync.p12
+volumes:
+  records: {}

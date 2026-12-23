@@ -25,7 +25,10 @@ class CoreApi24RollbackAndOwnershipTest {
 
     @Test
     void coreApiDeclaresRollbackAndOwnershipCapabilities() {
-        assertEquals("2.5", CoreApi.apiVersion());
+        assertEquals("2.7", CoreApi.apiVersion());
+        assertTrue(CoreApi.supports("player.sync"));
+        assertTrue(CoreApi.capabilityVersions().get("player.sync.status"));
+        assertTrue(PlayerSyncApi.snapshot(null).isEmpty());
         assertTrue(CoreApi.capabilities().contains("match.rollback"));
         assertTrue(CoreApi.capabilities().contains("effect.ownership"));
         assertTrue(CoreApi.capabilities().contains("menu.inventory"));

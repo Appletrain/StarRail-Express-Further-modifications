@@ -73,9 +73,11 @@ public final class CoreApi {
      *       {@link EffectOwnershipApi}（{@code effect.ownership}）。</li>
      *   <li>{@code 2.5} — 2.1.1 新增 {@link com.habitrain.core.api.client.menu.InventoryMenuClientApi}
      *       （{@code menu.inventory}），供下游模组向候车车票页及对局菜单注册自定义入口。</li>
+     *   <li>{@code 2.6} — {@link PlayerSyncProvider}（{@code player.sync}）双服玩家存档接入。</li>
+     *   <li>{@code 2.7} — {@link PlayerSyncApi}（{@code player.sync.status}）同步状态只读快照。</li>
      * </ul>
      */
-    public static final String API_VERSION = "2.5";
+    public static final String API_VERSION = "2.7";
 
     /** 角色扩展 API 的版本（与 {@code RoleExtensionApi#apiVersion()} 一致）。 */
     public static final String ROLE_API_VERSION = "3.0";
@@ -126,6 +128,7 @@ public final class CoreApi {
                  "match.events",
                  "match.rollback",
                  "menu.inventory",
+                 "player.sync",
                  "task.registry",
                  "gamemode.registry" -> true;
             case "match.state" -> isSreRuntimeInstalled();
@@ -136,6 +139,7 @@ public final class CoreApi {
             case "match.rest" -> isRestAreaInstalled();
             case "role.visibility" -> isRoleVisibilityInstalled();
             case "effect.ownership" -> isEffectOwnershipInstalled();
+            case "player.sync.status" -> isPlayerSyncInstalled();
             default -> false;
         };
     }
@@ -187,7 +191,7 @@ public final class CoreApi {
     private static final java.util.Set<String> CAPABILITIES = java.util.Set.of(
             "role.v3", "role.v3.override", "role.visibility",
             "match.settlement", "match.events", "match.rollback", "match.state", "match.rest",
-            "effect.ownership", "menu.gate", "menu.inventory",
+            "effect.ownership", "menu.gate", "menu.inventory", "player.sync", "player.sync.status",
             "vote.option", "vote.mode_map",
             "scene.motion", "scene.instances",
             "task.registry", "gamemode.registry");
@@ -257,6 +261,14 @@ public final class CoreApi {
     private static boolean isRoleVisibilityInstalled() {
         try {
             return CoreSpi.isRoleVisibilityInstalled();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean isPlayerSyncInstalled() {
+        try {
+            return CoreSpi.isPlayerSyncInstalled();
         } catch (Throwable t) {
             return false;
         }

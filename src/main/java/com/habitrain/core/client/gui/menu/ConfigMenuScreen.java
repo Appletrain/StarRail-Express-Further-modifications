@@ -192,7 +192,7 @@ public class ConfigMenuScreen extends Screen {
                 || mc.screen instanceof TaskEditScreen
                 || mc.screen instanceof MapVoteProfileScreen
                 || mc.screen instanceof ModeAllowedMapsScreen
-                || mc.screen instanceof ReplayArchiveSettingsScreen);
+                || mc.screen instanceof PlayerSyncScreen || mc.screen instanceof ReplayArchiveSettingsScreen);
     }
 
     public void selectTabForAudit(int targetTop, int targetSub) {

@@ -29,7 +29,7 @@
     },
     "custom": {
         "sre:role_host": { "load_last": ["vanilla_override"] },
-        "habitrain_core:api_version": "2.5",
+        "habitrain_core:api_version": "2.7",
         "habitrain_core:role_api": "3.0",
         "cardinal-components": [
             "habitrain_core:apple_shop",

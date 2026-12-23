@@ -1,0 +1,15 @@
+{
+  "node": "server-a",
+  "relay": "relay.example.net:28465",
+  "peer": "server-b.example.net:28466",
+  "listen": "0.0.0.0:28466",
+  "options": {
+    "mode": "OFF",
+    "seconds": 30,
+    "vanilla": true,
+    "sre": true,
+    "lottery": true,
+    "matches": true,
+    "extras": true
+  }
+}

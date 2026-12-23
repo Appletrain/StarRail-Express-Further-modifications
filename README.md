@@ -11,7 +11,7 @@ HabiTrain Core 是面向 Minecraft 1.21.1 / Fabric 的《星穹列车》（StarR
 | 游戏环境 | Minecraft **1.21.1** · Fabric Loader **≥ 0.18.2** · Java **21** |
 | 模组 ID | `habitrain_core`，兼容旧依赖 ID `habitrain_taskapi` |
 | 模组版本 | 以 [gradle.properties](gradle.properties) 中的 `mod_version` 为准 |
-| API 版本 | 公开 API **2.5** · 角色扩展 API **3.0**，见 [CoreApi](src/api/java/com/habitrain/core/api/CoreApi.java) |
+| API 版本 | 公开 API **2.7** · 角色扩展 API **3.0**，见 [CoreApi](src/api/java/com/habitrain/core/api/CoreApi.java) |
 | SRE 前置 | **StarRailExpress 5.1.0** 团队版 |
 | 许可证 | [GPL-3.0](LICENSE) |
 

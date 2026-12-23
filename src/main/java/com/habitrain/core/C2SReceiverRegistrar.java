@@ -30,6 +30,18 @@ public final class C2SReceiverRegistrar {
     }
 
     public static void init() {
+        ServerPlayNetworking.registerGlobalReceiver(PlayerSyncPackets.Request.TYPE, (request, context) ->
+                runOnServer(context.server(), () -> {
+                    var player = context.player();
+                    if (context.server().getPlayerList().getPlayer(player.getUUID()) != player
+                            || !C2SRateLimiter.tryAcquire(player.getUUID(), "player_sync_" + request.action(), 500)
+                            || !ServerPlayNetworking.canSend(player, PlayerSyncPackets.Result.TYPE)) return;
+                    boolean allowed = ConfigUpdateAccessPolicy.isAllowed(ConfigUpdateScope.FULL_MOD_MENU,
+                            player.hasPermissions(4), context.server().isDedicatedServer(),
+                            MenuGateService.isEnabled(), MenuGateService.isAllowed(player));
+                    ServerPlayNetworking.send(player, com.habitrain.core.sync.PlayerSyncService.handle(
+                            context.server(), request, allowed));
+                }));
         ServerPlayNetworking.registerGlobalReceiver(RoleTesterPackets.Request.TYPE, (request, context) ->
                 runOnServer(context.server(), () -> {
                     var player = context.player();

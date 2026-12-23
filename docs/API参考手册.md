@@ -3,7 +3,7 @@
 > 角色接入使用 [角色注册表 v3](role-registry-v3.md)。以下 Java 示例只展示行为绑定。每个新增 ID 还需要同名的数据包与客户端资源文件。可直接参考 [完整示例](../src/roleExample)。
 
 > HabiTrain Core 当前工作树 · Minecraft 1.21.1 · Fabric · Java 21
-> 当前版本统一见 [版本来源与安装依赖](版本与安装依赖.md)；公开 API `2.5`，角色扩展 API `3.0`。标注 2.0.11 的变更章节与旧示例是历史说明。
+> 当前版本统一见 [版本来源与安装依赖](版本与安装依赖.md)；公开 API `2.7`，角色扩展 API `3.0`。标注 2.0.11 的变更章节与旧示例是历史说明。
 > 公开根包：`com.habitrain.core.api`
 > 文档日期：2026-09-20
 
@@ -180,7 +180,7 @@ void cancel(ServerLevel level);
 ### 4.4 `CoreApi`
 
 ```java
-CoreApi.apiVersion();        // "2.5"
+CoreApi.apiVersion();        // "2.7"
 CoreApi.roleApiVersion();    // "3.0"
 CoreApi.supports("scene.instances");   // 未知能力键 fail-closed 返回 false
 CoreApi.capabilities();                // 全部已知能力键（只读 Set）
@@ -192,11 +192,24 @@ CoreApi.capabilities();                // 全部已知能力键（只读 Set）
 
 ```json
 "custom": {
-  "habitrain_core:api_version": "2.5",
+  "habitrain_core:api_version": "2.7",
   "habitrain_core:role_api": "3.0"
 }
 ```
 
+
+### 4.5 双服同步只读状态
+
+Core 2.6 的 `player.sync` 供数据所有者注册 `PlayerSyncProvider`。Core 2.7 新增独立能力 `player.sync.status`，供展示方查询本服状态。
+
+```java
+if (CoreApi.supports("player.sync.status")) {
+    var snapshot = PlayerSyncApi.snapshot(server);
+    snapshot.ifPresent(view -> logger.info("Sync {} / {}", view.mode(), view.status()));
+}
+```
+
+集成服、停服或实例错配时返回空。关闭同步的专服返回 OFF。当前配置下还未完成交换时 lastExchange 为空，重试期间保留此前结果。仅访问内存，查询不会触发同步。
 
 ## 5. 角色 API 包与升级边界
 

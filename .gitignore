@@ -1,4 +1,6 @@
 # gradle
+*.p12
+.env
 
 .gradle/
 .gradle-codex/
