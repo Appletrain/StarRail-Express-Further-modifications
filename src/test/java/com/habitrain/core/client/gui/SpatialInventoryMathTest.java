@@ -202,4 +202,88 @@ class SpatialInventoryMathTest {
             }
         }
     }
+
+    @Test
+    void viewModeCycleSupportsForwardAndReverseAcrossThreeStates() {
+        assertEquals(ViewMode.SPATIAL_CAMERA, ViewMode.fromPreferences(true, true));
+        assertEquals(ViewMode.SPATIAL_TICKET, ViewMode.fromPreferences(true, false));
+        assertEquals(ViewMode.CLASSIC_FLAT, ViewMode.fromPreferences(false, true));
+        assertEquals(ViewMode.CLASSIC_FLAT, ViewMode.fromPreferences(false, false));
+
+        assertEquals(ViewMode.SPATIAL_TICKET, ViewMode.SPATIAL_CAMERA.step(1));
+        assertEquals(ViewMode.CLASSIC_FLAT, ViewMode.SPATIAL_TICKET.step(1));
+        assertEquals(ViewMode.SPATIAL_CAMERA, ViewMode.CLASSIC_FLAT.step(1));
+
+        assertEquals(ViewMode.CLASSIC_FLAT, ViewMode.SPATIAL_CAMERA.step(-1));
+        assertEquals(ViewMode.SPATIAL_TICKET, ViewMode.CLASSIC_FLAT.step(-1));
+        assertEquals(ViewMode.SPATIAL_CAMERA, ViewMode.SPATIAL_TICKET.step(-1));
+    }
+
+    @Test
+    void switchTransitionCurveAndAdaptiveDurationAreSmooth() {
+        assertEquals(0f, easeInOut(0f));
+        assertEquals(0.5f, easeInOut(0.5f), 1e-6f);
+        assertEquals(1f, easeInOut(1f));
+        float prev = -1f;
+        for (int i = 0; i <= 100; i++) {
+            float v = easeInOut(i / 100f);
+            assertTrue(v >= prev && v <= 1f);
+            prev = v;
+        }
+        assertEquals(0L, switchDurationMs(0.4f, 0.4f));
+        assertEquals(SWITCH_MS, switchDurationMs(0f, 1f));
+        assertEquals(SWITCH_MS, switchDurationMs(1f, 0f));
+        assertTrue(switchDurationMs(0.4f, 1f) < SWITCH_MS && switchDurationMs(0.4f, 1f) >= MIN_SWITCH_MS);
+        assertEquals(MIN_SWITCH_MS, switchDurationMs(0.05f, 0f));
+    }
+
+    @Test
+    void transitionPanelMatchesClassic2dFootprintAtZeroAndSpatialAtOne() {
+        for (int[] pixels : new int[][]{{1920, 1080}, {2560, 1440}, {1280, 720}, {1024, 768}, {3440, 1440}}) {
+            for (int guiScale = 1; guiScale <= Math.max(1, pixels[1] / 360); guiScale++) {
+                int w = Math.ceilDiv(pixels[0], guiScale);
+                int h = Math.ceilDiv(pixels[1], guiScale);
+                float flatK = TicketUiGeometry.scale(w, h, guiScale, 1.6f);
+                for (int fov : new int[]{50, 70, 90, 110}) {
+                    var projection = new Matrix4f().perspective((float) Math.toRadians(fov),
+                            (float) pixels[0] / pixels[1], .05f, 1024);
+
+                    // morph = 0, pull = 0 must align with the screen-centered 2D classic ticket footprint.
+                    Panel atFlat = panelTransition(projection, VIEW, 0f, 0f, w, h, flatK, 1f);
+                    float virtualTicketLeft = (WIDTH - 324f * K) / 2f;
+                    float virtualTicketTop = (HEIGHT - 152f * K) / 2f;
+                    float expectedLeft = (w - 324f * flatK) / 2f;
+                    float expectedTop = (h - 152f * flatK) / 2f;
+                    Point topLeft = atFlat.project(virtualTicketLeft, virtualTicketTop, w, h);
+                    Point bottomRight = atFlat.project(virtualTicketLeft + 324f * K, virtualTicketTop + 152f * K, w, h);
+                    assertEquals(expectedLeft, topLeft.x(), 0.02);
+                    assertEquals(expectedTop, topLeft.y(), 0.02);
+                    assertEquals(expectedLeft + 324f * flatK, bottomRight.x(), 0.02);
+                    assertEquals(expectedTop + 152f * flatK, bottomRight.y(), 0.02);
+
+                    // morph = 1, pull = 1 must coincide with the steady-state 3D spatial panel.
+                    Panel atSpatial = panelTransition(projection, VIEW, 1f, 1f, w, h, flatK, 1f);
+                    Panel steady = panel(projection, VIEW, 1f, DURATION_MS);
+                    for (float x : new float[]{0f, WIDTH / 2f, WIDTH}) {
+                        for (float y : new float[]{0f, HEIGHT / 2f, HEIGHT}) {
+                            Point a = atSpatial.project(x, y, w, h);
+                            Point b = steady.project(x, y, w, h);
+                            assertEquals(b.x(), a.x(), 0.01);
+                            assertEquals(b.y(), a.y(), 0.01);
+                        }
+                    }
+
+                    // Intermediate frames must remain invertible and round-trip hit tests across ticket & hotbar.
+                    for (float m : new float[]{0.15f, 0.5f, 0.85f}) {
+                        Panel mid = panelTransition(projection, VIEW, m, m, w, h, flatK, 1f);
+                        assertHit(mid, WIDTH / 2f, HEIGHT / 2f, w, h);
+                        assertHit(mid, virtualTicketLeft + 20f * K, virtualTicketTop + 90f * K, w, h);
+                        int slotLeft = TicketInventoryLayer.slotFrameX((WIDTH - 324 * K) / 2, 4, K);
+                        int slotTop = TicketInventoryLayer.slotFrameY((HEIGHT - 152 * K) / 2, K);
+                        assertHit(mid, slotLeft + 8f * K, slotTop + 8f * K, w, h);
+                    }
+                }
+            }
+        }
+    }
 }

@@ -88,11 +88,12 @@ final class StampArt {
         final GuiGeo.CachedMesh icon = new GuiGeo.CachedMesh();
         private Face face;
         private float width, height;
-        private boolean labelBottom, landscape, lightweight;
+        private boolean labelBottom, landscape, lightweight, spatial;
 
-        void prepare(Face face, float width, float height, boolean labelBottom, boolean landscape, boolean lightweight) {
+        void prepare(Face face, float width, float height, boolean labelBottom, boolean landscape,
+                     boolean lightweight, boolean spatial) {
             if (this.face != face || this.width != width || this.height != height || this.labelBottom != labelBottom
-                    || this.landscape != landscape || this.lightweight != lightweight) {
+                    || this.landscape != landscape || this.lightweight != lightweight || this.spatial != spatial) {
                 close();
                 this.face = face;
                 this.width = width;
@@ -100,6 +101,7 @@ final class StampArt {
                 this.labelBottom = labelBottom;
                 this.landscape = landscape;
                 this.lightweight = lightweight;
+                this.spatial = spatial;
             }
         }
 
@@ -142,7 +144,7 @@ final class StampArt {
         float iconCy = labelBottom
                 ? Math.max(py0 + ovalRy + 1.8f, bandTop - ovalRy - 2.4f)
                 : Math.min(py1 - ovalRy - 1.8f, bandTop + bandH + ovalRy + 2.4f);
-        cache.prepare(face, w, h, labelBottom, false, lightweight);
+        cache.prepare(face, w, h, labelBottom, false, lightweight, spatial);
         float opacity = alpha;
         if (!cache.paper.ready()) {
             alpha = 1.0f;
@@ -260,7 +262,7 @@ final class StampArt {
         float ovalR = (py1 - py0) / 2.0f - 1.6f;
         float textLeft = iconCx + ovalR + 3.0f;
 
-        cache.prepare(face, w, h, false, true, lightweight);
+        cache.prepare(face, w, h, false, true, lightweight, false);
         float opacity = alpha;
         if (!cache.paper.ready()) {
             alpha = 1.0f;

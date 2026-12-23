@@ -29,6 +29,10 @@ class SpatialInventoryPreferenceTest {
             assertTrue(ClientVisualPreferences.isSpatialInventoryFacingCamera());
             assertFalse(ClientVisualPreferences.isSpatialInventoryEnabled());
             assertFalse(ClientVisualPreferences.isCrewDocketPinned());
+            assertTrue(ClientVisualPreferences.setSpatialInventoryState(true, false));
+            ClientVisualPreferences.flushAndReloadForTest();
+            assertTrue(ClientVisualPreferences.isSpatialInventoryEnabled());
+            assertFalse(ClientVisualPreferences.isSpatialInventoryFacingCamera());
         } finally {
             ClientVisualPreferences.resetForTest(null);
         }

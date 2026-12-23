@@ -80,7 +80,8 @@ public final class SpatialInventoryFbo {
         }
     }
 
-    void render(GuiGraphics parent, Panel panel, float alpha, Point hit, int mx, int my, Consumer<Canvas> draw) {
+    void render(GuiGraphics parent, Panel panel, float alpha, float shadowWeight, Point hit, int mx, int my,
+                Consumer<Canvas> draw) {
         Minecraft mc = Minecraft.getInstance();
         var win = mc.getWindow();
         int scale = pixelScale(win.getWidth(), win.getHeight(), RenderSystem.maxSupportedTextureSize());
@@ -148,8 +149,11 @@ public final class SpatialInventoryFbo {
                 RenderSystem.enableBlend();
                 RenderSystem.blendFuncSeparate(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA,
                         GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                quad(6, 9, Math.round(alpha * 42) << 24);
-                quad(3, 5, Math.round(alpha * 62) << 24);
+                float sw = Math.clamp(shadowWeight, 0f, 1f);
+                if (sw > 0.01f) {
+                    quad(Math.round(6 * sw), Math.round(9 * sw), Math.round(alpha * sw * 42) << 24);
+                    quad(Math.round(3 * sw), Math.round(5 * sw), Math.round(alpha * sw * 62) << 24);
+                }
                 quad(0, 0, Math.round(alpha * 255) * 0x01010101);
             } finally {
                 captureScale = 0;

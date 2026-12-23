@@ -73,6 +73,11 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private static final float PHOTO_H = 76.0f;
     private static final float FACING_X = PHOTO_X + 4, FACING_Y = PHOTO_Y + 48;
     private static final float FACING_W = PHOTO_W - 8, FACING_H = 15;
+    // 旧版 2D 平面车票底缘低调黄铜切换条：紧贴相框底内侧并避让右下角钢印 (61, 100, r=8.2)
+    private static final float CLASSIC_BTN_X = PHOTO_X + 2.5f;
+    private static final float CLASSIC_BTN_Y = PHOTO_Y + PHOTO_H - 13.0f;
+    private static final float CLASSIC_BTN_W = 34.5f;
+    private static final float CLASSIC_BTN_H = 11.0f;
     private static final float INFO_X = 74.0f;
     private static final float BODY_RIGHT = 226.0f;
     private static final float SLOT_X0 = 29.0f;
@@ -102,6 +107,8 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private static final long ACTION_DELAY_MS = 200L;
     private static final long REENTRY_MS = 260L;
     private static final long PUNCH_MS = 420L;
+    private static final long PHOTO_SWEEP_MS = 380L;
+    private static final long PHOTO_REVEAL_MS = 260L;
     private static final long WAITING_STATUS_FADE_DELAY_MS = 60L;
     private static final long WAITING_STATUS_FADE_MS = 320L;
     private static final long WAITING_STATUS_REENTRY_FADE_MS = 220L;
@@ -147,7 +154,12 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
     // 布局（GUI 坐标）
     private boolean spatial;
+    private float spatialBlend;
     private boolean facingHovered;
+    private float viewModeHover;
+    private float photoAreaHover;
+    private long photoSweepAt = -1L;
+    private long photoRevealAt = -1L;
     private int width;
     private int height;
     private float k = 1.0f;
@@ -252,15 +264,31 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         }
     }
 
-    void setSpatial(boolean enabled, int width, int height) {
+    void setSpatialState(boolean enabled, float blend, int width, int height) {
+        spatialBlend = enabled ? Mth.clamp(blend, 0.0f, 1.0f) : 0.0f;
         if (spatial == enabled) return;
         spatial = enabled;
         facingHovered = false;
-        if (keyboardIndex == facingIndex()) keyboardIndex = -1;
+        if (!hasViewModeButton() && keyboardIndex == facingIndex()) keyboardIndex = -1;
         hovered = participationHover = -1;
         pager[0] = -1;
         java.util.Arrays.fill(slotVisible, false);
         layout(width, height);
+    }
+
+    void triggerPhotoSweep(long now) {
+        if (motionScale > 0.01f) {
+            photoSweepAt = now;
+        }
+    }
+
+    void finishTransitionToFlat(long now, boolean animateReveal) {
+        if (openedAt < 0L || now - openedAt < 2000L) {
+            openedAt = now - 2000L;
+        }
+        reentryAt = -1L;
+        photoSweepAt = -1L;
+        photoRevealAt = animateReveal && motionScale > 0.01f ? now : -1L;
     }
 
     // Camera motion under a stationary cursor must not cancel Tab/arrow focus.
@@ -325,6 +353,12 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     public void setLightweight(boolean lightweight) {
         if (this.lightweight == lightweight) return;
         this.lightweight = lightweight;
+        if (lightweight) {
+            facingHovered = false;
+            viewModeHover = 0.0f;
+            photoAreaHover = 0.0f;
+            if (keyboardIndex == facingIndex()) keyboardIndex = -1;
+        }
         pending = null;
         releaseResources();
     }
@@ -453,6 +487,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         updateSlotPositions();
         updateParticipation(now);
         layoutStamps(now, dt, mouseX, mouseY);
+        updateViewModeHover(dt, mouseX, mouseY);
 
         if (!spatial) drawBackdrop(g, now);
         drawWaitingStatusCapsule(g, font, now);
@@ -474,17 +509,28 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     public void renderOverlay(GuiGraphics g, int mouseX, int mouseY, SpatialInventoryController controller) {
         Font font = mc.font;
         int selected = keyboardIndex >= 0 ? keyboardIndex : hovered;
-        if (spatial && controller != null && (selected == facingIndex() || selected < 0 && facingHovered)) {
-            var anchor = controller.project(ticketX + (FACING_X + FACING_W / 2) * k, ticketY + FACING_Y * k);
-            g.renderTooltip(font, font.split(texts.label(facingKey() + ".hint"), 180),
-                    keyboardIndex >= 0 ? anchor.ix() : mouseX, keyboardIndex >= 0 ? anchor.iy() : mouseY);
+        if (hasViewModeButton() && (selected == facingIndex() || selected < 0 && facingHovered)) {
+            float m = spatialBlend;
+            float bx = Mth.lerp(m, CLASSIC_BTN_X, FACING_X);
+            float by = Mth.lerp(m, CLASSIC_BTN_Y, FACING_Y);
+            float bw = Mth.lerp(m, CLASSIC_BTN_W, FACING_W);
+            double ax = ticketX + (bx + bw * 0.5f) * k;
+            double ay = ticketY + by * k;
+            int tipX = keyboardIndex >= 0 ? Mth.floor(ax) : mouseX;
+            int tipY = keyboardIndex >= 0 ? Mth.floor(ay) : mouseY;
+            if (spatial && controller != null && controller.displayed() && keyboardIndex >= 0) {
+                var anchor = controller.project(ax, ay);
+                tipX = anchor.ix();
+                tipY = anchor.iy();
+            }
+            g.renderTooltip(font, font.split(texts.label(facingKey() + ".hint"), 190), tipX, tipY);
             return;
         }
         if (selected >= 0 && selected < stamps.size()) {
             Stamp stamp = stamps.get(selected);
             int tipX = keyboardIndex >= 0 ? Math.round(stamp.gx + STAMP_W * k / 2.0f) : mouseX;
             int tipY = keyboardIndex >= 0 ? Math.round(stamp.top ? stamp.gy : stamp.gy + STAMP_H * k) : mouseY;
-            if (spatial && controller != null && keyboardIndex >= 0) {
+            if (spatial && controller != null && controller.displayed() && keyboardIndex >= 0) {
                 var anchor = controller.project(tipX, tipY);
                 tipX = anchor.ix();
                 tipY = anchor.iy();
@@ -541,14 +587,17 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private void drawBackingSheets(GuiGraphics g, long now) {
         float enter = motionScale <= 0.01f ? 1.0f
                 : TransitionFx.easeOutCubic(TransitionFx.clamp01((now - openedAt) / 500.0f));
-        float insetX = spatial ? 1.5f : 6.0f;
-        float insetY = spatial ? 1.0f : 4.5f;
+        float m = spatialBlend;
+        float insetX = Mth.lerp(m, 6.0f, 1.5f);
+        float insetY = Mth.lerp(m, 4.5f, 1.0f);
+        float spread = Mth.lerp(m, 3.0f, 5.5f);
+        float dropY = Mth.lerp(m, 0.0f, 3.0f);
         float sheetW = TICKET_W - insetX * 2.0f;
         float sheetH = TICKET_H - insetY * 2.0f;
         for (int layer = 0; layer < 2; layer++) {
             float direction = layer == 0 ? -1.0f : 1.0f;
-            float x = ticketX + (insetX + direction * (spatial ? 5.5f : 3.0f)) * k;
-            float y = ticketY + (insetY + (spatial ? 3 : 0) + direction * (1.8f + 1.2f * enter)) * k;
+            float x = ticketX + (insetX + direction * spread) * k;
+            float y = ticketY + (insetY + dropY + direction * (1.8f + 1.2f * enter)) * k;
             g.pose().pushPose();
             try {
             g.pose().translate(x, y, 0);
@@ -571,14 +620,30 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         }
     }
 
+    /** Renders the 2D midnight starfield backdrop on the live screen during 3D <-> 2D transitions. */
+    void renderFlatBackdrop(GuiGraphics g, int screenWidth, int screenHeight, float fade) {
+        if (lightweight || fade <= 0.005f || screenWidth <= 0 || screenHeight <= 0) return;
+        long now = Util.getMillis();
+        if (openedAt < 0L) openedAt = now;
+        float flatK = layoutScale(screenWidth, screenHeight, 1.6f);
+        double gs = TicketArt.safeGuiScale();
+        float cx = (float) (Math.round(screenWidth / 2.0 * gs) / gs);
+        float cy = (float) (Math.round(screenHeight / 2.0 * gs) / gs);
+        float effectScale = mc.options.screenEffectScale().get().floatValue();
+        drawBackdropInternal(g, now, screenWidth, screenHeight, cx, cy, flatK, effectScale, Mth.clamp(fade, 0.0f, 1.0f));
+    }
+
     private void drawBackdrop(GuiGraphics g, long now) {
         if (lightweight) {
             g.fill(0, 0, width, height, 0xC2060B18);
             return;
         }
         float fade = TransitionFx.clamp01((now - openedAt) / 260.0f);
-        float w = width;
-        float h = height;
+        drawBackdropInternal(g, now, width, height, centerX, centerY, k, motionScale, fade);
+    }
+
+    private void drawBackdropInternal(GuiGraphics g, long now, float w, float h, float cx, float cy,
+                                      float scale, float motion, float fade) {
         GuiGeo geo = GuiGeo.begin(g);
         geo.rect(0, 0, w, h, RailArt.a(0xFF060C1A, 0.66f * fade));
         geo.rectV(0, 0, w, h * 0.45f, RailArt.a(RailArt.NIGHT_0, 0.68f * fade), RailArt.a(RailArt.NIGHT_0, 0));
@@ -587,13 +652,13 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         geo.rectH(w * 0.68f, 0, w, h, RailArt.a(RailArt.NIGHT_0, 0), RailArt.a(RailArt.NIGHT_0, 0.62f * fade));
         geo.end();
 
-        float time = (now - openedAt) / 1000.0f * motionScale;
-        float hw = w / 2.0f / k;
-        float hh = h / 2.0f / k;
+        float time = (now - openedAt) / 1000.0f * motion;
+        float hw = w / 2.0f / scale;
+        float hh = h / 2.0f / scale;
         g.pose().pushPose();
         try {
-        g.pose().translate(centerX, centerY, 0.0f);
-        g.pose().scale(k, k, 1.0f);
+        g.pose().translate(cx, cy, 0.0f);
+        g.pose().scale(scale, scale, 1.0f);
         GuiGeo glow = GuiGeo.glow(g);
         drawStarfield(glow, time, hw, hh, fade, -hw * 0.66f, -hh * 0.62f);
         glow.end();
@@ -663,6 +728,12 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             return;
         }
         float capsuleAlpha = waitingStatusAlpha(now, openedAt, reentryAt, motionScale);
+        if (spatial && spatialBlend < 0.999f) {
+            capsuleAlpha *= SpatialInventoryMath.smooth((spatialBlend - 0.55f) / 0.45f);
+        } else if (!spatial && photoRevealAt >= 0L && motionScale > 0.01f) {
+            float p = TransitionFx.clamp01((now - photoRevealAt) / (float) PHOTO_REVEAL_MS);
+            capsuleAlpha *= SpatialInventoryMath.smooth(p);
+        }
         if (Math.round(255.0f * capsuleAlpha) < 8) {
             return;
         }
@@ -872,7 +943,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             float target = i == selected ? 1.0f : 0.0f;
             s.hover += (target - s.hover) * (dt <= 0.0f ? 1.0f : 1.0f - (float) Math.exp(-dt * 15.0f));
             s.yaw += dt * 3.0f * s.hover * motionScale;
-            float resting = spatial ? 52 : PEEK;
+            float resting = Mth.lerp(spatialBlend, PEEK, 52.0f);
             float out = resting * easeOutBack(intro) + (PEEK_HOVER - resting) * s.hover * motionScale;
             if (s.clickedAt >= 0L) {
                 float c = (now - s.clickedAt) / 260.0f;
@@ -938,12 +1009,13 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     }
 
     private float stampScale(Stamp stamp) {
-        return 1 + (spatial ? .10f : .05f) * stamp.hover * motionScale;
+        return 1 + Mth.lerp(spatialBlend, .05f, .10f) * stamp.hover * motionScale;
     }
 
     private float stampTilt(Stamp stamp) {
-        if (!spatial) return stamp.tilt * (1 - stamp.hover) * motionScale;
-        return (stamp.fan + stamp.tilt * .22f) * (1 - .7f * stamp.hover) * motionScale;
+        float flatTilt = stamp.tilt * (1 - stamp.hover) * motionScale;
+        float spatialTilt = (stamp.fan + stamp.tilt * .22f) * (1 - .7f * stamp.hover) * motionScale;
+        return Mth.lerp(spatialBlend, flatTilt, spatialTilt);
     }
 
     private void drawStamps(GuiGraphics g, Font font, long now) {
@@ -1164,10 +1236,16 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     // ---------- 车票 ----------
 
     // Exposed fore-edge and lower chamfers. Keep the perforated stub notch open.
-    private void drawTicketEdge(GuiGeo paper) {
+    private void drawTicketEdge(GuiGeo paper, float depth, float alpha) {
+        if (depth <= 0.01f || alpha <= 0.01f) return;
         float w = shape.w(), h = shape.h(), c = shape.corner();
-        float dx = 2.4f, dy = 3.6f;
-        int rim = 0xFFE9BD75, bronze = 0xFF956333, base = 0xFF251C23;
+        float dx = 2.4f * depth, dy = 3.6f * depth;
+        float a = alpha * depth;
+        int rim = RailArt.a(0xFFE9BD75, a);
+        int bronze = RailArt.a(0xFF956333, a);
+        int base = RailArt.a(0xFF251C23, a);
+        int lineA = RailArt.a(0xFFAC8049, a);
+        int lineB = RailArt.a(0xFF755035, a);
         paper.quad(w - c, 0, rim, w, c, bronze, w + dx, c + dy, base, w - c + dx, dy, bronze);
         paper.quad(w, c, rim, w, h - c, bronze, w + dx, h - c + dy, base, w + dx, c + dy, bronze);
         paper.quad(w, h - c, bronze, w - c, h, rim, w - c + dx, h + dy, base, w + dx, h - c + dy, base);
@@ -1176,7 +1254,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             float left = side == 0 ? c : shape.stubX() + shape.notch();
             float right = side == 0 ? shape.stubX() - shape.notch() : w - c;
             paper.quad(left, h, bronze, right, h, bronze, right + dx, h + dy, base, left + dx, h + dy, base);
-            paper.line(left + 1.6f, h + 2.4f, right + 1.6f, h + 2.4f, .45f, 0xFFAC8049, 0xFF755035);
+            paper.line(left + 1.6f * depth, h + 2.4f * depth, right + 1.6f * depth, h + 2.4f * depth, .45f, lineA, lineB);
         }
     }
 
@@ -1200,9 +1278,13 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         } finally {
             g.pose().popPose();
         }
+        if (!lightweight && spatialBlend > 0.01f) {
+            GuiGeo edge = GuiGeo.begin(g);
+            drawTicketEdge(edge, spatialBlend, alpha);
+            edge.end();
+        }
         if (!paperMesh.ready()) {
             GuiGeo paper = GuiGeo.record();
-            if (spatial) drawTicketEdge(paper);
             TicketArt.paper(paper, shape, PALETTE, TicketArt.Part.WHOLE, 1);
             if (!lightweight) {
                 TicketArt.details(paper, shape, PALETTE, TicketArt.Part.WHOLE, 0.30f, 7, true);
@@ -1237,7 +1319,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         }
 
         drawHeader(g, font, time, alpha);
-        drawPhoto(g, mouseX, mouseY, time, alpha);
+        drawPhoto(g, now, mouseX, mouseY, time, alpha);
         drawPassengerInfo(g, font, now, alpha);
         if (alpha >= 0.98f) {
             // 路线小火车不接受透明度，票面淡入完成后才画
@@ -1305,67 +1387,88 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         };
     }
 
-    private void drawPhoto(GuiGraphics g, int mouseX, int mouseY, float time, float alpha) {
+    private void drawPhoto(GuiGraphics g, long now, int mouseX, int mouseY, float time, float alpha) {
         var style = ticketStyle();
         float x0 = PHOTO_X;
         float y0 = PHOTO_Y;
         float x1 = PHOTO_X + PHOTO_W;
         float y1 = PHOTO_Y + PHOTO_H;
+        float flatWeight = lightweight ? 0.0f : (spatial ? SpatialInventoryMath.smooth(1.0f - spatialBlend) : 1.0f);
+        float avatarWeight = lightweight ? 1.0f : (spatial ? SpatialInventoryMath.smooth((spatialBlend - 0.16f) / 0.64f) : 0.0f);
         GuiGeo geo = GuiGeo.begin(g);
         geo.convexV(RailArt.chamfer(x0, y0, PHOTO_W, PHOTO_H, 3.0f), y0, y1, RailArt.a(0xFF34528F, alpha),
                 RailArt.a(0xFF15244A, alpha));
-        if (!lightweight && !spatial) {
+        if (flatWeight > 0.01f) {
+            float fa = alpha * flatWeight;
             float middle = (x0 + x1) / 2;
             float horizon = y1 - 10;
             for (int ray = -5; ray <= 5; ray++) {
                 float end = middle + ray * 4;
-                geo.tri(middle, horizon, 0, end - 1.1f, y0 + 3, RailArt.a(0xFFA8D6FF, 0.16f * alpha),
-                        end + 1.1f, y0 + 3, RailArt.a(0xFFA8D6FF, 0.05f * alpha));
+                geo.tri(middle, horizon, 0, end - 1.1f, y0 + 3, RailArt.a(0xFFA8D6FF, 0.16f * fa),
+                        end + 1.1f, y0 + 3, RailArt.a(0xFFA8D6FF, 0.05f * fa));
             }
-            geo.rectV(x0 + 3, y0, x1 - 3, y0 + 7, RailArt.a(RailArt.NIGHT_0, 0.82f * alpha), 0x0004060D);
-            geo.rectH(x0, y0 + 3, x0 + 5, y1 - 3, RailArt.a(RailArt.NIGHT_0, 0.66f * alpha), 0x0004060D);
-            geo.disc(middle, horizon, 19, 4, RailArt.a(RailArt.NIGHT_0, alpha), 0x0004060D);
-            geo.line(x0 + 3, y1 + 1, x1 - 3, y1 + 1, 0.8f, RailArt.a(RailArt.CHAMPAGNE, alpha));
-        } else {
+            geo.rectV(x0 + 3, y0, x1 - 3, y0 + 7, RailArt.a(RailArt.NIGHT_0, 0.82f * fa), 0x0004060D);
+            geo.rectH(x0, y0 + 3, x0 + 5, y1 - 3, RailArt.a(RailArt.NIGHT_0, 0.66f * fa), 0x0004060D);
+            geo.disc(middle, horizon, 19, 4, RailArt.a(RailArt.NIGHT_0, fa), 0x0004060D);
+            geo.line(x0 + 3, y1 + 1, x1 - 3, y1 + 1, 0.8f, RailArt.a(RailArt.CHAMPAGNE, fa));
+        }
+        if (avatarWeight > 0.01f) {
+            float aa = alpha * avatarWeight;
             float bx = x0 + 7.0f;
             float by = y0 + 8.0f;
             float bs = 36.0f;
-            geo.rectV(bx, by, bx + bs, by + bs, RailArt.a(0xFF0A1328, alpha), RailArt.a(0xFF060B18, alpha));
-            geo.outline(RailArt.chamfer(bx, by, bs, bs, 2.0f), 0.75f, RailArt.a(RailArt.BRASS, alpha * 0.85f));
+            geo.rectV(bx, by, bx + bs, by + bs, RailArt.a(0xFF0A1328, aa), RailArt.a(0xFF060B18, aa));
+            geo.outline(RailArt.chamfer(bx, by, bs, bs, 2.0f), 0.75f, RailArt.a(RailArt.BRASS, aa * 0.85f));
             float midX = (x0 + x1) * 0.5f;
             float ruleY = spatial ? y1 - 7 : by + bs + 8.5f;
-            geo.line(x0 + 8.0f, ruleY, midX - 4.0f, ruleY, 0.6f, RailArt.a(RailArt.BRASS_DIM, alpha * 0.85f));
-            geo.line(midX + 4.0f, ruleY, x1 - (spatial ? 13 : 8), ruleY, 0.6f, RailArt.a(RailArt.BRASS_DIM, alpha * 0.85f));
-            geo.diamond(midX, ruleY, 1.8f, 1.8f, RailArt.a(RailArt.BRASS_LIGHT, alpha * 0.85f));
+            geo.line(x0 + 8.0f, ruleY, midX - 4.0f, ruleY, 0.6f, RailArt.a(RailArt.BRASS_DIM, aa * 0.85f));
+            geo.line(midX + 4.0f, ruleY, x1 - (spatial ? 13 : 8), ruleY, 0.6f, RailArt.a(RailArt.BRASS_DIM, aa * 0.85f));
+            geo.diamond(midX, ruleY, 1.8f, 1.8f, RailArt.a(RailArt.BRASS_LIGHT, aa * 0.85f));
             if (!spatial) {
-                geo.line(x0 + 13.0f, ruleY + 5.5f, x1 - 13.0f, ruleY + 5.5f, 0.5f, RailArt.a(RailArt.BRASS_DIM, alpha * 0.60f));
-                geo.line(x0 + 17.0f, ruleY + 9.0f, x1 - 17.0f, ruleY + 9.0f, 0.45f, RailArt.a(RailArt.BRASS_DIM, alpha * 0.42f));
+                geo.line(x0 + 13.0f, ruleY + 5.5f, x1 - 13.0f, ruleY + 5.5f, 0.5f, RailArt.a(RailArt.BRASS_DIM, aa * 0.60f));
+                geo.line(x0 + 17.0f, ruleY + 9.0f, x1 - 17.0f, ruleY + 9.0f, 0.45f, RailArt.a(RailArt.BRASS_DIM, aa * 0.42f));
             }
         }
         geo.end();
-        if (!lightweight && !spatial) {
+        if (flatWeight > 0.01f) {
             GuiGeo glow = GuiGeo.glow(g);
             glow.softGlow((x0 + x1) / 2.0f, y0 + PHOTO_H * 0.42f, PHOTO_W * 0.62f, PHOTO_H * 0.5f, RailArt.BRASS_LIGHT,
-                    Math.round(46 * alpha));
+                    Math.round(46 * alpha * flatWeight));
             glow.end();
         }
 
         LocalPlayer player = mc.player;
         if (player != null && alpha > 0.6f) {
             if (lightweight || spatial) {
-                var portrait = style == null ? null : style.portrait();
-                if (portrait != null && mc.getResourceManager().getResource(portrait).isPresent()) {
-                    g.blit(portrait, (int) PHOTO_X + 9, (int) PHOTO_Y + 10, 0, 0, 32, 32, 32, 32);
-                } else {
-                    PlayerFaceRenderer.draw(g, player.getSkin().texture(), (int) PHOTO_X + 9, (int) PHOTO_Y + 10, 32);
+                if (avatarWeight > 0.02f) {
+                    boolean fadeAvatar = avatarWeight < 0.995f;
+                    if (fadeAvatar) {
+                        g.flush();
+                        RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, avatarWeight * alpha);
+                    }
+                    try {
+                        var portrait = style == null ? null : style.portrait();
+                        if (portrait != null && mc.getResourceManager().getResource(portrait).isPresent()) {
+                            g.blit(portrait, (int) PHOTO_X + 9, (int) PHOTO_Y + 10, 0, 0, 32, 32, 32, 32);
+                        } else {
+                            PlayerFaceRenderer.draw(g, player.getSkin().texture(), (int) PHOTO_X + 9, (int) PHOTO_Y + 10, 32);
+                        }
+                        if (fadeAvatar) g.flush();
+                    } finally {
+                        if (fadeAvatar) RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+                    }
                 }
-            } else drawPassengerModel(g, player, mouseX, mouseY);
+            } else {
+                drawPassengerModel(g, player, mouseX, mouseY);
+            }
         }
 
+        drawPhotoSweep(g, now, x0, y0, x1, y1, alpha);
+
         GuiGeo frame = GuiGeo.begin(g);
-        if (!lightweight && !spatial) {
+        if (flatWeight > 0.01f) {
             float reflection = x0 + 10;
-            int glass = RailArt.a(0xFFE6F6FF, 0.12f * alpha);
+            int glass = RailArt.a(0xFFE6F6FF, 0.12f * alpha * flatWeight);
             frame.quad(reflection + 16, y0 + 1, glass, reflection, y1 - 1, 0x00E6F6FF,
                     reflection + 11, y1 - 1, 0x00E6F6FF, reflection + 27, y0 + 1, 0x00E6F6FF);
         }
@@ -1394,41 +1497,166 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         if (!showBadge) frame.diamond(sx, sy, 1.6f, 1.6f, seal);
         frame.end();
         if (showBadge) g.blit(badge, Math.round(sx) - 4, Math.round(sy) - 4, 0, 0, 8, 8, 8, 8);
-        if (spatial) drawFacingButton(g, mouseX, mouseY);
+        if (hasViewModeButton()) drawViewModeButton(g, mouseX, mouseY, alpha);
+    }
+
+    /** 视角切换与落定时的照片窗暖金显影扫光。 */
+    private void drawPhotoSweep(GuiGraphics g, long now, float x0, float y0, float x1, float y1, float alpha) {
+        if (lightweight || motionScale <= 0.01f) return;
+        float sweepP = -1.0f;
+        float veil = 0.0f;
+        if (photoRevealAt >= 0L && !spatial) {
+            float p = (now - photoRevealAt) / (float) PHOTO_REVEAL_MS;
+            if (p >= 1.0f) {
+                photoRevealAt = -1L;
+            } else if (p >= 0.0f) {
+                sweepP = 0.35f + 0.65f * SpatialInventoryMath.smooth(p);
+                veil = (1.0f - SpatialInventoryMath.smooth(p)) * 0.28f;
+            }
+        } else if (photoSweepAt >= 0L) {
+            float p = (now - photoSweepAt) / (float) PHOTO_SWEEP_MS;
+            if (p >= 1.0f) {
+                photoSweepAt = -1L;
+            } else if (p >= 0.0f) {
+                sweepP = SpatialInventoryMath.smooth(p);
+            }
+        }
+        if (sweepP < 0.0f && veil <= 0.005f) return;
+        GuiGeo glow = GuiGeo.glow(g);
+        float innerLeft = x0 + 1.5f;
+        float innerRight = x1 - 1.5f;
+        float innerTop = y0 + 1.5f;
+        float innerBottom = y1 - 1.5f;
+        if (veil > 0.005f) {
+            glow.rectV(innerLeft, innerTop, innerRight, innerBottom,
+                    RailArt.a(RailArt.CHAMPAGNE, veil * alpha),
+                    RailArt.a(0xFF9AC5FF, veil * 0.45f * alpha));
+        }
+        if (sweepP >= 0.0f) {
+            float env = Mth.sin(sweepP * Mth.PI) * alpha;
+            if (env > 0.01f) {
+                float bandCenter = Mth.lerp(sweepP, innerLeft - 14.0f, innerRight + 14.0f);
+                float topL = Mth.clamp(bandCenter - 7.0f, innerLeft, innerRight);
+                float topR = Mth.clamp(bandCenter + 11.0f, innerLeft, innerRight);
+                float botL = Mth.clamp(bandCenter - 17.0f, innerLeft, innerRight);
+                float botR = Mth.clamp(bandCenter + 1.0f, innerLeft, innerRight);
+                if (topR > topL || botR > botL) {
+                    int edgeCol = RailArt.a(RailArt.CHAMPAGNE, 0.0f);
+                    int coreCol = RailArt.a(0xFFFFF2CF, 0.42f * env);
+                    float topMid = (topL + topR) * 0.5f;
+                    float botMid = (botL + botR) * 0.5f;
+                    glow.quad(topL, innerTop, edgeCol, botL, innerBottom, edgeCol,
+                            botMid, innerBottom, coreCol, topMid, innerTop, coreCol);
+                    glow.quad(topMid, innerTop, coreCol, botMid, innerBottom, coreCol,
+                            botR, innerBottom, edgeCol, topR, innerTop, edgeCol);
+                }
+            }
+        }
+        glow.end();
+    }
+
+    private boolean hasViewModeButton() {
+        return !lightweight;
     }
 
     private int facingIndex() {
         return stamps.size() + (participation == null ? 0 : 2);
     }
 
+    private static SpatialInventoryMath.ViewMode currentViewMode() {
+        return SpatialInventoryMath.ViewMode.fromPreferences(
+                ClientVisualPreferences.isSpatialInventoryEnabled(),
+                ClientVisualPreferences.isSpatialInventoryFacingCamera());
+    }
+
     private static String facingKey() {
-        return ClientVisualPreferences.isSpatialInventoryFacingCamera()
-                ? "inventory.habitrain_core.ticket.facing.camera" : "inventory.habitrain_core.ticket.facing.ticket";
+        return currentViewMode().langKey;
+    }
+
+    private boolean overPhotoWindow(double mx, double my) {
+        if (!hasViewModeButton() || ticketRot != 0.0f) return false;
+        double x = (mx - ticketX) / k, y = (my - ticketY) / k;
+        return x >= PHOTO_X && x < PHOTO_X + PHOTO_W && y >= PHOTO_Y && y < PHOTO_Y + PHOTO_H;
     }
 
     private boolean overFacingButton(double mx, double my) {
+        if (!hasViewModeButton() || ticketRot != 0.0f) return false;
+        float m = spatialBlend;
+        float bx = Mth.lerp(m, CLASSIC_BTN_X, FACING_X);
+        float by = Mth.lerp(m, CLASSIC_BTN_Y, FACING_Y);
+        float bw = Mth.lerp(m, CLASSIC_BTN_W, FACING_W);
+        float bh = Mth.lerp(m, CLASSIC_BTN_H, FACING_H);
         double x = (mx - ticketX) / k, y = (my - ticketY) / k;
-        return spatial && x >= FACING_X && x < FACING_X + FACING_W && y >= FACING_Y && y < FACING_Y + FACING_H;
+        return x >= bx && x < bx + bw && y >= by && y < by + bh;
     }
 
-    private void drawFacingButton(GuiGraphics g, int mouseX, int mouseY) {
+    private void updateViewModeHover(float dt, int mouseX, int mouseY) {
+        if (!hasViewModeButton() || !showing) {
+            facingHovered = false;
+            viewModeHover = 0.0f;
+            photoAreaHover = 0.0f;
+            return;
+        }
         facingHovered = overFacingButton(mouseX, mouseY);
         boolean hot = keyboardIndex >= 0 ? keyboardIndex == facingIndex() : facingHovered;
-        var shape = RailArt.chamfer(FACING_X, FACING_Y, FACING_W, FACING_H, 2.5f);
-        GuiGeo geo = GuiGeo.begin(g);
-        geo.convexV(shape, FACING_Y, FACING_Y + FACING_H,
-                hot ? 0xFFFFF0C6 : 0xFF203762, hot ? 0xFFD9AE60 : 0xFF091433);
-        geo.outline(shape, .8f, hot ? RailArt.CHAMPAGNE : RailArt.BRASS);
-        geo.end();
-        Component label = texts.label(facingKey());
-        int width = mc.font.width(label);
-        float scale = Math.min(1, (FACING_W - 6) / Math.max(1, width));
-        TicketArt.drawScaled(g, mc.font, label, snap(FACING_X + (FACING_W - width * scale) / 2),
-                snap(FACING_Y + (FACING_H - 8 * scale) / 2), scale, hot ? 0xFF091433 : RailArt.CHAMPAGNE);
+        boolean inPhoto = hot || overPhotoWindow(mouseX, mouseY);
+        float rate = (dt <= 0.0f || motionScale <= 0.01f) ? 1.0f : 1.0f - (float) Math.exp(-dt * 16.0f);
+        viewModeHover += ((hot ? 1.0f : 0.0f) - viewModeHover) * rate;
+        photoAreaHover += ((inPhoto ? 1.0f : 0.0f) - photoAreaHover) * rate;
     }
 
-    private void toggleFacing() {
-        ClientVisualPreferences.setSpatialInventoryFacingCamera(!ClientVisualPreferences.isSpatialInventoryFacingCamera());
+    private void drawViewModeButton(GuiGraphics g, int mouseX, int mouseY, float alpha) {
+        float m = spatialBlend;
+        float bx = Mth.lerp(m, CLASSIC_BTN_X, FACING_X);
+        float by = Mth.lerp(m, CLASSIC_BTN_Y, FACING_Y);
+        float bw = Mth.lerp(m, CLASSIC_BTN_W, FACING_W);
+        float bh = Mth.lerp(m, CLASSIC_BTN_H, FACING_H);
+        float chamfer = Mth.lerp(m, 1.8f, 2.5f);
+        float hot = Mth.clamp(viewModeHover, 0.0f, 1.0f);
+        float presence = Math.max(hot, photoAreaHover * 0.38f);
+        // 2D 旧版底缘默认低调半透明，鼠标靠近照片窗微亮、悬停按钮时完全亮起香槟金黄铜质感；
+        // 3D 态保持原有高清晰度深蓝黄铜按钮，并在切换动画中连续滑移变形。
+        int restTop2d = RailArt.a(0xFF0E1D3B, (0.44f + 0.22f * presence) * alpha);
+        int restBot2d = RailArt.a(0xFF060D20, (0.58f + 0.18f * presence) * alpha);
+        int restTop3d = RailArt.a(0xFF203762, alpha);
+        int restBot3d = RailArt.a(0xFF091433, alpha);
+        int restTop = GuiGeo.lerpColor(restTop2d, restTop3d, m);
+        int restBot = GuiGeo.lerpColor(restBot2d, restBot3d, m);
+        int topCol = GuiGeo.lerpColor(restTop, RailArt.a(0xFFFFF0C6, alpha), hot);
+        int botCol = GuiGeo.lerpColor(restBot, RailArt.a(0xFFD9AE60, alpha), hot);
+        int restEdge2d = RailArt.a(RailArt.BRASS_DIM, (0.56f + 0.28f * presence) * alpha);
+        int restEdge3d = RailArt.a(RailArt.BRASS, alpha);
+        int edgeCol = GuiGeo.lerpColor(GuiGeo.lerpColor(restEdge2d, restEdge3d, m),
+                RailArt.a(RailArt.CHAMPAGNE, alpha), hot);
+        float edgeThickness = Mth.lerp(Math.max(m, hot), 0.58f, 0.80f);
+        var btnShape = RailArt.chamfer(bx, by, bw, bh, chamfer);
+        GuiGeo geo = GuiGeo.begin(g);
+        geo.convexV(btnShape, by, by + bh, topCol, botCol);
+        geo.outline(btnShape, edgeThickness, edgeCol);
+        geo.end();
+        Component label = texts.label(facingKey());
+        int textW = mc.font.width(label);
+        float pad = Mth.lerp(m, 4.5f, 6.0f);
+        float scale = Math.min(1.0f, (bw - pad) / Math.max(1, textW));
+        int restText2d = RailArt.a(RailArt.CHAMPAGNE, (0.76f + 0.20f * presence) * alpha);
+        int restText3d = RailArt.a(RailArt.CHAMPAGNE, alpha);
+        int textCol = GuiGeo.lerpColor(GuiGeo.lerpColor(restText2d, restText3d, m),
+                RailArt.a(0xFF091433, alpha), hot);
+        TicketArt.drawScaled(g, mc.font, label, snap(bx + (bw - textW * scale) / 2.0f),
+                snap(by + (bh - 8.0f * scale) / 2.0f), scale, textCol);
+    }
+
+    private void cycleViewMode(int delta) {
+        var prev = currentViewMode();
+        var next = prev.step(delta);
+        if (next == SpatialInventoryMath.ViewMode.CLASSIC_FLAT) {
+            ClientVisualPreferences.setSpatialInventoryEnabled(false);
+        } else {
+            ClientVisualPreferences.setSpatialInventoryState(true, next.facingCamera);
+        }
+        if (next.spatial != prev.spatial) {
+            TicketSounds.flutter(next.spatial ? 1.15f : 0.92f);
+        }
         TicketSounds.punch();
     }
 
@@ -1469,7 +1697,8 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     }
 
     private int labelInk(float alpha, float opacity) {
-        return spatial ? RailArt.a(0xFFDFEDFF, alpha) : RailArt.a(PALETTE.inkSoft(), alpha * opacity);
+        return GuiGeo.lerpColor(RailArt.a(PALETTE.inkSoft(), alpha * opacity),
+                RailArt.a(0xFFDFEDFF, alpha), spatialBlend);
     }
 
     private void drawPassengerInfo(GuiGraphics g, Font font, long now, float alpha) {
@@ -1795,12 +2024,13 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
                 if (!lightweight) {
                     geo.rectV(x, y, x + size, y + size, RailArt.a(0xFF000005, 0.6f * ticketAlpha),
                             RailArt.a(hover || sel ? RailArt.BRASS : 0xFF849ECB, (hover || sel ? 0.35f : 0.14f) * ticketAlpha));
-                    if (spatial) {
+                    if (spatialBlend > 0.01f) {
                         // Inset lip, with a reflected warm edge on the side away from the light.
                         float bevel = 1.8f * k;
-                        geo.rectV(x, y, x + size, y + bevel, 0xBC030717, 0x00030717);
-                        geo.rectH(x, y, x + bevel, y + size, 0x99030717, 0x00030717);
-                        int bounce = RailArt.a(RailArt.BRASS_LIGHT, hover || sel ? .6f : .22f);
+                        float sb = spatialBlend * ticketAlpha;
+                        geo.rectV(x, y, x + size, y + bevel, RailArt.a(0xFF030717, 0.74f * sb), 0x00030717);
+                        geo.rectH(x, y, x + bevel, y + size, RailArt.a(0xFF030717, 0.60f * sb), 0x00030717);
+                        int bounce = RailArt.a(RailArt.BRASS_LIGHT, (hover || sel ? .6f : .22f) * sb);
                         geo.rectH(x + size - bevel, y, x + size, y + size, 0x00FFDB92, bounce);
                         geo.rectV(x, y + size - bevel, x + size, y + size, 0x00FFDB92, bounce);
                     }
@@ -1893,10 +2123,18 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (!showing || failed || button != 0) {
+        if (!showing || failed || (button != 0 && button != 1)) {
             return false;
         }
         long now = Util.getMillis();
+        if (button == 1) {
+            if (ticketRot == 0.0f && pending == null && overFacingButton(mouseX, mouseY)) {
+                keyboardIndex = -1;
+                cycleViewMode(-1);
+                return true;
+            }
+            return false;
+        }
         keyboardIndex = -1;
         if (ticketRot != 0.0f || pending != null) {
             return isMouseOver(mouseX, mouseY);
@@ -1917,7 +2155,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             }
         }
         if (overFacingButton(mouseX, mouseY)) {
-            toggleFacing();
+            cycleViewMode(1);
             return true;
         }
         int part = participationPartAt(mouseX, mouseY);
@@ -1950,7 +2188,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         boolean arrow = key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT
                 || key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_DOWN;
         if (tab || focused && arrow) {
-            int count = facingIndex() + (spatial ? 1 : 0);
+            int count = facingIndex() + (hasViewModeButton() ? 1 : 0);
             if (count == 0) return false;
             int direction = (tab && (modifiers & GLFW.GLFW_MOD_SHIFT) != 0)
                     || key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_UP ? -1 : 1;
@@ -1964,8 +2202,10 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         if (keyboardIndex >= 0 && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER
                 || key == GLFW.GLFW_KEY_SPACE)) {
             if (keyboardIndex < stamps.size()) clickStamp(stamps.get(keyboardIndex), Util.getMillis());
-            else if (spatial && keyboardIndex == facingIndex()) {
-                if (!ClientKeyEdgeGuard.isRepeatEvent()) toggleFacing();
+            else if (hasViewModeButton() && keyboardIndex == facingIndex()) {
+                if (!ClientKeyEdgeGuard.isRepeatEvent()) {
+                    cycleViewMode((modifiers & GLFW.GLFW_MOD_SHIFT) != 0 ? -1 : 1);
+                }
             } else selectParticipation(keyboardIndex - stamps.size(), Util.getMillis());
             return true;
         }
@@ -2028,7 +2268,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     @Override
     public void updateNarration(NarrationElementOutput output) {
         int index = keyboardIndex >= 0 ? keyboardIndex : hovered;
-        if (spatial && (index == facingIndex() || index < 0 && facingHovered)) {
+        if (hasViewModeButton() && (index == facingIndex() || index < 0 && facingHovered)) {
             output.add(NarratedElementType.TITLE, texts.label(facingKey()));
             output.add(NarratedElementType.USAGE, texts.label(facingKey() + ".hint"));
             return;

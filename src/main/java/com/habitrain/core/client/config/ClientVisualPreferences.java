@@ -867,6 +867,11 @@ public final class ClientVisualPreferences {
         return update(s -> s.withSpatialInventory(new SpatialInventory(s.spatialInventory().enabled(), facingCamera)));
     }
 
+    /** Atomically updates both the 3D spatial toggle and the avatar facing preference. */
+    public static boolean setSpatialInventoryState(boolean enabled, boolean facingCamera) {
+        return update(s -> s.withSpatialInventory(new SpatialInventory(enabled, facingCamera)));
+    }
+
     public static int getRequestTimeoutMs() {
         return ensureLoaded().requestTimeoutMs();
     }

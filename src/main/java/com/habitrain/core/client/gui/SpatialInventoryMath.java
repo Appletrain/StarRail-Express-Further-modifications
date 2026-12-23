@@ -15,11 +15,42 @@ public final class SpatialInventoryMath {
     static final int DURATION_MS = 300;
     /** The camera glides out over a longer, decelerating dolly so it settles softly behind the shoulder. */
     static final int OPEN_MS = 560;
+    /** Full 3D <-> classic 2D perspective switch transition duration. */
+    static final int SWITCH_MS = 580;
+    /** Minimum transition duration when reversing mid-animation so rapid toggles stay graceful. */
+    static final int MIN_SWITCH_MS = 180;
     /** Raised slightly forward so the greeting hand stays clear of the head and headgear. */
     public static final float WAVE_ARM_X_ROT = -2.58f;
     private static final double MIN_PULL = 0.80;
 
     private SpatialInventoryMath() {}
+
+    /** Three-state cycle for the photo-window perspective & avatar facing control. */
+    enum ViewMode {
+        SPATIAL_CAMERA(true, true, "inventory.habitrain_core.ticket.facing.camera"),
+        SPATIAL_TICKET(true, false, "inventory.habitrain_core.ticket.facing.ticket"),
+        CLASSIC_FLAT(false, false, "inventory.habitrain_core.ticket.facing.classic");
+
+        private static final ViewMode[] VALUES = values();
+        final boolean spatial;
+        final boolean facingCamera;
+        final String langKey;
+
+        ViewMode(boolean spatial, boolean facingCamera, String langKey) {
+            this.spatial = spatial;
+            this.facingCamera = facingCamera;
+            this.langKey = langKey;
+        }
+
+        static ViewMode fromPreferences(boolean spatialEnabled, boolean facingCamera) {
+            if (!spatialEnabled) return CLASSIC_FLAT;
+            return facingCamera ? SPATIAL_CAMERA : SPATIAL_TICKET;
+        }
+
+        ViewMode step(int delta) {
+            return VALUES[Math.floorMod(ordinal() + delta, VALUES.length)];
+        }
+    }
 
     /**
      * Outward z-rotation for a raised waving arm.
@@ -43,10 +74,22 @@ public final class SpatialInventoryMath {
         return t * t * (3 - 2 * t);
     }
 
+    /** C2-continuous quintic ease-in-out for symmetric 3D <-> 2D perspective switching. */
+    static float easeInOut(float t) {
+        t = Math.clamp(t, 0f, 1f);
+        return t * t * t * (t * (t * 6f - 15f) + 10f);
+    }
+
     /** Fast departure from the first-person view, long soft landing. */
     static float easeOut(float t) {
         t = 1 - Math.clamp(t, 0f, 1f);
         return 1 - t * t * t * (0.55f + 0.45f * t);
+    }
+
+    static long switchDurationMs(float from, float to) {
+        float span = Math.abs(Math.clamp(to, 0f, 1f) - Math.clamp(from, 0f, 1f));
+        if (span <= 1e-4f) return 0L;
+        return Math.max(MIN_SWITCH_MS, Math.round(SWITCH_MS * span));
     }
 
     static float openScale(long elapsed) {
@@ -145,6 +188,40 @@ public final class SpatialInventoryMath {
         Matrix4f world = new Matrix4f(view).invert()
                 .translate(distance * offset / px, 0, -distance)
                 .rotateY(-tilt).scale(scale, -scale, 1).translate(-WIDTH / 2f, -HEIGHT / 2f, 0);
+        return new Panel(projection, view, world);
+    }
+
+    /**
+     * Smoothly morphs the floating 3D ticket between its exact screen-centered 2D classic footprint
+     * ({@code morph = 0}, {@code pull = 0}) and its shoulder-view 3D spatial pose ({@code morph = 1}).
+     */
+    static Panel panelTransition(Matrix4fc projection, Matrix4fc view, float pull, float morph,
+                                 int screenWidth, int screenHeight, float flatK, float effects) {
+        if (screenWidth <= 0 || screenHeight <= 0 || !(flatK > 0f)) {
+            return panel(projection, view, pull, DURATION_MS);
+        }
+        float px = projection.m00(), py = projection.m11();
+        if (!(px > 0 && py > 0)) throw new IllegalArgumentException("Invalid camera FOV");
+        float m = Math.clamp(morph, 0f, 1f);
+        float p = Math.clamp(pull, 0f, 1f);
+        float arc = (float) Math.sin(m * Math.PI) * Math.clamp(effects, 0f, 1f);
+        float distance = 1.75f + 0.75f * p - 0.08f * arc;
+        float offset = Math.min(0.28f, 0.36f * px / py) * p;
+        float tilt = Math.min(0.25f, 0.15f * py) * p;
+        float sin = (float) Math.sin(tilt), cos = (float) Math.cos(tilt);
+        float ratio = (float) HEIGHT / WIDTH;
+        float spatialHalfWidth = distance * Math.min((0.94f - offset) / (px * cos + 0.94f * sin),
+                0.93f / (py * ratio + 0.93f * sin));
+        float spatialScale = 2f * spatialHalfWidth / WIDTH;
+        float flatScaleX = 2f * distance * flatK / (K * screenWidth * px);
+        float flatScaleY = 2f * distance * flatK / (K * screenHeight * py);
+        float scaleX = flatScaleX + (spatialScale - flatScaleX) * m;
+        float scaleY = flatScaleY + (spatialScale - flatScaleY) * m;
+        float pitchArc = 0.055f * arc;
+        Matrix4f world = new Matrix4f(view).invert()
+                .translate(distance * offset / px, 0, -distance)
+                .rotateY(-tilt).rotateX(pitchArc)
+                .scale(scaleX, -scaleY, 1).translate(-WIDTH / 2f, -HEIGHT / 2f, 0);
         return new Panel(projection, view, world);
     }
 

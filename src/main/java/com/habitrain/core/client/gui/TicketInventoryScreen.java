@@ -826,6 +826,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         }
         if (habitrain$ticketView()) {
             if (habitrain$ticket.mouseClicked(mouseX, mouseY, button)) {
+                habitrain$syncTicketState();
                 this.setFocused(habitrain$ticket);
                 return true;
             }
@@ -1029,6 +1030,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
             return true;
         }
         if (habitrain$ticketView() && habitrain$ticket.keyPressed(key, scanCode, modifiers)) {
+            habitrain$syncTicketState();
             setFocused(habitrain$ticket);
             return true;
         }

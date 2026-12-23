@@ -31,6 +31,12 @@ public final class SpatialInventoryController {
     private Screen owner;
     private TicketInventoryLayer ticket;
     private boolean failed;
+    private boolean syncedOnce;
+    private boolean lastDesiredSpatial;
+    private boolean openingIntro;
+    private boolean switching;
+    private float morphStart, morphTarget, morph;
+    private long switchStarted, switchDuration;
     private long opened, closed, lastUpdate;
     private double available = -1;
     private float blend, closeFrom, pull, gazeX, gazeY;
@@ -54,8 +60,15 @@ public final class SpatialInventoryController {
             if (context.camera() != mc.gameRenderer.getMainCamera() || mc.screen != active.owner) return;
             try {
                 if (active.owner == null) return;
-                active.pending = panel(context.projectionMatrix(), context.positionMatrix(), active.pull,
-                        Util.getMillis() - active.opened);
+                if (active.switching) {
+                    float flatK = TicketInventoryLayer.layoutScale(active.owner.width, active.owner.height, 1.6f);
+                    float effects = motion();
+                    active.pending = panelTransition(context.projectionMatrix(), context.positionMatrix(),
+                            active.pull, active.morph, active.owner.width, active.owner.height, flatK, effects);
+                } else {
+                    long panelElapsed = active.openingIntro ? Util.getMillis() - active.opened : DURATION_MS;
+                    active.pending = panel(context.projectionMatrix(), context.positionMatrix(), active.pull, panelElapsed);
+                }
                 active.facing = active.pending.facing(active.cameraFromEye, active.gazeX, active.gazeY)
                         .towardCamera(active.cameraFromEye, smooth(active.cameraFacing));
             } catch (RuntimeException error) {
@@ -79,16 +92,44 @@ public final class SpatialInventoryController {
     }
 
     public void sync(Screen screen, TicketInventoryLayer layer, boolean waiting) {
-        if (!waiting || failed || !enabled() || Minecraft.getInstance().screen != screen) {
+        if (!waiting || failed || !canRunSpatial() || Minecraft.getInstance().screen != screen) {
+            syncedOnce = false;
             if (owner != null) stop(false);
             return;
         }
+        boolean desired = ClientVisualPreferences.isSpatialInventoryEnabled();
+        if (!syncedOnce) {
+            syncedOnce = true;
+            lastDesiredSpatial = desired;
+            if (desired) {
+                startOpeningSpatial(screen, layer);
+            } else if (owner != null) {
+                stop(false);
+            }
+            return;
+        }
+        if (desired != lastDesiredSpatial) {
+            lastDesiredSpatial = desired;
+            beginViewSwitch(screen, layer, desired);
+        } else if (desired && owner == null) {
+            // Recovered after a transient interruption (e.g. director camera ended while inventory remained open).
+            startOpeningSpatial(screen, layer);
+        }
+    }
+
+    private void startOpeningSpatial(Screen screen, TicketInventoryLayer layer) {
         if (owner == screen) return;
         reset();
+        syncedOnce = true;
+        lastDesiredSpatial = true;
         backdrop = new SpatialInventoryBackdrop();
         current = this;
         owner = screen;
         ticket = layer;
+        openingIntro = true;
+        switching = false;
+        morphStart = morphTarget = morph = 1f;
+        switchStarted = switchDuration = 0L;
         cameraFacing = ClientVisualPreferences.isSpatialInventoryFacingCamera() ? 1 : 0;
         opened = Util.getMillis();
         wantsCamera = cameraFacing > 0;
@@ -96,8 +137,95 @@ public final class SpatialInventoryController {
         waveAt = wantsCamera ? opened + OPEN_MS : -1;
     }
 
-    private static boolean enabled() {
-        return ClientVisualPreferences.isSpatialInventoryEnabled() && !ClientVisualPreferences.isLightweightInventory()
+    private void beginViewSwitch(Screen screen, TicketInventoryLayer layer, boolean toSpatial) {
+        long now = Util.getMillis();
+        boolean instant = motion() <= 0.01f;
+        if (!toSpatial) {
+            if (owner != screen) {
+                layer.finishTransitionToFlat(now, false);
+                return;
+            }
+            if (instant) {
+                stop(false);
+                syncedOnce = true;
+                lastDesiredSpatial = false;
+                layer.finishTransitionToFlat(now, false);
+                return;
+            }
+            float from = switching ? morph : Math.clamp(blend, 0f, 1f);
+            if (from <= 0.001f) {
+                stop(false);
+                syncedOnce = true;
+                lastDesiredSpatial = false;
+                layer.finishTransitionToFlat(now, true);
+                return;
+            }
+            openingIntro = false;
+            switching = true;
+            morphStart = from;
+            morphTarget = 0f;
+            morph = from;
+            switchStarted = now;
+            switchDuration = switchDurationMs(from, 0f);
+            waveAt = -1;
+            layer.triggerPhotoSweep(now);
+            return;
+        }
+        // Switching to 3D spatial view.
+        if (instant) {
+            if (owner != screen) {
+                reset();
+                syncedOnce = true;
+                lastDesiredSpatial = true;
+                backdrop = new SpatialInventoryBackdrop();
+                current = this;
+                owner = screen;
+                ticket = layer;
+                opened = now;
+            }
+            openingIntro = false;
+            switching = false;
+            morphStart = morphTarget = morph = 1f;
+            blend = 1f;
+            switchStarted = switchDuration = 0L;
+            cameraFacing = ClientVisualPreferences.isSpatialInventoryFacingCamera() ? 1 : 0;
+            wantsCamera = cameraFacing > 0;
+            waveAt = -1;
+            return;
+        }
+        if (owner != screen) {
+            reset();
+            syncedOnce = true;
+            lastDesiredSpatial = true;
+            backdrop = new SpatialInventoryBackdrop();
+            current = this;
+            owner = screen;
+            ticket = layer;
+            opened = now;
+            lastUpdate = 0;
+            available = -1;
+            blend = pull = gazeX = gazeY = 0;
+            cameraFacing = ClientVisualPreferences.isSpatialInventoryFacingCamera() ? 1 : 0;
+            wantsCamera = cameraFacing > 0;
+            morphStart = 0f;
+            morph = 0f;
+        } else {
+            float from = switching ? morph : Math.clamp(blend, 0f, 1f);
+            morphStart = from;
+            morph = from;
+            wantsCamera = ClientVisualPreferences.isSpatialInventoryFacingCamera();
+        }
+        openingIntro = false;
+        switching = true;
+        morphTarget = 1f;
+        switchStarted = now;
+        switchDuration = switchDurationMs(morphStart, 1f);
+        waveAt = wantsCamera ? now + Math.round(switchDuration * 0.68f) : -1;
+        layer.triggerPhotoSweep(now);
+    }
+
+    private static boolean canRunSpatial() {
+        return !ClientVisualPreferences.isLightweightInventory()
                 && (EliminatedRestPromptState.isResting() || RoleClient.game() == null
                 || !RoleClient.game().isRunning());
     }
@@ -107,11 +235,13 @@ public final class SpatialInventoryController {
     }
 
     public void stop(boolean animate) {
-        if (owner != null && ticket != null) ticket.setSpatial(false, owner.width, owner.height);
+        if (owner != null && ticket != null) ticket.setSpatialState(false, 0f, owner.width, owner.height);
         owner = null;
         ticket = null;
         pending = displayed = null;
         cameraReady = false;
+        switching = false;
+        openingIntro = false;
         if (current == this && animate && blend > 0) {
             closed = Util.getMillis();
             closeFrom = blend;
@@ -124,7 +254,10 @@ public final class SpatialInventoryController {
             facing = null;
             available = -1;
             blend = pull = gazeX = gazeY = 0;
+            morphStart = morphTarget = morph = 0;
+            switchStarted = switchDuration = 0;
             lastUpdate = 0;
+            syncedOnce = false;
         }
         fbo.release();
     }
@@ -150,7 +283,7 @@ public final class SpatialInventoryController {
         if (active == null || camera != mc.gameRenderer.getMainCamera()) return null;
         try {
             if (entity == null || entity != mc.player || level != mc.level || mc.screen != active.owner
-                    || mc.player.isSleeping() || !enabled() || DroneOperatorClient.isCameraControlledByDrone()
+                    || mc.player.isSleeping() || !canRunSpatial() || DroneOperatorClient.isCameraControlledByDrone()
                     || DollTailorClient.sewing(mc.player) || DollTailorClient.cameraPitch(0) != 0
                     || VoteLaunchOverlayState.isBlockingNow() || GameEndOverlayState.isBlockingNow()
                     || AdvancedCameraDirector.shouldOverride()) {
@@ -168,11 +301,35 @@ public final class SpatialInventoryController {
         long now = Util.getMillis();
         double dt = lastUpdate == 0 ? 0 : Math.clamp((now - lastUpdate) / 1000.0, 0, .1);
         lastUpdate = now;
-        blend = owner != null ? easeOut((now - opened) / (float) OPEN_MS)
-                : closeFrom * (1 - smooth((now - closed) / (float) DURATION_MS));
-        if (owner == null && blend <= 0) {
-            stop(false);
-            return null;
+        if (owner == null) {
+            blend = closeFrom * (1 - smooth((now - closed) / (float) DURATION_MS));
+            if (blend <= 0) {
+                stop(false);
+                return null;
+            }
+        } else if (switching) {
+            float u = switchDuration <= 0L ? 1f : Math.clamp((now - switchStarted) / (float) switchDuration, 0f, 1f);
+            morph = Mth.lerp(easeInOut(u), morphStart, morphTarget);
+            blend = morph;
+            if (u >= 1f) {
+                if (morphTarget <= 0f) {
+                    var completedTicket = ticket;
+                    stop(false);
+                    // Preserve syncedOnce=true with lastDesiredSpatial=false so the screen stays in classic 2D.
+                    syncedOnce = true;
+                    lastDesiredSpatial = false;
+                    if (completedTicket != null) completedTicket.finishTransitionToFlat(now, true);
+                    return null;
+                }
+                switching = false;
+                morph = morphStart = morphTarget = 1f;
+                blend = 1f;
+            }
+        } else if (openingIntro) {
+            blend = easeOut((now - opened) / (float) OPEN_MS);
+        } else {
+            blend = 1f;
+            morph = 1f;
         }
         Vec3 eyePos = camera.isDetached() ? entity.getEyePosition(partial) : camera.getPosition();
         Vector3d eye = new Vector3d(eyePos.x, eyePos.y, eyePos.z);
@@ -205,7 +362,7 @@ public final class SpatialInventoryController {
             float target = ClientVisualPreferences.isSpatialInventoryFacingCamera() ? 1 : 0;
             if ((target > 0) != wantsCamera) {
                 wantsCamera = target > 0;
-                waveAt = wantsCamera ? now : -1;
+                waveAt = wantsCamera && (!switching || morphTarget > 0.5f) ? now : -1;
             }
             float step = Minecraft.getInstance().options.screenEffectScale().get() <= .01 ? 1 : (float) (dt / .22);
             cameraFacing += Math.clamp(target - cameraFacing, -step, step);
@@ -221,12 +378,21 @@ public final class SpatialInventoryController {
         // The dolly starts with a small crane arc that decays to nothing, then a barely perceptible
         // handheld drift keeps the shot alive. Both vanish with the effect option set to zero.
         float effects = (float) Math.clamp(Minecraft.getInstance().options.screenEffectScale().get(), 0.0, 1.0);
-        float arc = owner != null ? 1 - Math.clamp((now - opened) / (float) OPEN_MS, 0f, 1f) : 0;
-        arc = arc * arc * arc * effects;
-        float drift = owner != null ? blend * effects : 0;
+        float swayYaw;
+        float swayPitch;
         float seconds = (now - opened) / 1000f;
-        float swayYaw = -10f * arc + drift * .42f * Mth.sin(seconds * .55f);
-        float swayPitch = 3f * arc + drift * .26f * Mth.sin(seconds * .43f + 1.3f);
+        float drift = owner != null ? blend * effects : 0;
+        if (switching) {
+            // Zero at both endpoints (m=0 and m=1) so perspective switching never snaps the camera angle.
+            float switchArc = Mth.sin(morph * Mth.PI) * effects;
+            swayYaw = -4.5f * switchArc + drift * .42f * Mth.sin(seconds * .55f);
+            swayPitch = 1.6f * switchArc + drift * .26f * Mth.sin(seconds * .43f + 1.3f);
+        } else {
+            float arc = owner != null && openingIntro ? 1 - Math.clamp((now - opened) / (float) OPEN_MS, 0f, 1f) : 0;
+            arc = arc * arc * arc * effects;
+            swayYaw = -10f * arc + drift * .42f * Mth.sin(seconds * .55f);
+            swayPitch = 3f * arc + drift * .26f * Mth.sin(seconds * .43f + 1.3f);
+        }
         return new Pose(eyePos.add(offset.x, offset.y, offset.z),
                 Mth.rotLerp(rotation, camera.getYRot(), yaw + correction) + swayYaw,
                 Mth.lerp(rotation, camera.getXRot(), 13f) + swayPitch, offset.length() > .48);
@@ -266,6 +432,7 @@ public final class SpatialInventoryController {
 
     /** A short bow of the head as the camera lands. */
     public static float nod() {
+        if (!current.openingIntro) return 0;
         float t = (Util.getMillis() - current.opened - 120) / 700f;
         return t <= 0 || t >= 1 ? 0 : Mth.sin(t * Mth.PI) * (1 - smooth(current.cameraFacing));
     }
@@ -307,7 +474,7 @@ public final class SpatialInventoryController {
                 }
             } else {
                 active.displayed = null;
-                active.ticket.setSpatial(false, screen.width, screen.height);
+                active.ticket.setSpatialState(false, 0f, screen.width, screen.height);
             }
         }
         original.render(graphics, mouseX, mouseY);
@@ -316,17 +483,25 @@ public final class SpatialInventoryController {
     private void draw(Panel frame, GuiGraphics graphics, Renderer original) {
         var mc = Minecraft.getInstance();
         var win = mc.getWindow();
+        float spatialMorph = switching ? morph : 1f;
+        if (switching) {
+            float flatBackdropAlpha = smooth(1f - spatialMorph);
+            if (flatBackdropAlpha > 0.005f) {
+                ticket.renderFlatBackdrop(graphics, owner.width, owner.height, flatBackdropAlpha);
+            }
+        }
         // Screen.render receives truncated integers. Read the same subpixel coordinates
         // MouseHandler supplies to clicks, then quantize only once in virtual space.
         double x = mc.mouseHandler.xpos() * owner.width / win.getScreenWidth();
         double y = mc.mouseHandler.ypos() * owner.height / win.getScreenHeight();
         Point hit = frame.intersect(x, y, owner.width, owner.height);
-        ticket.setSpatial(true, WIDTH, HEIGHT);
+        ticket.setSpatialState(true, spatialMorph, WIDTH, HEIGHT);
         ticket.screenPointer(x, y);
         gazeX = Mth.lerp(follow, gazeX, hit.inside() ? (float) (2 * hit.x() / WIDTH - 1) : 0);
         gazeY = Mth.lerp(follow, gazeY, hit.inside() ? (float) (2 * hit.y() / HEIGHT - 1) : 0);
-        float alpha = smooth((Util.getMillis() - opened) / 150f);
-        fbo.render(graphics, frame, alpha, hit, Mth.floor(x), Mth.floor(y), canvas -> original.render(canvas, hit.ix(), hit.iy()));
+        float alpha = openingIntro ? smooth((Util.getMillis() - opened) / 150f) : 1f;
+        fbo.render(graphics, frame, alpha, spatialMorph, hit, Mth.floor(x), Mth.floor(y),
+                canvas -> original.render(canvas, hit.ix(), hit.iy()));
         displayed = frame;
     }
 }
