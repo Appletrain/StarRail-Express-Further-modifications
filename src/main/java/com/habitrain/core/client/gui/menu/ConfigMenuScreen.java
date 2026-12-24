@@ -266,6 +266,7 @@ public class ConfigMenuScreen extends Screen {
 
     @Override
     public void removed() {
+        com.habitrain.core.client.cache.ClientServerMapConfigSession.setListener(null);
         ConfigManager.getInstance().endClientEditing();
         super.removed();
     }
@@ -451,21 +452,27 @@ public class ConfigMenuScreen extends Screen {
         }
 
         if (showSaveBar) {
-            saveBar.render(g, font, wl.contentX(), wl.contentW(), height, accent,
-                    page.isSaveAllowed(), mx, my);
-            if (ConfigManager.getInstance().hasClientConfigConflict()) {
-                int barH = wl.saveBarH();
-                int reloadW = Math.min(118, Math.max(88, wl.contentW() / 3));
-                int reloadH = Math.min(20, barH - 8);
-                int reloadX = wl.contentX() + Math.max(4, wl.contentW() - 104 - reloadW);
-                int reloadY = height - barH + (barH - reloadH) / 2;
-                String reloadLabel = Component.translatable("gui.habitrain_core.menu.conflict_reload").getString();
-                MenuTheme.button(g, font, reloadLabel, reloadX, reloadY, reloadW, reloadH,
-                        MenuTheme.TUNGSTEN_GOLD, true, MenuTheme.inBounds(mx, my, reloadX, reloadY, reloadW, reloadH));
+            ConfigPage.SaveBarOverride ov = page.saveBarOverride();
+            if (ov != null) {
+                saveBar.renderOverride(g, font, wl.contentX(), wl.contentW(), height, ov, mx, my);
+            } else {
+                saveBar.render(g, font, wl.contentX(), wl.contentW(), height, accent,
+                        page.isSaveAllowed(), mx, my);
+                if (ConfigManager.getInstance().hasClientConfigConflict()) {
+                    int barH = wl.saveBarH();
+                    int reloadW = Math.min(118, Math.max(88, wl.contentW() / 3));
+                    int reloadH = Math.min(20, barH - 8);
+                    int reloadX = wl.contentX() + Math.max(4, wl.contentW() - 104 - reloadW);
+                    int reloadY = height - barH + (barH - reloadH) / 2;
+                    String reloadLabel = Component.translatable("gui.habitrain_core.menu.conflict_reload").getString();
+                    MenuTheme.button(g, font, reloadLabel, reloadX, reloadY, reloadW, reloadH,
+                            MenuTheme.TUNGSTEN_GOLD, true, MenuTheme.inBounds(mx, my, reloadX, reloadY, reloadW, reloadH));
+                }
             }
         }
         if (idiotVisuals != null) idiotVisuals.render(g, mx, my, delta);
         if (replayStorage != null) replayStorage.render(g, mx, my, delta);
+        page.renderOverlay(g, mx, my, delta);
     }
 
     private void drawSidebar(GuiGraphics g, int mx, int my, WorkspaceLayout wl) {
@@ -681,7 +688,14 @@ public class ConfigMenuScreen extends Screen {
         if (!isScreenAllowed()) return false;
 
         WorkspaceLayout wl = currentLayout();
-        if (currentPage().canSave() && ConfigManager.getInstance().hasClientConfigConflict()) {
+        if (currentPage().hasActiveOverlay()) {
+            return currentPage().mouseClicked(mx, my, btn,
+                    wl.contentX() + PANEL_INNER_INSET, wl.contentY() + PANEL_INNER_INSET,
+                    Math.max(1, wl.contentW() - PANEL_INNER_INSET * 2),
+                    Math.max(1, wl.contentH() - PANEL_INNER_INSET * 2));
+        }
+        ConfigPage.SaveBarOverride activeOverride = currentPage().saveBarOverride();
+        if (activeOverride == null && currentPage().canSave() && ConfigManager.getInstance().hasClientConfigConflict()) {
             int barH = wl.saveBarH();
             int reloadW = Math.min(118, Math.max(88, wl.contentW() / 3));
             int reloadH = Math.min(20, barH - 8);
@@ -728,18 +742,26 @@ public class ConfigMenuScreen extends Screen {
             return true;
         }
 
-        if (currentPage().canSave() && saveBar.mouseClicked(mx, my, wl.contentX(), wl.contentW(), height,
-                currentPage().isSaveAllowed())) {
-            MenuSounds.playClick();
-            if (!remoteEditable || !MenuPermissions.canEditRemoteConfigs(configUpdateScope())) {
-                MenuPermissions.showDeniedMessage();
+        if (currentPage().canSave()) {
+            if (activeOverride != null) {
+                if (saveBar.mouseClickedOverride(mx, my, wl.contentX(), wl.contentW(), height, activeOverride)) {
+                    MenuSounds.playClick();
+                    if (activeOverride.onSave() != null) activeOverride.onSave().run();
+                    return true;
+                }
+            } else if (saveBar.mouseClicked(mx, my, wl.contentX(), wl.contentW(), height,
+                    currentPage().isSaveAllowed())) {
+                MenuSounds.playClick();
+                if (!remoteEditable || !MenuPermissions.canEditRemoteConfigs(configUpdateScope())) {
+                    MenuPermissions.showDeniedMessage();
+                    return true;
+                }
+                ConfigPage page = currentPage();
+                page.flushPending();
+                page.save();
+                saveConfigNow();
                 return true;
             }
-            ConfigPage page = currentPage();
-            page.flushPending();
-            page.save();
-            saveConfigNow();
-            return true;
         }
 
         if (MenuTheme.inBounds(mx, my, wl.contentX(), wl.contentY(), wl.contentW(), wl.contentH())) {
@@ -769,7 +791,7 @@ public class ConfigMenuScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
         if (!isScreenAllowed()) return false;
-        if (MenuTheme.inBounds(mx, my, contentX(), contentY(), contentW(), contentH())) {
+        if (currentPage().hasActiveOverlay() || MenuTheme.inBounds(mx, my, contentX(), contentY(), contentW(), contentH())) {
             return currentPage().mouseScrolled(mx, my, sx, sy,
                     contentX() + PANEL_INNER_INSET, contentY() + PANEL_INNER_INSET,
                     Math.max(1, contentW() - PANEL_INNER_INSET * 2),
@@ -811,10 +833,12 @@ public class ConfigMenuScreen extends Screen {
     public void onClose() {
         ConfigPage page = currentPage();
         page.flushPending();
-        if (page.isSaveAllowed() && remoteEditable && MenuPermissions.canEditRemoteConfigs(configUpdateScope())) {
+        if (!page.skipAutoSaveOnClose() && page.isSaveAllowed() && remoteEditable
+                && MenuPermissions.canEditRemoteConfigs(configUpdateScope())) {
             page.save();
             saveConfigNow();
         }
+        com.habitrain.core.client.cache.ClientServerMapConfigSession.setListener(null);
         ConfigManager.getInstance().endClientEditing();
         ConfigUpdateContext.setCurrentScope(ConfigUpdateScope.FULL_MOD_MENU);
         ConfigUpdateContext.setCurrentSceneMapKey("");

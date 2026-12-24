@@ -42,6 +42,54 @@ public final class C2SReceiverRegistrar {
                     ServerPlayNetworking.send(player, com.habitrain.core.sync.PlayerSyncService.handle(
                             context.server(), request, allowed));
                 }));
+        ServerPlayNetworking.registerGlobalReceiver(ServerMapConfigPackets.ListRequest.TYPE, (request, context) ->
+                runOnServer(context.server(), () -> {
+                    ServerPlayer player = context.player();
+                    if (player == null || request == null
+                            || context.server().getPlayerList().getPlayer(player.getUUID()) != player
+                            || !ServerPlayNetworking.canSend(player, ServerMapConfigPackets.ListSnapshot.TYPE)) return;
+                    if (!C2SRateLimiter.tryAcquire(player.getUUID(), "server_map_cfg_list", 250)) {
+                        ServerPlayNetworking.send(player, new ServerMapConfigPackets.ListSnapshot(
+                                request.requestId(), ServerMapConfigPackets.Status.FAILED, java.util.List.of(),
+                                "", false, false, "请求过快，请稍后再试"));
+                        return;
+                    }
+                    ServerPlayNetworking.send(player,
+                            com.habitrain.core.game.sre.map.ServerMapConfigService.handleList(
+                                    context.server(), player, request));
+                }));
+        ServerPlayNetworking.registerGlobalReceiver(ServerMapConfigPackets.ReadRequest.TYPE, (request, context) ->
+                runOnServer(context.server(), () -> {
+                    ServerPlayer player = context.player();
+                    if (player == null || request == null
+                            || context.server().getPlayerList().getPlayer(player.getUUID()) != player
+                            || !ServerPlayNetworking.canSend(player, ServerMapConfigPackets.ReadSnapshot.TYPE)) return;
+                    if (!C2SRateLimiter.tryAcquire(player.getUUID(), "server_map_cfg_read", 200)) {
+                        ServerPlayNetworking.send(player, new ServerMapConfigPackets.ReadSnapshot(
+                                request.requestId(), ServerMapConfigPackets.Status.FAILED, request.mapId(),
+                                "", "", false, false, false, "读取过快，请稍后再试"));
+                        return;
+                    }
+                    ServerPlayNetworking.send(player,
+                            com.habitrain.core.game.sre.map.ServerMapConfigService.handleRead(
+                                    context.server(), player, request));
+                }));
+        ServerPlayNetworking.registerGlobalReceiver(ServerMapConfigPackets.SaveRequest.TYPE, (request, context) ->
+                runOnServer(context.server(), () -> {
+                    ServerPlayer player = context.player();
+                    if (player == null || request == null
+                            || context.server().getPlayerList().getPlayer(player.getUUID()) != player
+                            || !ServerPlayNetworking.canSend(player, ServerMapConfigPackets.SaveResult.TYPE)) return;
+                    if (!C2SRateLimiter.tryAcquire(player.getUUID(), "server_map_cfg_save", 500)) {
+                        ServerPlayNetworking.send(player, new ServerMapConfigPackets.SaveResult(
+                                request.requestId(), ServerMapConfigPackets.Status.FAILED, request.mapId(),
+                                "", false, false, "保存过快，请稍后再试"));
+                        return;
+                    }
+                    ServerPlayNetworking.send(player,
+                            com.habitrain.core.game.sre.map.ServerMapConfigService.handleSave(
+                                    context.server(), player, request));
+                }));
         ServerPlayNetworking.registerGlobalReceiver(RoleTesterPackets.Request.TYPE, (request, context) ->
                 runOnServer(context.server(), () -> {
                     var player = context.player();

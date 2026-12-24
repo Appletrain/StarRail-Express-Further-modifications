@@ -61,6 +61,15 @@ public class NetworkReceiverRegistrar {
                     if (context.client().screen instanceof com.habitrain.core.client.gui.menu.PlayerSyncScreen panel)
                         panel.accept(result);
                 }));
+        ClientPlayNetworking.registerGlobalReceiver(com.habitrain.core.network.ServerMapConfigPackets.ListSnapshot.TYPE,
+                (snapshot, context) -> executeIfConnected(context, () ->
+                        com.habitrain.core.client.cache.ClientServerMapConfigSession.acceptList(snapshot)));
+        ClientPlayNetworking.registerGlobalReceiver(com.habitrain.core.network.ServerMapConfigPackets.ReadSnapshot.TYPE,
+                (snapshot, context) -> executeIfConnected(context, () ->
+                        com.habitrain.core.client.cache.ClientServerMapConfigSession.acceptRead(snapshot)));
+        ClientPlayNetworking.registerGlobalReceiver(com.habitrain.core.network.ServerMapConfigPackets.SaveResult.TYPE,
+                (result, context) -> executeIfConnected(context, () ->
+                        com.habitrain.core.client.cache.ClientServerMapConfigSession.acceptSave(result)));
         ClientPlayNetworking.registerGlobalReceiver(com.habitrain.core.network.RoleTesterPackets.Open.TYPE,
                 (payload, ctx) -> executeIfConnected(ctx, () -> ctx.client().setScreen(
                         new com.habitrain.core.client.gui.RoleTesterScreen(payload))));

@@ -37,7 +37,8 @@ import java.util.Set;
  */
 public class OutGameVotePage implements ConfigPage {
 
-    private static final String[] SUB_LABELS = {"主设置", "按人数抽图", "可投票模式", "可投票地图"};
+    public static final int TAB_SERVER_MAP_CONFIG = 4;
+    private static final String[] SUB_LABELS = {"主设置", "按人数抽图", "可投票模式", "可投票地图", "地图配置"};
 
     private static final int PAD = 12;
     private static final int ROW_H = 24;
@@ -50,6 +51,7 @@ public class OutGameVotePage implements ConfigPage {
     private final ConfigMenuScreen root;
     private final Font font;
     private final boolean editable;
+    private final OutGameServerMapConfigTab serverMapConfigTab;
 
     private int innerTab = 0;
     private int subHitThisFrame = -1;
@@ -88,16 +90,51 @@ public class OutGameVotePage implements ConfigPage {
         this.root = root;
         this.font = font;
         this.editable = editable;
+        this.serverMapConfigTab = new OutGameServerMapConfigTab(font);
         rebuildIdLists();
     }
 
     @Override public boolean canSave() { return true; }
+
+    @Override
+    public SaveBarOverride saveBarOverride() {
+        if (innerTab != TAB_SERVER_MAP_CONFIG) return null;
+        return new SaveBarOverride(
+                serverMapConfigTab.canEditNow(),
+                serverMapConfigTab.isSaveAllowed(),
+                serverMapConfigTab.saveBarButtonLabel(),
+                serverMapConfigTab.saveBarHint(),
+                serverMapConfigTab.isSaveHintError(),
+                serverMapConfigTab::saveFromBar
+        );
+    }
+
+    @Override
+    public boolean skipAutoSaveOnClose() {
+        return innerTab == TAB_SERVER_MAP_CONFIG;
+    }
+
+    @Override
+    public boolean hasActiveOverlay() {
+        return innerTab == TAB_SERVER_MAP_CONFIG && serverMapConfigTab.hasActiveOverlay();
+    }
+
+    @Override
+    public void renderOverlay(GuiGraphics g, int mx, int my, float delta) {
+        if (innerTab == TAB_SERVER_MAP_CONFIG) {
+            serverMapConfigTab.renderOverlay(g, mx, my, delta);
+        }
+    }
 
     /** 投票页所有改动即时生效；写盘统一由根 SaveBar 处理。 */
     @Override public void save() { /* no-op */ }
 
     /** 提交未确认文本（时长/显示名）并标记脏。 */
     @Override public void flushPending() {
+        if (innerTab == TAB_SERVER_MAP_CONFIG) {
+            serverMapConfigTab.flushBoxesToDraft();
+            return;
+        }
         if (!editable || !widgetsInitialized) return;
         commitFieldsToSettings();
         persist();
@@ -326,15 +363,17 @@ public class OutGameVotePage implements ConfigPage {
 
         subHitThisFrame = subTabBar.render(g, font, x, y, w, innerTab, mx, my);
         int contentY = y + SubTabBar.H + 4;
-        int contentH = Math.max(1, h - SubTabBar.H - 4 - (!editable ? 16 : 0));
+        boolean showVoteReadOnlyFooter = !editable && innerTab != TAB_SERVER_MAP_CONFIG;
+        int contentH = Math.max(1, h - SubTabBar.H - 4 - (showVoteReadOnlyFooter ? 16 : 0));
         switch (innerTab) {
             case 0 -> renderMain(g, mx, my, delta, x, contentY, w, contentH);
             case 1 -> renderPlayerCountDraw(g, mx, my, delta, x, contentY, w, contentH);
             case 2 -> renderVoteModes(g, mx, my, delta, x, contentY, w, contentH);
-            default -> renderVoteMaps(g, mx, my, delta, x, contentY, w, contentH);
+            case 3 -> renderVoteMaps(g, mx, my, delta, x, contentY, w, contentH);
+            default -> serverMapConfigTab.render(g, mx, my, delta, x, contentY, w, contentH);
         }
 
-        if (!editable) {
+        if (showVoteReadOnlyFooter) {
             g.drawString(font, Component.literal("§c只读模式：联机服务器中仅 OP 可修改"),
                     x, y + h - 14, 0xFF5555, false);
         }
@@ -630,26 +669,37 @@ public class OutGameVotePage implements ConfigPage {
         ensureWidgetsInitialized();
         clearAllEditFocus();
 
+        int contentY = y + SubTabBar.H + 4;
+        boolean showVoteReadOnlyFooter = !editable && innerTab != TAB_SERVER_MAP_CONFIG;
+        int contentH = Math.max(1, h - SubTabBar.H - 4 - (showVoteReadOnlyFooter ? 16 : 0));
+
+        // 展开的地图下拉框优先消费点击（避免穿透点到内层 Tab 或下方控件）
+        if (innerTab == TAB_SERVER_MAP_CONFIG && serverMapConfigTab.hasActiveOverlay()) {
+            return serverMapConfigTab.mouseClicked(mx, my, btn, x, contentY, w, contentH);
+        }
+
         // 先处理内层子 Tab
         if (MenuTheme.inBounds(mx, my, x, y, w, SubTabBar.H)) {
             if (subHitThisFrame >= 0) MenuSounds.playClick();
             if (subHitThisFrame >= 0 && subHitThisFrame != innerTab) {
                 flushPending();
                 clearAllEditFocus();
+                int previous = innerTab;
                 innerTab = subHitThisFrame;
+                if (previous == TAB_SERVER_MAP_CONFIG) serverMapConfigTab.onDeactivated();
+                if (innerTab == TAB_SERVER_MAP_CONFIG) serverMapConfigTab.onActivated();
             }
             return true;
         }
 
-        int contentY = y + SubTabBar.H + 4;
-        int contentH = Math.max(1, h - SubTabBar.H - 4 - (!editable ? 16 : 0));
         if (my < contentY || my >= contentY + contentH) return false;
 
         switch (innerTab) {
             case 0 -> { return clickMain(mx, my, btn); }
             case 1 -> { return clickPlayerCountDraw(mx, my, btn); }
             case 2 -> { return clickVoteModes(mx, my, btn); }
-            default -> { return clickVoteMaps(mx, my, btn); }
+            case 3 -> { return clickVoteMaps(mx, my, btn); }
+            default -> { return serverMapConfigTab.mouseClicked(mx, my, btn, x, contentY, w, contentH); }
         }
     }
 
@@ -832,6 +882,9 @@ public class OutGameVotePage implements ConfigPage {
 
     @Override
     public boolean mouseDragged(double mx, double my, int btn, double dx, double dy, int x, int y, int w, int h) {
+        if (innerTab == TAB_SERVER_MAP_CONFIG) {
+            return serverMapConfigTab.mouseDragged(mx, my, btn);
+        }
         if (dragging[innerTab]) {
             int maxScroll = Math.max(0, contentHeight[innerTab] - listHeight);
             if (maxScroll > 0 && listHeight > 0) {
@@ -850,6 +903,9 @@ public class OutGameVotePage implements ConfigPage {
 
     @Override
     public boolean mouseReleased(double mx, double my, int btn) {
+        if (innerTab == TAB_SERVER_MAP_CONFIG) {
+            return serverMapConfigTab.mouseReleased(mx, my, btn);
+        }
         if (dragging[innerTab]) {
             dragging[innerTab] = false;
             return true;
@@ -859,6 +915,9 @@ public class OutGameVotePage implements ConfigPage {
 
     @Override
     public boolean mouseScrolled(double mx, double my, double sx, double sy, int x, int y, int w, int h) {
+        if (innerTab == TAB_SERVER_MAP_CONFIG) {
+            return serverMapConfigTab.mouseScrolled(mx, my, sx, sy);
+        }
         int idx = innerTab;
         int maxScroll = Math.max(0, contentHeight[idx] - listHeight);
         scroll[idx] = Mth.clamp(scroll[idx] - sy * 18, 0, maxScroll);
@@ -867,6 +926,9 @@ public class OutGameVotePage implements ConfigPage {
 
     @Override
     public boolean keyPressed(int key, int scan, int mod) {
+        if (innerTab == TAB_SERVER_MAP_CONFIG) {
+            return serverMapConfigTab.keyPressed(key, scan, mod);
+        }
         if (modeDurationField != null && modeDurationField.isFocused() && modeDurationField.keyPressed(key, scan, mod)) return true;
         if (mapDurationField != null && mapDurationField.isFocused() && mapDurationField.keyPressed(key, scan, mod)) return true;
         if (drawCountField != null && drawCountField.isFocused() && drawCountField.keyPressed(key, scan, mod)) return true;
@@ -887,6 +949,9 @@ public class OutGameVotePage implements ConfigPage {
 
     @Override
     public boolean charTyped(char ch, int mod) {
+        if (innerTab == TAB_SERVER_MAP_CONFIG) {
+            return serverMapConfigTab.charTyped(ch, mod);
+        }
         if (modeDurationField != null && modeDurationField.isFocused() && modeDurationField.charTyped(ch, mod)) return true;
         if (mapDurationField != null && mapDurationField.isFocused() && mapDurationField.charTyped(ch, mod)) return true;
         if (drawCountField != null && drawCountField.isFocused() && drawCountField.charTyped(ch, mod)) return true;

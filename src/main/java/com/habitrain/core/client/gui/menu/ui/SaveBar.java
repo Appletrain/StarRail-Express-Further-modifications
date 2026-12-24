@@ -70,4 +70,44 @@ public class SaveBar {
         int btnY = height - barH + (barH - btnH) / 2;
         return MenuTheme.inBounds(mx, my, btnX, btnY, btnW, btnH);
     }
+
+    public void renderOverride(GuiGraphics g, Font font, int x, int width, int height,
+                               com.habitrain.core.client.gui.menu.ConfigPage.SaveBarOverride ov,
+                               int mx, int my) {
+        int barH = adaptiveHeight(height);
+        boolean saveEnabled = ov.enabled() && ov.valid();
+        int y = height - barH;
+        int btnW = Math.min(108, Math.max(76, width / 3));
+        int btnH = Math.min(BTN_H, barH - 8);
+        int btnX = x + width - btnW - 4;
+        int btnY = y + (barH - btnH) / 2;
+
+        GuiGeo geo = GuiGeo.begin(g);
+        NocturnalMotion.drawMiteredChamferFill(geo, x, y + 2, width, barH - 4, 3.0f,
+                0xF410192E, 0xF8080E1B);
+        NocturnalMotion.drawMiteredChamferRing(geo, x, y + 2, width, barH - 4, 3.0f, 0.85f,
+                MenuTheme.BRASS_MID, MenuTheme.BRASS_DARK);
+        geo.end();
+
+        boolean hover = saveEnabled && MenuTheme.inBounds(mx, my, btnX, btnY, btnW, btnH);
+        int btnAccent = !ov.enabled() ? MenuTheme.BRASS_DIM
+                : (ov.valid() ? MenuTheme.EMERALD_WAX : MenuTheme.CORAL_WAX);
+        MenuTheme.button(g, font, ov.buttonLabel(), btnX, btnY, btnW, btnH, btnAccent, saveEnabled, hover);
+
+        int availHintW = Math.max(24, btnX - (x + 8) - 8);
+        String fitHint = font.plainSubstrByWidth(ov.hint() == null ? "" : ov.hint(), availHintW);
+        g.drawString(font, fitHint, x + 8, y + (barH - font.lineHeight) / 2,
+                ov.errorHint() ? MenuTheme.CORAL_WAX : MenuTheme.TEXT_SECONDARY, false);
+    }
+
+    public boolean mouseClickedOverride(double mx, double my, int x, int width, int height,
+                                        com.habitrain.core.client.gui.menu.ConfigPage.SaveBarOverride ov) {
+        if (ov == null || !ov.enabled() || !ov.valid()) return false;
+        int barH = adaptiveHeight(height);
+        int btnW = Math.min(108, Math.max(76, width / 3));
+        int btnH = Math.min(BTN_H, barH - 8);
+        int btnX = x + width - btnW - 4;
+        int btnY = height - barH + (barH - btnH) / 2;
+        return MenuTheme.inBounds(mx, my, btnX, btnY, btnW, btnH);
+    }
 }

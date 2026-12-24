@@ -73,6 +73,7 @@ public final class ClientSessionResetPolicy {
             VoteLaunchOverlayState.clear();
             MapResetProgressHud.reset();
             PassengerManifestController.reset();
+            com.habitrain.core.client.cache.ClientServerMapConfigSession.clear();
         }
     }
 }
