@@ -96,7 +96,7 @@ public final class C2SReceiverRegistrar {
                     if (player == null || payload == null) return;
                     ConfigSubmissionService.handle(context.server(), player, payload.getConfigJson());
                 }));
-        // C2S 地图介绍预览图：属于 BACKPACK_MAP_VOTE 权限边界，仅要求 OP2 + 已知配置地图（不查 MenuGate）。
+        // C2S 地图介绍预览图：属于 BACKPACK_MAP_VOTE 权限边界，需 OP2 + MenuGate（专用服开启门控时）+ 已知配置地图。
         ServerPlayNetworking.registerGlobalReceiver(MapVotePreviewUploadPayload.TYPE, (payload, context) -> {
             runOnServer(context.server(), () -> {
                 ServerPlayer player = context.player();
@@ -110,9 +110,20 @@ public final class C2SReceiverRegistrar {
                 var configMaps = ConfigManager.getInstance().getModeMapVoteSettings().maps;
                 ConfigUpdateAccessPolicy.MapPreviewUploadAccess access =
                         ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
-                                player.hasPermissions(2), payload.mapId(), configMaps.keySet());
+                                player.hasPermissions(2),
+                                context.server().isDedicatedServer(),
+                                MenuGateService.isEnabled(),
+                                MenuGateService.isAllowed(player),
+                                payload.mapId(),
+                                configMaps.keySet());
                 if (access == ConfigUpdateAccessPolicy.MapPreviewUploadAccess.OP2_REQUIRED) {
                     String msg = "预览图上传失败：需要 OP2 权限";
+                    player.sendSystemMessage(Component.literal("§c" + msg));
+                    PreviewUploadService.sendResult(player, payload.requestId(), payload.mapId(), false, msg);
+                    return;
+                }
+                if (access == ConfigUpdateAccessPolicy.MapPreviewUploadAccess.MENU_GATE_REQUIRED) {
+                    String msg = "预览图上传失败：需要服务器后台单独授权";
                     player.sendSystemMessage(Component.literal("§c" + msg));
                     PreviewUploadService.sendResult(player, payload.requestId(), payload.mapId(), false, msg);
                     return;

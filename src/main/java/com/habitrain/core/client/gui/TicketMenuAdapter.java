@@ -33,10 +33,11 @@ final class TicketMenuAdapter {
         var client = Minecraft.getInstance();
         client.setScreen(ConfigMenuScreen.openTaskSettings(client.screen));
     });
-    private static final ActionButtonDef MAP_ROTATION = setting("map_rotation", InventoryMenuEntryPatcher.MAP_ROTATION_KEY, () -> {
-        var client = Minecraft.getInstance();
-        client.setScreen(ConfigMenuScreen.openMapSettings(client.screen));
-    });
+    private static final ActionButtonDef MAP_ROTATION = setting("map_rotation", InventoryMenuEntryPatcher.MAP_ROTATION_KEY,
+            MenuPermissions::canAccessMapSettings, () -> {
+                var client = Minecraft.getInstance();
+                client.setScreen(ConfigMenuScreen.openMapSettings(client.screen));
+            });
     private static final ActionButtonDef ROSTER = setting("roster", UPSTREAM_ROLE_ROSTER_KEY,
             () -> Minecraft.getInstance().setScreen(new RoleRosterEditScreen()));
     private static final ActionToolbarSpec SETTINGS = new ActionToolbarSpec(SETTINGS_ID, 0,
@@ -45,8 +46,12 @@ final class TicketMenuAdapter {
     private TicketMenuAdapter() {}
 
     private static ActionButtonDef setting(String id, String key, Runnable open) {
+        return setting(id, key, MenuPermissions::canAccessTaskSettings, open);
+    }
+
+    private static ActionButtonDef setting(String id, String key, java.util.function.BooleanSupplier permitted, Runnable open) {
         return new ActionButtonDef(ResourceLocation.fromNamespaceAndPath("habitrain_core", id),
-                Component.translatable(key), player -> MenuPermissions.canAccessTaskSettings(), open);
+                Component.translatable(key), player -> permitted.getAsBoolean(), open);
     }
 
     static void register() {
@@ -60,7 +65,11 @@ final class TicketMenuAdapter {
         injectRegisteredEntries(minecraft, parent, toggleViewMenu, entries,
                 hub ? InventoryMenuClientApi.hubEntries() : InventoryMenuClientApi.inGameEntries(), hub);
         if (hub) {
-            InventoryMenuEntryPatcher.ensureMapRotationEntry(entries, onPress(SETTINGS, MAP_ROTATION, toggleViewMenu));
+            if (MenuPermissions.canAccessMapSettings()) {
+                InventoryMenuEntryPatcher.ensureMapRotationEntry(entries, onPress(SETTINGS, MAP_ROTATION, toggleViewMenu));
+            } else {
+                InventoryMenuEntryPatcher.removeMapRotationEntry(entries);
+            }
             replaceRoleRosterEntry(toggleViewMenu, entries);
         }
         replaceSettingsEntry(toggleViewMenu, entries);

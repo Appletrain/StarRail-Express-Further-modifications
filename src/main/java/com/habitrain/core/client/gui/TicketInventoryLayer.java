@@ -544,7 +544,8 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
                 lines.add(stamp.label);
             }
             if (stamp.locked) {
-                lines.add(texts.lockedHint());
+                lines.add(MAP_ROTATION_KEY.equals(stamp.key) && MenuPermissions.canAccessTaskSettings()
+                        ? texts.lockedMenuGateHint() : texts.lockedHint());
             }
             if (!lines.isEmpty()) {
                 g.renderComponentTooltip(font, lines, tipX, tipY);
@@ -1148,16 +1149,27 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     }
 
     /**
-     * 地图轮换、职业轮换、任务点设置及上游标红的管理员项只对 OP2 开放；延迟执行动作时也会重新检查。
+     * 职业轮换、任务点设置及上游标红的管理员项对 OP2 开放；地图轮换（地图设置）在专用服开启门控时
+     * 还需服务器后台单独授权；延迟执行动作时也会重新检查。
      * 不得读取上游源按钮的 {@code active}：上游等待面板按每页 4 格分页，会把第 5 格起的「皮肤管理」「背包」等
      * 普通玩家入口设为 {@code active = false}，对局菜单收起动画期间也会把所有源按钮设为 {@code active = false}。
      */
     static boolean isLocked(String key, boolean restricted) {
-        return (restricted || isLockedKey(key)) && !MenuPermissions.canAccessTaskSettings();
+        return isLocked(key, restricted, MenuPermissions.canAccessTaskSettings(), MenuPermissions.canAccessMapSettings());
+    }
+
+    static boolean isLocked(String key, boolean restricted, boolean canAccessTaskSettings, boolean canAccessMapSettings) {
+        if (MAP_ROTATION_KEY.equals(key)) {
+            return !canAccessMapSettings;
+        }
+        return (restricted || TASK_SETTINGS_KEY.equals(key) || ROLE_ROSTER_KEY.equals(key)) && !canAccessTaskSettings;
     }
 
     static boolean isLockedKey(String key) {
-        return (TASK_SETTINGS_KEY.equals(key) || MAP_ROTATION_KEY.equals(key) || ROLE_ROSTER_KEY.equals(key))
+        if (MAP_ROTATION_KEY.equals(key)) {
+            return !MenuPermissions.canAccessMapSettings();
+        }
+        return (TASK_SETTINGS_KEY.equals(key) || ROLE_ROSTER_KEY.equals(key))
                 && !MenuPermissions.canAccessTaskSettings();
     }
 

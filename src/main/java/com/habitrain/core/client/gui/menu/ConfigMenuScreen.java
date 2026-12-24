@@ -831,6 +831,12 @@ public class ConfigMenuScreen extends Screen {
     }
 
     private boolean isScreenAllowed() {
-        return accessMode != AccessMode.FULL || MenuPermissions.canEditRemoteConfigs(ConfigUpdateScope.FULL_MOD_MENU);
+        if (accessMode == AccessMode.FULL) {
+            return MenuPermissions.canEditRemoteConfigs(ConfigUpdateScope.FULL_MOD_MENU);
+        }
+        if (accessMode == AccessMode.MAP_VOTE_ONLY) {
+            return MenuPermissions.canEditRemoteConfigs(ConfigUpdateScope.BACKPACK_MAP_VOTE);
+        }
+        return true;
     }
 }

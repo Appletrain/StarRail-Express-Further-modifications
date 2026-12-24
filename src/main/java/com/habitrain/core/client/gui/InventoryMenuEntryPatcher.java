@@ -57,6 +57,12 @@ public final class InventoryMenuEntryPatcher {
         ));
     }
 
+    /** Removes any {@code map_rotation} hub menu entry (used when the player lacks map-settings access). */
+    public static void removeMapRotationEntry(List<GameMenuEntries.MenuEntry> entries) {
+        if (entries == null) return;
+        entries.removeIf(entry -> entry != null && isKey(entry.label(), MAP_ROTATION_KEY));
+    }
+
     public static int findMapRotationInsertIndex(List<GameMenuEntries.MenuEntry> entries) {
         if (entries == null) return 0;
         for (int i = 0; i < entries.size(); ++i) {

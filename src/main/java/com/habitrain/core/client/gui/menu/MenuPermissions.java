@@ -22,7 +22,8 @@ public final class MenuPermissions {
         if (mc.getConnection() == null) return true;
         if (mc.getSingleplayerServer() != null) return true;
         if (mc.player == null || !mc.player.hasPermissions(2)) return false;
-        return scope != ConfigUpdateScope.FULL_MOD_MENU || MenuAccessGuard.isScreenAllowed();
+        return (scope != ConfigUpdateScope.FULL_MOD_MENU && scope != ConfigUpdateScope.BACKPACK_MAP_VOTE)
+                || MenuAccessGuard.isScreenAllowed();
     }
 
     /**
@@ -33,10 +34,18 @@ public final class MenuPermissions {
         return canEditRemoteConfigs(ConfigUpdateScope.FULL_MOD_MENU);
     }
 
-    /** SRE 背包中的受限设置只要求 OP2，不受 Mod Menu 授权名单影响。 */
+    /** SRE 背包中的任务点/轮换受限设置只要求 OP2，不受 Mod Menu 授权名单影响。 */
     public static boolean canAccessTaskSettings() {
         Minecraft mc = Minecraft.getInstance();
         return mc != null && mc.player != null && mc.player.hasPermissions(2);
+    }
+
+    /** SRE 背包中的地图设置（地图轮换/投票）要求 OP2；专用服务器开启门控时还需后台单独授权。 */
+    public static boolean canAccessMapSettings() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.player == null || !mc.player.hasPermissions(2)) return false;
+        if (mc.getSingleplayerServer() != null) return true;
+        return MenuAccessGuard.isScreenAllowed();
     }
 
     public static void showDeniedMessage() {

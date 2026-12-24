@@ -3,6 +3,7 @@ package com.habitrain.core.network;
 import com.habitrain.core.config.ConfigManager;
 import com.habitrain.core.config.MapVoteEntry;
 import com.habitrain.core.config.MapVoteProfileSettings;
+import com.habitrain.core.config.MenuGateService;
 import com.habitrain.core.internal.ServerFileTasks;
 import com.habitrain.core.vote.MapVoteProfileStore;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -62,7 +63,12 @@ public final class PreviewUploadService {
                         return;
                     }
                     boolean authorized = ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
-                            player.hasPermissions(2), mapId, manager.getModeMapVoteSettings().maps.keySet())
+                            player.hasPermissions(2),
+                            server.isDedicatedServer(),
+                            MenuGateService.isEnabled(),
+                            MenuGateService.isAllowed(player),
+                            mapId,
+                            manager.getModeMapVoteSettings().maps.keySet())
                             == ConfigUpdateAccessPolicy.MapPreviewUploadAccess.ALLOWED;
                     CommitResult commit = finalizeStagedUpload(
                             manager, io, mapId, entry, previousProfile, previous, authorized, staged);

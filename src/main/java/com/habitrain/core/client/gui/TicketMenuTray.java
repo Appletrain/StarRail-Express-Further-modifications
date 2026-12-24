@@ -661,7 +661,8 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
             lines.add(e.label);
         }
         if (isEntryLocked(e)) {
-            lines.add(texts.lockedHint());
+            lines.add(InventoryMenuEntryPatcher.MAP_ROTATION_KEY.equals(e.key) && MenuPermissions.canAccessTaskSettings()
+                    ? texts.lockedMenuGateHint() : texts.lockedHint());
         }
         if (!lines.isEmpty()) {
             g.renderComponentTooltip(mc.font, lines, mouseX, mouseY);

@@ -38,7 +38,12 @@ public final class ConfigSubmissionService {
             ConfigUpdateScope scope = ConfigUpdateScope.fromConfigJson(request);
             boolean menuGateAllowed = MenuGateService.isAllowed(player);
             if (!ConfigUpdateAccessPolicy.isAllowed(scope, true, server.isDedicatedServer(), MenuGateService.isEnabled(), menuGateAllowed)) {
-                replyUnauthorized(player, requestId, ConfigSaveResult.failed("配置更新被拒绝：完整 Mod 菜单需要服务器后台单独授权"));
+                String scopeName = switch (scope) {
+                    case BACKPACK_MAP_VOTE -> "地图设置";
+                    case ADMIN_SCENE_TOOL -> "移动场景设置";
+                    default -> "完整 Mod 菜单";
+                };
+                replyUnauthorized(player, requestId, ConfigSaveResult.failed("配置更新被拒绝：" + scopeName + "需要服务器后台单独授权"));
                 return;
             }
             if (!request.has("protocol") || request.get("protocol").getAsInt() != ConfigPatch.PROTOCOL

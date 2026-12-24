@@ -21,6 +21,7 @@ public final class ConfigUpdateAccessPolicy {
     public enum MapPreviewUploadAccess {
         ALLOWED,
         OP2_REQUIRED,
+        MENU_GATE_REQUIRED,
         MAP_NOT_CONFIGURED
     }
 
@@ -37,19 +38,23 @@ public final class ConfigUpdateAccessPolicy {
                                     boolean dedicatedServer, boolean menuGateEnabled,
                                     boolean menuGateAllowed) {
         if (!hasOp2) return false;
-        if (scope == ConfigUpdateScope.BACKPACK_TASKS || scope == ConfigUpdateScope.BACKPACK_MAP_VOTE) return true;
+        if (scope == ConfigUpdateScope.BACKPACK_TASKS) return true;
         return !dedicatedServer || !menuGateEnabled || menuGateAllowed;
     }
 
     /**
-     * A preview upload changes only one map-vote resource, so it follows the
-     * BACKPACK_MAP_VOTE authority boundary: OP2 is sufficient and the full Mod
-     * Menu allowlist is deliberately irrelevant. The target still has to be a
-     * map from the server's authoritative configuration.
+     * A preview upload changes a map-vote resource, so it follows the
+     * BACKPACK_MAP_VOTE authority boundary: OP2 is required and dedicated-server
+     * MenuGate authorization must also pass when the gate is enabled. The target
+     * still has to be a map from the server's authoritative configuration.
      */
     public static MapPreviewUploadAccess mapPreviewUploadAccess(
-            boolean hasOp2, String mapId, Collection<String> configuredMapIds) {
+            boolean hasOp2, boolean dedicatedServer, boolean menuGateEnabled, boolean menuGateAllowed,
+            String mapId, Collection<String> configuredMapIds) {
         if (!hasOp2) return MapPreviewUploadAccess.OP2_REQUIRED;
+        if (!isAllowed(ConfigUpdateScope.BACKPACK_MAP_VOTE, true, dedicatedServer, menuGateEnabled, menuGateAllowed)) {
+            return MapPreviewUploadAccess.MENU_GATE_REQUIRED;
+        }
         if (mapId == null || mapId.isBlank() || configuredMapIds == null
                 || !configuredMapIds.contains(mapId)) {
             return MapPreviewUploadAccess.MAP_NOT_CONFIGURED;

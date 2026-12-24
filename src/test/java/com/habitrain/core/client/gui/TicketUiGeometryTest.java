@@ -239,6 +239,33 @@ class TicketUiGeometryTest {
     }
 
     @Test
+    void mapRotationRemovalAndLockRespectMenuGateIndependentlyOfOp2TaskSettings() {
+        List<io.wifi.starrailexpress.client.gui.screen.ingame.GameMenuEntries.MenuEntry> entries = new ArrayList<>();
+        entries.add(new io.wifi.starrailexpress.client.gui.screen.ingame.GameMenuEntries.MenuEntry(
+                net.minecraft.network.chat.Component.translatable("screen.limited_inventory.menu.map_introduction"), b -> {}));
+        InventoryMenuEntryPatcher.ensureMapRotationEntry(entries, b -> {});
+        entries.add(new io.wifi.starrailexpress.client.gui.screen.ingame.GameMenuEntries.MenuEntry(
+                net.minecraft.network.chat.Component.translatable(InventoryMenuEntryPatcher.TASK_SETTINGS_KEY)
+                        .withStyle(net.minecraft.ChatFormatting.RED), b -> {}));
+        assertEquals(3, entries.size());
+
+        InventoryMenuEntryPatcher.removeMapRotationEntry(entries);
+        assertEquals(2, entries.size());
+        assertTrue(entries.stream().noneMatch(
+                e -> InventoryMenuEntryPatcher.MAP_ROTATION_KEY.equals(TicketInventoryLayer.keyOf(e.label()))));
+
+        // OP2 without MenuGate grant: map_rotation is locked, while task_settings and roster remain unlocked.
+        assertTrue(TicketInventoryLayer.isLocked(InventoryMenuEntryPatcher.MAP_ROTATION_KEY, true, true, false));
+        assertFalse(TicketInventoryLayer.isLocked(InventoryMenuEntryPatcher.TASK_SETTINGS_KEY, true, true, false));
+        assertFalse(TicketInventoryLayer.isLocked("screen.limited_inventory.menu.roster", true, true, false));
+        // OP2 with MenuGate grant: map_rotation unlocks.
+        assertFalse(TicketInventoryLayer.isLocked(InventoryMenuEntryPatcher.MAP_ROTATION_KEY, true, true, true));
+        // Non-OP2: all restricted stamps are locked.
+        assertTrue(TicketInventoryLayer.isLocked(InventoryMenuEntryPatcher.MAP_ROTATION_KEY, true, false, false));
+        assertTrue(TicketInventoryLayer.isLocked(InventoryMenuEntryPatcher.TASK_SETTINGS_KEY, true, false, false));
+    }
+
+    @Test
     void scale4UsesSingleStampColumnAndPuaCoinGlyphIsNotMisclassifiedAsCjk() {
         assertEquals(1, TicketUiGeometry.trayColumns(480, 1.0f),
                 "GUI Scale 4 (480x270) must use 1 stamp column to avoid colliding with central scrollable ShopBox");

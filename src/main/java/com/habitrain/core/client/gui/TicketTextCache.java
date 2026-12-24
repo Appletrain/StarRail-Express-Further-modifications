@@ -39,4 +39,9 @@ final class TicketTextCache {
         return labels.computeIfAbsent("inventory.habitrain_core.ticket.locked",
                 key -> Component.translatable(key).withStyle(ChatFormatting.RED));
     }
+
+    Component lockedMenuGateHint() {
+        return labels.computeIfAbsent("inventory.habitrain_core.ticket.locked_menu_gate",
+                key -> Component.translatable(key).withStyle(ChatFormatting.RED));
+    }
 }

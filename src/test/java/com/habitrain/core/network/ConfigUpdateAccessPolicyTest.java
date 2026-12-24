@@ -56,11 +56,17 @@ class ConfigUpdateAccessPolicyTest {
     }
 
     @Test
-    void backpackScopesRequireOnlyOp2EvenWhenModMenuGrantIsMissing() {
+    void backpackTasksRequiresOnlyOp2WhileMapVoteRequiresMenuGrantOnDedicatedServer() {
         assertTrue(ConfigUpdateAccessPolicy.isAllowed(
                 ConfigUpdateScope.BACKPACK_TASKS, true, true, true, false));
-        assertTrue(ConfigUpdateAccessPolicy.isAllowed(
+        assertFalse(ConfigUpdateAccessPolicy.isAllowed(
                 ConfigUpdateScope.BACKPACK_MAP_VOTE, true, true, true, false));
+        assertTrue(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.BACKPACK_MAP_VOTE, true, true, true, true));
+        assertTrue(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.BACKPACK_MAP_VOTE, true, true, false, false));
+        assertTrue(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.BACKPACK_MAP_VOTE, true, false, true, false));
         assertFalse(ConfigUpdateAccessPolicy.isAllowed(
                 ConfigUpdateScope.BACKPACK_MAP_VOTE, false, true, true, true));
     }
@@ -73,23 +79,32 @@ class ConfigUpdateAccessPolicyTest {
     }
 
     @Test
-    void mapPreviewUploadRequiresOnlyOp2ForConfiguredMap() {
+    void mapPreviewUploadRequiresOp2AndDedicatedServerMenuGrantForConfiguredMap() {
         assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.ALLOWED,
                 ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
-                        true, "map_a", java.util.Set.of("map_a")));
+                        true, true, true, true, "map_a", java.util.Set.of("map_a")));
+        assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.ALLOWED,
+                ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
+                        true, false, true, false, "map_a", java.util.Set.of("map_a")));
+        assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.ALLOWED,
+                ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
+                        true, true, false, false, "map_a", java.util.Set.of("map_a")));
+        assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.MENU_GATE_REQUIRED,
+                ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
+                        true, true, true, false, "map_a", java.util.Set.of("map_a")));
         assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.OP2_REQUIRED,
                 ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
-                        false, "map_a", java.util.Set.of("map_a")));
+                        false, true, true, true, "map_a", java.util.Set.of("map_a")));
     }
 
     @Test
     void mapPreviewUploadRejectsUnknownOrBlankTarget() {
         assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.MAP_NOT_CONFIGURED,
                 ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
-                        true, "map_b", java.util.Set.of("map_a")));
+                        true, true, true, true, "map_b", java.util.Set.of("map_a")));
         assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.MAP_NOT_CONFIGURED,
                 ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
-                        true, "", java.util.Set.of("map_a")));
+                        true, true, true, true, "", java.util.Set.of("map_a")));
     }
 
     @Test

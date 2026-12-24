@@ -610,7 +610,7 @@ public final class MapVoteProfileScreen extends Screen {
 
     private void choosePreview() {
         if (preparingPreview) return;
-        if (!editable) {
+        if (!editable || !MenuPermissions.canEditRemoteConfigs(updateSession.scope())) {
             MenuPermissions.showDeniedMessage();
             return;
         }
