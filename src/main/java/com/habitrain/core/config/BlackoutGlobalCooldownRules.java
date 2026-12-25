@@ -2,7 +2,7 @@ package com.habitrain.core.config;
 
 /** Shared blackout cooldown bounds and unit conversion. */
 public final class BlackoutGlobalCooldownRules {
-    public static final int DEFAULT_SECONDS = 40;
+    public static final int DEFAULT_SECONDS = 70;
     public static final int MAX_SECONDS = 3600;
     private static final int TICKS_PER_SECOND = 20;
 

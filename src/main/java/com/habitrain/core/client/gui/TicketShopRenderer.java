@@ -316,9 +316,11 @@ public final class TicketShopRenderer {
         if (mc.player == null) {
             return true;
         }
-        if (!entry.stack().isEmpty()
-                && mc.player.getCooldowns().getCooldownPercent(entry.stack().getItem(), 0.0f) > 0.001f) {
-            return false;
+        if (!entry.stack().isEmpty()) {
+            SREPlayerShopComponent shopComp = SREPlayerShopComponent.KEY.getNullable(mc.player);
+            if (shopComp != null && shopComp.isShopOnCooldown(entry)) {
+                return false;
+            }
         }
         try {
             if (mc.player.hasEffect(ModEffects.SAFE_TIME)
@@ -1078,12 +1080,14 @@ public final class TicketShopRenderer {
         boolean affordable = canAfford(entry, price.effective());
         float cooldownPct = 0.0f;
         int cooldownRemainingSec = 0;
+        String cooldownRemainingText = "";
         if (mc.player != null && !entry.stack().isEmpty()) {
             SREPlayerShopComponent shopComp = SREPlayerShopComponent.KEY.getNullable(mc.player);
             if (shopComp != null) {
                 cooldownPct = shopComp.getShopCooldownPercent(entry, 0.0f);
                 if (cooldownPct > 0.001f) {
                     cooldownRemainingSec = shopComp.getShopCooldownRemainingSeconds(entry);
+                    cooldownRemainingText = shopComp.getShopCooldownRemainingText(entry);
                 }
             }
         }
@@ -1342,7 +1346,9 @@ public final class TicketShopRenderer {
                         if (cooldownRemainingSec > 0) {
                             int secInk = NocturnalMotion.withScaledAlpha(0xFFF4EAD2, itemAlpha);
                             if (NocturnalMotion.isSafeTextAlpha(secInk)) {
-                                String secStr = cooldownRemainingSec + "s";
+                                String secStr = (cooldownRemainingText.isEmpty()
+                                        ? Integer.toString(cooldownRemainingSec)
+                                        : cooldownRemainingText) + "s";
                                 float secScale = TicketArt.crispAscii(0.75f);
                                 float secW = font.width(secStr) * secScale;
                                 float secY = medCy - (8.0f * secScale) * 0.5f + 0.3f;
@@ -1975,10 +1981,14 @@ public final class TicketShopRenderer {
             float cd = shopComp != null ? shopComp.getShopCooldownPercent(hoveredEntry, 0.0f) : 0.0f;
             if (cd > 0.001f && !hasExistingCooldownTooltipLine(rawItemLines)) {
                 int sec = shopComp.getShopCooldownRemainingSeconds(hoveredEntry);
-                Component cdLine = (sec > 0 && !SREPlayerShopComponent.usesItemCooldownAsShopCooldown(hoveredEntry))
-                        ? Component.translatable("message.tip.purchase_cooldown", sec)
-                        : (sec > 0
-                        ? Component.translatable("tip.cooldown", sec + "s")
+                String secText = shopComp.getShopCooldownRemainingText(hoveredEntry);
+                if (secText.isEmpty() && sec > 0) {
+                    secText = Integer.toString(sec);
+                }
+                Component cdLine = (!secText.isEmpty() && !SREPlayerShopComponent.usesItemCooldownAsShopCooldown(hoveredEntry))
+                        ? Component.translatable("message.tip.purchase_cooldown", secText)
+                        : (!secText.isEmpty()
+                        ? Component.translatable("tip.cooldown", secText + "s")
                         : Component.translatable("inventory.habitrain_core.ticket.cooldown", Math.round(cd * 100.0f)));
                 for (FormattedCharSequence seq : font.split(cdLine.copy().withStyle(Style.EMPTY), maxWrapW)) {
                     if (bodyLines.size() >= maxBodyLines) {

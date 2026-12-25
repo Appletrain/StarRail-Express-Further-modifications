@@ -24,6 +24,9 @@ final class TicketShopItem extends StoreItemWidget implements AppleShopPriceDisp
     }
 
     @Override public void onPress() {
+        if (isOrderSubmitPending()) {
+            return;
+        }
         StoreItemWidget widget = this;
         if (widget.screen instanceof TicketShopRenderer.ScreenAccess access) {
             access.habitrain$onShopItemPressed(widget);

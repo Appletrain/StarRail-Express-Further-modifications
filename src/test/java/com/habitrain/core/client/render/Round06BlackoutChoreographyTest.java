@@ -3,7 +3,6 @@ package com.habitrain.core.client.render;
 import com.habitrain.core.client.render.BlackoutChoreographyController.BlackoutAct;
 import com.habitrain.core.client.render.BlackoutChoreographyController.FrameOutput;
 import com.habitrain.core.client.render.BlackoutChoreographyController.Session;
-import com.habitrain.core.client.render.BlackoutChoreographyController.TelegraphMode;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -60,13 +59,7 @@ class Round06BlackoutChoreographyTest {
     }
 
     @Test
-    void act2PassengerTelegraphCopyAndControllerSourceNeverLeakRemainingCountdownDigits() throws Exception {
-        String sanitized = BlackoutChoreographyController.sanitizePassengerTelegraphCopy(
-                "⚡ 车厢配电中断 · 应急照明运行中 18");
-        assertFalse(BlackoutChoreographyController.containsAnyAsciiDigit(sanitized),
-                "Sanitized passenger telegraph text must never contain countdown digits: " + sanitized);
-        assertTrue(sanitized.contains("车厢配电中断"));
-
+    void blackoutControllerNeverReadsRemainingTicksAndRendersNoTelegraphPrompt() throws Exception {
         for (String langFile : new String[]{
                 "src/main/resources/assets/habitrain_core/lang/zh_cn.json",
                 "src/main/resources/assets/habitrain_core/lang/en_us.json"
@@ -74,17 +67,8 @@ class Round06BlackoutChoreographyTest {
             Path p = Path.of(langFile);
             if (Files.isRegularFile(p)) {
                 String json = Files.readString(p, StandardCharsets.UTF_8);
-                assertTrue(json.contains(BlackoutChoreographyController.KEY_TELEGRAPH_OUTAGE));
-                assertTrue(json.contains(BlackoutChoreographyController.KEY_TELEGRAPH_RESTORED));
-                assertTrue(json.contains(BlackoutChoreographyController.KEY_TELEGRAPH_HUNTER));
-                for (String line : json.split("\n")) {
-                    if (line.contains(BlackoutChoreographyController.KEY_TELEGRAPH_OUTAGE)) {
-                        int colon = line.indexOf(':');
-                        String valuePart = colon >= 0 ? line.substring(colon + 1) : line;
-                        assertFalse(BlackoutChoreographyController.containsAnyAsciiDigit(valuePart),
-                                "Localized outage telegraph copy in " + langFile + " must contain ZERO digits: " + valuePart);
-                    }
-                }
+                assertFalse(json.contains("habitrain_core.hud.blackout.telegraph."),
+                        "Removed blackout telegraph prompt keys must stay absent from " + langFile);
             }
         }
 
@@ -96,6 +80,10 @@ class Round06BlackoutChoreographyTest {
                     "BlackoutChoreographyController must never read blackOutRemainingTicks (competitive fairness red line)");
             assertTrue(src.contains("comp.isBlackoutActive()"),
                     "BlackoutChoreographyController must observe boolean isBlackoutActive() edge transitions only");
+            assertFalse(src.contains("renderEmergencyTelegraphStrip"),
+                    "BlackoutChoreographyController must not render blackout telegraph prompts");
+            assertFalse(src.contains("habitrain_core.hud.blackout.telegraph."),
+                    "BlackoutChoreographyController must not reference removed blackout telegraph lang keys");
         }
     }
 
@@ -128,13 +116,11 @@ class Round06BlackoutChoreographyTest {
         // Initial idle state
         FrameOutput idle = session.evaluate(1, false, false, 1000L, false);
         assertEquals(BlackoutAct.IDLE, idle.act());
-        assertEquals(TelegraphMode.HIDDEN, idle.telegraphMode());
         assertEquals(0.0f, idle.blackoutBlend(), 1.0e-6f);
 
         // Blackout rising edge (false -> true) at 2000ms -> Act 1 Breaker Trip
         FrameOutput act1Start = session.evaluate(1, true, false, 2000L, false);
         assertEquals(BlackoutAct.ACT1_BREAKER_TRIP, act1Start.act());
-        assertEquals(TelegraphMode.EMERGENCY_OUTAGE, act1Start.telegraphMode());
 
         FrameOutput act1Mid = session.evaluate(1, true, false, 2158L, false); // ~35% of 450ms
         assertEquals(BlackoutAct.ACT1_BREAKER_TRIP, act1Mid.act());
@@ -157,7 +143,6 @@ class Round06BlackoutChoreographyTest {
         assertEquals(BlackoutAct.ACT3_BALLAST_REIGNITION, act3Start.act());
         FrameOutput act3Mid = session.evaluate(1, false, false, 3180L, false); // t = 45% of 400ms
         assertEquals(BlackoutAct.ACT3_BALLAST_REIGNITION, act3Mid.act());
-        assertEquals(TelegraphMode.POWER_RESTORED, act3Mid.telegraphMode());
         assertEquals(0.45f, act3Mid.reignitionSheenProgress(), 1.0e-4f);
         assertTrue(act3Mid.act3IgnitionBrightness() > 1.04f);
         assertTrue(act3Mid.act3BallastSurge() > 0.95f);
@@ -172,8 +157,6 @@ class Round06BlackoutChoreographyTest {
         FrameOutput f6On = session.evaluate(1, true, false, 4000L, true);
         assertEquals(BlackoutAct.ACT2_SUSTAINED_OUTAGE, f6On.act());
         assertEquals(1.0f, f6On.blackoutBlend(), 1.0e-6f);
-        assertEquals(1.0f, f6On.telegraphVisibility(), 1.0e-6f);
-        assertEquals(1.0f, f6On.lampPulse(), 1.0e-6f);
 
         FrameOutput f6Off = session.evaluate(1, false, false, 4100L, true);
         assertEquals(BlackoutAct.IDLE, f6Off.act());
@@ -192,22 +175,7 @@ class Round06BlackoutChoreographyTest {
     }
 
     @Test
-    void telegraphAnchorAlwaysClearsTopClockAndVignetteMaskPreservesHudCornerReadability() {
-        // [R06-D1] Telegraph plaque Y must ALWAYS reserve top-clock clearance (y >= 26) even on tick 0 / mid-slide
-        for (int startY : new int[]{8, 12, 24}) {
-            for (int i = 0; i <= 100; i++) {
-                float vis = i / 100.0f;
-                int yNormal = BlackoutChoreographyController.computeTelegraphPlaqueY(startY, 0, vis, false);
-                int yLowMotion = BlackoutChoreographyController.computeTelegraphPlaqueY(startY, 0, vis, true);
-                assertTrue(yNormal >= BlackoutChoreographyController.MIN_TELEGRAPH_CLOCK_CLEARANCE_Y,
-                        "Normal-mode telegraph plaque Y must stay >= 26 at vis=" + vis + ", got " + yNormal);
-                assertTrue(yLowMotion >= BlackoutChoreographyController.DEFAULT_TELEGRAPH_TARGET_Y,
-                        "F6 telegraph plaque Y must stay >= 28 at vis=" + vis + ", got " + yLowMotion);
-            }
-        }
-        // Stacks cleanly below active event status bars (e.g. 24 + 17 = 41)
-        assertEquals(41, BlackoutChoreographyController.computeTelegraphPlaqueY(24, 17, 1.0f, false));
-
+    void vignetteMaskPreservesHudCornerReadability() {
         // [R06-D3a] Peripheral vignette preserves 0% center crosshair, crisp top-left/top-right/top-center HUD zones,
         // and rich peripheral framing along 3D carriage side walls and lower corners across 640x360 & 480x270
         for (int[] res : new int[][]{{640, 360}, {480, 270}}) {

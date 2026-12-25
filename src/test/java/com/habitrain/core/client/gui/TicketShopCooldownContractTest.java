@@ -18,6 +18,7 @@ class TicketShopCooldownContractTest {
     void ticketShopRendererUsesIndependentShopCooldownInsteadOfItemUsageCooldown() throws Exception {
         List<String> renderItemCalls = new ArrayList<>();
         List<String> renderTooltipCalls = new ArrayList<>();
+        List<String> purchaseAllowedCalls = new ArrayList<>();
         boolean[] hasHotbarResolver = {false};
 
         try (InputStream in = getClass().getClassLoader().getResourceAsStream(
@@ -31,10 +32,13 @@ class TicketShopCooldownContractTest {
                         hasHotbarResolver[0] = true;
                         return null;
                     }
-                    if (!"renderItem".equals(name) && !"renderTooltip".equals(name)) {
+                    if (!"renderItem".equals(name) && !"renderTooltip".equals(name)
+                            && !"isPurchaseAllowed".equals(name)) {
                         return null;
                     }
-                    List<String> target = "renderItem".equals(name) ? renderItemCalls : renderTooltipCalls;
+                    List<String> target = "renderItem".equals(name)
+                            ? renderItemCalls
+                            : ("renderTooltip".equals(name) ? renderTooltipCalls : purchaseAllowedCalls);
                     return new MethodVisitor(Opcodes.ASM9) {
                         @Override
                         public void visitMethodInsn(int opcode, String owner, String mName, String mDesc, boolean isItf) {
@@ -66,6 +70,11 @@ class TicketShopCooldownContractTest {
                 "renderTooltip must read shop cooldown percent from SREPlayerShopComponent");
         assertFalse(renderTooltipCalls.stream().anyMatch(c -> c.endsWith("/ItemCooldowns.getCooldownPercent")),
                 "renderTooltip must not read vanilla ItemCooldowns directly: " + renderTooltipCalls);
+
+        assertTrue(purchaseAllowedCalls.contains("io/wifi/starrailexpress/cca/SREPlayerShopComponent.isShopOnCooldown"),
+                "isPurchaseAllowed must check shop cooldown via SREPlayerShopComponent.isShopOnCooldown");
+        assertFalse(purchaseAllowedCalls.stream().anyMatch(c -> c.endsWith("/ItemCooldowns.getCooldownPercent")),
+                "isPurchaseAllowed must not read vanilla ItemCooldowns directly: " + purchaseAllowedCalls);
     }
 
     @Test
