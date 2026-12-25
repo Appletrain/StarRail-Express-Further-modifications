@@ -344,7 +344,7 @@ final class DecoArt {
 
     static FluorescentPalette computeFluorescentPalette(@Nullable Object entry) {
         int raw = 0;
-        if (entry != null && !(entry instanceof Item) && !(entry instanceof AreasSettings)) {
+        if (entry != null && !(entry instanceof Item) && !(entry instanceof RoleArchiveCatalog.CarriedItemEntry) && !(entry instanceof AreasSettings)) {
             try {
                 raw = RoleUtils.getRoleOrModifierColor(entry) & 0x00FFFFFF;
             } catch (Throwable ignored) {
@@ -636,7 +636,7 @@ final class DecoArt {
         int textLeft = Math.round(fx + frameSize + 3.6f);
         int textMaxW = Math.max(18, Math.round(stubX - 3.6f) - textLeft);
 
-        Component roleName = RoleUtils.getRoleOrModifierOrItemName(entry);
+        Component roleName = RoleArchiveCatalog.displayNameOf(entry);
         Component cleanName = Component.literal(roleName.getString())
                 .withStyle(sel >= 0.50f ? ChatFormatting.BOLD : ChatFormatting.RESET);
         boolean showSub = subAlpha > 0.04f && h >= 26.0f;
@@ -1776,11 +1776,13 @@ final class DecoArt {
                     cx, cy, targetSpriteH * scaleMul, alpha);
             return;
         }
-        if (entry instanceof Item || entry instanceof AreasSettings) {
+        if (entry instanceof Item || entry instanceof RoleArchiveCatalog.CarriedItemEntry || entry instanceof AreasSettings) {
             if (alpha > 0.45f) {
-                ItemStack stack = entry instanceof Item item
+                ItemStack stack = entry instanceof RoleArchiveCatalog.CarriedItemEntry carried
+                        ? carried.stack()
+                        : (entry instanceof Item item
                         ? item.getDefaultInstance()
-                        : Items.FILLED_MAP.getDefaultInstance();
+                        : Items.FILLED_MAP.getDefaultInstance());
                 float itemScale = Math.max(0.85f, (targetSpriteH / 17.0f) * 0.95f) * scaleMul;
                 g.pose().pushPose();
                 try {

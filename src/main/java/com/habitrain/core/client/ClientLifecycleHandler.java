@@ -42,6 +42,7 @@ public class ClientLifecycleHandler {
     public ClientLifecycleHandler(ShaderMonitor shaderMonitor) {
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             ClientSessionResetPolicy.resetInventory();
+            com.habitrain.core.client.gui.ClientPersonalLoadoutTracker.clear();
             com.habitrain.core.client.render.BlackoutChoreographyController.resetSessionState();
             com.habitrain.core.client.role.sre.WrathBoilerHudRenderer.clearAuditState();
             SpectatorRoleFactionHud.reset();
@@ -123,9 +124,10 @@ public class ClientLifecycleHandler {
             else client.execute(this::drainDisconnectCleanup);
         });
 
-        // 客户端 tick：场景视距提示与 3 幕停电状态机采样（独立于光影监测）
+        // 客户端 tick：场景视距提示、随身物品快照与 3 幕停电状态机采样（独立于光影监测）
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             drainDisconnectCleanup();
+            com.habitrain.core.client.gui.ClientPersonalLoadoutTracker.tick(client);
             com.habitrain.core.client.render.BlackoutChoreographyController.onClientTick(client);
             com.habitrain.core.client.config.ClientPreviewUploadCoordinator.getInstance().tickTimeout();
             MapVotePreviewCache.tick();
@@ -164,6 +166,7 @@ public class ClientLifecycleHandler {
                 }
                 PassengerManifestController.closeIfActive(Minecraft.getInstance());
                 ClientSessionResetPolicy.resetInventory();
+                com.habitrain.core.client.gui.ClientPersonalLoadoutTracker.clear();
                 com.habitrain.core.client.render.BlackoutChoreographyController.resetSessionState();
                 com.habitrain.core.client.role.sre.WrathBoilerHudRenderer.reset();
                 SpectatorRoleFactionHud.reset();
@@ -205,6 +208,7 @@ public class ClientLifecycleHandler {
         if (ClientSessionResetPolicy.clearConnectionState(matchFinished)) {
             MenuAccessGuard.reset();
             PassengerManifestController.reset();
+            com.habitrain.core.client.gui.ClientPersonalLoadoutTracker.clear();
             com.habitrain.core.scene.client.replay.ReplayVisualClient.resetSession();
         }
         OptionVoteState.clear();

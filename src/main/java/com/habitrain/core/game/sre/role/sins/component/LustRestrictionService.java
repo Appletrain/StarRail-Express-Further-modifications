@@ -70,12 +70,12 @@ public final class LustRestrictionService {
             }
             var match = DEATH_MATCHES.get(player.getUUID());
             if (match == null) {
-                setHidden(player, false, 0);
+                setHidden(player, false, 0, 0L, false);
                 refresh(player.serverLevel(), null);
             } else {
                 ServerLevel level = server.getLevel(match);
                 if (level != null) refresh(level, null);
-                else setHidden(player, false, 0);
+                else setHidden(player, false, 0, 0L, false);
             }
         });
     }
@@ -91,20 +91,40 @@ public final class LustRestrictionService {
     }
 
     static void recordDeath(@Nullable ResourceKey<Level> dimension, @Nullable UUID playerId) {
-        recordDeath(dimension, playerId, false);
+        recordDeath(dimension, playerId, false, LustRestrictionState.UNTIMED);
     }
 
     /** Count a recovery only if this scan actually inserted the death for this match. */
-    static synchronized boolean recordDeath(@Nullable ResourceKey<Level> dimension, @Nullable UUID playerId, boolean recovered) {
+    static boolean recordDeath(@Nullable ResourceKey<Level> dimension, @Nullable UUID playerId, boolean recovered) {
+        return recordDeath(dimension, playerId, recovered, LustRestrictionState.UNTIMED);
+    }
+
+    static synchronized boolean recordDeath(@Nullable ResourceKey<Level> dimension, @Nullable UUID playerId,
+                                            boolean recovered, long expiresAtTick) {
         if (dimension == null || playerId == null) return false;
         // Spectator checks during a rest transfer must not move an existing death to the lobby.
         if (DEATH_MATCHES.containsKey(playerId)) return false;
         var state = ROUNDS.computeIfAbsent(dimension, ignored -> new LustRestrictionState());
-        state.died(playerId);
+        state.died(playerId, expiresAtTick);
         if (recovered) state.recoveredDeath();
         // Publish the lookup key last. Readers never see a newly claimed death without its state.
         DEATH_MATCHES.put(playerId, dimension);
         return true;
+    }
+
+    private static boolean recordDeathInMatch(ServerLevel level, UUID playerId, boolean recovered) {
+        long expiresAt = countEffectiveLust(level, null) > 0
+                ? level.getGameTime() + LustPolicy.DEATH_HIDE_TICKS
+                : LustRestrictionState.NO_RESTRICTION;
+        return recordDeath(level.dimension(), playerId, recovered, expiresAt);
+    }
+
+    private static int countEffectiveLust(ServerLevel level, @Nullable ServerPlayer leaving) {
+        int count = 0;
+        for (ServerPlayer player : level.players()) {
+            if (player != leaving && isEffectiveLust(level, player)) count++;
+        }
+        return count;
     }
 
     static boolean isConfirmedDeadId(@Nullable UUID playerId) {
@@ -154,7 +174,7 @@ public final class LustRestrictionService {
     public static void onDeath(Player player) {
         if (player == null || !(player.level() instanceof ServerLevel level) || !active(level)
                 || SREGameWorldComponent.KEY.get(level).getRole(player) == null) return;
-        recordDeath(level.dimension(), player.getUUID());
+        recordDeathInMatch(level, player.getUUID(), false);
         refresh(level, null);
     }
 
@@ -162,7 +182,7 @@ public final class LustRestrictionService {
     public static void onPenaltyHandled(Level level, List<? extends Player> victims) {
         if (!(level instanceof ServerLevel match) || !active(match)) return;
         for (Player victim : victims) {
-            if (eliminatedParticipant(match, victim)) recordDeath(match.dimension(), victim.getUUID());
+            if (eliminatedParticipant(match, victim)) recordDeathInMatch(match, victim.getUUID(), false);
         }
         refresh(match, null);
     }
@@ -178,7 +198,7 @@ public final class LustRestrictionService {
                 || EliminatedRestAreaService.isEnteringRest(player)
                 || EliminatedRestAreaService.isResting(player)) return;
         boolean revived = clearDeathOnRevival(player.getUUID());
-        setHidden(player, false, 0);
+        setHidden(player, false, 0, 0L, false);
         if (revived) refresh(player.serverLevel(), null);
     }
 
@@ -196,7 +216,7 @@ public final class LustRestrictionService {
         });
         for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
             if (reset.contains(player.getUUID()) || player.level() == level && !isConfirmedDead(player)) {
-                setHidden(player, false, 0);
+                setHidden(player, false, 0, 0L, false);
             }
         }
     }
@@ -208,15 +228,15 @@ public final class LustRestrictionService {
     private static void project(ServerLevel level, @Nullable ServerPlayer leaving, boolean scan) {
         var state = roundState(level.dimension());
         if (state == null) return;
-        int count = 0;
-        for (ServerPlayer player : level.players()) {
-            if (player != leaving && isEffectiveLust(level, player)) count++;
-        }
+        int count = countEffectiveLust(level, leaving);
+        long nowTick = level.getGameTime();
         // Look up the original match, even for a replacement entity or someone in the rest dimension.
         for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
             UUID id = player.getUUID();
             if (player == leaving || !level.dimension().equals(DEATH_MATCHES.get(id))) continue;
-            boolean changed = setHidden(player, state.hidden(id, count > 0), count);
+            boolean shouldHide = state.hidden(id, count > 0, nowTick);
+            long expiresAt = shouldHide ? Math.max(0L, state.expiresAtTick(id)) : 0L;
+            boolean changed = setHidden(player, shouldHide, count, expiresAt, true);
             if (scan && changed) state.repairedFlag();
         }
     }
@@ -229,7 +249,7 @@ public final class LustRestrictionService {
             DEATH_MATCHES.entrySet().removeIf(entry -> {
                 if (server.getLevel(entry.getValue()) != null) return false;
                 var player = server.getPlayerList().getPlayer(entry.getKey());
-                if (player != null) setHidden(player, false, 0);
+                if (player != null) setHidden(player, false, 0, 0L, false);
                 return true;
             });
         }
@@ -241,7 +261,7 @@ public final class LustRestrictionService {
             // Covers joining an existing match and death paths that did not emit OnPlayerDeath.
             for (ServerPlayer player : level.players()) {
                 if (!isConfirmedDeadId(player.getUUID()) && eliminatedParticipant(level, player)) {
-                    recordDeath(level.dimension(), player.getUUID(), true);
+                    recordDeathInMatch(level, player.getUUID(), true);
                 }
             }
             project(level, null, true);
@@ -257,11 +277,11 @@ public final class LustRestrictionService {
         UUID playerId = player.getUUID();
         ServerLevel level = player.serverLevel();
         if (!isConfirmedDead(player) && active(level) && eliminatedParticipant(level, player)) {
-            recordDeath(level.dimension(), playerId);
+            recordDeathInMatch(level, playerId, false);
         }
         if (markExemptId(playerId)) {
             // The upstream command syncs its own fields. Only a changed Lust flag needs another update.
-            setHidden(player, false, 0);
+            setHidden(player, false, 0, 0L, false);
             HabiTrainCore.LOGGER.info("[LustRestriction] admin exemption: player={}, match={}, upstreamExpiry={}, camera={}, position={}",
                     playerId, DEATH_MATCHES.get(playerId), penalty.penaltyExpiry,
                     penalty.limitCameraUUID, penalty.limitPos);
@@ -273,13 +293,15 @@ public final class LustRestrictionService {
             return Component.translatable("message.habitrain_core.sin_lust.admin_not_eliminated");
         }
         var penalty = DeathPenaltyComponent.KEY.peek(player);
-        return Component.translatable(penalty != null && (penalty.identityRestrictions.hidden(penalty.penaltyExpiry != 0)
+        long nowTick = player.level().getGameTime();
+        return Component.translatable(penalty != null && (penalty.identityRestrictions.hidden(penalty.penaltyExpiry != 0, nowTick)
                 || penalty.limitCameraUUID != null || penalty.limitPos != null)
                 ? "message.habitrain_core.sin_lust.admin_other_restrictions"
                 : "message.habitrain_core.sin_lust.admin_exempt");
     }
 
-    private static boolean setHidden(ServerPlayer player, boolean hidden, int owners) {
+    private static boolean setHidden(ServerPlayer player, boolean hidden, int owners,
+                                     long expiresAtTick, boolean allowNotify) {
         var penalty = DeathPenaltyComponent.KEY.peek(player);
         if (penalty == null) {
             if (!hidden) return false;
@@ -290,18 +312,29 @@ public final class LustRestrictionService {
         var match = DEATH_MATCHES.get(playerId);
         var state = roundState(match);
         long number = state == null ? 0 : state.deathNumber(playerId);
+        long storedExpiry = hidden ? Math.max(0L, expiresAtTick) : 0L;
         var flags = penalty.identityRestrictions;
         boolean changed = flags.includes(SYNC_KEY) != hidden;
-        if (!changed && (!hidden || flags.deathNumber(SYNC_KEY) == number)) return false;
-        flags.set(SYNC_KEY, hidden, number);
+        if (!changed && (!hidden || (flags.deathNumber(SYNC_KEY) == number && flags.expiryTick(SYNC_KEY) == storedExpiry))) {
+            return false;
+        }
+        flags.set(SYNC_KEY, hidden, number, storedExpiry);
         if (!changed) return false;
-        HabiTrainCore.LOGGER.info("[LustRestriction] source={}, death={}, player={}, match={}, hidden={}, effectiveLust={}, upstreamExpiry={}, camera={}, position={}",
-                SYNC_KEY, number, playerId, match, hidden, owners,
+        HabiTrainCore.LOGGER.info("[LustRestriction] source={}, death={}, player={}, match={}, hidden={}, expiresAt={}, effectiveLust={}, upstreamExpiry={}, camera={}, position={}",
+                SYNC_KEY, number, playerId, match, hidden, storedExpiry, owners,
                 penalty.penaltyExpiry, penalty.limitCameraUUID, penalty.limitPos);
-        if (hidden || penalty.penaltyExpiry == 0) {
-            player.sendSystemMessage(Component.translatable(hidden
-                    ? "message.habitrain_core.sin_lust.death_hidden"
-                    : "message.habitrain_core.sin_lust.death_unhidden"), true);
+        if (allowNotify) {
+            if (hidden) {
+                if (state == null || state.markNotifiedHidden(playerId)) {
+                    player.sendSystemMessage(Component.translatable("message.habitrain_core.sin_lust.death_hidden"), true);
+                }
+            } else {
+                long nowTick = player.level().getGameTime();
+                if (penalty.penaltyExpiry == 0 && !flags.hidden(false, nowTick)
+                        && (state == null || state.hasNotifiedHidden(playerId))) {
+                    player.sendSystemMessage(Component.translatable("message.habitrain_core.sin_lust.death_unhidden"), true);
+                }
+            }
         }
         return true;
     }

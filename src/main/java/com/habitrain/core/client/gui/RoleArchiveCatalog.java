@@ -87,6 +87,53 @@ public final class RoleArchiveCatalog {
     public record HistoryStep(Object entry, int tabIndex) {
     }
 
+    /**
+     * 玩家本局实际持有或生前携带的物品条目（完整保留 ItemStack 的自定义名称、Lore 与数量，并提供稳定的值相等语义）。
+     */
+    public static final class CarriedItemEntry {
+        private final ItemStack stack;
+        private final boolean fromDeathSnapshot;
+        private final String stableKey;
+
+        public CarriedItemEntry(ItemStack stack, boolean fromDeathSnapshot) {
+            this.stack = stack == null ? ItemStack.EMPTY : stack.copy();
+            this.fromDeathSnapshot = fromDeathSnapshot;
+            this.stableKey = ClientPersonalLoadoutTracker.stackIdentityKey(this.stack);
+        }
+
+        public ItemStack stack() {
+            return stack.copy();
+        }
+
+        public Item item() {
+            return stack.getItem();
+        }
+
+        public Component displayName() {
+            return stack.isEmpty() ? Component.empty() : stack.getHoverName();
+        }
+
+        public boolean fromDeathSnapshot() {
+            return fromDeathSnapshot;
+        }
+
+        public String stableKey() {
+            return stableKey;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof CarriedItemEntry other)) return false;
+            return stableKey.equals(other.stableKey);
+        }
+
+        @Override
+        public int hashCode() {
+            return stableKey.hashCode();
+        }
+    }
+
     /** 降饱和复古火漆与黄铜标签色板（杜绝高饱和荧光青紫）。 */
     public static final List<Category> CATEGORIES = List.of(
             new Category("all", "screen.roleintroduce.category.all", 0xFFD0A658, item -> true),
@@ -103,9 +150,10 @@ public final class RoleArchiveCatalog {
             new Category("modifier", "screen.roleintroduce.category.modifier", 0xFF6B5B95,
                     item -> item instanceof SREModifier),
             new Category("item", "screen.roleintroduce.category.item", 0xFFB56938,
-                    item -> item instanceof Item),
+                    item -> item instanceof Item || item instanceof CarriedItemEntry),
             new Category("other", "screen.roleintroduce.category.other", 0xFF9C5268,
                     item -> (item instanceof Item it && ClientSponsorCache.isSponsorPlush(it))
+                            || (item instanceof CarriedItemEntry carried && ClientSponsorCache.isSponsorPlush(carried.item()))
                             || item instanceof AreasSettings)
     );
 
@@ -113,6 +161,7 @@ public final class RoleArchiveCatalog {
     public static String categoryIdOf(@Nullable Object entry) {
         if (entry == null) return "all";
         if (entry instanceof Item it && ClientSponsorCache.isSponsorPlush(it)) return "other";
+        if (entry instanceof CarriedItemEntry carried && ClientSponsorCache.isSponsorPlush(carried.item())) return "other";
         for (int i = 1; i < CATEGORIES.size(); i++) {
             Category c = CATEGORIES.get(i);
             try {
@@ -326,6 +375,61 @@ public final class RoleArchiveCatalog {
         return RoleClient.game().getRole(mc.player);
     }
 
+    public static boolean isLocalPlayerRole(@Nullable Minecraft mc, @Nullable SRERole role) {
+        if (role == null) return false;
+        SRERole mine = currentPlayerRole(mc);
+        return mine != null && RoleUtils.compareRole(mine, role);
+    }
+
+    static boolean canSeeHiddenSelfModifier(boolean isSpectatingOrCreative, boolean hasDeathPenalty) {
+        return isSpectatingOrCreative && !hasDeathPenalty;
+    }
+
+    /** 采集本地玩家本局可见的自身词条（存活及死亡惩罚期间遵守上游隐藏词条隐私规则）。 */
+    public static List<SREModifier> collectLocalPlayerModifiers(@Nullable Minecraft mc) {
+        Player player = mc != null ? mc.player : null;
+        if (player == null || RoleClient.modifiers() == null || !isGameRunning()) {
+            return List.of();
+        }
+        boolean allowHidden = canSeeHiddenSelfModifier(
+                GameUtils.isPlayerSpectatingOrCreative(player),
+                DeathPenaltyComponent.hasPenalty(player));
+        List<SREModifier> out = new ArrayList<>();
+        for (SREModifier mod : HMLModifiers.MODIFIERS) {
+            if (mod == null) continue;
+            if (!allowHidden && WorldModifierComponent.isHiddenModifier(mod)) continue;
+            if (RoleClient.modifiers().isModifier(player, mod)) {
+                out.add(mod);
+            }
+        }
+        return out;
+    }
+
+    /** 采集本地玩家本局随身持有或生前携带的物品（解除 TMMDescItems.introItems 白名单限制，死亡后自动回退生前快照）。 */
+    public static List<CarriedItemEntry> collectLocalPlayerItems(@Nullable Minecraft mc) {
+        List<ClientPersonalLoadoutTracker.CapturedItem> captured = ClientPersonalLoadoutTracker.captureVisibleLoadout(mc);
+        if (captured.isEmpty()) {
+            return List.of();
+        }
+        List<CarriedItemEntry> out = new ArrayList<>(captured.size());
+        Set<String> seenKeys = new LinkedHashSet<>();
+        for (ClientPersonalLoadoutTracker.CapturedItem item : captured) {
+            if (item == null || item.stack().isEmpty()) continue;
+            CarriedItemEntry entry = new CarriedItemEntry(item.stack(), item.fromDeathSnapshot());
+            if (seenKeys.add(entry.stableKey())) {
+                out.add(entry);
+            }
+        }
+        return out;
+    }
+
+    public static Component displayNameOf(@Nullable Object entry) {
+        if (entry instanceof CarriedItemEntry carried) {
+            return carried.displayName();
+        }
+        return RoleUtils.getRoleOrModifierOrItemName(entry);
+    }
+
     /** 重算所有符合当前模式与搜索词的条目，并刷新各分类角标计数与当前过滤列表。 */
     public void refresh(@Nullable Minecraft mc) {
         filteredEntries.clear();
@@ -351,27 +455,57 @@ public final class RoleArchiveCatalog {
             }
             if (inMode && seen.add(role)) matchingRoles.add(role);
         }
+        if (mode == FilterMode.CURRENT) {
+            SRERole liveRole = currentPlayerRole(mc);
+            if (liveRole != null && visible(liveRole) && seen.stream().noneMatch(e -> e instanceof SRERole r && RoleUtils.compareRole(r, liveRole))) {
+                String name = RoleUtils.getRoleName(liveRole).getString();
+                String id = liveRole.identifier() != null ? liveRole.identifier().toString() : "";
+                if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(liveRole)) {
+                    matchingRoles.add(liveRole);
+                }
+            }
+        }
         if (!searchQuery.isEmpty()) {
             // Stable for duplicate paths and all other matches. Modifiers and items still follow roles.
             matchingRoles.sort(java.util.Comparator.comparingInt(role -> identifierRank(searchQuery, role.identifier())));
         }
 
         List<Object> modeMatched = new ArrayList<>(matchingRoles);
-        for (SREModifier mod : HMLModifiers.MODIFIERS) {
-            if (!matchesModifierMode(mc, mod)) continue;
-            String name = mod.getName().getString();
-            String id = mod.identifier() != null ? mod.identifier().toString() : "";
-            if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(mod)) {
-                modeMatched.add(mod);
+        if (mode == FilterMode.CURRENT) {
+            for (SREModifier mod : collectLocalPlayerModifiers(mc)) {
+                String name = mod.getName().getString();
+                String id = mod.identifier() != null ? mod.identifier().toString() : "";
+                if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(mod)) {
+                    modeMatched.add(mod);
+                }
             }
-        }
+            for (CarriedItemEntry carried : collectLocalPlayerItems(mc)) {
+                String name = carried.displayName().getString();
+                String baseName = carried.item().getDescription().getString();
+                String id = BuiltInRegistries.ITEM.getKey(carried.item()).toString();
+                boolean matched = matchesSearch(searchQuery, name, id, PinYinUtils::contains)
+                        || (!baseName.equals(name) && matchesSearch(searchQuery, baseName, id, PinYinUtils::contains));
+                if (matched && seen.add(carried)) {
+                    modeMatched.add(carried);
+                }
+            }
+        } else {
+            for (SREModifier mod : HMLModifiers.MODIFIERS) {
+                if (!matchesModifierMode(mc, mod)) continue;
+                String name = mod.getName().getString();
+                String id = mod.identifier() != null ? mod.identifier().toString() : "";
+                if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(mod)) {
+                    modeMatched.add(mod);
+                }
+            }
 
-        for (Item item : TMMDescItems.introItems) {
-            if (!matchesItemMode(mc, item)) continue;
-            String name = item.getDescription().getString();
-            String id = BuiltInRegistries.ITEM.getKey(item).toString();
-            if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(item)) {
-                modeMatched.add(item);
+            for (Item item : TMMDescItems.introItems) {
+                if (!matchesItemMode(mc, item)) continue;
+                String name = item.getDescription().getString();
+                String id = BuiltInRegistries.ITEM.getKey(item).toString();
+                if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(item)) {
+                    modeMatched.add(item);
+                }
             }
         }
 
@@ -383,11 +517,13 @@ public final class RoleArchiveCatalog {
             }
         }
 
-        for (Item plush : ClientSponsorCache.getPlushItems()) {
-            String name = plush.getDescription().getString();
-            String id = BuiltInRegistries.ITEM.getKey(plush).toString();
-            if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(plush)) {
-                modeMatched.add(plush);
+        if (mode != FilterMode.CURRENT) {
+            for (Item plush : ClientSponsorCache.getPlushItems()) {
+                String name = plush.getDescription().getString();
+                String id = BuiltInRegistries.ITEM.getKey(plush).toString();
+                if (matchesSearch(searchQuery, name, id, PinYinUtils::contains) && seen.add(plush)) {
+                    modeMatched.add(plush);
+                }
             }
         }
 
@@ -440,7 +576,9 @@ public final class RoleArchiveCatalog {
             case CURRENT -> {
                 Player player = mc != null ? mc.player : null;
                 if (player == null || RoleClient.modifiers() == null) yield false;
-                if (!(GameUtils.isPlayerSpectatingOrCreative(player) && !DeathPenaltyComponent.hasStrictPenalty(player))) {
+                if (!canSeeHiddenSelfModifier(
+                        GameUtils.isPlayerSpectatingOrCreative(player),
+                        DeathPenaltyComponent.hasPenalty(player))) {
                     if (WorldModifierComponent.isHiddenModifier(mod)) yield false;
                 }
                 yield RoleClient.modifiers().isModifier(player, mod);
@@ -628,6 +766,10 @@ public final class RoleArchiveCatalog {
     public static ItemStack signatureItemFor(@Nullable Object entry) {
         if (entry == null) return ItemStack.EMPTY;
         try {
+            if (entry instanceof CarriedItemEntry carried) {
+                ItemStack direct = carried.stack();
+                return hasRenderableItemModel(direct) ? direct : Items.PAPER.getDefaultInstance();
+            }
             if (entry instanceof Item item) {
                 ItemStack direct = item.getDefaultInstance();
                 return hasRenderableItemModel(direct) ? direct : Items.PAPER.getDefaultInstance();
@@ -827,6 +969,9 @@ public final class RoleArchiveCatalog {
     public static int accentColor(@Nullable Object entry) {
         if (entry == null) return RailArt.BRASS;
         if (entry instanceof AreasSettings) return 0xFF3E9472;
+        if (entry instanceof CarriedItemEntry carried) {
+            return ClientSponsorCache.isSponsorPlush(carried.item()) ? 0xFFC2748A : 0xFFD08C54;
+        }
         if (entry instanceof Item it && ClientSponsorCache.isSponsorPlush(it)) return 0xFFC2748A;
         if (entry instanceof Item) return 0xFFD08C54;
         int raw = RoleUtils.getRoleOrModifierColor(entry) & 0x00FFFFFF;
@@ -848,6 +993,11 @@ public final class RoleArchiveCatalog {
         }
         if (entry instanceof SREModifier) {
             return Component.translatable("screen.roleintroduce.category.modifier").withStyle(ChatFormatting.LIGHT_PURPLE);
+        }
+        if (entry instanceof CarriedItemEntry carried) {
+            return Component.translatable(carried.fromDeathSnapshot()
+                    ? "screen.habitrain_core.role_archive.item_before_death"
+                    : "screen.habitrain_core.role_archive.item_carried").withStyle(ChatFormatting.GOLD);
         }
         if (entry instanceof Item it && ClientSponsorCache.isSponsorPlush(it)) {
             return Component.translatable("screen.roleintroduce.category.sponsor").withStyle(ChatFormatting.LIGHT_PURPLE);
@@ -873,7 +1023,7 @@ public final class RoleArchiveCatalog {
             };
         }
         if (entry instanceof SREModifier) return "MODIFIER";
-        if (entry instanceof Item) return "BAGGAGE";
+        if (entry instanceof Item || entry instanceof CarriedItemEntry) return "BAGGAGE";
         if (entry instanceof AreasSettings) return "CARRIAGE RULES";
         return "DOSSIER";
     }
@@ -882,6 +1032,10 @@ public final class RoleArchiveCatalog {
         if (entry == null) return "habitrain:unknown";
         if (entry instanceof AreasSettings) {
             return "areas:" + RoleClient.mapNameOr("current_map");
+        }
+        if (entry instanceof CarriedItemEntry carried) {
+            ResourceLocation id = BuiltInRegistries.ITEM.getKey(carried.item());
+            return id != null ? id.toString() : "habitrain:unknown";
         }
         try {
             ResourceLocation id = RoleUtils.getRoleOrModifierOrItemIdentifier(entry);
@@ -892,7 +1046,7 @@ public final class RoleArchiveCatalog {
     }
 
     public static String objectType(@Nullable Object entry) {
-        if (entry instanceof Item) return "item";
+        if (entry instanceof Item || entry instanceof CarriedItemEntry) return "item";
         if (entry instanceof SREModifier) return "modifier";
         if (entry instanceof SRERole) return "role";
         return "unknown";
@@ -901,6 +1055,10 @@ public final class RoleArchiveCatalog {
     public static String objectPath(@Nullable Object entry) {
         if (entry == null) return "";
         try {
+            if (entry instanceof CarriedItemEntry carried) {
+                ResourceLocation id = BuiltInRegistries.ITEM.getKey(carried.item());
+                return id != null ? id.toLanguageKey() : "";
+            }
             ResourceLocation id = RoleUtils.getRoleOrModifierOrItemIdentifier(entry);
             if (id == null) return "";
             return entry instanceof Item ? id.toLanguageKey() : id.getPath();

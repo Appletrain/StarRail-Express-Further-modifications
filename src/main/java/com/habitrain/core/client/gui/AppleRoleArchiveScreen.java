@@ -322,9 +322,31 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         return null;
     }
 
+    static boolean isTargetingOtherExplicitEntry(@Nullable SRERole requestedInitialRole,
+                                                 boolean hasExplicitModifierTarget,
+                                                 @Nullable SRERole liveRole) {
+        return hasExplicitModifierTarget
+                || (requestedInitialRole != null
+                && (liveRole == null || !RoleUtils.compareRole(requestedInitialRole, liveRole)));
+    }
+
+    static RoleArchiveCatalog.FilterMode resolveInitialFilterMode(boolean canUseCurrentMode,
+                                                                  boolean preferCurrentMode,
+                                                                  boolean hasInspectedTarget,
+                                                                  boolean targetsOtherExplicitEntry) {
+        if (canUseCurrentMode && preferCurrentMode && !hasInspectedTarget && !targetsOtherExplicitEntry) {
+            return RoleArchiveCatalog.FilterMode.CURRENT;
+        }
+        return RoleArchiveCatalog.FilterMode.ALL;
+    }
+
     private final @Nullable Screen parent;
     private final @Nullable SRERole inspectedTargetRole;
+    private final @Nullable SRERole requestedInitialRole;
+    private final boolean hasExplicitModifierTarget;
     private final boolean hasExplicitTarget;
+    private final boolean preferCurrentMode;
+    private boolean initialModeResolved = false;
     private final RoleArchiveCatalog catalog = new RoleArchiveCatalog();
     private final RoleArchiveBackdrop backdrop = new RoleArchiveBackdrop();
     private final RoleArchiveEdgeFx edgeFx = new RoleArchiveEdgeFx();
@@ -424,12 +446,16 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     private int pocketLipH;
     private int sheetX, sheetY, sheetW, sheetH;
 
-    // 左栏（纯净阵营分类护封，无左侧探出书签、无上半部搜索框与模式选择）
+    // 左栏（阵营分类护封 + 局内本局/全部模式切换条）
     private int collapseBtnX, collapseBtnY, collapseBtnW, collapseBtnH;
     private int resetX, resetY, resetW, resetH;
+    private int modeBarX, modeBarY, modeBarW, modeBarH, modeCurW, modeAllW;
+    private float modeCurHover, modeAllHover;
     private int catListX, catListY, catListW, catListH, catSbX, catRowH, catGap;
 
-    // 中栏（固定顺序锯齿打孔车票名录 + 底部空白皮袋区的唯一搜索框）
+    // 中栏（固定顺序锯齿打孔车票名录 + 底部空白皮袋区的唯一搜索框 + 局内顶部本局/全部快捷切换钮）
+    private int rosterModeBtnX, rosterModeBtnY, rosterModeBtnW, rosterModeBtnH;
+    private float rosterModeHover;
     private int searchX, searchY, searchW, searchH, clearX, clearY, clearSize;
     private int listX, listY, listW, listH, listSbX, listScissorTop, cardH, cardGap;
     private int emptyResetX, emptyResetY, emptyResetW, emptyResetH;
@@ -448,8 +474,11 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     public AppleRoleArchiveScreen(RoleIntroScreenRegistry.Request request) {
         super(Component.translatable("screen.habitrain_core.role_archive.title"));
         this.parent = request != null ? request.parent() : null;
-        this.hasExplicitTarget = request != null
-                && (RoleArchiveCatalog.visible(request.initialRole()) || request.initialModifier() != null);
+        this.requestedInitialRole = request != null && RoleArchiveCatalog.visible(request.initialRole())
+                ? request.initialRole() : null;
+        this.hasExplicitModifierTarget = request != null && request.initialModifier() != null;
+        this.hasExplicitTarget = this.requestedInitialRole != null || this.hasExplicitModifierTarget;
+        this.preferCurrentMode = request != null && request.preferCurrentMode();
         SRERole spectatorRole = RoleArchiveSpectatorTarget.resolve(request);
         if (!RoleArchiveCatalog.visible(spectatorRole)) spectatorRole = null;
         this.inspectedTargetRole = spectatorRole;
@@ -498,12 +527,22 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     protected void init() {
         super.init();
         lightweight = ClientVisualPreferences.isLowMotionEnabled();
-        catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
+        ClientPersonalLoadoutTracker.tick(this.minecraft);
+        SRERole liveRole = RoleArchiveCatalog.currentPlayerRole(this.minecraft);
+        boolean canCurrent = RoleArchiveCatalog.canUseCurrentMode(this.minecraft);
+        if (!initialModeResolved) {
+            initialModeResolved = true;
+            boolean targetsOtherExplicitEntry = isTargetingOtherExplicitEntry(
+                    requestedInitialRole, hasExplicitModifierTarget, liveRole);
+            catalog.setMode(resolveInitialFilterMode(
+                    canCurrent, preferCurrentMode, inspectedTargetRole != null, targetsOtherExplicitEntry));
+        } else if (!canCurrent && catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT) {
+            catalog.setMode(RoleArchiveCatalog.FilterMode.ALL);
+        }
 
         catalog.reloadAvailableRoles();
         catalog.refresh(this.minecraft);
 
-        SRERole liveRole = RoleArchiveCatalog.currentPlayerRole(this.minecraft);
         if (selectedEntry == null) {
             if (liveRole != null) {
                 Object normLive = catalog.normalizeEntry(liveRole);
@@ -721,8 +760,26 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         resetX = (collapseBtnW > 0 ? collapseBtnX - 3 : pocketX + pocketW - pPad) - resetW;
         resetY = collapseBtnY;
 
+        boolean canCurrentMode = RoleArchiveCatalog.canUseCurrentMode(this.minecraft);
+        if (canCurrentMode) {
+            modeBarX = pocketX + pPad;
+            modeBarY = panelY + pad + colHeadH + (compact ? 4 : 6);
+            modeBarW = Math.max(48, pocketW - pPad * 2);
+            modeBarH = compact ? 13 : 15;
+            int modeGap = compact ? 2 : 3;
+            modeCurW = Math.max(22, (modeBarW - modeGap) / 2);
+            modeAllW = Math.max(22, modeBarW - modeGap - modeCurW);
+        } else {
+            modeBarX = pocketX + pPad;
+            modeBarY = panelY + pad + colHeadH;
+            modeBarW = 0;
+            modeBarH = 0;
+            modeCurW = 0;
+            modeAllW = 0;
+        }
+
         catListX = pocketX;
-        catListY = panelY + pad + colHeadH + (compact ? 6 : 8);
+        catListY = panelY + pad + colHeadH + (compact ? 6 : 8) + (modeBarH > 0 ? modeBarH + (compact ? 4 : 5) : 0);
         catListH = Math.max(36, panelY + panelH - pad - 5 - catListY);
         int nCats = RoleArchiveCatalog.CATEGORIES.size();
         catGap = compact ? 2 : 3;
@@ -734,6 +791,20 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         catListW = Math.max(50, pocketW - (catNeedsScroll ? SCROLL_W + 4 : 0));
 
         // ---- 中栏：固定顺序锯齿打孔车票名录 + 置于列表底部空白皮袋区的唯一搜索框 ----
+        if (canCurrentMode) {
+            Component toggleLabel = Component.translatable(catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT
+                    ? "screen.habitrain_core.role_archive.mode_all_short"
+                    : "screen.habitrain_core.role_archive.mode_current_short");
+            rosterModeBtnH = compact ? 11 : 12;
+            rosterModeBtnW = Math.min(Math.max(36, rosterW / 2 - 4), this.font.width(toggleLabel) + (compact ? 8 : 10));
+            rosterModeBtnX = rosterX + rosterW - pad - rosterModeBtnW;
+            rosterModeBtnY = panelY + pad + (colHeadH - rosterModeBtnH) / 2 + 1;
+        } else {
+            rosterModeBtnX = 0;
+            rosterModeBtnY = 0;
+            rosterModeBtnW = 0;
+            rosterModeBtnH = 0;
+        }
         listX = rosterX + pad;
         listScissorTop = Math.max(0, Math.round(panelY + pad + colHeadH + 2.8f));
         listY = panelY + pad + colHeadH + (compact ? 6 : 8);
@@ -941,6 +1012,42 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         catalog.setCategoryIndex(index);
         scrollCategoryIntoView(false);
         applyListChange(false);
+        backdrop.triggerCarriageShimmer();
+        ArchiveSounds.category();
+    }
+
+    private void setFilterMode(RoleArchiveCatalog.FilterMode nextMode) {
+        if (nextMode == null) return;
+        if (nextMode == RoleArchiveCatalog.FilterMode.CURRENT && !RoleArchiveCatalog.canUseCurrentMode(this.minecraft)) {
+            return;
+        }
+        ClientPersonalLoadoutTracker.tick(this.minecraft);
+        if (catalog.mode() == nextMode) return;
+        catalog.setMode(nextMode);
+        if (nextMode == RoleArchiveCatalog.FilterMode.CURRENT) {
+            catalog.setCategoryIndex(0);
+            if (!catalog.searchQuery().isEmpty()) {
+                catalog.setSearchQuery("");
+                if (searchBox != null) {
+                    searchBox.setResponder(s -> {});
+                    searchBox.setValue("");
+                    searchBox.setTextColor(DecoArt.INK_BRIGHT);
+                    searchBox.setResponder(this::onSearchChanged);
+                }
+            }
+        }
+        computeLayout();
+        applyListChange(false);
+        if (nextMode == RoleArchiveCatalog.FilterMode.CURRENT) {
+            SRERole liveRole = RoleArchiveCatalog.currentPlayerRole(this.minecraft);
+            Object normLive = catalog.normalizeEntry(liveRole);
+            Object matchedLive = findMatchingEntry(catalog.filteredEntries(), normLive);
+            if (matchedLive != null && !matchedLive.equals(selectedEntry)) {
+                selectEntry(matchedLive, false, false);
+                scrollSelectedIntoView(true);
+            }
+        }
+        scrollCategoryIntoView(false);
         backdrop.triggerCarriageShimmer();
         ArchiveSounds.category();
     }
@@ -1691,6 +1798,30 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             cGeo.end();
         }
 
+        if (modeBarH > 0) {
+            int modeGap = compact ? 2 : 3;
+            int curX = modeBarX;
+            int allX = modeBarX + modeCurW + modeGap;
+            boolean curActive = catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT;
+            boolean allActive = !curActive;
+            boolean hovCur = live && inRect(mx, my, curX, modeBarY, modeCurW, modeBarH);
+            boolean hovAll = live && inRect(mx, my, allX, modeBarY, modeAllW, modeBarH);
+            modeCurHover = smooth(modeCurHover, hovCur ? 1.0f : 0.0f, dt, 18.0f);
+            modeAllHover = smooth(modeAllHover, hovAll ? 1.0f : 0.0f, dt, 18.0f);
+            Component curLabel = TicketArt.fit(this.font,
+                    Component.translatable("screen.habitrain_core.role_archive.mode_current_short"),
+                    Math.max(16, modeCurW - 6));
+            Component allLabel = TicketArt.fit(this.font,
+                    Component.translatable("screen.habitrain_core.role_archive.mode_all_short"),
+                    Math.max(16, modeAllW - 6));
+            DecoArt.drawBrassPlateButton(g, this.font, curX, modeBarY, modeCurW, modeBarH,
+                    curLabel, curActive ? 1.0f : modeCurHover * 0.65f,
+                    curActive ? 0xFF2E7D5B : DecoArt.BRASS_MID, alpha, false);
+            DecoArt.drawBrassPlateButton(g, this.font, allX, modeBarY, modeAllW, modeBarH,
+                    allLabel, allActive ? 1.0f : modeAllHover * 0.65f,
+                    allActive ? DecoArt.BRASS_BRIGHT : DecoArt.BRASS_MID, alpha, false);
+        }
+
         renderCategoryBookmarks(g, mx, my, dt, alpha);
 
         float dark = ArchiveMaterial.lampDarkness();
@@ -1799,14 +1930,19 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         Component countLabel = rosterW < 118
                 ? DecoArt.oswald(String.valueOf(countNum))
                 : Component.translatable("screen.habitrain_core.role_archive.count_unit", countNum);
+        boolean showRosterModeToggle = rosterModeBtnW > 0 && RoleArchiveCatalog.canUseCurrentMode(this.minecraft);
         int badgeW = this.font.width(countLabel) + 8;
-        int badgeX = rosterX + rosterW - pad - badgeW;
+        int rightEdgeLimit = showRosterModeToggle ? (rosterModeBtnX - 3) : (rosterX + rosterW - pad);
+        int badgeX = rightEdgeLimit - badgeW;
         float headTextY = panelY + pad + (colHeadH - 8) / 2.0f + 1.0f;
 
         Component rosterHeading = catalog.categoryIndex() == 0
-                ? Component.translatable("screen.habitrain_core.role_archive.col_roster")
+                ? Component.translatable(catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT
+                        ? "screen.habitrain_core.role_archive.mode_current_short"
+                        : "screen.habitrain_core.role_archive.col_roster")
                 : Component.translatable(catalog.currentCategory().labelKey());
-        int headMaxW = Math.max(18, badgeX - 4 - (rosterX + pad + 2));
+        boolean showCount = !showRosterModeToggle || (badgeX - (rosterX + pad + 2) >= 34);
+        int headMaxW = Math.max(18, (showCount ? badgeX - 4 : rightEdgeLimit - 3) - (rosterX + pad + 2));
         if (catalog.hasExcludedRoleMatches()) {
             int buttonW = rosterW - pad * 2;
             Component label = Component.translatable("screen.habitrain_core.role_archive.search_all");
@@ -1816,8 +1952,23 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         } else {
             DecoArt.text(g, this.font, TicketArt.fit(this.font, rosterHeading, headMaxW),
                     rosterX + pad + 2, headTextY, DecoArt.a(ruleHi, alpha), false);
-            DecoArt.text(g, this.font, countLabel, badgeX + 4, headTextY,
-                    DecoArt.a(DecoArt.mix(DecoArt.INK_SOFT, 0xFF8AA4C6, dark * 0.75f), (0.92f - 0.16f * dark) * alpha), false);
+            if (showCount) {
+                DecoArt.text(g, this.font, countLabel, badgeX + 4, headTextY,
+                        DecoArt.a(DecoArt.mix(DecoArt.INK_SOFT, 0xFF8AA4C6, dark * 0.75f), (0.92f - 0.16f * dark) * alpha), false);
+            }
+            if (showRosterModeToggle) {
+                boolean isCurrent = catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT;
+                Component toggleLabel = TicketArt.fit(this.font,
+                        Component.translatable(isCurrent
+                                ? "screen.habitrain_core.role_archive.mode_all_short"
+                                : "screen.habitrain_core.role_archive.mode_current_short"),
+                        Math.max(18, rosterModeBtnW - 6));
+                boolean hovToggle = live && inRect(mx, my, rosterModeBtnX, rosterModeBtnY, rosterModeBtnW, rosterModeBtnH);
+                rosterModeHover = smooth(rosterModeHover, hovToggle ? 1.0f : 0.0f, dt, 18.0f);
+                DecoArt.drawBrassPlateButton(g, this.font, rosterModeBtnX, rosterModeBtnY, rosterModeBtnW, rosterModeBtnH,
+                        toggleLabel, rosterModeHover,
+                        isCurrent ? DecoArt.BRASS_BRIGHT : 0xFF2E7D5B, alpha, false);
+            }
         }
 
         List<Object> entries = catalog.filteredEntries();
@@ -2485,7 +2636,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 DecoArt.a(hoverId ? DecoArt.paperInkTitle() : DecoArt.paperInkMuted(), 0.92f * alpha), false);
 
         // Tier 2: 醒目角色主标题
-        Component rawName = RoleUtils.getRoleOrModifierOrItemName(target);
+        Component rawName = RoleArchiveCatalog.displayNameOf(target);
         Component cleanName = Component.literal(rawName.getString()).withStyle(ChatFormatting.BOLD);
         float availTitleW = Math.max(32.0f, titleRightBound - tx);
         float nameScale = compact ? TicketArt.crisp(1.08f) : 1.0f;
@@ -2690,9 +2841,18 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         }
         if (hitSearchAll(x, y)) {
             catalog.clearSearchScope();
+            computeLayout();
             applyListChange(true);
             scrollCategoryIntoView(false);
             ArchiveSounds.apply();
+            return true;
+        }
+        if (!catalog.hasExcludedRoleMatches() && rosterModeBtnW > 0
+                && RoleArchiveCatalog.canUseCurrentMode(this.minecraft)
+                && inRect(x, y, rosterModeBtnX, rosterModeBtnY, rosterModeBtnW, rosterModeBtnH)) {
+            setFilterMode(catalog.mode() == RoleArchiveCatalog.FilterMode.CURRENT
+                    ? RoleArchiveCatalog.FilterMode.ALL
+                    : RoleArchiveCatalog.FilterMode.CURRENT);
             return true;
         }
 
@@ -2727,7 +2887,18 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
             }
             if (catalog.hasActiveFilters() && inRect(x, y, resetX, resetY, resetW, resetH)) {
                 resetAllFilters();
+                computeLayout();
                 enterDetailStage();
+                return true;
+            }
+            if (modeBarH > 0 && inRect(x, y, modeBarX, modeBarY, modeBarW, modeBarH)) {
+                int modeGap = compact ? 2 : 3;
+                int allX = modeBarX + modeCurW + modeGap;
+                if (x < modeBarX + modeCurW) {
+                    setFilterMode(RoleArchiveCatalog.FilterMode.CURRENT);
+                } else if (x >= allX) {
+                    setFilterMode(RoleArchiveCatalog.FilterMode.ALL);
+                }
                 return true;
             }
             if (inRect(x, y, catListX, catListY, catListW, catListH)) {

@@ -76,4 +76,30 @@ class LustRestrictionSyncTest {
         assertFalse(client.flags.hidden(false));
     }
 
+    @Test void timed15SecondSyncTransfersRelativeCountdownAcrossClockSkew() {
+        var round = new LustRestrictionState();
+        var player = java.util.UUID.randomUUID();
+        long serverNow = 2000L;
+        long expiry = serverNow + LustPolicy.DEATH_HIDE_TICKS;
+        round.died(player, expiry);
+
+        var server = new Fixture();
+        server.flags.set(SOURCE, round.hidden(player, true, serverNow), round.deathNumber(player), round.expiresAtTick(player));
+        assertEquals(1, server.syncs);
+        // Reconciling with the same expiry must not resend packets
+        server.flags.set(SOURCE, round.hidden(player, true, serverNow + 20L), round.deathNumber(player), round.expiresAtTick(player));
+        assertEquals(1, server.syncs);
+
+        CompoundTag packet = new CompoundTag();
+        server.flags.write(packet, serverNow + 100L); // 200 ticks left (10s)
+
+        var client = new Fixture();
+        long clientNow = 9000L;
+        client.flags.read(packet, clientNow);
+        assertTrue(client.flags.hidden(false, clientNow));
+        assertEquals(200L, client.flags.remainingTicks(clientNow));
+        assertTrue(client.flags.hidden(false, clientNow + 199L));
+        assertFalse(client.flags.hidden(false, clientNow + 200L));
+    }
+
 }

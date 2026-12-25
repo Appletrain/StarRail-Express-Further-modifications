@@ -161,6 +161,17 @@ final class RoleArchiveTabs {
 
         tabs.add(new IntroTab(entry, navigator));
 
+        if (entry instanceof SRERole role) {
+            Minecraft mc = safeMinecraft();
+            if (RoleArchiveCatalog.isLocalPlayerRole(mc, role)) {
+                List<SREModifier> myModifiers = RoleArchiveCatalog.collectLocalPlayerModifiers(mc);
+                List<RoleArchiveCatalog.CarriedItemEntry> myItems = RoleArchiveCatalog.collectLocalPlayerItems(mc);
+                if (!myModifiers.isEmpty() || !myItems.isEmpty()) {
+                    tabs.add(new PersonalLoadoutTab(myModifiers, myItems, navigator));
+                }
+            }
+        }
+
         String type = RoleArchiveCatalog.objectType(entry);
         String path = RoleArchiveCatalog.objectPath(entry);
         String storyKey = "star.story." + type + "." + path;
@@ -317,9 +328,16 @@ final class RoleArchiveTabs {
                                 null, false, sig.getItem()));
                     }
                 }
+            } else if (entry instanceof RoleArchiveCatalog.CarriedItemEntry carried) {
+                ItemStack st = carried.stack();
+                Component sub = Component.translatable(carried.fromDeathSnapshot()
+                        ? "screen.habitrain_core.role_archive.item_before_death"
+                        : "screen.habitrain_core.role_archive.item_carried");
+                Component countBadge = st.getCount() > 1 ? Component.literal("x" + st.getCount()) : null;
+                gearCards.add(new GearCard(st, sub, countBadge, false, null));
             } else if (entry instanceof Item item) {
                 ItemStack st = item.getDefaultInstance();
-                Minecraft mc = Minecraft.getInstance();
+                Minecraft mc = safeMinecraft();
                 Component sub = (mc != null && mc.options != null && mc.options.advancedItemTooltips)
                         ? Component.literal(BuiltInRegistries.ITEM.getKey(item).toString())
                         : RoleArchiveCatalog.factionLabel(item);
@@ -353,6 +371,8 @@ final class RoleArchiveTabs {
             Component rawGoal;
             if (entry instanceof SRERole role) {
                 rawGoal = role.getGoal();
+            } else if (entry instanceof RoleArchiveCatalog.CarriedItemEntry carried) {
+                rawGoal = carried.displayName();
             } else if (entry instanceof Item item) {
                 rawGoal = item.getDescription();
             } else if (entry instanceof SREModifier mod) {
@@ -405,17 +425,10 @@ final class RoleArchiveTabs {
                     body.addAll(font.split(editorialInk(simple, DecoArt.PAPER_INK_BODY),
                             Math.max(24, innerW - 8)));
                 }
+            } else if (entry instanceof RoleArchiveCatalog.CarriedItemEntry carried) {
+                appendStackTooltipLines(body, carried.stack(), font, Math.max(24, innerW - 8));
             } else if (entry instanceof Item item) {
-                Minecraft mc = Minecraft.getInstance();
-                try {
-                    TooltipFlag flag = mc.options.advancedItemTooltips ? TooltipFlag.ADVANCED : TooltipFlag.NORMAL;
-                    Item.TooltipContext ctx = mc.level == null ? Item.TooltipContext.EMPTY : Item.TooltipContext.of(mc.level);
-                    for (Component line : item.getDefaultInstance().getTooltipLines(ctx, mc.player, flag)) {
-                        body.addAll(font.split(editorialInk(line, DecoArt.PAPER_INK_BODY), Math.max(24, innerW - 8)));
-                    }
-                } catch (Exception e) {
-                    body.addAll(font.split(Component.literal(String.valueOf(e.getMessage())), Math.max(24, innerW - 8)));
-                }
+                appendStackTooltipLines(body, item.getDefaultInstance(), font, Math.max(24, innerW - 8));
             }
             summaryLines = body;
             if (!summaryLines.isEmpty()) {
@@ -698,8 +711,27 @@ final class RoleArchiveTabs {
             if (cachedW == width) return;
             cachedW = width;
             int lineH = font.lineHeight + 4;
-            Component raw = RoleUtils.getRoleOrModifierOrItemDescription(entry);
-            lines = font.split(editorialInk(raw, DecoArt.PAPER_INK_BODY), Math.max(40, width - 10));
+            int wrapW = Math.max(40, width - 10);
+            if (entry instanceof RoleArchiveCatalog.CarriedItemEntry carried) {
+                Component raw = RoleUtils.getRoleOrModifierOrItemDescription(carried.item());
+                String rawStr = raw != null ? raw.getString().trim() : "";
+                boolean hasDedicatedDesc = !rawStr.isEmpty()
+                        && !rawStr.startsWith("info.screen.")
+                        && !rawStr.startsWith("item.")
+                        && !rawStr.startsWith("block.");
+                if (hasDedicatedDesc) {
+                    lines = font.split(editorialInk(raw, DecoArt.PAPER_INK_BODY), wrapW);
+                } else {
+                    List<FormattedCharSequence> fallback = new ArrayList<>();
+                    appendStackTooltipLines(fallback, carried.stack(), font, wrapW);
+                    lines = fallback.isEmpty()
+                            ? font.split(editorialInk(carried.displayName(), DecoArt.PAPER_INK_BODY), wrapW)
+                            : fallback;
+                }
+            } else {
+                Component raw = RoleUtils.getRoleOrModifierOrItemDescription(entry);
+                lines = font.split(editorialInk(raw, DecoArt.PAPER_INK_BODY), wrapW);
+            }
             bodyH = Math.max(20, Math.max(1, lines.size()) * lineH + 4);
             totalH = SECTION_H + bodyH + 6;
         }
@@ -1492,6 +1524,354 @@ final class RoleArchiveTabs {
             };
         }
         return style.withColor(TextColor.fromRgb(rgb));
+    }
+
+    // ==================== 8.5 本局个人词条与随身/生前物品（内嵌于玩家自身职业档案） ====================
+
+    private static final class PersonalLoadoutTab implements Tab {
+        private static final int ITEM_HEADER_H = 34;
+        private static final int ITEM_GAP = 6;
+        private static final int MOD_GAP = 6;
+
+        private record ModBlock(SREModifier modifier, Component name, List<FormattedCharSequence> descLines,
+                                int y, int h, int accent) {}
+        private record ItemBlock(RoleArchiveCatalog.CarriedItemEntry entry, List<FormattedCharSequence> summaryLines,
+                                 int x, int y, int w, int totalH) {}
+
+        private final List<SREModifier> modifiers;
+        private final List<RoleArchiveCatalog.CarriedItemEntry> items;
+        private final Consumer<Object> navigator;
+        private final HoverTrack modHover = new HoverTrack();
+        private final HoverTrack itemHover = new HoverTrack();
+
+        private int cachedW = -1;
+        private int totalH;
+        private int modSectionY = -1;
+        private int itemSectionY = -1;
+        private List<ModBlock> modBlocks = List.of();
+        private List<ItemBlock> itemBlocks = List.of();
+
+        PersonalLoadoutTab(List<SREModifier> modifiers,
+                           List<RoleArchiveCatalog.CarriedItemEntry> items,
+                           Consumer<Object> navigator) {
+            this.modifiers = List.copyOf(modifiers);
+            this.items = List.copyOf(items);
+            this.navigator = navigator;
+        }
+
+        @Override
+        public Component title() {
+            return Component.translatable("screen.habitrain_core.role_archive.personal_loadout");
+        }
+
+        @Override
+        public Component shortBookmarkTitle() {
+            return Component.translatable("screen.habitrain_core.role_archive.bookmark_my_loadout");
+        }
+
+        @Override
+        public int accentColor() {
+            return 0xFF215E46;
+        }
+
+        @Override
+        public void layout(Font font, int width) {
+            if (cachedW == width) return;
+            cachedW = width;
+            int lineH = font.lineHeight + 3;
+            int innerW = Math.max(48, width - 2);
+            int y = SECTION_H + 4;
+
+            List<ModBlock> builtMods = new ArrayList<>();
+            if (!modifiers.isEmpty()) {
+                modSectionY = y;
+                y += SECTION_H + 2;
+                int descWrapW = Math.max(36, innerW - 18);
+                for (SREModifier mod : modifiers) {
+                    Component name = mod.getName();
+                    Component rawDesc = mod.getSimpleDescription();
+                    if (rawDesc == null || rawDesc.getString().isBlank()) {
+                        rawDesc = RoleUtils.getRoleOrModifierOrItemDescription(mod);
+                    }
+                    List<FormattedCharSequence> wrapped = rawDesc != null && !rawDesc.getString().isBlank()
+                            ? font.split(editorialInk(rawDesc, DecoArt.PAPER_INK_BODY), descWrapW)
+                            : List.of();
+                    int shownLines = Math.min(4, wrapped.size());
+                    List<FormattedCharSequence> clipped = shownLines == wrapped.size()
+                            ? wrapped : wrapped.subList(0, shownLines);
+                    int blockH = 18 + shownLines * lineH + (shownLines > 0 ? 5 : 2);
+                    builtMods.add(new ModBlock(mod, name, clipped, y, blockH, RoleArchiveCatalog.waxColorOnPaper(mod)));
+                    y += blockH + MOD_GAP;
+                }
+                y += 4;
+            } else {
+                modSectionY = -1;
+            }
+            modBlocks = builtMods;
+
+            List<ItemBlock> builtItems = new ArrayList<>();
+            if (!items.isEmpty()) {
+                itemSectionY = y;
+                y += SECTION_H + 3;
+                int cols = innerW >= 210 && items.size() >= 2 ? 2 : 1;
+                int colW = Math.max(68, (innerW - (cols - 1) * ITEM_GAP) / cols);
+                int summaryWrapW = Math.max(40, colW - 16);
+                int rowY = y;
+                for (int i = 0; i < items.size(); i += cols) {
+                    int rowMaxH = ITEM_HEADER_H + 4;
+                    int end = Math.min(items.size(), i + cols);
+                    List<List<FormattedCharSequence>> rowSummaries = new ArrayList<>(end - i);
+                    for (int j = i; j < end; j++) {
+                        List<FormattedCharSequence> summary = buildItemSummaryLines(items.get(j), font, summaryWrapW);
+                        rowSummaries.add(summary);
+                        int h = ITEM_HEADER_H + (summary.isEmpty() ? 4 : 8 + summary.size() * lineH + 4);
+                        if (h > rowMaxH) rowMaxH = h;
+                    }
+                    for (int j = i; j < end; j++) {
+                        int col = j - i;
+                        int cx = col * (colW + ITEM_GAP);
+                        builtItems.add(new ItemBlock(items.get(j), rowSummaries.get(col), cx, rowY, colW, rowMaxH));
+                    }
+                    rowY += rowMaxH + ITEM_GAP;
+                }
+                y = rowY + 2;
+            } else {
+                itemSectionY = -1;
+            }
+            itemBlocks = builtItems;
+            totalH = y + 4;
+        }
+
+        @Override
+        public void render(Ctx c) {
+            Font font = c.font();
+            Viewport vp = c.vp();
+            layout(font, vp.w());
+            int x = vp.x();
+            int w = vp.w();
+            int base = vp.baseY();
+            int lineH = font.lineHeight + 3;
+
+            float r0 = c.reveal(0);
+            section(c.g(), font, x, base + rise(r0), w, title(), "PERSONAL DOSSIER", accentColor(), c.alpha() * r0);
+
+            if (modSectionY >= 0 && !modBlocks.isEmpty()) {
+                float rm = c.reveal(modSectionY);
+                section(c.g(), font, x, base + modSectionY + rise(rm), w,
+                        Component.translatable("screen.habitrain_core.role_archive.my_modifiers"),
+                        "MODIFIERS", 0xFF6B3268, c.alpha() * rm);
+
+                int hovMod = hoveredModIndex(vp, c.mouseX(), c.mouseY(), c.interactive());
+                float[] hv = modHover.step(modBlocks.size(), hovMod, c.lightweight());
+                for (int i = 0; i < modBlocks.size(); i++) {
+                    ModBlock mb = modBlocks.get(i);
+                    float r = c.reveal(mb.y());
+                    int by = base + mb.y() + rise(r);
+                    if (!c.visible(by, mb.h())) continue;
+                    float al = c.alpha() * r;
+                    int bgTop = DecoArt.mix(DecoArt.PAPER_CARD_TOP, DecoArt.PAPER_CREAM, 0.25f + hv[i] * 0.45f);
+                    int bgBot = DecoArt.mix(DecoArt.PAPER_CARD_BOT, DecoArt.PAPER_CARD_TOP, 0.25f + hv[i] * 0.45f);
+                    int rule = DecoArt.mix(DecoArt.paperRuleCol(), mb.accent(), 0.22f + hv[i] * 0.48f);
+                    GuiGeo geo = GuiGeo.begin(c.g());
+                    DecoArt.softChamferBox(geo, x + 1, by, w - 2, mb.h(), 3.0f,
+                            DecoArt.a(bgTop, 0.88f * al), DecoArt.a(bgBot, 0.82f * al), DecoArt.a(rule, 0.78f * al), al);
+                    geo.rect(x + 2.2f, by + 3.0f, x + 4.4f, by + mb.h() - 3.0f, DecoArt.a(mb.accent(), 0.90f * al));
+                    geo.end();
+
+                    Component boldName = Component.literal(mb.name().getString()).withStyle(ChatFormatting.BOLD);
+                    Component hint = Component.literal("▸");
+                    int hintW = font.width(hint);
+                    DecoArt.text(c.g(), font, TicketArt.fit(font, boldName, Math.max(24, w - 22 - hintW)),
+                            x + 9, by + 4, DecoArt.a(DecoArt.paperInkTitle(), al), false);
+                    DecoArt.text(c.g(), font, hint, x + w - 8 - hintW, by + 4,
+                            DecoArt.a(DecoArt.mix(DecoArt.paperInkMuted(), mb.accent(), hv[i]), al), false);
+
+                    int ty = by + 16;
+                    for (FormattedCharSequence line : mb.descLines()) {
+                        DecoArt.text(c.g(), font, line, x + 9, ty, DecoArt.a(DecoArt.PAPER_INK_BODY, al), false);
+                        ty += lineH;
+                    }
+                }
+            }
+
+            if (itemSectionY >= 0 && !itemBlocks.isEmpty()) {
+                float ri = c.reveal(itemSectionY);
+                section(c.g(), font, x, base + itemSectionY + rise(ri), w,
+                        Component.translatable("screen.habitrain_core.role_archive.my_items"),
+                        "CARRIED BAGGAGE", 0xFF7D4B22, c.alpha() * ri);
+
+                int hovItem = hoveredItemIndex(vp, c.mouseX(), c.mouseY(), c.interactive());
+                float[] hv = itemHover.step(itemBlocks.size(), hovItem, c.lightweight());
+                for (int i = 0; i < itemBlocks.size(); i++) {
+                    ItemBlock ib = itemBlocks.get(i);
+                    float r = c.reveal(ib.y());
+                    int bx = x + ib.x();
+                    int by = base + ib.y() + rise(r);
+                    if (!c.visible(by, ib.totalH())) continue;
+                    float al = c.alpha() * r;
+                    ItemStack stack = ib.entry().stack();
+                    int accent = ib.entry().fromDeathSnapshot() ? 0xFF7D4B22 : 0xFF215E46;
+                    int bgTop = DecoArt.mix(DecoArt.PAPER_CARD_TOP, DecoArt.PAPER_CREAM, 0.25f + hv[i] * 0.45f);
+                    int bgBot = DecoArt.mix(DecoArt.PAPER_CARD_BOT, DecoArt.PAPER_CARD_TOP, 0.25f + hv[i] * 0.45f);
+                    int rule = DecoArt.mix(DecoArt.paperRuleCol(), accent, 0.24f + hv[i] * 0.48f);
+
+                    GuiGeo geo = GuiGeo.begin(c.g());
+                    DecoArt.softChamferBox(geo, bx + 1, by, ib.w() - 2, ib.totalH(), 3.0f,
+                            DecoArt.a(bgTop, 0.90f * al), DecoArt.a(bgBot, 0.84f * al), DecoArt.a(rule, 0.82f * al), al);
+                    geo.rect(bx + 2.2f, by + 3.0f, bx + 4.4f, by + ib.totalH() - 3.0f, DecoArt.a(accent, 0.88f * al));
+                    if (!ib.summaryLines().isEmpty()) {
+                        float divY = by + ITEM_HEADER_H + 1.0f;
+                        geo.rect(bx + 8.0f, divY, bx + ib.w() - 8.0f, divY + 0.7f,
+                                DecoArt.a(DecoArt.paperRuleCol(), 0.55f * al));
+                    }
+                    geo.end();
+
+                    if (!stack.isEmpty()) {
+                        c.g().renderItem(stack, bx + 9, by + 9);
+                    }
+                    int textX = bx + 30;
+                    int textMaxW = Math.max(24, ib.w() - 40);
+                    Component titleText = Component.literal(ib.entry().displayName().getString())
+                            .withStyle(ChatFormatting.BOLD);
+                    Component hint = stack.getCount() > 1
+                            ? Component.literal("x" + stack.getCount() + " ▸")
+                            : Component.literal("▸");
+                    int hintW = font.width(hint);
+                    DecoArt.text(c.g(), font, TicketArt.fit(font, titleText, Math.max(18, textMaxW - hintW - 4)),
+                            textX, by + 7, DecoArt.a(DecoArt.paperInkTitle(), al), false);
+                    DecoArt.text(c.g(), font, hint, bx + ib.w() - 8 - hintW, by + 7,
+                            DecoArt.a(DecoArt.mix(DecoArt.paperInkMuted(), accent, hv[i]), al), false);
+
+                    Component sub = Component.translatable(ib.entry().fromDeathSnapshot()
+                            ? "screen.habitrain_core.role_archive.item_before_death"
+                            : "screen.habitrain_core.role_archive.item_carried");
+                    DecoArt.text(c.g(), font, TicketArt.fit(font, sub, textMaxW),
+                            textX, by + 19, DecoArt.a(accent, 0.90f * al), false);
+
+                    int ty = by + ITEM_HEADER_H + 6;
+                    for (FormattedCharSequence line : ib.summaryLines()) {
+                        DecoArt.text(c.g(), font, line, bx + 8, ty, DecoArt.a(DecoArt.PAPER_INK_BODY, al), false);
+                        ty += lineH;
+                    }
+                }
+            }
+        }
+
+        @Override
+        public void renderOverlay(Ctx c) {
+            int idx = hoveredItemIndex(c.vp(), c.mouseX(), c.mouseY(), c.interactive());
+            if (idx >= 0) {
+                renderItemTooltipSafely(c.g(), c.font(), c.mc(), itemBlocks.get(idx).entry().stack(),
+                        c.mouseX(), c.mouseY(), c.vp().w());
+            }
+        }
+
+        @Override
+        public boolean mouseClicked(double mouseX, double mouseY, int button, Viewport vp) {
+            if (button != 0) return false;
+            int mIdx = hoveredModIndex(vp, (int) mouseX, (int) mouseY, true);
+            if (mIdx >= 0) {
+                navigator.accept(modBlocks.get(mIdx).modifier());
+                return true;
+            }
+            int iIdx = hoveredItemIndex(vp, (int) mouseX, (int) mouseY, true);
+            if (iIdx >= 0) {
+                navigator.accept(itemBlocks.get(iIdx).entry());
+                return true;
+            }
+            return false;
+        }
+
+        private int hoveredModIndex(Viewport vp, int mx, int my, boolean interactive) {
+            if (!interactive || !vp.contains(mx, my) || cachedW < 0 || modBlocks.isEmpty()) return -1;
+            int relX = mx - vp.x();
+            int relY = my - vp.baseY();
+            if (relX < 0 || relX >= vp.w()) return -1;
+            for (int i = 0; i < modBlocks.size(); i++) {
+                ModBlock mb = modBlocks.get(i);
+                if (relY >= mb.y() && relY < mb.y() + mb.h()) return i;
+            }
+            return -1;
+        }
+
+        private int hoveredItemIndex(Viewport vp, int mx, int my, boolean interactive) {
+            if (!interactive || !vp.contains(mx, my) || cachedW < 0 || itemBlocks.isEmpty()) return -1;
+            int relX = mx - vp.x();
+            int relY = my - vp.baseY();
+            for (int i = 0; i < itemBlocks.size(); i++) {
+                ItemBlock ib = itemBlocks.get(i);
+                if (relX >= ib.x() && relX < ib.x() + ib.w() && relY >= ib.y() && relY < ib.y() + ib.totalH()) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        @Override
+        public int contentHeight() {
+            return totalH;
+        }
+
+        private static List<FormattedCharSequence> buildItemSummaryLines(RoleArchiveCatalog.CarriedItemEntry entry,
+                                                                         Font font, int maxW) {
+            ItemStack stack = entry.stack();
+            Minecraft mc = safeMinecraft();
+            List<FormattedCharSequence> out = new ArrayList<>();
+            if (mc != null && !stack.isEmpty()) {
+                try {
+                    Item.TooltipContext ctx = mc.level == null ? Item.TooltipContext.EMPTY : Item.TooltipContext.of(mc.level);
+                    List<Component> tipLines = stack.getTooltipLines(ctx, mc.player, TooltipFlag.NORMAL);
+                    for (int i = 1; i < tipLines.size() && out.size() < 3; i++) {
+                        Component line = tipLines.get(i);
+                        if (line == null || line.getString().isBlank()) continue;
+                        for (FormattedCharSequence seq : font.split(editorialInk(line, DecoArt.PAPER_INK_BODY), maxW)) {
+                            out.add(seq);
+                            if (out.size() >= 3) break;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (out.isEmpty()) {
+                try {
+                    Component raw = RoleUtils.getRoleOrModifierOrItemDescription(entry.item());
+                    String s = raw != null ? raw.getString().trim() : "";
+                    if (!s.isEmpty() && !s.startsWith("info.screen.") && !s.startsWith("item.") && !s.startsWith("block.")) {
+                        for (FormattedCharSequence seq : font.split(editorialInk(raw, DecoArt.PAPER_INK_BODY), maxW)) {
+                            out.add(seq);
+                            if (out.size() >= 3) break;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return out;
+        }
+    }
+
+    private static @Nullable Minecraft safeMinecraft() {
+        try {
+            return Minecraft.getInstance();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void appendStackTooltipLines(List<FormattedCharSequence> target,
+                                                ItemStack stack, Font font, int maxW) {
+        if (stack == null || stack.isEmpty()) return;
+        Minecraft mc = safeMinecraft();
+        if (mc == null) return;
+        try {
+            TooltipFlag flag = mc.options != null && mc.options.advancedItemTooltips
+                    ? TooltipFlag.ADVANCED : TooltipFlag.NORMAL;
+            Item.TooltipContext ctx = mc.level == null ? Item.TooltipContext.EMPTY : Item.TooltipContext.of(mc.level);
+            for (Component line : stack.getTooltipLines(ctx, mc.player, flag)) {
+                target.addAll(font.split(editorialInk(line, DecoArt.PAPER_INK_BODY), maxW));
+            }
+        } catch (Exception e) {
+            target.addAll(font.split(Component.literal(String.valueOf(e.getMessage())), maxW));
+        }
     }
 
     private static void renderItemTooltipSafely(GuiGraphics g, Font font, Minecraft mc,

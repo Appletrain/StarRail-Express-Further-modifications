@@ -1,6 +1,9 @@
 package com.habitrain.core.client.gui;
 
 import com.habitrain.core.client.role.RoleIntroduceScreenRefreshAccess;
+import io.wifi.starrailexpress.api.NormalRole;
+import io.wifi.starrailexpress.api.SRERole;
+import io.wifi.starrailexpress.api.SRERole.MoodType;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.TextColor;
@@ -986,5 +989,79 @@ class AppleRoleArchiveLogicTest {
         }
         assertTrue(sumW > 0.5f, "Expected visible window light on scanline y=" + y + " at phase=" + phase);
         return sumX / sumW;
+    }
+
+    @Test
+    void initialModeRespectsPreferCurrentModeAndTargetInspection() {
+        SRERole ownRole = new NormalRole(ResourceLocation.fromNamespaceAndPath("test", "singer"),
+                0xFFFFFF, true, false, MoodType.REAL, 200, false);
+        SRERole otherRole = new NormalRole(ResourceLocation.fromNamespaceAndPath("test", "killer"),
+                0xFF0000, false, true, MoodType.FAKE, 200, true);
+
+        // openForPlayer(mc, player) passes initialRole = ownRole AND preferCurrentMode = true
+        assertFalse(AppleRoleArchiveScreen.isTargetingOtherExplicitEntry(ownRole, false, ownRole),
+                "Opening player's own role via U-key must NOT be treated as an external target");
+        assertTrue(AppleRoleArchiveScreen.isTargetingOtherExplicitEntry(otherRole, false, ownRole),
+                "Opening another player's role must be treated as targeting an external entry");
+        assertTrue(AppleRoleArchiveScreen.isTargetingOtherExplicitEntry(null, true, ownRole),
+                "Opening an explicit modifier target must stay in ALL mode");
+
+        assertEquals(RoleArchiveCatalog.FilterMode.CURRENT,
+                AppleRoleArchiveScreen.resolveInitialFilterMode(true, true, false,
+                        AppleRoleArchiveScreen.isTargetingOtherExplicitEntry(ownRole, false, ownRole)),
+                "Opening own dossier via U-key in an active match must default to CURRENT mode");
+        assertEquals(RoleArchiveCatalog.FilterMode.ALL,
+                AppleRoleArchiveScreen.resolveInitialFilterMode(true, true, true, false),
+                "Inspecting another player's role while spectating should stay in ALL mode");
+        assertEquals(RoleArchiveCatalog.FilterMode.ALL,
+                AppleRoleArchiveScreen.resolveInitialFilterMode(true, true, false,
+                        AppleRoleArchiveScreen.isTargetingOtherExplicitEntry(otherRole, false, ownRole)),
+                "Jumping to another player's role should stay in ALL mode");
+        assertEquals(RoleArchiveCatalog.FilterMode.ALL,
+                AppleRoleArchiveScreen.resolveInitialFilterMode(false, true, false, false),
+                "Outside an active match should default to ALL mode");
+        assertEquals(RoleArchiveCatalog.FilterMode.ALL,
+                AppleRoleArchiveScreen.resolveInitialFilterMode(true, false, false, false),
+                "Explicit preferCurrentMode=false should default to ALL mode");
+    }
+
+    @Test
+    void personalLoadoutSnapshotFreezesOnDeathAndPreservesDroppedAndRestingItems() {
+        // Alive participant captures snapshot; spectator, eliminated, resting, creative, or lobby must freeze/skip
+        assertTrue(ClientPersonalLoadoutTracker.shouldSnapshotAlive(true, true, false, false, false, false));
+        assertFalse(ClientPersonalLoadoutTracker.shouldSnapshotAlive(true, true, true, false, false, false));
+        assertFalse(ClientPersonalLoadoutTracker.shouldSnapshotAlive(true, true, false, true, false, false));
+        assertFalse(ClientPersonalLoadoutTracker.shouldSnapshotAlive(true, true, false, false, true, false));
+        assertFalse(ClientPersonalLoadoutTracker.shouldSnapshotAlive(true, true, false, false, false, true));
+        assertFalse(ClientPersonalLoadoutTracker.shouldSnapshotAlive(false, true, false, false, false, false));
+
+        record FakeItem(String key, boolean fromDeath) {}
+        // After death: key stays in inventory, revolver dropped, spyglass dropped
+        List<FakeItem> afterDeath = ClientPersonalLoadoutTracker.mergeLoadoutEntries(
+                List.of("starrailexpress:key|Room 3"),
+                List.of("starrailexpress:key|Room 3", "starrailexpress:revolver|Revolver", "minecraft:spyglass|Spyglass"),
+                s -> s,
+                FakeItem::new);
+        assertEquals(List.of(
+                new FakeItem("starrailexpress:key|Room 3", false),
+                new FakeItem("starrailexpress:revolver|Revolver", true),
+                new FakeItem("minecraft:spyglass|Spyglass", true)
+        ), afterDeath);
+
+        // After entering /rest: live inventory cleared, full pre-death loadout survives from snapshot
+        List<FakeItem> inRestArea = ClientPersonalLoadoutTracker.mergeLoadoutEntries(
+                List.of(),
+                List.of("starrailexpress:knife|Knife", "noellesroles:singer_music_disc|唱片 Pigstep"),
+                s -> s,
+                FakeItem::new);
+        assertEquals(List.of(
+                new FakeItem("starrailexpress:knife|Knife", true),
+                new FakeItem("noellesroles:singer_music_disc|唱片 Pigstep", true)
+        ), inRestArea);
+
+        // Hidden modifier visibility respects death penalty
+        assertFalse(RoleArchiveCatalog.canSeeHiddenSelfModifier(false, false));
+        assertFalse(RoleArchiveCatalog.canSeeHiddenSelfModifier(true, true));
+        assertTrue(RoleArchiveCatalog.canSeeHiddenSelfModifier(true, false));
     }
 }
