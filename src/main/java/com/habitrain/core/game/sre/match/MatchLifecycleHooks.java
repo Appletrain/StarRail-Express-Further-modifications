@@ -69,9 +69,26 @@ public final class MatchLifecycleHooks {
         });
     }
 
+    static final net.minecraft.resources.ResourceLocation DISCONNECT_DEATH_REASON =
+            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("starrailexpress", "disconnected");
+
+    static boolean shouldBlockDisconnectKill(java.util.UUID playerId,
+                                             net.minecraft.resources.ResourceLocation reason,
+                                             boolean recordedEliminatedInRunningMatch) {
+        return playerId != null
+                && recordedEliminatedInRunningMatch
+                && DISCONNECT_DEATH_REASON.equals(reason);
+    }
+
     private static Kill guardWeapons(Kill attempt) {
+        if (attempt == null) return null;
         var victim = attempt.victim();
         var reason = attempt.reason();
+        if (victim instanceof ServerPlayer serverVictim
+                && shouldBlockDisconnectKill(serverVictim.getUUID(), reason,
+                        EliminatedRestAreaService.isRecordedEliminatedInRunningMatch(serverVictim))) {
+            return null;
+        }
         if (attempt.forced() || reason == null) return attempt;
         if (WrathComponent.isMeleeImmune(victim) && SinDeathReasons.isMeleeWeapon(reason)) return null;
         if (PrideComponent.isPrideWeaponImmune(victim) && !SinDeathReasons.isForcePath(reason)

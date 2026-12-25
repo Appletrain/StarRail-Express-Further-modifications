@@ -2,18 +2,24 @@ package com.habitrain.core.internal;
 
 import com.habitrain.core.game.sre.match.ServerMatchContext;
 import com.habitrain.core.game.sre.match.SingleMatchGate;
+import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.resources.ResourceLocation;
 
 /** Serialize server-owned cleanup with ticks, preserving Fabric listener registration order. */
 public final class ServerDisconnect {
     private ServerDisconnect() {}
 
     public static void connection(ServerPlayConnectionEvents.Disconnect callback) {
-        register(false, callback);
+        register(Event.DEFAULT_PHASE, false, callback);
     }
 
     public static void round(ServerPlayConnectionEvents.Disconnect callback) {
-        register(true, callback);
+        register(Event.DEFAULT_PHASE, true, callback);
+    }
+
+    public static void round(ResourceLocation phase, ServerPlayConnectionEvents.Disconnect callback) {
+        register(phase == null ? Event.DEFAULT_PHASE : phase, true, callback);
     }
 
     static boolean owns(SingleMatchGate gate, SingleMatchGate.Snapshot before, boolean inRound) {
@@ -23,8 +29,8 @@ public final class ServerDisconnect {
         return !inRound || before == current || gate.isCurrent(before);
     }
 
-    private static void register(boolean inRound, ServerPlayConnectionEvents.Disconnect callback) {
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+    private static void register(ResourceLocation phase, boolean inRound, ServerPlayConnectionEvents.Disconnect callback) {
+        ServerPlayConnectionEvents.DISCONNECT.register(phase, (handler, server) -> {
             var player = handler.player;
             if (player == null) return;
             var level = player.serverLevel();

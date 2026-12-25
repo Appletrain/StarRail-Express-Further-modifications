@@ -191,4 +191,86 @@ class EliminatedRestAreaServiceTest {
         assertNull(EliminatedRestAreaService.lookupOriginalMatchStopped(PLAYER, key -> null));
         assertEquals(Boolean.TRUE, EliminatedRestAreaService.lookupOriginalMatchStopped(PLAYER, key -> true));
     }
+
+    @Test
+    void recordedEliminatedGuardSurvivesRestDisconnectUntilRevivalOrRoundEnd() {
+        assertFalse(EliminatedRestAreaService.isRecordedEliminatedInMatch(PLAYER, true));
+        EliminatedRestAreaService.seedRestingEliminated(PLAYER, Level.OVERWORLD);
+        EliminatedRestAreaService.handleDisconnect(PLAYER);
+
+        assertFalse(EliminatedRestAreaService.hasRestOccupancy(PLAYER));
+        assertTrue(EliminatedRestAreaService.isRecordedEliminatedInMatch(PLAYER, true),
+                "eliminated player must stay guarded against duplicate DISCONNECT kill after rest occupancy drops");
+        assertFalse(EliminatedRestAreaService.isRecordedEliminatedInMatch(PLAYER, false));
+
+        EliminatedRestAreaService.clearRoundStateForDimension(Level.OVERWORLD);
+        assertFalse(EliminatedRestAreaService.isRecordedEliminatedInMatch(PLAYER, true));
+
+        EliminatedRestAreaService.seedRestingEliminated(PLAYER, Level.OVERWORLD);
+        assertTrue(EliminatedRestAreaService.beginUpstreamRevival(PLAYER));
+        assertTrue(EliminatedRestAreaService.completeUpstreamRevival(PLAYER));
+        assertFalse(EliminatedRestAreaService.isRecordedEliminatedInMatch(PLAYER, true),
+                "revived player must no longer be treated as eliminated");
+    }
+
+    @Test
+    void disconnectCleanupPhaseRunsAfterDefaultPhaseRegardlessOfRegistrationOrder() {
+        var event = net.fabricmc.fabric.api.event.EventFactory.createArrayBacked(
+                Runnable.class, listeners -> () -> {
+                    for (Runnable listener : listeners) listener.run();
+                });
+        java.util.List<String> order = new java.util.ArrayList<>();
+        // Register rest cleanup BEFORE default-phase listener (simulating habitrain_core loading before SRE).
+        event.addPhaseOrdering(
+                net.fabricmc.fabric.api.event.Event.DEFAULT_PHASE,
+                EliminatedRestAreaService.DISCONNECT_CLEANUP_PHASE);
+        event.register(EliminatedRestAreaService.DISCONNECT_CLEANUP_PHASE, () -> order.add("rest_cleanup"));
+        event.register(() -> order.add("default_disconnect"));
+
+        event.invoker().run();
+
+        assertEquals(java.util.List.of("default_disconnect", "rest_cleanup"), order);
+    }
+
+    @Test
+    void initOrdersRestDisconnectCleanupAfterDefaultPhaseAndRestoresSpectatorBeforeDrop() throws Exception {
+        var owner = new org.objectweb.asm.tree.ClassNode();
+        try (var stream = EliminatedRestAreaService.class.getResourceAsStream("EliminatedRestAreaService.class")) {
+            assertTrue(stream != null);
+            new org.objectweb.asm.ClassReader(stream).accept(owner,
+                    org.objectweb.asm.ClassReader.SKIP_DEBUG | org.objectweb.asm.ClassReader.SKIP_FRAMES);
+        }
+        var initMethod = owner.methods.stream().filter(m -> m.name.equals("init")).findFirst().orElseThrow();
+        java.util.List<String> initCalls = new java.util.ArrayList<>();
+        for (var insn : initMethod.instructions) {
+            if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call) {
+                initCalls.add(call.owner.substring(call.owner.lastIndexOf('/') + 1) + "." + call.name + call.desc);
+            }
+        }
+        int phaseOrderIdx = initCalls.indexOf(
+                "Event.addPhaseOrdering(Lnet/minecraft/resources/ResourceLocation;Lnet/minecraft/resources/ResourceLocation;)V");
+        int roundRegIdx = initCalls.indexOf(
+                "ServerDisconnect.round(Lnet/minecraft/resources/ResourceLocation;Lnet/fabricmc/fabric/api/networking/v1/ServerPlayConnectionEvents$Disconnect;)V");
+        assertTrue(phaseOrderIdx >= 0, "init() must declare DISCONNECT phase ordering: " + initCalls);
+        assertTrue(roundRegIdx > phaseOrderIdx,
+                "init() must register rest disconnect callback using the phase-aware ServerDisconnect.round overload: " + initCalls);
+
+        java.util.List<String> disconnectLambdaCalls = new java.util.ArrayList<>();
+        for (var method : owner.methods) {
+            if (!method.name.startsWith("lambda$init$")) continue;
+            java.util.List<String> calls = new java.util.ArrayList<>();
+            for (var insn : method.instructions) {
+                if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call) {
+                    calls.add(call.owner.substring(call.owner.lastIndexOf('/') + 1) + "." + call.name);
+                }
+            }
+            if (calls.contains("EliminatedRestAreaService.handleDisconnect")) {
+                disconnectLambdaCalls.addAll(calls);
+            }
+        }
+        int restoreIdx = disconnectLambdaCalls.indexOf("EliminatedRestAreaService.restoreSpectatorModeOnDisconnect");
+        int dropIdx = disconnectLambdaCalls.indexOf("EliminatedRestAreaService.handleDisconnect");
+        assertTrue(restoreIdx >= 0 && dropIdx > restoreIdx,
+                "Disconnect cleanup must restore SPECTATOR mode before dropping rest occupancy: " + disconnectLambdaCalls);
+    }
 }

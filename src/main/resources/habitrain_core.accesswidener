@@ -46,3 +46,6 @@ mutable field net/minecraft/client/particle/ParticleEngine trackedParticleCounts
 accessible field net/minecraft/client/gui/screens/LoadingOverlay reload Lnet/minecraft/server/packs/resources/ReloadInstance;
 accessible field net/minecraft/client/gui/screens/LoadingOverlay onFinish Ljava/util/function/Consumer;
 accessible field net/minecraft/client/gui/screens/LoadingOverlay fadeIn Z
+
+# Restore server-side SPECTATOR mode on rest-area disconnect without broadcasting packets for an offline player.
+accessible method net/minecraft/server/level/ServerPlayerGameMode setGameModeForPlayer (Lnet/minecraft/world/level/GameType;Lnet/minecraft/world/level/GameType;)V

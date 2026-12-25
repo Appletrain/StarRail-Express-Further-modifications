@@ -15,6 +15,7 @@ import io.wifi.starrailexpress.event.OnGameStarted;
 import io.wifi.starrailexpress.event.OnPlayerDeath;
 import io.wifi.starrailexpress.game.GameUtils;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -84,6 +85,13 @@ public final class EliminatedRestAreaService {
     private static final int REST_SKILL_SEAL_TICKS = 60;
     private static final int REST_SKILL_SEAL_REFRESH_TICKS = 20;
     private static final String REST_SKILL_SEAL_OWNER = "habitrain_core:rest_area";
+    /**
+     * Explicit post-default DISCONNECT phase so upstream {@code PlayerConnectionHooks}
+     * (and other default-phase listeners) always observe {@code IS_RESTING == true}
+     * before rest occupancy is dropped, regardless of Fabric entrypoint order.
+     */
+    static final ResourceLocation DISCONNECT_CLEANUP_PHASE =
+            ResourceLocation.fromNamespaceAndPath(HabiTrainCore.MOD_ID, "rest_area_disconnect_cleanup");
     /** 往返等待房间的玩家命令；客户端右上角提示里显示的就是它。 */
     public static final String REST_COMMAND = "rest";
     private static boolean initialized;
@@ -116,7 +124,8 @@ public final class EliminatedRestAreaService {
         OnGameStarted.EVENT.register(EliminatedRestAreaService::clearRoundStateForLevel);
         OnGameEnd.EVENT.register((level, gameWorld) -> clearRoundStateForLevel(level));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> clearRoundState());
-        com.habitrain.core.internal.ServerDisconnect.round((handler, server) -> {
+        ServerPlayConnectionEvents.DISCONNECT.addPhaseOrdering(Event.DEFAULT_PHASE, DISCONNECT_CLEANUP_PHASE);
+        com.habitrain.core.internal.ServerDisconnect.round(DISCONNECT_CLEANUP_PHASE, (handler, server) -> {
             ServerPlayer player = handler.getPlayer();
             if (player != null) {
                 boolean wasResting = isResting(player);
@@ -125,6 +134,7 @@ public final class EliminatedRestAreaService {
                         player.removeEffect(ModEffects.SKILL_BANED);
                     }
                     clearPlayerInventoryAndEffects(player);
+                    restoreSpectatorModeOnDisconnect(player);
                 }
                 handleDisconnect(player.getUUID());
                 if (wasResting) {
@@ -712,6 +722,50 @@ public final class EliminatedRestAreaService {
         }
         return isResting(player)
                 || (GameUtils.isPlayerEliminated(player) && !GameUtils.isPlayerAliveAndSurvival(player));
+    }
+
+    /**
+     * True when {@code player} is still recorded in {@link #ELIMINATED_PLAYERS} for a running
+     * match (not yet cleared by revival or round end). Used as a defense-in-depth guard against
+     * duplicate {@code DISCONNECT} force-kills even after rest occupancy is cleared.
+     */
+    public static boolean isRecordedEliminatedInRunningMatch(ServerPlayer player) {
+        if (player == null || !ELIMINATED_PLAYERS.contains(player.getUUID())) {
+            return false;
+        }
+        ServerLevel level = resolveMatchLevel(player);
+        SREGameWorldComponent gameWorld = level == null ? null : SREGameWorldComponent.KEY.get(level);
+        boolean matchRunning = gameWorld != null && gameWorld.isRunning()
+                && gameWorld.getGameStatus() != SREGameWorldComponent.GameStatus.INACTIVE;
+        return isRecordedEliminatedInMatch(player.getUUID(), matchRunning);
+    }
+
+    static boolean isRecordedEliminatedInMatch(UUID playerId, boolean matchRunning) {
+        return playerId != null && matchRunning && ELIMINATED_PLAYERS.contains(playerId);
+    }
+
+    private static void restoreSpectatorModeOnDisconnect(ServerPlayer player) {
+        if (player == null || player.gameMode == null || !ELIMINATED_PLAYERS.contains(player.getUUID())) {
+            return;
+        }
+        ServerLevel matchLevel = getRestingMatchLevel(player);
+        SREGameWorldComponent matchWorld = matchLevel == null ? null : SREGameWorldComponent.KEY.get(matchLevel);
+        if (matchWorld == null || !matchWorld.isRunning()) {
+            return;
+        }
+        if (player.gameMode.getGameModeForPlayer() != GameType.SPECTATOR) {
+            try {
+                // Only update server-side game mode state; avoid ServerPlayer#setGameMode and
+                // changeGameModeForPlayer here because the player is disconnecting and must not
+                // broadcast UPDATE_GAME_MODE or send packets for an offline connection.
+                player.gameMode.setGameModeForPlayer(
+                        GameType.SPECTATOR, player.gameMode.getPreviousGameModeForPlayer());
+            } catch (Throwable t) {
+                com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(t);
+                HabiTrainCore.LOGGER.debug("[EliminatedRest] restoreSpectatorModeOnDisconnect failed for {}",
+                        player.getUUID(), t);
+            }
+        }
     }
 
     private static boolean isRefugeeMoment(ServerLevel matchLevel) {
