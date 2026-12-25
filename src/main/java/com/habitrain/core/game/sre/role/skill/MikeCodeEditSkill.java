@@ -26,7 +26,6 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.item.ItemStack;
-import org.agmas.noellesroles.init.RoleInitialItems;
 import org.agmas.noellesroles.utils.RoleUtils;
 
 import java.util.ArrayList;
@@ -148,12 +147,8 @@ public final class MikeCodeEditSkill {
             }
         }
 
-        // RoleChangeApi 已触发一次 ModdedRoleAssigned（组件 init）；此处补充按目标角色发初始物（不再清包以免抹掉 onAssigned 发放物）。
-        try {
-            RoleInitialItems.addInitialItemsForRole(target, next);
-        } catch (Throwable t) {
-            HabiTrainCore.LOGGER.warn("[Mike] addInitialItems failed for {}", target.getName().getString(), t);
-        }
+        // RoleChangeApi.transform() 已通过 ModdedRoleAssigned -> RoleAssignmentService.assign() 发放目标角色的初始物品，
+        // 此处不得再次调用 RoleInitialItems.addInitialItemsForRole，否则会导致初始道具双重发放。
 
         try {
             RoleUtils.sendWelcomeAnnouncement(target);
