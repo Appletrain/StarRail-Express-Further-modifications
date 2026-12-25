@@ -186,6 +186,9 @@ public class NetworkReceiverRegistrar {
         ClientPlayNetworking.registerGlobalReceiver(MenuGatePayload.TYPE, (payload, context) -> {
             executeIfConnected(context, () -> MenuAccessGuard.update(payload));
         });
+        ClientPlayNetworking.registerGlobalReceiver(com.habitrain.core.network.MenuGateAdminPackets.Snapshot.TYPE,
+                (snapshot, context) -> executeIfConnected(context, () ->
+                        com.habitrain.core.client.cache.ClientMenuGateAdminSession.acceptSnapshot(snapshot)));
 
         // =========================================================
         // 14) 通用选项投票（模式/地图等） S2C 接收器

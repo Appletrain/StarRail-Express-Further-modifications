@@ -98,6 +98,37 @@ class ConfigUpdateAccessPolicyTest {
     }
 
     @Test
+    void independentMapGateAllowsMapGroupWithoutGrantingFullModMenu() {
+        // OP2 in map allowlist only (full gate enabled & not in full allowlist):
+        // BACKPACK_MAP_VOTE and preview upload allowed, FULL_MOD_MENU and ADMIN_SCENE_TOOL denied.
+        assertTrue(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.BACKPACK_MAP_VOTE, true, true, true, false, true, true));
+        assertFalse(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.FULL_MOD_MENU, true, true, true, false, true, true));
+        assertFalse(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.ADMIN_SCENE_TOOL, true, true, true, false, true, true));
+        assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.ALLOWED,
+                ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
+                        true, true, true, false, true, true, "map_a", java.util.Set.of("map_a")));
+
+        // Map gate disabled while full gate remains enabled: all OP2 can edit backpack map settings.
+        assertTrue(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.BACKPACK_MAP_VOTE, true, true, true, false, false, false));
+        assertFalse(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.FULL_MOD_MENU, true, true, true, false, false, false));
+        assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.ALLOWED,
+                ConfigUpdateAccessPolicy.mapPreviewUploadAccess(
+                        true, true, true, false, false, false, "map_a", java.util.Set.of("map_a")));
+
+        // Full menu allowlist inherits map access even when map allowlist does not list the player.
+        assertTrue(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.BACKPACK_MAP_VOTE, true, true, true, true, true, false));
+        // Non-OP is still rejected even if in map allowlist.
+        assertFalse(ConfigUpdateAccessPolicy.isAllowed(
+                ConfigUpdateScope.BACKPACK_MAP_VOTE, false, true, true, false, true, true));
+    }
+
+    @Test
     void mapPreviewUploadRejectsUnknownOrBlankTarget() {
         assertEquals(ConfigUpdateAccessPolicy.MapPreviewUploadAccess.MAP_NOT_CONFIGURED,
                 ConfigUpdateAccessPolicy.mapPreviewUploadAccess(

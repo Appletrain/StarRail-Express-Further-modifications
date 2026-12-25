@@ -152,4 +152,112 @@ class MenuGateServiceTest {
         assertEquals(STEVE.toString(), MenuGateService.getAllowed().get(0).getUuid());
         assertTrue(Files.isRegularFile(file), "从 .bak 恢复后应重写有效主档");
     }
+
+    @Test
+    void mapGateToggleAllowlistAndFullMenuInheritance() {
+        UUID alex = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID bob = UUID.fromString("00000000-0000-0000-0000-000000000003");
+
+        assertTrue(MenuGateService.isMapGateEnabled());
+        assertTrue(MenuGateService.add("Steve", STEVE.toString()));
+        assertTrue(MenuGateService.addMapAllowed("Alex", alex.toString()));
+
+        // Steve is in full allowlist -> inherits map access without being in mapAllowed directly
+        assertTrue(MenuGateService.isAllowed(STEVE, "Steve"));
+        assertFalse(MenuGateService.isInMapAllowed(STEVE, "Steve"));
+        assertTrue(MenuGateService.isMapAllowed(STEVE, "Steve"));
+
+        // Alex is only in mapAllowed -> map access granted, full menu access denied
+        assertFalse(MenuGateService.isAllowed(alex, "Alex"));
+        assertTrue(MenuGateService.isInMapAllowed(alex, "Alex"));
+        assertTrue(MenuGateService.isMapAllowed(alex, "Alex"));
+
+        // Bob is in neither
+        assertFalse(MenuGateService.isMapAllowed(bob, "Bob"));
+        assertTrue(MenuGateService.isMapBlockedOnDedicated(true, true, false));
+        assertFalse(MenuGateService.isMapBlockedOnDedicated(true, true, true));
+        assertFalse(MenuGateService.isMapBlockedOnDedicated(true, false, false));
+        assertFalse(MenuGateService.isMapBlockedOnDedicated(false, true, false));
+
+        // Remove from mapAllowed works and persists
+        assertTrue(MenuGateService.removeMapAllowed("Alex"));
+        assertFalse(MenuGateService.isMapAllowed(alex, "Alex"));
+        assertTrue(MenuGateService.setMapGateEnabled(false));
+        assertFalse(MenuGateService.isMapGateEnabled());
+    }
+
+    @Test
+    void legacyJsonWithoutMapGateFieldsLoadsWithSafeDefaults() throws Exception {
+        Files.writeString(file,
+                "{\"enabled\":true,\"allowed\":[{\"name\":\"Steve\",\"uuid\":\"" + STEVE + "\"}]}",
+                StandardCharsets.UTF_8);
+        MenuGateService.load();
+
+        assertTrue(MenuGateService.isEnabled());
+        assertTrue(MenuGateService.isMapGateEnabled(), "旧档缺失 mapGateEnabled 时默认开启地图门控");
+        assertEquals(1, MenuGateService.getAllowed().size());
+        assertTrue(MenuGateService.getMapAllowed().isEmpty());
+        assertTrue(MenuGateService.isMapAllowed(STEVE, "Steve"));
+    }
+
+    @Test
+    void malformedMapGateFieldsAreRejectedWithoutWipingGoodState() throws Exception {
+        UUID alex = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        assertTrue(MenuGateService.addMapAllowed("Alex", alex.toString()));
+        Files.deleteIfExists(AtomicJsonFiles.bakPath(file));
+
+        Files.writeString(file,
+                "{\"enabled\":true,\"allowed\":[],\"mapGateEnabled\":\"false\",\"mapAllowed\":[]}",
+                StandardCharsets.UTF_8);
+        MenuGateService.load();
+        assertTrue(MenuGateService.isMapGateEnabled());
+        assertEquals(1, MenuGateService.getMapAllowed().size());
+
+        Files.writeString(file,
+                "{\"enabled\":true,\"allowed\":[],\"mapGateEnabled\":true,\"mapAllowed\":[{\"name\":\"Bad\",\"uuid\":\"nope\"}]}",
+                StandardCharsets.UTF_8);
+        MenuGateService.load();
+        assertEquals(1, MenuGateService.getMapAllowed().size());
+        assertEquals(alex.toString(), MenuGateService.getMapAllowed().get(0).getUuid());
+    }
+
+    @Test
+    void enableWithOperatorPreventsSelfLockoutAndRollsBackOnIoError() throws Exception {
+        assertTrue(MenuGateService.setEnabled(false));
+        assertFalse(MenuGateService.isAllowed(STEVE, "Steve"));
+
+        assertTrue(MenuGateService.enableWithOperator("Steve", STEVE.toString()));
+        assertTrue(MenuGateService.isEnabled());
+        assertTrue(MenuGateService.isAllowed(STEVE, "Steve"));
+
+        // Failure rollback when save fails
+        assertTrue(MenuGateService.setEnabled(false));
+        UUID alex = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        Files.deleteIfExists(AtomicJsonFiles.bakPath(file));
+        Files.createDirectory(AtomicJsonFiles.bakPath(file));
+        assertFalse(MenuGateService.enableWithOperator("Alex", alex.toString()));
+        assertFalse(MenuGateService.isEnabled());
+        assertFalse(MenuGateService.isAllowed(alex, "Alex"));
+    }
+
+    @Test
+    void permissionManagementRequiresOp3AndFullGateOrSingleplayerOwner() {
+        // Singleplayer owner always allowed
+        assertTrue(MenuGateService.canManagePermissions(false, true, false, true, false));
+        // Non-OP3 denied on dedicated and LAN
+        assertFalse(MenuGateService.canManagePermissions(false, false, true, true, true));
+        assertFalse(MenuGateService.canManagePermissions(false, false, true, false, false));
+        assertFalse(MenuGateService.canManagePermissions(false, false, false, true, true));
+        // OP3 on dedicated requires full menu gate (or gate off)
+        assertFalse(MenuGateService.canManagePermissions(true, false, true, true, false));
+        assertTrue(MenuGateService.canManagePermissions(true, false, true, true, true));
+        assertTrue(MenuGateService.canManagePermissions(true, false, true, false, false));
+        // OP3 on LAN non-dedicated allowed
+        assertTrue(MenuGateService.canManagePermissions(true, false, false, true, false));
+
+        // Self-target check for self-lockout guard
+        assertTrue(MenuGateAdminService.isSelfTarget(STEVE, "Steve", STEVE.toString()));
+        assertTrue(MenuGateAdminService.isSelfTarget(STEVE, "Steve", "steve"));
+        assertFalse(MenuGateAdminService.isSelfTarget(STEVE, "Steve", "Alex"));
+    }
 }

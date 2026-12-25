@@ -33,21 +33,30 @@ public class MenuGatePayload implements CustomPacketPayload {
     private final boolean enabled;
     private final boolean youAreAllowed;
     private final boolean dedicatedServer;
+    private final boolean mapGateEnabled;
+    private final boolean youAreMapAllowed;
 
-    public MenuGatePayload(boolean enabled, boolean youAreAllowed, boolean dedicatedServer) {
+    public MenuGatePayload(boolean enabled, boolean youAreAllowed, boolean dedicatedServer,
+                           boolean mapGateEnabled, boolean youAreMapAllowed) {
         this.enabled = enabled;
         this.youAreAllowed = youAreAllowed;
         this.dedicatedServer = dedicatedServer;
+        this.mapGateEnabled = mapGateEnabled;
+        this.youAreMapAllowed = youAreMapAllowed;
+    }
+
+    public MenuGatePayload(boolean enabled, boolean youAreAllowed, boolean dedicatedServer) {
+        this(enabled, youAreAllowed, dedicatedServer, enabled, youAreAllowed);
     }
 
     /**
-     * @deprecated 改用 {@link #MenuGatePayload(boolean, boolean, boolean)}；
+     * @deprecated 改用 {@link #MenuGatePayload(boolean, boolean, boolean, boolean, boolean)}；
      *     本重载把 {@code dedicatedServer} 记为 {@code false}（即「不拦截」），
      *     不会误锁局域网客人的菜单页面。
      */
     @Deprecated(forRemoval = true, since = "2.0.11")
     public MenuGatePayload(boolean enabled, boolean youAreAllowed) {
-        this(enabled, youAreAllowed, false);
+        this(enabled, youAreAllowed, false, enabled, youAreAllowed);
     }
 
     public boolean isEnabled() { return enabled; }
@@ -57,10 +66,25 @@ public class MenuGatePayload implements CustomPacketPayload {
     /** 服务端自报的 {@code MinecraftServer#isDedicatedServer()}。 */
     public boolean isDedicatedServer() { return dedicatedServer; }
 
+    /** 背包地图设置独立门控是否启用。 */
+    public boolean isMapGateEnabled() { return mapGateEnabled; }
+
+    /** 当前接收者是否拥有地图设置白名单权限（完整白名单或独立地图白名单）。 */
+    public boolean youAreMapAllowed() { return youAreMapAllowed; }
+
     public static final StreamCodec<ByteBuf, MenuGatePayload> CODEC = new StreamCodec<>() {
         @Override
         public MenuGatePayload decode(ByteBuf buf) {
-            return new MenuGatePayload(buf.readBoolean(), buf.readBoolean(), buf.readBoolean());
+            boolean enabled = buf.readBoolean();
+            boolean youAreAllowed = buf.readBoolean();
+            boolean dedicated = buf.readBoolean();
+            boolean mapGateEnabled = enabled;
+            boolean youAreMapAllowed = youAreAllowed;
+            if (buf.readableBytes() >= 2) {
+                mapGateEnabled = buf.readBoolean();
+                youAreMapAllowed = buf.readBoolean();
+            }
+            return new MenuGatePayload(enabled, youAreAllowed, dedicated, mapGateEnabled, youAreMapAllowed);
         }
 
         @Override
@@ -68,6 +92,8 @@ public class MenuGatePayload implements CustomPacketPayload {
             buf.writeBoolean(payload.enabled);
             buf.writeBoolean(payload.youAreAllowed);
             buf.writeBoolean(payload.dedicatedServer);
+            buf.writeBoolean(payload.mapGateEnabled);
+            buf.writeBoolean(payload.youAreMapAllowed);
         }
     };
 
@@ -86,10 +112,15 @@ public class MenuGatePayload implements CustomPacketPayload {
 
     public static void broadcastToAll(MinecraftServer server) {
         boolean enabled = MenuGateService.isEnabled();
+        boolean mapGateEnabled = MenuGateService.isMapGateEnabled();
         boolean dedicated = server != null && server.isDedicatedServer();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            ServerPlayNetworking.send(player,
-                    new MenuGatePayload(enabled, MenuGateService.isAllowed(player), dedicated));
+            ServerPlayNetworking.send(player, new MenuGatePayload(
+                    enabled,
+                    MenuGateService.isAllowed(player),
+                    dedicated,
+                    mapGateEnabled,
+                    MenuGateService.isMapAllowed(player)));
         }
     }
 
@@ -97,6 +128,8 @@ public class MenuGatePayload implements CustomPacketPayload {
         return new MenuGatePayload(
                 MenuGateService.isEnabled(),
                 MenuGateService.isAllowed(player),
-                server != null && server.isDedicatedServer());
+                server != null && server.isDedicatedServer(),
+                MenuGateService.isMapGateEnabled(),
+                MenuGateService.isMapAllowed(player));
     }
 }

@@ -27,6 +27,8 @@ public final class MenuAccessGuard {
     private static volatile boolean enabled = false;
     private static volatile boolean youAreAllowed = false;
     private static volatile boolean serverDedicated = false;
+    private static volatile boolean mapGateEnabled = false;
+    private static volatile boolean youAreMapAllowed = false;
 
     private MenuAccessGuard() {}
 
@@ -38,6 +40,8 @@ public final class MenuAccessGuard {
         enabled = payload.isEnabled();
         youAreAllowed = payload.youAreAllowed();
         serverDedicated = payload.isDedicatedServer();
+        mapGateEnabled = payload.isMapGateEnabled();
+        youAreMapAllowed = payload.youAreMapAllowed();
     }
 
     /** 换服/断线时清除上一台服务器下发的门控状态。 */
@@ -45,6 +49,8 @@ public final class MenuAccessGuard {
         enabled = false;
         youAreAllowed = false;
         serverDedicated = false;
+        mapGateEnabled = false;
+        youAreMapAllowed = false;
     }
 
     /**
@@ -56,11 +62,34 @@ public final class MenuAccessGuard {
         return serverDedicated;
     }
 
-    /** 当前玩家是否允许打开并编辑受门控的 Mod 菜单页面。 */
+    public static boolean isEnabled() {
+        return enabled;
+    }
+
+    public static boolean isMapGateEnabled() {
+        return mapGateEnabled;
+    }
+
+    public static boolean youAreAllowed() {
+        return youAreAllowed;
+    }
+
+    public static boolean youAreMapAllowed() {
+        return youAreMapAllowed;
+    }
+
+    /** 当前玩家是否允许打开并编辑受门控的完整 Mod 菜单页面。 */
     public static boolean isScreenAllowed() {
         if (!serverDedicated) return true;     // 单机 / 局域网：功能关闭
         if (!enabled) return true;             // 服务端已关闭门控 / 尚未收到首包
         return youAreAllowed;
+    }
+
+    /** 当前玩家是否允许从背包打开并编辑地图设置（投票/抽图/地图配置）。 */
+    public static boolean isMapScreenAllowed() {
+        if (!serverDedicated) return true;     // 单机 / 局域网：功能关闭
+        if (!mapGateEnabled) return true;      // 地图门控关闭 / 尚未收到首包
+        return youAreAllowed || youAreMapAllowed;
     }
 
     /** 仅用于诊断：当前客户端是否处于联机状态。 */

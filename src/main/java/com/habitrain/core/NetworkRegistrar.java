@@ -45,6 +45,7 @@ public final class NetworkRegistrar {
         EliminatedRestPromptPayload.register(); count++;
         RestingPlayersSyncPayload.register(); count++;
         MenuGatePayload.register(); count++;
+        MenuGateAdminPackets.register(); count += 2;
         RepairModeSyncPayload.register(); count++;
         RoleActionC2SPayload.register(); count++;
         RoleActionS2CPayload.register(); count++;

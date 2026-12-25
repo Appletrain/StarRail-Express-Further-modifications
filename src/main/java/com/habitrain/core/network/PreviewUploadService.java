@@ -67,6 +67,8 @@ public final class PreviewUploadService {
                             server.isDedicatedServer(),
                             MenuGateService.isEnabled(),
                             MenuGateService.isAllowed(player),
+                            MenuGateService.isMapGateEnabled(),
+                            MenuGateService.isMapAllowed(player),
                             mapId,
                             manager.getModeMapVoteSettings().maps.keySet())
                             == ConfigUpdateAccessPolicy.MapPreviewUploadAccess.ALLOWED;

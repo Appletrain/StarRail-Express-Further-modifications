@@ -74,6 +74,7 @@ public final class ClientSessionResetPolicy {
             MapResetProgressHud.reset();
             PassengerManifestController.reset();
             com.habitrain.core.client.cache.ClientServerMapConfigSession.clear();
+            com.habitrain.core.client.cache.ClientMenuGateAdminSession.clear();
         }
     }
 }

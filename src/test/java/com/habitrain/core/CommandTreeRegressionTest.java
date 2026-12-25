@@ -40,4 +40,27 @@ class CommandTreeRegressionTest {
         assertNull(dispatcher.getRoot().getChild("instantgroup"),
                 "habitrain_core must not register /instantgroup");
     }
+
+    @Test
+    void mapGateCommandsRegisterBothStandaloneAndUnderMenuGate() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(CommandRegistrar.habiApiRootCommand());
+
+        CommandNode<CommandSourceStack> habiApi = dispatcher.getRoot().getChild("habi_api");
+        assertNotNull(habiApi, "/habi_api must be registered");
+
+        CommandNode<CommandSourceStack> mapGate = habiApi.getChild("mapgate");
+        assertNotNull(mapGate, "/habi_api mapgate must be registered");
+        for (String sub : new String[]{"enable", "disable", "status", "list", "add", "remove"}) {
+            assertNotNull(mapGate.getChild(sub), "/habi_api mapgate " + sub + " must be registered");
+        }
+
+        CommandNode<CommandSourceStack> menuGate = habiApi.getChild("menugate");
+        assertNotNull(menuGate, "/habi_api menugate must be registered");
+        CommandNode<CommandSourceStack> menuGateMap = menuGate.getChild("map");
+        assertNotNull(menuGateMap, "/habi_api menugate map must be registered");
+        for (String sub : new String[]{"enable", "disable", "status", "list", "add", "remove"}) {
+            assertNotNull(menuGateMap.getChild(sub), "/habi_api menugate map " + sub + " must be registered");
+        }
+    }
 }

@@ -50,8 +50,8 @@ import java.util.function.Function;
  *
  * <p>Permission policy:
  * <ul>
- *   <li>Read/list: OP2 (or singleplayer host) — matches the map-rotation console entry.</li>
- *   <li>Write/save: OP3 (or singleplayer host) — aligns with upstream {@code /sre:area_manager map save force}.</li>
+ *   <li>Unified with the backpack map-settings / voting suite: OP2 (or singleplayer host) AND
+ *       dedicated-server map-gate / full-menu-gate authorization when enabled.</li>
  *   <li>During an active match, saves persist atomically to disk and invalidate map caches without
  *       hot-reloading the live {@link AreasWorldComponent}.</li>
  * </ul></p>
@@ -71,6 +71,52 @@ public final class ServerMapConfigService {
         return hasOp3 || singleplayerOwner;
     }
 
+    /**
+     * Unified permission predicate for server map configuration read &amp; write:
+     * singleplayer owner is always permitted; otherwise requires OP2 and (on dedicated servers)
+     * passing either the full Mod Menu gate or the backpack map-settings gate.
+     */
+    public static boolean canAccessMapConfig(
+            boolean hasOp2,
+            boolean singleplayerOwner,
+            boolean dedicatedServer,
+            boolean menuGateEnabled,
+            boolean menuGateAllowed,
+            boolean mapGateEnabled,
+            boolean mapGateAllowed) {
+        if (singleplayerOwner) {
+            return true;
+        }
+        if (!hasOp2) {
+            return false;
+        }
+        if (!dedicatedServer) {
+            return true;
+        }
+        boolean fullMenuOk = !menuGateEnabled || menuGateAllowed;
+        boolean mapGateOk = !mapGateEnabled || menuGateAllowed || mapGateAllowed;
+        return fullMenuOk || mapGateOk;
+    }
+
+    private static boolean canPlayerAccess(MinecraftServer server, ServerPlayer player) {
+        boolean owner = isSingleplayerOwner(server, player);
+        return canAccessMapConfig(
+                player.hasPermissions(2),
+                owner,
+                server != null && server.isDedicatedServer(),
+                com.habitrain.core.config.MenuGateService.isEnabled(),
+                com.habitrain.core.config.MenuGateService.isAllowed(player),
+                com.habitrain.core.config.MenuGateService.isMapGateEnabled(),
+                com.habitrain.core.config.MenuGateService.isMapAllowed(player));
+    }
+
+    private static String deniedReason(ServerPlayer player) {
+        if (!player.hasPermissions(2)) {
+            return "访问和修改服务器地图配置需要 OP2 权限";
+        }
+        return "访问和修改服务器地图配置需要地图设置权限（请在权限设置页或使用 /habi_api mapgate 授权）";
+    }
+
     private static boolean isSingleplayerOwner(MinecraftServer server, ServerPlayer player) {
         return server != null && player != null && !server.isDedicatedServer()
                 && server.isSingleplayerOwner(player.getGameProfile());
@@ -78,53 +124,48 @@ public final class ServerMapConfigService {
 
     public static ListSnapshot handleList(MinecraftServer server, ServerPlayer player, ListRequest request) {
         UUID reqId = request.requestId();
-        boolean owner = isSingleplayerOwner(server, player);
-        boolean readable = canRead(player.hasPermissions(2), owner);
-        boolean writable = canWrite(player.hasPermissions(3), owner);
-        if (!readable) {
+        boolean permitted = canPlayerAccess(server, player);
+        if (!permitted) {
             return new ListSnapshot(reqId, Status.DENIED, List.of(), "", false, false,
-                    "查看服务器地图配置需要 OP2 权限");
+                    deniedReason(player));
         }
         ServerLevel level = resolveTargetLevel(server, player);
         if (level == null) {
-            return new ListSnapshot(reqId, Status.FAILED, List.of(), "", false, writable,
+            return new ListSnapshot(reqId, Status.FAILED, List.of(), "", false, true,
                     "当前服务器世界未就绪");
         }
         Path worldRoot = server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
         String currentMapId = resolveCurrentMapId(level);
         boolean matchRunning = isMatchRunning(level);
         List<MapSummary> maps = listMapsOnDisk(worldRoot, currentMapId, mapId -> resolveDisplayName(level, mapId));
-        return new ListSnapshot(reqId, Status.OK, maps, currentMapId, matchRunning, writable, "");
+        return new ListSnapshot(reqId, Status.OK, maps, currentMapId, matchRunning, true, "");
     }
 
     public static ReadSnapshot handleRead(MinecraftServer server, ServerPlayer player, ReadRequest request) {
         UUID reqId = request.requestId();
-        boolean owner = isSingleplayerOwner(server, player);
-        boolean readable = canRead(player.hasPermissions(2), owner);
-        boolean writable = canWrite(player.hasPermissions(3), owner);
-        if (!readable) {
+        boolean permitted = canPlayerAccess(server, player);
+        if (!permitted) {
             return new ReadSnapshot(reqId, Status.DENIED, safeTrim(request.mapId()), "", "",
-                    false, false, false, "查看服务器地图配置需要 OP2 权限");
+                    false, false, false, deniedReason(player));
         }
         ServerLevel level = resolveTargetLevel(server, player);
         if (level == null) {
             return new ReadSnapshot(reqId, Status.FAILED, safeTrim(request.mapId()), "", "",
-                    false, false, writable, "当前服务器世界未就绪");
+                    false, false, true, "当前服务器世界未就绪");
         }
         Path worldRoot = server.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
         String currentMapId = resolveCurrentMapId(level);
         boolean matchRunning = isMatchRunning(level);
-        return readMapFromDisk(worldRoot, request.mapId(), currentMapId, matchRunning, writable, reqId);
+        return readMapFromDisk(worldRoot, request.mapId(), currentMapId, matchRunning, true, reqId);
     }
 
     public static SaveResult handleSave(MinecraftServer server, ServerPlayer player, SaveRequest request) {
         UUID reqId = request.requestId();
-        boolean owner = isSingleplayerOwner(server, player);
-        boolean writable = canWrite(player.hasPermissions(3), owner);
+        boolean permitted = canPlayerAccess(server, player);
         ServerLevel level = resolveTargetLevel(server, player);
-        if (!writable) {
+        if (!permitted) {
             return new SaveResult(reqId, Status.DENIED, safeTrim(request.mapId()), "",
-                    false, level != null && isMatchRunning(level), "修改服务器地图配置需要 OP3 权限");
+                    false, level != null && isMatchRunning(level), deniedReason(player));
         }
         if (level == null) {
             return new SaveResult(reqId, Status.FAILED, safeTrim(request.mapId()), "",
@@ -234,7 +275,7 @@ public final class ServerMapConfigService {
                                     UUID requestId, Runnable onWrittenMarkEdited, BooleanSupplier onHotReload) {
         if (!allowWrite) {
             return new SaveResult(requestId, Status.DENIED, safeTrim(rawMapId), "",
-                    false, matchRunning, "修改服务器地图配置需要 OP3 权限");
+                    false, matchRunning, "修改服务器地图配置需要 OP2 及地图设置权限");
         }
         String normalizedId = normalizeAndValidateMapId(rawMapId);
         if (normalizedId == null) {

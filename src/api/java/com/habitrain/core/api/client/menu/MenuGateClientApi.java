@@ -34,4 +34,16 @@ public final class MenuGateClientApi {
             return false;
         }
     }
+
+    /**
+     * {@code true} when the local player may open and edit backpack map settings
+     * (voting, player-count draw, map profiles, and server map config).
+     */
+    public static boolean isMapScreenAllowed() {
+        try {
+            return CoreSpi.menuGateClient().isMapScreenAllowed();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 }

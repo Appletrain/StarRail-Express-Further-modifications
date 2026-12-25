@@ -96,6 +96,70 @@ public final class MenuGateApi {
         }
     }
 
+    /** 背包地图设置独立门控是否拦截该玩家（专用服 fail-closed）。 */
+    public static boolean isMapBlocked(@Nullable ServerPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        MinecraftServer server = resolveServer(player);
+        if (server == null) return true;
+        if (!server.isDedicatedServer()) return false;
+        if (!CoreSpi.isMenuGateInstalled()) return true;
+        try {
+            return CoreSpi.menuGate().isMapBlocked(player)
+                    || (CoreSpi.menuGate().isMapGateEnabled() && !CoreSpi.menuGate().isMapAllowed(player));
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 背包地图设置独立门控是否拦截该玩家（支持显式传入 server）。 */
+    public static boolean isMapBlocked(@Nullable ServerPlayer player, @Nullable MinecraftServer server) {
+        if (player == null) {
+            return false;
+        }
+        MinecraftServer actual = resolveServer(player);
+        if (server != null && actual != null && server != actual) return true;
+        MinecraftServer resolved = actual != null ? actual : server;
+        if (resolved == null) {
+            return isMapBlocked(player);
+        }
+        if (!resolved.isDedicatedServer()) {
+            return false;
+        }
+        if (!CoreSpi.isMenuGateInstalled()) {
+            return true;
+        }
+        try {
+            return CoreSpi.menuGate().isMapBlocked(player)
+                    || (CoreSpi.menuGate().isMapGateEnabled() && !CoreSpi.menuGate().isMapAllowed(player));
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 背包地图门控总开关是否打开。 */
+    public static boolean isMapGateEnabled() {
+        if (!CoreSpi.isMenuGateInstalled()) return true;
+        try {
+            return CoreSpi.menuGate().isMapGateEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** 有效地图白名单查询（含完整菜单白名单自动继承）。 */
+    public static boolean isMapAllowed(@Nullable ServerPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        try {
+            return CoreSpi.menuGate().isMapAllowed(player);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static @Nullable MinecraftServer resolveServer(ServerPlayer player) {
         try {
             MinecraftServer s = player.getServer();

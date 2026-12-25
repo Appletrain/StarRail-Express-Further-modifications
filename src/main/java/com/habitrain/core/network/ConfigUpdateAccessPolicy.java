@@ -37,22 +37,48 @@ public final class ConfigUpdateAccessPolicy {
     public static boolean isAllowed(ConfigUpdateScope scope, boolean hasOp2,
                                     boolean dedicatedServer, boolean menuGateEnabled,
                                     boolean menuGateAllowed) {
+        return isAllowed(scope, hasOp2, dedicatedServer,
+                menuGateEnabled, menuGateAllowed, menuGateEnabled, menuGateAllowed);
+    }
+
+    public static boolean isAllowed(ConfigUpdateScope scope, boolean hasOp2,
+                                    boolean dedicatedServer,
+                                    boolean menuGateEnabled, boolean menuGateAllowed,
+                                    boolean mapGateEnabled, boolean mapGateAllowed) {
         if (!hasOp2) return false;
         if (scope == ConfigUpdateScope.BACKPACK_TASKS) return true;
+        if (scope == ConfigUpdateScope.BACKPACK_MAP_VOTE) {
+            return !dedicatedServer || !mapGateEnabled || menuGateAllowed || mapGateAllowed;
+        }
         return !dedicatedServer || !menuGateEnabled || menuGateAllowed;
     }
 
     /**
-     * A preview upload changes a map-vote resource, so it follows the
-     * BACKPACK_MAP_VOTE authority boundary: OP2 is required and dedicated-server
-     * MenuGate authorization must also pass when the gate is enabled. The target
+     * A preview upload changes a map-vote resource, so it requires OP2 and (on dedicated
+     * servers) either full Mod Menu gate access or backpack map gate access. The target
      * still has to be a map from the server's authoritative configuration.
      */
     public static MapPreviewUploadAccess mapPreviewUploadAccess(
             boolean hasOp2, boolean dedicatedServer, boolean menuGateEnabled, boolean menuGateAllowed,
             String mapId, Collection<String> configuredMapIds) {
+        return mapPreviewUploadAccess(
+                hasOp2, dedicatedServer,
+                menuGateEnabled, menuGateAllowed,
+                menuGateEnabled, menuGateAllowed,
+                mapId, configuredMapIds);
+    }
+
+    public static MapPreviewUploadAccess mapPreviewUploadAccess(
+            boolean hasOp2, boolean dedicatedServer,
+            boolean menuGateEnabled, boolean menuGateAllowed,
+            boolean mapGateEnabled, boolean mapGateAllowed,
+            String mapId, Collection<String> configuredMapIds) {
         if (!hasOp2) return MapPreviewUploadAccess.OP2_REQUIRED;
-        if (!isAllowed(ConfigUpdateScope.BACKPACK_MAP_VOTE, true, dedicatedServer, menuGateEnabled, menuGateAllowed)) {
+        boolean fullAllowed = isAllowed(ConfigUpdateScope.FULL_MOD_MENU, true,
+                dedicatedServer, menuGateEnabled, menuGateAllowed, mapGateEnabled, mapGateAllowed);
+        boolean mapAllowed = isAllowed(ConfigUpdateScope.BACKPACK_MAP_VOTE, true,
+                dedicatedServer, menuGateEnabled, menuGateAllowed, mapGateEnabled, mapGateAllowed);
+        if (!fullAllowed && !mapAllowed) {
             return MapPreviewUploadAccess.MENU_GATE_REQUIRED;
         }
         if (mapId == null || mapId.isBlank() || configuredMapIds == null

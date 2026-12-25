@@ -24,4 +24,9 @@ public final class MenuGateClientBridgeImpl implements MenuGateClientBridge {
     public boolean isServerDedicated() {
         return MenuAccessGuard.isServerDedicated();
     }
+
+    @Override
+    public boolean isMapScreenAllowed() {
+        return MenuAccessGuard.isMapScreenAllowed();
+    }
 }

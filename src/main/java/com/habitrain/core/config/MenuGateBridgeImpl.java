@@ -28,4 +28,19 @@ public final class MenuGateBridgeImpl implements MenuGateBridge {
     public boolean isBlocked(@Nullable ServerPlayer player) {
         return MenuGateService.isBlocked(player);
     }
+
+    @Override
+    public boolean isMapGateEnabled() {
+        return MenuGateService.isMapGateEnabled();
+    }
+
+    @Override
+    public boolean isMapAllowed(@Nullable ServerPlayer player) {
+        return MenuGateService.isMapAllowed(player);
+    }
+
+    @Override
+    public boolean isMapBlocked(@Nullable ServerPlayer player) {
+        return MenuGateService.isMapBlocked(player);
+    }
 }

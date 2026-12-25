@@ -90,6 +90,25 @@ public final class C2SReceiverRegistrar {
                             com.habitrain.core.game.sre.map.ServerMapConfigService.handleSave(
                                     context.server(), player, request));
                 }));
+        ServerPlayNetworking.registerGlobalReceiver(MenuGateAdminPackets.ActionRequest.TYPE, (request, context) ->
+                runOnServer(context.server(), () -> {
+                    ServerPlayer player = context.player();
+                    if (player == null || request == null
+                            || context.server().getPlayerList().getPlayer(player.getUUID()) != player
+                            || !ServerPlayNetworking.canSend(player, MenuGateAdminPackets.Snapshot.TYPE)) return;
+                    long minGapMs = request.action() == MenuGateAdminPackets.Action.READ ? 200L : 250L;
+                    if (!C2SRateLimiter.tryAcquire(player.getUUID(), "menu_gate_admin_" + request.action(), minGapMs)) {
+                        ServerPlayNetworking.send(player, new MenuGateAdminPackets.Snapshot(
+                                request.requestId(), MenuGateAdminPackets.Status.FAILED,
+                                context.server().isDedicatedServer(), true, true,
+                                java.util.List.of(), java.util.List.of(), java.util.List.of(),
+                                "操作过快，请稍后再试"));
+                        return;
+                    }
+                    ServerPlayNetworking.send(player,
+                            com.habitrain.core.config.MenuGateAdminService.handle(
+                                    context.server(), player, request));
+                }));
         ServerPlayNetworking.registerGlobalReceiver(RoleTesterPackets.Request.TYPE, (request, context) ->
                 runOnServer(context.server(), () -> {
                     var player = context.player();
@@ -162,6 +181,8 @@ public final class C2SReceiverRegistrar {
                                 context.server().isDedicatedServer(),
                                 MenuGateService.isEnabled(),
                                 MenuGateService.isAllowed(player),
+                                MenuGateService.isMapGateEnabled(),
+                                MenuGateService.isMapAllowed(player),
                                 payload.mapId(),
                                 configMaps.keySet());
                 if (access == ConfigUpdateAccessPolicy.MapPreviewUploadAccess.OP2_REQUIRED) {
@@ -171,7 +192,7 @@ public final class C2SReceiverRegistrar {
                     return;
                 }
                 if (access == ConfigUpdateAccessPolicy.MapPreviewUploadAccess.MENU_GATE_REQUIRED) {
-                    String msg = "预览图上传失败：需要服务器后台单独授权";
+                    String msg = "预览图上传失败：需要地图设置权限或完整菜单授权";
                     player.sendSystemMessage(Component.literal("§c" + msg));
                     PreviewUploadService.sendResult(player, payload.requestId(), payload.mapId(), false, msg);
                     return;

@@ -37,13 +37,16 @@ public final class ConfigSubmissionService {
             JsonObject request = JsonParser.parseString(JsonInputLimits.check(json)).getAsJsonObject();
             ConfigUpdateScope scope = ConfigUpdateScope.fromConfigJson(request);
             boolean menuGateAllowed = MenuGateService.isAllowed(player);
-            if (!ConfigUpdateAccessPolicy.isAllowed(scope, true, server.isDedicatedServer(), MenuGateService.isEnabled(), menuGateAllowed)) {
+            boolean mapGateAllowed = MenuGateService.isMapAllowed(player);
+            if (!ConfigUpdateAccessPolicy.isAllowed(scope, true, server.isDedicatedServer(),
+                    MenuGateService.isEnabled(), menuGateAllowed,
+                    MenuGateService.isMapGateEnabled(), mapGateAllowed)) {
                 String scopeName = switch (scope) {
-                    case BACKPACK_MAP_VOTE -> "地图设置";
-                    case ADMIN_SCENE_TOOL -> "移动场景设置";
-                    default -> "完整 Mod 菜单";
+                    case BACKPACK_MAP_VOTE -> "地图设置（需要地图门控或完整菜单授权）";
+                    case ADMIN_SCENE_TOOL -> "移动场景设置（需要服务器后台单独授权）";
+                    default -> "完整 Mod 菜单（需要服务器后台单独授权）";
                 };
-                replyUnauthorized(player, requestId, ConfigSaveResult.failed("配置更新被拒绝：" + scopeName + "需要服务器后台单独授权"));
+                replyUnauthorized(player, requestId, ConfigSaveResult.failed("配置更新被拒绝：" + scopeName));
                 return;
             }
             if (!request.has("protocol") || request.get("protocol").getAsInt() != ConfigPatch.PROTOCOL
@@ -73,16 +76,19 @@ public final class ConfigSubmissionService {
                         com.habitrain.core.game.sre.scene.SreSceneContextResolver.INSTANCE.resolve(player.serverLevel()).mapKey(),
                         manager.allowedSceneMapKeys(player.serverLevel()));
             }
-            boolean menuGateBlocked = MenuGateService.isBlocked(player);
+            boolean fullMenuGateBlocked = MenuGateService.isBlocked(player);
+            boolean effectiveGateBlocked = scope == ConfigUpdateScope.BACKPACK_MAP_VOTE
+                    ? MenuGateService.isMapBlocked(player)
+                    : fullMenuGateBlocked;
             Set<String> oldAssets = sceneAssets(manager.getSceneMotionSettings());
             JsonObject beforeModeMapVote = manager.getModeMapVoteSettings().toJson();
-            result = manager.submitPatch(patchObj, baseRevision, scope, target, menuGateBlocked);
+            result = manager.submitPatch(patchObj, baseRevision, scope, target, effectiveGateBlocked);
             if (result.successful()) {
                 if (scope == ConfigUpdateScope.ADMIN_SCENE_TOOL) com.habitrain.core.C2SReceiverRegistrar.syncSceneToolTarget(player, target);
                 if (result.status() == ConfigSaveResult.Status.SAVED) {
                     try {
                         oldAssets.removeAll(sceneAssets(manager.getSceneMotionSettings()));
-                        if (!menuGateBlocked) {
+                        if (!fullMenuGateBlocked) {
                             for (String key : oldAssets) {
                                 com.habitrain.core.scene.server.SceneAssetStore.getInstance().deleteConfiguredAsset(key);
                             }

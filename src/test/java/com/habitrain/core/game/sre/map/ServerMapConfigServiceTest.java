@@ -31,6 +31,26 @@ class ServerMapConfigServiceTest {
     }
 
     @Test
+    void unifiedMapConfigAccessFollowsOp2AndMapGateOrFullMenuGate() {
+        // Singleplayer owner always allowed
+        assertTrue(ServerMapConfigService.canAccessMapConfig(false, true, false, true, false, true, false));
+        // Non-OP denied even if in allowlists
+        assertFalse(ServerMapConfigService.canAccessMapConfig(false, false, true, true, true, true, true));
+        // Dedicated: OP2 without either grant denied when both gates enabled
+        assertFalse(ServerMapConfigService.canAccessMapConfig(true, false, true, true, false, true, false));
+        // Dedicated: OP2 with map gate allowlist granted (map group member)
+        assertTrue(ServerMapConfigService.canAccessMapConfig(true, false, true, true, false, true, true));
+        // Dedicated: OP2 with map gate disabled granted
+        assertTrue(ServerMapConfigService.canAccessMapConfig(true, false, true, true, false, false, false));
+        // Dedicated: OP2 with full menu allowlist inherits access
+        assertTrue(ServerMapConfigService.canAccessMapConfig(true, false, true, true, true, true, false));
+        // Dedicated: OP2 when full menu gate disabled granted
+        assertTrue(ServerMapConfigService.canAccessMapConfig(true, false, true, false, false, true, false));
+        // Non-dedicated LAN: OP2 allowed regardless of gate state
+        assertTrue(ServerMapConfigService.canAccessMapConfig(true, false, false, true, false, true, false));
+    }
+
+    @Test
     void pathTraversalAndReservedMapIdsAreRejected() {
         assertNull(ServerMapConfigService.normalizeAndValidateMapId(""));
         assertNull(ServerMapConfigService.normalizeAndValidateMapId("../escape"));

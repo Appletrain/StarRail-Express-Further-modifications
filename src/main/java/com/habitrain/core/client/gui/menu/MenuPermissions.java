@@ -22,8 +22,13 @@ public final class MenuPermissions {
         if (mc.getConnection() == null) return true;
         if (mc.getSingleplayerServer() != null) return true;
         if (mc.player == null || !mc.player.hasPermissions(2)) return false;
-        return (scope != ConfigUpdateScope.FULL_MOD_MENU && scope != ConfigUpdateScope.BACKPACK_MAP_VOTE)
-                || MenuAccessGuard.isScreenAllowed();
+        if (scope == ConfigUpdateScope.FULL_MOD_MENU) {
+            return MenuAccessGuard.isScreenAllowed();
+        }
+        if (scope == ConfigUpdateScope.BACKPACK_MAP_VOTE) {
+            return MenuAccessGuard.isMapScreenAllowed() || MenuAccessGuard.isScreenAllowed();
+        }
+        return true;
     }
 
     /**
@@ -34,18 +39,33 @@ public final class MenuPermissions {
         return canEditRemoteConfigs(ConfigUpdateScope.FULL_MOD_MENU);
     }
 
+    /**
+     * 当前客户端玩家是否可查看并操作 Mod Menu 第五项「权限设置」页面：
+     * 离线标题屏与单机集成服房主放行；联机/专用服要求 OP3+ 且已通过服务器控制台的整体菜单门控授权。
+     */
+    public static boolean canAccessPermissionPage() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) return false;
+        if (mc.getConnection() == null) return true;
+        if (mc.getSingleplayerServer() != null) return true;
+        return mc.player != null && mc.player.hasPermissions(3) && MenuAccessGuard.isScreenAllowed();
+    }
+
     /** SRE 背包中的任务点/轮换受限设置只要求 OP2，不受 Mod Menu 授权名单影响。 */
     public static boolean canAccessTaskSettings() {
         Minecraft mc = Minecraft.getInstance();
         return mc != null && mc.player != null && mc.player.hasPermissions(2);
     }
 
-    /** SRE 背包中的地图设置（地图轮换/投票）要求 OP2；专用服务器开启门控时还需后台单独授权。 */
+    /**
+     * SRE 背包中的地图设置（地图轮换/投票/按人数抽图/地图配置）要求 OP2；
+     * 专用服务器开启地图门控时需在地图白名单或完整菜单白名单中（或地图门控关闭）。
+     */
     public static boolean canAccessMapSettings() {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.player == null || !mc.player.hasPermissions(2)) return false;
         if (mc.getSingleplayerServer() != null) return true;
-        return MenuAccessGuard.isScreenAllowed();
+        return MenuAccessGuard.isMapScreenAllowed() || MenuAccessGuard.isScreenAllowed();
     }
 
     public static void showDeniedMessage() {

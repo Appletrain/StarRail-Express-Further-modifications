@@ -45,4 +45,9 @@ public interface MenuGateClientBridge {
     default boolean isServerDedicated() {
         return false;
     }
+
+    /** 本地玩家是否允许从背包打开并编辑地图设置页面（投票/抽图/地图配置）。 */
+    default boolean isMapScreenAllowed() {
+        return isScreenAllowed();
+    }
 }

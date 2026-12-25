@@ -52,20 +52,27 @@ public final class CommandRegistrar {
             if (FabricLoader.getInstance().isModLoaded("voicechat")) {
                 dispatcher.register(habiGroupCommand());
             }
-            // /habi_api 命令族（OP：list/vote/mappool/repair/menugate/scene）
-            dispatcher.register(Commands.literal("habi_api")
-                    .requires(source -> source.hasPermission(2))
-                    .then(Commands.literal("list")
-                            .requires(source -> source.hasPermission(2))
-                            .executes(ctx -> {
-                                String modes = GameModeRegistry.getAll().stream()
-                                        .map(GameMode::getId)
-                                        .collect(java.util.stream.Collectors.joining("§7, §e"));
-                                ctx.getSource().sendSuccess(
-                                        () -> Component.literal("§e已注册模式: §e" + modes), true);
-                                return 1;
-                            })
-                    )
+            // /habi_api 命令族（OP：list/vote/mappool/repair/menugate/mapgate/scene/replay_cold）
+            dispatcher.register(habiApiRootCommand());
+            dispatcher.register(roleApiRootCommand());
+        });
+        LOGGER.info("命令已注册: /habi_group, /habi_api list|vote|mappool|repair|menugate|mapgate|scene|replay_cold, /habitrain roleapi");
+    }
+
+    static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> habiApiRootCommand() {
+        return Commands.literal("habi_api")
+                .requires(source -> source.hasPermission(2))
+                .then(Commands.literal("list")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> {
+                            String modes = GameModeRegistry.getAll().stream()
+                                    .map(GameMode::getId)
+                                    .collect(java.util.stream.Collectors.joining("§7, §e"));
+                            ctx.getSource().sendSuccess(
+                                    () -> Component.literal("§e已注册模式: §e" + modes), true);
+                            return 1;
+                        })
+                )
                     .then(Commands.literal("vote")
                             .requires(source -> source.hasPermission(2))
                             .then(Commands.literal("start").executes(ctx -> {
@@ -255,6 +262,7 @@ public final class CommandRegistrar {
                                             return 0;
                                         }
                                         MenuGatePayload.broadcastToAll(ctx.getSource().getServer());
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(ctx.getSource().getServer(), null);
                                         ctx.getSource().sendSuccess(
                                                 () -> Component.literal("§a已启用 Mod 菜单访问门控：未授权玩家页面将被锁定"), true);
                                         return 1;
@@ -266,6 +274,7 @@ public final class CommandRegistrar {
                                             return 0;
                                         }
                                         MenuGatePayload.broadcastToAll(ctx.getSource().getServer());
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(ctx.getSource().getServer(), null);
                                         ctx.getSource().sendSuccess(
                                                 () -> Component.literal("§e已关闭 Mod 菜单访问门控：所有玩家可访问"), true);
                                         return 1;
@@ -323,6 +332,7 @@ public final class CommandRegistrar {
                                                 boolean added = MenuGateService.add(resolvedName, uuid);
                                                 if (added) {
                                                     MenuGatePayload.broadcastToAll(server);
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(server, null);
                                                     ctx.getSource().sendSuccess(() -> Component.literal(
                                                             "§a已将 " + resolvedName + " 加入允许列表"), true);
                                                     return 1;
@@ -331,6 +341,7 @@ public final class CommandRegistrar {
                                                         java.util.UUID.fromString(uuid), resolvedName);
                                                 if (inList) {
                                                     MenuGatePayload.broadcastToAll(server);
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(server, null);
                                                     ctx.getSource().sendSuccess(() -> Component.literal(
                                                             "§e" + resolvedName + " 已在允许列表中"), false);
                                                     return 1;
@@ -341,13 +352,14 @@ public final class CommandRegistrar {
                                             })))
                             .then(Commands.literal("remove")
                                     .then(Commands.argument("player", StringArgumentType.string())
-                                            .suggests(onlinePlayerNames())
+                                            .suggests(gatePlayerNames(MenuGateService::getAllowed))
                                             .executes(ctx -> {
                                                 String name = StringArgumentType.getString(ctx, "player");
                                                 boolean existed = menugateContains(name);
                                                 boolean removed = MenuGateService.remove(name);
                                                 if (removed) {
                                                     MenuGatePayload.broadcastToAll(ctx.getSource().getServer());
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(ctx.getSource().getServer(), null);
                                                     ctx.getSource().sendSuccess(() -> Component.literal(
                                                             "§a已将 " + name + " 移出允许列表"), true);
                                                     return 1;
@@ -362,7 +374,11 @@ public final class CommandRegistrar {
                                                         "§c未找到 " + name + "（允许列表中无此玩家）"));
                                                 return 0;
                                             })))
+                            .then(mapGateBranch("map", CommandRegistrar::isServerConsole))
                     )
+                    // 背包地图设置（含投票/按人数抽图/预览图/服务器地图配置）独立门控：
+                    // 允许服务器后台控制台/RCON，或已获完整菜单授权的 OP3+（含 OP4）玩家（单机房主放行）
+                    .then(mapGateBranch("mapgate", CommandRegistrar::canManageMapGate))
                     // 移动场景系统调试与管理命令（CORE-17 / X-CUT-18：同时校验 MenuGate）
                     .then(Commands.literal("scene")
                             .requires(CommandRegistrar::canUseSceneAdminCommands)
@@ -538,11 +554,139 @@ public final class CommandRegistrar {
                                 ctx.getSource().sendFailure(Component.literal("§c回放归档服务尚未初始化"));
                                 return 0;
                             }))
-                    )
-              );
-            dispatcher.register(roleApiRootCommand());
-          });
-        LOGGER.info("命令已注册: /habi_group, /habi_api list|vote|mappool|repair|menugate|scene|replay_cold, /habitrain roleapi");
+                    );
+    }
+
+    /** 构造背包地图设置独立门控子命令树（复用于 /habi_api mapgate 与 /habi_api menugate map）。 */
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> mapGateBranch(
+            String literal,
+            java.util.function.Predicate<CommandSourceStack> requirement) {
+        return Commands.literal(literal)
+                .requires(requirement)
+                .then(Commands.literal("enable")
+                        .executes(ctx -> {
+                            if (!MenuGateService.setMapGateEnabled(true)) {
+                                ctx.getSource().sendFailure(Component.literal("§c保存背包地图门控失败"));
+                                return 0;
+                            }
+                            MenuGatePayload.broadcastToAll(ctx.getSource().getServer());
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(ctx.getSource().getServer(), null);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§a已启用背包地图门控：未授权的 OP 玩家将无法从背包打开地图设置与地图配置"), true);
+                            return 1;
+                        }))
+                .then(Commands.literal("disable")
+                        .executes(ctx -> {
+                            if (!MenuGateService.setMapGateEnabled(false)) {
+                                ctx.getSource().sendFailure(Component.literal("§c保存背包地图门控失败"));
+                                return 0;
+                            }
+                            MenuGatePayload.broadcastToAll(ctx.getSource().getServer());
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(ctx.getSource().getServer(), null);
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§e已关闭背包地图门控：所有 OP2+ 玩家均可从背包打开地图设置与地图配置"), true);
+                            return 1;
+                        }))
+                .then(Commands.literal("status")
+                        .executes(ctx -> {
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "§e背包地图门控: " + (MenuGateService.isMapGateEnabled() ? "§a启用" : "§c关闭")
+                                            + " §7独立地图白名单 " + MenuGateService.getMapAllowed().size() + " 人"
+                                            + " §7（另有整体菜单白名单自动继承 " + MenuGateService.getAllowed().size() + " 人）"), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("list")
+                        .executes(ctx -> {
+                            var mapList = MenuGateService.getMapAllowed();
+                            var fullList = MenuGateService.getAllowed();
+                            StringBuilder sb = new StringBuilder();
+                            if (mapList.isEmpty()) {
+                                sb.append("§7背包地图独立白名单为空");
+                            } else {
+                                sb.append("§e背包地图独立白名单:");
+                                for (MenuGateService.AllowedPlayer ap : mapList) {
+                                    String mark = isOnline(ctx.getSource().getServer(), ap) ? "§a●" : "§7○";
+                                    sb.append("\n").append(mark).append(" §f").append(ap.getName());
+                                    if (!ap.getUuid().isEmpty()) {
+                                        sb.append(" §7(").append(ap.getUuid()).append(")");
+                                    }
+                                }
+                            }
+                            if (!fullList.isEmpty()) {
+                                sb.append("\n§7自动继承（完整菜单白名单共 ").append(fullList.size()).append(" 人）");
+                            }
+                            ctx.getSource().sendSuccess(() -> Component.literal(sb.toString()), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("add")
+                        .then(Commands.argument("player", StringArgumentType.string())
+                                .suggests(onlinePlayerNames())
+                                .executes(ctx -> {
+                                    String name = StringArgumentType.getString(ctx, "player");
+                                    MinecraftServer server = ctx.getSource().getServer();
+                                    ServerPlayer target = findPlayer(server, name);
+                                    String uuid;
+                                    if (target != null) {
+                                        name = target.getGameProfile().getName();
+                                        uuid = target.getUUID().toString();
+                                    } else {
+                                        java.util.UUID lookedUp = lookupOfflineUuid(server, name);
+                                        if (lookedUp == null) {
+                                            ctx.getSource().sendFailure(Component.literal(
+                                                    "§c离线添加必须能解析 UUID，无法将 " + name + " 加入背包地图白名单"));
+                                            return 0;
+                                        }
+                                        uuid = lookedUp.toString();
+                                        String cachedName = lookupOfflineName(server, lookedUp);
+                                        if (cachedName != null && !cachedName.isBlank()) {
+                                            name = cachedName;
+                                        }
+                                    }
+                                    final String resolvedName = name;
+                                    boolean added = MenuGateService.addMapAllowed(resolvedName, uuid);
+                                    if (added) {
+                                        MenuGatePayload.broadcastToAll(server);
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(server, null);
+                                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                                "§a已将 " + resolvedName + " 加入背包地图白名单（拥有 OP2 时可打开背包地图设置与地图配置）"), true);
+                                        return 1;
+                                    }
+                                    boolean inList = MenuGateService.isInMapAllowed(
+                                            java.util.UUID.fromString(uuid), resolvedName);
+                                    if (inList) {
+                                        MenuGatePayload.broadcastToAll(server);
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(server, null);
+                                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                                "§e" + resolvedName + " 已在背包地图白名单中"), false);
+                                        return 1;
+                                    }
+                                    ctx.getSource().sendFailure(Component.literal(
+                                            "§c无法将 " + resolvedName + " 加入背包地图白名单（保存失败）"));
+                                    return 0;
+                                })))
+                .then(Commands.literal("remove")
+                        .then(Commands.argument("player", StringArgumentType.string())
+                                .suggests(gatePlayerNames(MenuGateService::getMapAllowed))
+                                .executes(ctx -> {
+                                    String name = StringArgumentType.getString(ctx, "player");
+                                    boolean existed = mapGateContains(name);
+                                    boolean removed = MenuGateService.removeMapAllowed(name);
+                                    if (removed) {
+                                        MenuGatePayload.broadcastToAll(ctx.getSource().getServer());
+                                        com.habitrain.core.config.MenuGateAdminService.broadcastSnapshotToAdmins(ctx.getSource().getServer(), null);
+                                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                                "§a已将 " + name + " 移出背包地图白名单"), true);
+                                        return 1;
+                                    }
+                                    if (existed) {
+                                        ctx.getSource().sendFailure(Component.literal(
+                                                "§c保存背包地图门控失败，未移除 " + name));
+                                        return 0;
+                                    }
+                                    ctx.getSource().sendFailure(Component.literal(
+                                            "§c未找到 " + name + "（背包地图白名单中无此玩家）"));
+                                    return 0;
+                                })));
     }
 
     /** 独立顶层临时语音组命令，避免与 enhancedgroups 的 /instantgroup 参数类型冲突。 */
@@ -622,12 +766,20 @@ public final class CommandRegistrar {
     }
 
     private static boolean menugateContains(String nameOrUuid) {
+        return gateListContains(MenuGateService.getAllowed(), nameOrUuid);
+    }
+
+    private static boolean mapGateContains(String nameOrUuid) {
+        return gateListContains(MenuGateService.getMapAllowed(), nameOrUuid);
+    }
+
+    private static boolean gateListContains(List<MenuGateService.AllowedPlayer> list, String nameOrUuid) {
         if (nameOrUuid == null || nameOrUuid.isBlank()) {
             return false;
         }
         String s = nameOrUuid.trim();
         java.util.UUID parsed = MenuGateService.parseUuid(s);
-        for (MenuGateService.AllowedPlayer ap : MenuGateService.getAllowed()) {
+        for (MenuGateService.AllowedPlayer ap : list) {
             if (parsed != null && ap.getUuid().equalsIgnoreCase(parsed.toString())) {
                 return true;
             }
@@ -636,6 +788,29 @@ public final class CommandRegistrar {
             }
         }
         return false;
+    }
+
+    /** Tab 补全：当前门控名单中的玩家名（附在线玩家回退）。 */
+    private static SuggestionProvider<CommandSourceStack> gatePlayerNames(
+            java.util.function.Supplier<List<MenuGateService.AllowedPlayer>> supplier) {
+        return (ctx, builder) -> {
+            java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+            for (MenuGateService.AllowedPlayer ap : supplier.get()) {
+                if (ap.getName() != null && !ap.getName().isBlank() && seen.add(ap.getName().toLowerCase(java.util.Locale.ROOT))) {
+                    builder.suggest(ap.getName());
+                }
+            }
+            MinecraftServer server = ctx.getSource().getServer();
+            if (server != null) {
+                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    String name = p.getGameProfile().getName();
+                    if (seen.add(name.toLowerCase(java.util.Locale.ROOT))) {
+                        builder.suggest(name);
+                    }
+                }
+            }
+            return builder.buildFuture();
+        };
     }
 
     /**
@@ -1048,6 +1223,24 @@ public final class CommandRegistrar {
                 return true;
             }
             return MenuGateService.isAllowed(player);
+        }
+        return false;
+    }
+
+    /**
+     * 背包地图门控命令（{@code /habi_api mapgate}）权限校验：
+     * 允许服务器后台控制台/RCON，或已通过完整菜单授权的 OP3+（含 OP4）玩家（单机房主放行）；
+     * 禁止通过命令方块或 {@code /execute as @e} 绕过。
+     */
+    private static boolean canManageMapGate(CommandSourceStack source) {
+        if (source == null || source.getServer() == null) {
+            return false;
+        }
+        if (isServerConsole(source)) {
+            return true;
+        }
+        if (source.source instanceof ServerPlayer player) {
+            return MenuGateService.canManagePermissions(source.getServer(), player);
         }
         return false;
     }

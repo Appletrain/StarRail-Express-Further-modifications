@@ -12,6 +12,7 @@ import com.habitrain.core.client.gui.menu.page.OutGameLobbyEnvPage;
 import com.habitrain.core.client.gui.menu.page.OutGameShaderPage;
 import com.habitrain.core.client.gui.menu.page.OutGameTitlePanoramaPage;
 import com.habitrain.core.client.gui.menu.page.OutGameVotePage;
+import com.habitrain.core.client.gui.menu.page.PermissionsPage;
 import com.habitrain.core.client.gui.menu.ui.SaveBar;
 import com.habitrain.core.client.gui.menu.ui.SubTabBar;
 import com.habitrain.core.config.ConfigManager;
@@ -34,13 +35,15 @@ public class ConfigMenuScreen extends Screen {
     public static final int TOP_OUT_GAME = 1;
     public static final int TOP_MODE = 2;
     public static final int TOP_OTHER = 3;
+    public static final int TOP_PERMISSIONS = 4;
 
-    private static final int TOP_COUNT = 4;
+    private static final int TOP_COUNT = 5;
     private static final int[] TOP_ACCENTS = {
         MenuTheme.TUNGSTEN_GOLD,
         MenuTheme.BRASS_HI,
         MenuTheme.ACCENT_BLUE,
-        MenuTheme.EMERALD_WAX
+        MenuTheme.EMERALD_WAX,
+        MenuTheme.ACCENT_VIOLET
     };
 
     private static String topLabel(int idx) {
@@ -49,6 +52,10 @@ public class ConfigMenuScreen extends Screen {
 
     private static String topHint(int idx) {
         return Component.translatable("gui.habitrain_core.menu.top_hint." + idx).getString();
+    }
+
+    private static boolean hasSubBar(int top) {
+        return top != TOP_OTHER && top != TOP_PERMISSIONS;
     }
 
     private static String[] subLabels(int top) {
@@ -91,6 +98,7 @@ public class ConfigMenuScreen extends Screen {
                 case 1 -> "管理 V3 角色提供方、条目与冲突裁决";
                 default -> "";
             };
+            case TOP_PERMISSIONS -> Component.translatable("gui.habitrain_core.permissions.page_hint").getString();
             default -> "兼容、耐久与服务端自动行为";
         };
     }
@@ -117,13 +125,21 @@ public class ConfigMenuScreen extends Screen {
             boolean compact
     ) {
         public static WorkspaceLayout compute(int screenW, int screenH, boolean hasSubBar, boolean showSaveBar) {
+            return compute(screenW, screenH, hasSubBar, showSaveBar, 4);
+        }
+
+        public static WorkspaceLayout compute(int screenW, int screenH, boolean hasSubBar, boolean showSaveBar, int navCount) {
             boolean compact = screenH <= 285 || screenW <= 510;
             int navW = Math.max(compact ? 102 : 112, Math.min(compact ? 116 : 138, screenW / 5));
             int headerH = compact ? 38 : 46;
             int pad = compact ? 7 : 10;
             int navTop = compact ? 43 : 52;
-            int navItemH = compact ? 33 : 37;
             int navGap = compact ? 3 : 4;
+            int baseNavItemH = compact ? 33 : 37;
+            int safeCount = Math.max(1, navCount);
+            int footerReserve = compact ? 30 : 34;
+            int availNavH = Math.max(safeCount * 22, screenH - navTop - footerReserve - (safeCount - 1) * navGap);
+            int navItemH = Math.min(baseNavItemH, Math.max(22, availNavH / safeCount));
             int saveBarH = showSaveBar ? SaveBar.adaptiveHeight(screenH) : 0;
 
             int contentX = navW + pad;
@@ -267,6 +283,7 @@ public class ConfigMenuScreen extends Screen {
     @Override
     public void removed() {
         com.habitrain.core.client.cache.ClientServerMapConfigSession.setListener(null);
+        com.habitrain.core.client.cache.ClientMenuGateAdminSession.setListener(null);
         ConfigManager.getInstance().endClientEditing();
         super.removed();
     }
@@ -318,7 +335,7 @@ public class ConfigMenuScreen extends Screen {
 
     private ConfigPage[][] ensurePages() {
         if (pages != null) return pages;
-        pages = new ConfigPage[4][];
+        pages = new ConfigPage[TOP_COUNT][];
         pages[TOP_IN_GAME] = new ConfigPage[]{
             new InGameMinigamesPage(this, font, remoteEditable),
             new InGameBalancePage(this, font, remoteEditable),
@@ -337,6 +354,7 @@ public class ConfigMenuScreen extends Screen {
             new com.habitrain.core.client.gui.menu.page.RoleExtensionsPage(this, font, remoteEditable)
         };
         pages[TOP_OTHER] = new ConfigPage[]{new OtherPage(this, font, remoteEditable)};
+        pages[TOP_PERMISSIONS] = new ConfigPage[]{new PermissionsPage(this, font)};
 
         if (pendingSceneSession != null
                 && pages[TOP_IN_GAME][3] instanceof com.habitrain.core.client.gui.menu.page.SceneMotionPage page) {
@@ -353,17 +371,29 @@ public class ConfigMenuScreen extends Screen {
         return pages;
     }
 
+    private void ensureValidTopTab() {
+        if (topTab == TOP_PERMISSIONS && !isTopCategoryVisible(TOP_PERMISSIONS)) {
+            topTab = TOP_IN_GAME;
+            subTab = 0;
+            navSpringInitialized = false;
+        }
+    }
+
     private ConfigPage currentPage() {
+        ensureValidTopTab();
         ConfigPage[][] all = ensurePages();
         if (accessMode == AccessMode.TASK_SETTINGS_ONLY) return all[TOP_MODE][0];
         if (accessMode == AccessMode.MAP_VOTE_ONLY) return all[TOP_OUT_GAME][0];
         if (accessMode == AccessMode.SCENE_SETTINGS_ONLY) return all[TOP_IN_GAME][3];
-        return topTab == TOP_OTHER ? all[TOP_OTHER][0] : all[topTab][subTab];
+        if (topTab == TOP_OTHER) return all[TOP_OTHER][0];
+        if (topTab == TOP_PERMISSIONS) return all[TOP_PERMISSIONS][0];
+        return all[topTab][subTab];
     }
 
     private WorkspaceLayout currentLayout() {
+        ensureValidTopTab();
         boolean showSave = font != null && currentPage().canSave();
-        return WorkspaceLayout.compute(width, height, topTab != TOP_OTHER, showSave);
+        return WorkspaceLayout.compute(width, height, hasSubBar(topTab), showSave, visibleTopCount());
     }
 
     public Screen getParent() {
@@ -417,16 +447,17 @@ public class ConfigMenuScreen extends Screen {
             return;
         }
 
+        ensureValidTopTab();
         ConfigPage page = currentPage();
         boolean showSaveBar = page.canSave();
-        WorkspaceLayout wl = WorkspaceLayout.compute(width, height, topTab != TOP_OTHER, showSaveBar);
+        WorkspaceLayout wl = WorkspaceLayout.compute(width, height, hasSubBar(topTab), showSaveBar, visibleTopCount());
         int accent = activeAccent();
 
         MenuTheme.drawBackdrop(g, width, height, accent);
         drawSidebar(g, mx, my, wl);
         drawWorkspaceHeader(g, wl, accent);
 
-        if (topTab != TOP_OTHER) {
+        if (hasSubBar(topTab)) {
             subHitThisFrame = accessMode == AccessMode.TASK_SETTINGS_ONLY
                     ? renderSingleLockedSubBar(g, wl.contentX(), wl.headerH(), wl.contentW(), subLabel(TOP_MODE, 0), TOP_ACCENTS[TOP_MODE], mx, my)
                     : accessMode == AccessMode.MAP_VOTE_ONLY
@@ -496,7 +527,8 @@ public class ConfigMenuScreen extends Screen {
         geo.rect(navW - 2.2f, 0, navW - 1.2f, height, 0x55221A0E);
         geo.rectH(10, wl.navTop() - 7, navW - 10, wl.navTop() - 6, MenuTheme.BRASS_MID, MenuTheme.BRASS_DARK);
 
-        for (int i = 0; i < TOP_COUNT; i++) {
+        int navCount = visibleTopCount();
+        for (int i = 0; i < navCount; i++) {
             int y = wl.navTop() + i * (wl.navItemH() + wl.navGap());
             boolean enabled = isTopCategoryEnabled(i);
             boolean selected = enabled && i == topTab;
@@ -528,7 +560,8 @@ public class ConfigMenuScreen extends Screen {
                 navW, font::width);
         g.drawString(font, brandSub, 10, wl.compact() ? 20 : 24, MenuTheme.TEXT_DIM, false);
 
-        for (int i = 0; i < TOP_COUNT; i++) {
+        boolean showNavHint = wl.navItemH() >= 30;
+        for (int i = 0; i < navCount; i++) {
             int y = wl.navTop() + i * (wl.navItemH() + wl.navGap());
             boolean enabled = isTopCategoryEnabled(i);
             boolean selected = enabled && i == topTab;
@@ -536,12 +569,16 @@ public class ConfigMenuScreen extends Screen {
             int maxTextW = Math.max(32, navW - labelX - 8);
 
             String index = "0" + (i + 1);
-            NocturnalMotion.drawMonospaceDigits(g, font, index, 12, y + (wl.compact() ? 6 : 7),
+            int labelY = showNavHint ? (y + (wl.compact() ? 5 : 6)) : (y + (wl.navItemH() - font.lineHeight) / 2);
+            int indexY = showNavHint ? (y + (wl.compact() ? 6 : 7)) : labelY;
+            NocturnalMotion.drawMonospaceDigits(g, font, index, 12, indexY,
                     selected ? TOP_ACCENTS[i] : MenuTheme.TEXT_DIM, false);
-            g.drawString(font, font.plainSubstrByWidth(topLabel(i), maxTextW), labelX, y + (wl.compact() ? 5 : 6),
+            g.drawString(font, font.plainSubstrByWidth(topLabel(i), maxTextW), labelX, labelY,
                     selected ? MenuTheme.TEXT_PRIMARY : (enabled ? MenuTheme.TEXT_SECONDARY : MenuTheme.TEXT_DIM), false);
-            g.drawString(font, font.plainSubstrByWidth(topHint(i), maxTextW), labelX, y + (wl.compact() ? 18 : 20),
-                    selected ? MenuTheme.BRASS_MID : MenuTheme.TEXT_DIM, false);
+            if (showNavHint) {
+                g.drawString(font, font.plainSubstrByWidth(topHint(i), maxTextW), labelX, y + (wl.compact() ? 18 : 20),
+                        selected ? MenuTheme.BRASS_MID : MenuTheme.TEXT_DIM, false);
+            }
         }
 
         String state = Component.translatable(remoteEditable
@@ -575,7 +612,19 @@ public class ConfigMenuScreen extends Screen {
         return safeShort.substring(0, end);
     }
 
+    private boolean isTopCategoryVisible(int i) {
+        if (i == TOP_PERMISSIONS) {
+            return accessMode == AccessMode.FULL && MenuPermissions.canAccessPermissionPage();
+        }
+        return i >= 0 && i < TOP_COUNT;
+    }
+
+    private int visibleTopCount() {
+        return isTopCategoryVisible(TOP_PERMISSIONS) ? TOP_COUNT : TOP_COUNT - 1;
+    }
+
     private boolean isTopCategoryEnabled(int i) {
+        if (!isTopCategoryVisible(i)) return false;
         if (accessMode == AccessMode.TASK_SETTINGS_ONLY) return i == TOP_MODE;
         if (accessMode == AccessMode.MAP_VOTE_ONLY) return i == TOP_OUT_GAME;
         if (accessMode == AccessMode.SCENE_SETTINGS_ONLY) return i == TOP_IN_GAME;
@@ -622,7 +671,7 @@ public class ConfigMenuScreen extends Screen {
         }
 
         String label = activePageLabel();
-        String breadcrumb = topLabel(topTab) + (topTab == TOP_OTHER ? "" : "  /  " + label);
+        String breadcrumb = topLabel(topTab) + (!hasSubBar(topTab) ? "" : "  /  " + label);
         int titleY = wl.compact() ? 6 : 8;
         int hintY = wl.compact() ? 21 : 24;
 
@@ -650,6 +699,7 @@ public class ConfigMenuScreen extends Screen {
         if (accessMode == AccessMode.TASK_SETTINGS_ONLY) return "任务点设置";
         if (accessMode == AccessMode.SCENE_SETTINGS_ONLY) return "移动场景";
         if (topTab == TOP_OTHER) return "其他设置";
+        if (topTab == TOP_PERMISSIONS) return topLabel(TOP_PERMISSIONS);
         return subLabel(topTab, subTab);
     }
 
@@ -657,7 +707,7 @@ public class ConfigMenuScreen extends Screen {
         if (accessMode == AccessMode.TASK_SETTINGS_ONLY) return "仅开放任务点设置，其他设置已锁定";
         if (accessMode == AccessMode.MAP_VOTE_ONLY) return pageHint(TOP_OUT_GAME, 0);
         if (accessMode == AccessMode.SCENE_SETTINGS_ONLY) return "管理员道具专用入口，仅编辑服务端当前地图";
-        if (topTab == TOP_OTHER) return pageHint(TOP_OTHER, 0);
+        if (!hasSubBar(topTab)) return pageHint(topTab, 0);
         return pageHint(topTab, subTab);
     }
 
@@ -720,20 +770,26 @@ public class ConfigMenuScreen extends Screen {
         }
 
         int navW = wl.navW();
-        for (int i = 0; i < TOP_COUNT; i++) {
+        int navCount = visibleTopCount();
+        for (int i = 0; i < navCount; i++) {
             int y = wl.navTop() + i * (wl.navItemH() + wl.navGap());
             if (MenuTheme.inBounds(mx, my, 6, y, navW - 12, wl.navItemH())) {
                 if (!isTopCategoryEnabled(i)) return true;
                 currentPage().flushPending();
                 boolean switched = i != topTab;
                 topTab = i;
-                if (switched) subTab = 0;
+                if (switched) {
+                    subTab = 0;
+                    if (topTab == TOP_PERMISSIONS) {
+                        com.habitrain.core.client.cache.ClientMenuGateAdminSession.requestRefresh();
+                    }
+                }
                 MenuSounds.playClick();
                 return true;
             }
         }
 
-        if (topTab != TOP_OTHER && subHitThisFrame >= 0
+        if (hasSubBar(topTab) && subHitThisFrame >= 0
                 && my >= wl.headerH() && my < wl.headerH() + SubTabBar.H) {
             if (accessMode == AccessMode.TASK_SETTINGS_ONLY && subHitThisFrame != 0) return true;
             if (subHitThisFrame != subTab) currentPage().flushPending();
@@ -839,6 +895,7 @@ public class ConfigMenuScreen extends Screen {
             saveConfigNow();
         }
         com.habitrain.core.client.cache.ClientServerMapConfigSession.setListener(null);
+        com.habitrain.core.client.cache.ClientMenuGateAdminSession.setListener(null);
         ConfigManager.getInstance().endClientEditing();
         ConfigUpdateContext.setCurrentScope(ConfigUpdateScope.FULL_MOD_MENU);
         ConfigUpdateContext.setCurrentSceneMapKey("");

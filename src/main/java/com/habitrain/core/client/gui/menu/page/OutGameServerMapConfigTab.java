@@ -156,7 +156,7 @@ public final class OutGameServerMapConfigTab implements ClientServerMapConfigSes
 
     public String saveBarButtonLabel() {
         if (!ClientServerMapConfigSession.isConnectedAndSupported()) return "需进入世界";
-        if (!ClientServerMapConfigSession.canEdit()) return "仅 OP3 可改";
+        if (!ClientServerMapConfigSession.canEdit()) return "无地图权限";
         if (ClientServerMapConfigSession.isSaving()) return "正在保存…";
         if (draft == null) return "未载入地图";
         if (computeValidationError() != null) return "修正错误";
@@ -168,7 +168,7 @@ public final class OutGameServerMapConfigTab implements ClientServerMapConfigSes
             return "进入世界并连接服务器后，可在此编辑 train_maps/<mapId>.json";
         }
         if (!ClientServerMapConfigSession.canEdit()) {
-            return "只读浏览模式：保存服务器地图配置需要 OP3 权限";
+            return "只读浏览模式：保存服务器地图配置需要 OP2 及地图设置权限";
         }
         String err = computeValidationError();
         if (err != null) return err;
@@ -194,7 +194,7 @@ public final class OutGameServerMapConfigTab implements ClientServerMapConfigSes
             return;
         }
         if (!ClientServerMapConfigSession.canEdit()) {
-            ClientServerMapConfigSession.setLocalStatus("保存服务器地图配置需要 OP3 权限", true);
+            ClientServerMapConfigSession.setLocalStatus("保存服务器地图配置需要 OP2 及地图设置权限", true);
             return;
         }
         if (draft == null || selectedMapId.isBlank()) return;
@@ -725,7 +725,7 @@ public final class OutGameServerMapConfigTab implements ClientServerMapConfigSes
         int cursorX = innerX;
         int maxRight = innerX + innerW;
         cursorX = drawBadge(g, cursorX, row2Y, maxRight,
-                ClientServerMapConfigSession.canEdit() ? "OP3 可写" : "只读 (需OP3)",
+                ClientServerMapConfigSession.canEdit() ? "地图可写" : "只读 (无地图权限)",
                 ClientServerMapConfigSession.canEdit() ? MenuTheme.EMERALD_WAX : MenuTheme.CORAL_WAX);
         if (!selectedMapId.isBlank()) {
             cursorX = drawBadge(g, cursorX, row2Y, maxRight,
@@ -1545,7 +1545,7 @@ public final class OutGameServerMapConfigTab implements ClientServerMapConfigSes
         scrollHits.add(new ClickHit(x, y, w, h, () -> {
             MenuSounds.playClick();
             if (!ClientServerMapConfigSession.canEdit()) {
-                ClientServerMapConfigSession.setLocalStatus("修改服务器地图配置需要 OP3 权限", true);
+                ClientServerMapConfigSession.setLocalStatus("修改服务器地图配置需要 OP2 及地图设置权限", true);
                 return;
             }
             action.run();
