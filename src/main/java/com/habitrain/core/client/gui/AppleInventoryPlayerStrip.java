@@ -35,6 +35,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import org.agmas.noellesroles.client.widget.VoodooPlayerWidget;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
@@ -2405,7 +2406,7 @@ public final class AppleInventoryPlayerStrip {
 
     // ==================== Seat Semantic Inspection ====================
 
-    private record SeatPresentation(
+    record SeatPresentation(
             @Nullable ResourceLocation skinTexture,
             @Nullable ItemStack iconStack,
             String playerName,
@@ -2415,6 +2416,11 @@ public final class AppleInventoryPlayerStrip {
             boolean dimmed,
             float progress01
     ) {
+    }
+
+    static boolean shouldRevealEliminatedStatus(@Nullable Button widget) {
+        // 巫毒师原生背包选人列表故意保留全员且不展示生死状态，避免通过头像栏泄露场上淘汰情况
+        return !(widget instanceof VoodooPlayerWidget);
     }
 
     private SeatPresentation inspectSeat(Button widget) {
@@ -2428,7 +2434,8 @@ public final class AppleInventoryPlayerStrip {
         }
         if (nativeView instanceof PlayerSeat.Target target) {
             return buildPlayerInfoSeat(target.info(), target.label(), target.marked(), target.selected(),
-                    target.cooldownSeconds(), target.coinDeficit(), target.dimmed(), target.reason());
+                    target.cooldownSeconds(), target.coinDeficit(), target.dimmed(), target.reason(),
+                    shouldRevealEliminatedStatus(widget));
         }
 
         // Core-owned role widgets
@@ -2533,7 +2540,7 @@ public final class AppleInventoryPlayerStrip {
         );
     }
 
-    private SeatPresentation buildPlayerInfoSeat(
+    private static SeatPresentation buildPlayerInfoSeat(
             @Nullable PlayerInfo info,
             @Nullable Component displayText,
             boolean marked,
@@ -2543,6 +2550,21 @@ public final class AppleInventoryPlayerStrip {
             boolean dimmed,
             @Nullable Component extraReason
     ) {
+        return buildPlayerInfoSeat(info, displayText, marked, selected, cooldownSec, coinDeficit, dimmed, extraReason,
+                true);
+    }
+
+    static SeatPresentation buildPlayerInfoSeat(
+            @Nullable PlayerInfo info,
+            @Nullable Component displayText,
+            boolean marked,
+            boolean selected,
+            int cooldownSec,
+            int coinDeficit,
+            boolean dimmed,
+            @Nullable Component extraReason,
+            boolean revealEliminated
+    ) {
         ResourceLocation skin = info != null ? info.getSkin().texture() : null;
         String name = info != null ? info.getProfile().getName() : "";
 
@@ -2551,10 +2573,11 @@ public final class AppleInventoryPlayerStrip {
         Component hoverExtra = extraReason;
 
         // Classify role widget's displayText (dead / killer teammate / alive)
-        boolean infoResting = info != null && info.getProfile() != null
+        boolean infoResting = revealEliminated && info != null && info.getProfile() != null
                 && ClientRestingPlayersState.isResting(info.getProfile().getId());
         GameType infoGameMode = info != null ? info.getGameMode() : null;
-        if (info != null && (infoResting || (infoGameMode != GameType.ADVENTURE && infoGameMode != GameType.SURVIVAL))) {
+        if (revealEliminated && info != null
+                && (infoResting || (infoGameMode != GameType.ADVENTURE && infoGameMode != GameType.SURVIVAL))) {
             kind = SeatBadgeKind.DEAD;
             shortTag = Component.translatable("inventory.habitrain_core.player_strip.badge.dead").getString();
             if (hoverExtra == null && displayText != null && !displayText.getString().isEmpty()) {
@@ -2563,10 +2586,13 @@ public final class AppleInventoryPlayerStrip {
         } else if (displayText != null && !displayText.getString().isEmpty()) {
             String rawKey = displayText.getContents() instanceof TranslatableContents tc ? tc.getKey() : "";
             String plain = cleanFormattingPrefix(displayText.getString());
-            if (rawKey.contains("dead") || plain.contains("死亡") || plain.equalsIgnoreCase("Dead")) {
-                kind = SeatBadgeKind.DEAD;
-                shortTag = Component.translatable("inventory.habitrain_core.player_strip.badge.dead").getString();
-                if (hoverExtra == null) hoverExtra = displayText;
+            boolean isDeadText = rawKey.contains("dead") || plain.contains("死亡") || plain.equalsIgnoreCase("Dead");
+            if (isDeadText) {
+                if (revealEliminated) {
+                    kind = SeatBadgeKind.DEAD;
+                    shortTag = Component.translatable("inventory.habitrain_core.player_strip.badge.dead").getString();
+                    if (hoverExtra == null) hoverExtra = displayText;
+                }
             } else if (rawKey.contains("killer_friend") || plain.contains("同伙") || plain.contains("队友")) {
                 kind = SeatBadgeKind.ALLY;
                 shortTag = Component.translatable("inventory.habitrain_core.player_strip.badge.ally").getString();

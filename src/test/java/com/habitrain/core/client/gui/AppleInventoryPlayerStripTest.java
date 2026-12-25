@@ -2,14 +2,23 @@ package com.habitrain.core.client.gui;
 
 import com.habitrain.core.api.role.v3.client.RoleInventoryPanelSpec;
 import com.habitrain.core.client.gui.AppleInventoryPlayerStrip.SearchTabGeometry;
+import com.habitrain.core.client.gui.AppleInventoryPlayerStrip.SeatPresentation;
 import com.habitrain.core.client.gui.AppleInventoryPlayerStrip.StripGeometry;
+import com.habitrain.core.client.gui.InventoryShopLayoutAccess.SeatBadgeKind;
+import com.habitrain.core.game.sre.rest.ClientRestingPlayersState;
 import com.mojang.authlib.GameProfile;
 import io.wifi.starrailexpress.contract.client.PlayerSeat;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.resources.DefaultPlayerSkin;
+import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.GameType;
+import org.agmas.noellesroles.client.widget.LengxiaoPlayerWidget;
+import org.agmas.noellesroles.client.widget.VoodooPlayerWidget;
 import org.junit.jupiter.api.Test;
 
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -344,5 +353,72 @@ class AppleInventoryPlayerStripTest {
         assertTrue(spectatorLabel.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc
                 && "hud.general.dead".equals(tc.getKey()),
                 "Spectator teammate must be shown as dead");
+    }
+
+    @Test
+    void voodooSeatHidesEliminatedStatusWhileOtherRolesKeepDeadBadge() {
+        UUID targetId = UUID.fromString("00000000-0000-0000-0000-000000005273");
+        PlayerSkin defaultSkin = DefaultPlayerSkin.get(targetId);
+        PlayerInfo spectatorInfo = new PlayerInfo(new GameProfile(targetId, "EliminatedAlex"), false) {
+            @Override public GameType getGameMode() { return GameType.SPECTATOR; }
+            @Override public PlayerSkin getSkin() { return defaultSkin; }
+        };
+        PlayerInfo aliveInfo = new PlayerInfo(new GameProfile(targetId, "AliveAlex"), false) {
+            @Override public GameType getGameMode() { return GameType.ADVENTURE; }
+            @Override public PlayerSkin getSkin() { return defaultSkin; }
+        };
+
+        VoodooPlayerWidget voodooWidget = new VoodooPlayerWidget(null, 0, 0, targetId, spectatorInfo, null, 0);
+        LengxiaoPlayerWidget lengxiaoWidget = new LengxiaoPlayerWidget(null, 0, 0, targetId, spectatorInfo, null, 0);
+        assertFalse(AppleInventoryPlayerStrip.shouldRevealEliminatedStatus(voodooWidget),
+                "Voodoo inventory seats must not expose eliminated players");
+        assertTrue(AppleInventoryPlayerStrip.shouldRevealEliminatedStatus(lengxiaoWidget),
+                "Other role seats (e.g. Lengxiao) must continue revealing eliminated players");
+        assertTrue(AppleInventoryPlayerStrip.shouldRevealEliminatedStatus(null));
+
+        ClientRestingPlayersState.clear();
+        try {
+            // 1. Voodoo seat: spectator target looks identical to an alive target
+            SeatPresentation voodooDead = AppleInventoryPlayerStrip.buildPlayerInfoSeat(
+                    spectatorInfo, null, false, false, 0, 0, false, null, false);
+            assertEquals(SeatBadgeKind.NONE, voodooDead.badgeKind());
+            assertNull(voodooDead.shortBadgeText());
+            assertNull(voodooDead.extraHoverLine());
+            assertFalse(voodooDead.dimmed());
+
+            // 2. Voodoo seat during cooldown still shows cooldown instead of DEAD
+            SeatPresentation voodooCooldown = AppleInventoryPlayerStrip.buildPlayerInfoSeat(
+                    spectatorInfo, null, false, false, 15, 0, true, null, false);
+            assertEquals(SeatBadgeKind.COOLDOWN, voodooCooldown.badgeKind());
+            assertEquals("15s", voodooCooldown.shortBadgeText());
+            assertTrue(voodooCooldown.dimmed());
+
+            // 3. Voodoo seat when selected still shows SELECTED without DEAD dimming
+            SeatPresentation voodooSelected = AppleInventoryPlayerStrip.buildPlayerInfoSeat(
+                    spectatorInfo, null, false, true, 0, 0, false, null, false);
+            assertEquals(SeatBadgeKind.SELECTED, voodooSelected.badgeKind());
+            assertFalse(voodooSelected.dimmed());
+
+            // 4. Voodoo seat also hides eliminated players who entered the rest area (/rest)
+            ClientRestingPlayersState.update(Set.of(targetId));
+            SeatPresentation voodooResting = AppleInventoryPlayerStrip.buildPlayerInfoSeat(
+                    aliveInfo, null, false, false, 0, 0, false, null, false);
+            assertEquals(SeatBadgeKind.NONE, voodooResting.badgeKind());
+            assertNull(voodooResting.shortBadgeText());
+            assertFalse(voodooResting.dimmed());
+
+            // 5. Default roles (revealEliminated = true) still mark spectator and resting targets as DEAD
+            SeatPresentation regularSpectator = AppleInventoryPlayerStrip.buildPlayerInfoSeat(
+                    spectatorInfo, null, false, false, 0, 0, false, null, true);
+            assertEquals(SeatBadgeKind.DEAD, regularSpectator.badgeKind());
+            assertTrue(regularSpectator.dimmed());
+
+            SeatPresentation regularResting = AppleInventoryPlayerStrip.buildPlayerInfoSeat(
+                    aliveInfo, null, false, false, 0, 0, false, null, true);
+            assertEquals(SeatBadgeKind.DEAD, regularResting.badgeKind());
+            assertTrue(regularResting.dimmed());
+        } finally {
+            ClientRestingPlayersState.clear();
+        }
     }
 }
