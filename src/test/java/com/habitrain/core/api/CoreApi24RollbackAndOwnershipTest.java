@@ -102,4 +102,37 @@ class CoreApi24RollbackAndOwnershipTest {
 
         assertEquals(List.of("snap", "restore:1", "discard"), bridged);
     }
+
+    @Test
+    void roleStateServiceRestoresPlayerSlotsAcrossRollbackWindow() {
+        var service = new com.habitrain.core.role.state.RoleStateServiceImpl();
+        var roleKey = com.habitrain.core.api.role.v3.RoleKey.of("test", "rollback_role");
+        var spec = com.habitrain.core.api.role.v3.state.RoleStateSpec.of("test", "charges", Integer.class)
+                .role(roleKey)
+                .scope(com.habitrain.core.api.role.v3.state.StateScope.PLAYER)
+                .persistence(com.habitrain.core.api.role.v3.state.Persistence.ROUND)
+                .defaultValue(() -> 0)
+                .build();
+        var key = com.habitrain.core.role.extension.RoleTestBindings.register(service, spec);
+
+        UUID restoredPlayer = UUID.randomUUID();
+        UUID freshInWindowPlayer = UUID.randomUUID();
+        UUID excludedPlayer = UUID.randomUUID();
+        UUID windowId = UUID.randomUUID();
+
+        service.set(key, restoredPlayer, 3);
+        service.set(key, excludedPlayer, 5);
+        service.captureRollbackWindow(windowId);
+
+        // Mutate players during rollback window
+        service.set(key, restoredPlayer, 0);
+        service.set(key, freshInWindowPlayer, 7);
+        service.set(key, excludedPlayer, 1);
+
+        // Only restoredPlayer and freshInWindowPlayer are included -> revert to 3 and default 0, excludedPlayer stays 1
+        service.restoreRollbackWindow(windowId, Set.of(restoredPlayer, freshInWindowPlayer));
+        assertEquals(3, service.get(key, restoredPlayer));
+        assertEquals(0, service.get(key, freshInWindowPlayer));
+        assertEquals(1, service.get(key, excludedPlayer));
+    }
 }

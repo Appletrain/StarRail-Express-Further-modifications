@@ -61,12 +61,27 @@ public final class MatchEventBridge {
             return;
         }
         checkpointBridgeRegistered = true;
-        MatchCheckpointEvents.CAPTURED.register((windowId, level) ->
-                MatchRollbackEvents.SNAPSHOT.invoker().onRollbackSnapshot(windowId, level));
-        MatchCheckpointEvents.RESTORED.register((windowId, level, restoredPlayers) ->
-                MatchRollbackEvents.RESTORE.invoker().onRollbackRestore(windowId, level, restoredPlayers));
-        MatchCheckpointEvents.DISCARDED.register((windowId, level) ->
-                MatchRollbackEvents.DISCARD.invoker().onRollbackDiscard(windowId, level));
+        MatchCheckpointEvents.CAPTURED.register((windowId, level) -> {
+            if (com.habitrain.core.api.role.v3.state.RoleStateApi.instance()
+                    instanceof com.habitrain.core.role.state.RoleStateServiceImpl stateSvc) {
+                stateSvc.captureRollbackWindow(windowId);
+            }
+            MatchRollbackEvents.SNAPSHOT.invoker().onRollbackSnapshot(windowId, level);
+        });
+        MatchCheckpointEvents.RESTORED.register((windowId, level, restoredPlayers) -> {
+            if (com.habitrain.core.api.role.v3.state.RoleStateApi.instance()
+                    instanceof com.habitrain.core.role.state.RoleStateServiceImpl stateSvc) {
+                stateSvc.restoreRollbackWindow(windowId, restoredPlayers);
+            }
+            MatchRollbackEvents.RESTORE.invoker().onRollbackRestore(windowId, level, restoredPlayers);
+        });
+        MatchCheckpointEvents.DISCARDED.register((windowId, level) -> {
+            if (com.habitrain.core.api.role.v3.state.RoleStateApi.instance()
+                    instanceof com.habitrain.core.role.state.RoleStateServiceImpl stateSvc) {
+                stateSvc.discardRollbackWindow(windowId);
+            }
+            MatchRollbackEvents.DISCARD.invoker().onRollbackDiscard(windowId, level);
+        });
     }
 
     public static synchronized void register() {

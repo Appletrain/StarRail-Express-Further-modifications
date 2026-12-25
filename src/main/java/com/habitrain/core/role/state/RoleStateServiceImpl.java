@@ -63,6 +63,7 @@ public final class RoleStateServiceImpl implements RoleStateApi {
     private volatile RoleStateStore store = new MemoryRoleStateStore();
     private volatile boolean frozen;
     private final Map<UUID, PlayerCheckpoint> playerTransactions = new LinkedHashMap<>();
+    private final Map<UUID, RollbackWindowCheckpoint> rollbackWindows = new LinkedHashMap<>();
     private record Departing(RoleKey role, PlayerCheckpoint before) {}
     private final Map<UUID, Departing> departing = new ConcurrentHashMap<>();
 
@@ -75,6 +76,79 @@ public final class RoleStateServiceImpl implements RoleStateApi {
             notifyLost.run();
         } finally {
             departing.remove(player, view);
+        }
+    }
+
+    /** Captures every PLAYER-scoped state slot for a match rollback window (e.g. Loose-End moment). */
+    public synchronized void captureRollbackWindow(UUID windowId) {
+        if (windowId == null) return;
+        Map<StateSlotKey, Object> memory = new LinkedHashMap<>();
+        transientValues.forEach((key, value) -> {
+            if (key.scope() == StateScope.PLAYER && key.playerId() != null) {
+                memory.put(key, value);
+            }
+        });
+        Map<StateSlotKey, StoredState> persistent = new LinkedHashMap<>();
+        for (StateSlotKey key : store.keys()) {
+            if (key.scope() == StateScope.PLAYER && key.playerId() != null) {
+                StoredState value = store.read(key);
+                if (value != null) persistent.put(key, value);
+            }
+        }
+        Set<StateSlotKey> migrations = migrationRequired.stream()
+                .filter(key -> key.scope() == StateScope.PLAYER && key.playerId() != null)
+                .collect(java.util.stream.Collectors.toSet());
+        rollbackWindows.put(windowId, new RollbackWindowCheckpoint(memory, persistent, migrations));
+    }
+
+    /** Restores PLAYER-scoped state slots for {@code restoredPlayers} (or all captured players if empty/null). */
+    public synchronized void restoreRollbackWindow(UUID windowId, @Nullable Set<UUID> restoredPlayers) {
+        if (windowId == null) return;
+        RollbackWindowCheckpoint checkpoint = rollbackWindows.remove(windowId);
+        if (checkpoint == null) return;
+        boolean filterByPlayers = restoredPlayers != null && !restoredPlayers.isEmpty();
+        Predicate<StateSlotKey> matchesTarget = key ->
+                key.scope() == StateScope.PLAYER && key.playerId() != null
+                        && (!filterByPlayers || restoredPlayers.contains(key.playerId()));
+
+        Set<UUID> touchedPlayers = new java.util.LinkedHashSet<>();
+        transientValues.keySet().forEach(key -> { if (matchesTarget.test(key)) touchedPlayers.add(key.playerId()); });
+        for (StateSlotKey key : store.keys()) {
+            if (matchesTarget.test(key)) touchedPlayers.add(key.playerId());
+        }
+        checkpoint.memory().keySet().forEach(key -> { if (matchesTarget.test(key)) touchedPlayers.add(key.playerId()); });
+        checkpoint.persistent().keySet().forEach(key -> { if (matchesTarget.test(key)) touchedPlayers.add(key.playerId()); });
+        if (filterByPlayers) touchedPlayers.addAll(restoredPlayers);
+
+        transientValues.keySet().removeIf(matchesTarget);
+        checkpoint.memory().forEach((key, value) -> {
+            if (matchesTarget.test(key)) transientValues.put(key, value);
+        });
+        store.removeWhere(matchesTarget);
+        validatedPersistentSlots.removeIf(matchesTarget);
+        checkpoint.persistent().forEach((key, value) -> {
+            if (matchesTarget.test(key) && !store.write(key, value)) {
+                LOGGER.warn("Failed to restore persistent role state {} for rollback window {}", key, windowId);
+            }
+        });
+        migrationRequired.removeIf(matchesTarget);
+        checkpoint.migrations().forEach(key -> {
+            if (matchesTarget.test(key)) migrationRequired.add(key);
+        });
+        for (UUID playerId : touchedPlayers) {
+            try {
+                sendCurrentStateTo(playerId);
+            } catch (Throwable failure) {
+                com.habitrain.core.internal.FailurePolicy.rethrowIfFatal(failure);
+                LOGGER.warn("Failed to sync restored role state to {} for rollback window {}", playerId, windowId, failure);
+            }
+        }
+    }
+
+    /** Discards a previously captured rollback window snapshot without restoring it. */
+    public synchronized void discardRollbackWindow(UUID windowId) {
+        if (windowId != null) {
+            rollbackWindows.remove(windowId);
         }
     }
 
@@ -115,6 +189,10 @@ public final class RoleStateServiceImpl implements RoleStateApi {
 
     private record PlayerCheckpoint(Map<StateSlotKey, Object> memory, Map<StateSlotKey, StoredState> persistent,
                                     Set<StateSlotKey> migrations, Map<StateSlotKey, Runnable> notifications) {}
+
+    private record RollbackWindowCheckpoint(Map<StateSlotKey, Object> memory,
+                                            Map<StateSlotKey, StoredState> persistent,
+                                            Set<StateSlotKey> migrations) {}
 
     private synchronized void publishOrDefer(StateSlotKey slot, Runnable notification) {
         var checkpoint = slot.playerId() == null ? null : playerTransactions.get(slot.playerId());
@@ -518,6 +596,7 @@ public final class RoleStateServiceImpl implements RoleStateApi {
     /** Drops every stored value and (optionally) the schema table. Used by tests. */
     public synchronized void clear(boolean includingSpecs) {
         playerTransactions.clear();
+        rollbackWindows.clear();
         departing.clear();
         transientValues.clear();
         store.clearAll();
