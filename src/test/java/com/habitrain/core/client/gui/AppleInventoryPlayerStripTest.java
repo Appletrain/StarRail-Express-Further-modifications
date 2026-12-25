@@ -307,6 +307,8 @@ class AppleInventoryPlayerStripTest {
         assertInstanceOf(PlayerSeat.class, widget);
         assertSame(info, widget.seatInfo());
         assertEquals(targetId, widget.seatId());
+        assertEquals("TargetAlex", widget.getMessage().getString());
+        assertNotNull(widget.getTooltip(), "Default PanelPlayerWidget must set a hover tooltip with player name");
         assertTrue(AppleInventoryPlayerStrip.isAdoptableTargetButton(widget),
                 "Default RoleInventoryPanelSpec avatar buttons must be adopted by AppleInventoryPlayerStrip");
 

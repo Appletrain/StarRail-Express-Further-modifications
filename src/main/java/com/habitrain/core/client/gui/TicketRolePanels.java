@@ -246,10 +246,12 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
 
     static final class PanelPlayerWidget extends Button implements PlayerSeat {
         private final Candidate row;
+        private String cachedTooltipName;
 
         PanelPlayerWidget(int x, int y, Candidate row, Runnable select) {
             super(x, y, 16, 16, Component.literal(playerName(row)), button -> select.run(), DEFAULT_NARRATION);
             this.row = row;
+            syncTooltip(playerName(row));
         }
 
         private static String playerName(Candidate row) {
@@ -257,6 +259,15 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
                 return info.getProfile().getName();
             }
             return row.id().toString();
+        }
+
+        private void syncTooltip(@Nullable String name) {
+            if (name == null || name.isEmpty() || Objects.equals(this.cachedTooltipName, name)) {
+                return;
+            }
+            this.cachedTooltipName = name;
+            setMessage(Component.literal(name));
+            setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(name)));
         }
 
         @Override
@@ -308,9 +319,18 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
 
         @Override protected void renderWidget(GuiGraphics graphics, int x, int y, float delta) {
             var info = seatInfo();
+            if (info != null && info.getProfile() != null) {
+                syncTooltip(info.getProfile().getName());
+            }
             var skin = info == null ? DefaultPlayerSkin.get(row.id()) : info.getSkin();
+            graphics.setColor(active ? 1F : 0.35F, active ? 1F : 0.35F, active ? 1F : 0.35F, 1F);
+            graphics.blitSprite(io.wifi.starrailexpress.util.ShopEntry.Type.TOOL.getTexture(), getX() - 7, getY() - 7, 30, 30);
             PlayerFaceRenderer.draw(graphics, skin.texture(), getX(), getY(), 16);
+            graphics.setColor(1F, 1F, 1F, 1F);
             renderBadge(graphics, getX(), getY(), 16);
+            if (isHoveredOrFocused()) {
+                graphics.fill(getX(), getY(), getX() + 16, getY() + 16, 0x80FFFFFF);
+            }
             var label = seatLabel();
             if (label != null) {
                 var mc = Minecraft.getInstance();
@@ -319,6 +339,9 @@ final class TicketRolePanels implements LimitedInventoryScreen.PanelAdapter, Slo
                 }
             }
         }
+
+        @Override
+        public void renderString(GuiGraphics graphics, net.minecraft.client.gui.Font font, int color) {}
     }
 
     @Override

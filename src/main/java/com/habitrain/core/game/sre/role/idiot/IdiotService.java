@@ -129,8 +129,11 @@ public final class IdiotService {
         egg.setOwner(self);
         egg.setPos(self.getX(), self.getEyeY() - .1, self.getZ());
         egg.shootFromRotation(self, self.getXRot(), self.getYRot(), 0, 1.5F, 1F);
-        if (!self.serverLevel().addFreshEntity(egg)) return false;
         EGGS.put(egg.getUUID(), egg);
+        if (!self.serverLevel().addFreshEntity(egg)) {
+            EGGS.remove(egg.getUUID());
+            return false;
+        }
         state.nextThrow = tick + IdiotRules.THROW_TICKS;
         self.getCooldowns().addCooldown(IdiotContent.EGG, IdiotRules.THROW_TICKS);
         self.level().playSound(null, self.blockPosition(), SoundEvents.EGG_THROW, SoundSource.PLAYERS, .45F,
@@ -189,8 +192,13 @@ public final class IdiotService {
         chick.moveTo(pos.x, pos.y + .05, pos.z, owner.getRandom().nextFloat() * 360, 0);
         chick.setCustomName(Component.translatable("entity.habitrain_core.idiot_chick.name." + owner.getRandom().nextInt(3)));
         chick.setCustomNameVisible(false);
-        if (!owner.serverLevel().addFreshEntity(chick)) return false;
+        chick.addTag("habitrain_core.idiot_chick");
+        chick.addTag("sre.protected_role_entity");
         CHICKS.put(chick.getUUID(), chick);
+        if (!owner.serverLevel().addFreshEntity(chick)) {
+            CHICKS.remove(chick.getUUID());
+            return false;
+        }
         State state = STATES.get(owner.getUUID());
         state.boostUntil = IdiotRules.refreshBoost(state.boostUntil, now(owner));
         updateSpeed(owner, state);

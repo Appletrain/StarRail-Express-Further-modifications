@@ -19,6 +19,7 @@ public final class IdiotChickEntity extends Chicken {
         super(type, level);
         setAge(-24000);
         setSilent(true);
+        setPersistenceRequired();
     }
     public void owner(UUID id) { owner = id; }
     public UUID owner() { return owner; }
@@ -32,6 +33,7 @@ public final class IdiotChickEntity extends Chicken {
     @Override public boolean hurt(DamageSource source, float amount) { return false; }
     @Override public InteractionResult mobInteract(Player player, InteractionHand hand) { return InteractionResult.PASS; }
     @Override public boolean removeWhenFarAway(double distance) { return false; }
+    @Override public boolean requiresCustomPersistence() { return true; }
     @Override public void tick() {
         super.tick();
         if (!(level() instanceof ServerLevel)) return;
