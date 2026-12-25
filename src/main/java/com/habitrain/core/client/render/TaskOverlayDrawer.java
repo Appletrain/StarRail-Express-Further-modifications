@@ -1,10 +1,12 @@
 package com.habitrain.core.client.render;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.blaze3d.vertex.VertexSorting;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
@@ -25,6 +27,8 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fStack;
 
 import java.awt.Color;
 import java.util.HashMap;
@@ -39,12 +43,19 @@ import java.util.OptionalDouble;
  * <p>Must live outside any {@code @Mixin} class: Mixin rejects non-private static methods
  * on mixin classes ({@code InvalidMixinException}), which previously killed all DLC ESP.
  *
- * <p>Wall-through notes (1.21):
+ * <p>Wall-through notes (1.21 + Iris compatibility):
  * <ul>
  *   <li>SRE discovers task points during {@code AFTER_TRANSLUCENT}, where Fabric requires direct
  *       framebuffer rendering and does not provide a deferred consumer contract.</li>
- *   <li>All task outlines are therefore queued and submitted in {@link WorldRenderEvents#LAST},
- *       after world framebuffer writes are complete.</li>
+ *   <li>All task outlines are therefore queued and submitted in {@link WorldRenderEvents#END},
+ *       which runs at {@code LevelRenderer.renderLevel} {@code RETURN} — strictly after Iris's
+ *       {@code finalizeLevelRendering()} ({@code @At(value = "RETURN", shift = BEFORE)}).
+ *       Running in {@code LAST} was intercepted by Iris's {@code gbuffers_line} override and
+ *       subsequently overwritten by {@code FinalPassRenderer.renderFinalPass()}.</li>
+ *   <li>Because {@code LevelRenderer.renderLevel} has already popped the camera rotation from
+ *       {@code RenderSystem.getModelViewStack()} by {@code END}, this pass explicitly restores
+ *       {@code context.positionMatrix()} and {@code context.projectionMatrix()} around submission
+ *       and uses an isolated {@link MultiBufferSource.BufferSource}.</li>
  *   <li>Minecraft's {@link RenderStateShard#NO_DEPTH_TEST} is a no-op for the GL_ALWAYS branch.
  *       This renderer explicitly applies GL_ALWAYS and restores GL_LEQUAL around GPU submission.</li>
  * </ul>
@@ -56,6 +67,8 @@ public final class TaskOverlayDrawer {
     private static final TaskOverlayFrameQueue<QueuedOverlay> OVERLAY_QUEUE = new TaskOverlayFrameQueue<>();
     private static final AABB UNIT_CUBE_AABB = new AABB(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
     private static boolean finalPassRegistered;
+    private static ByteBufferBuilder overlayBufferBuilder;
+    private static MultiBufferSource.BufferSource overlayBufferSource;
 
     private static final RenderStateShard.DepthTestStateShard EXPLICIT_ALWAYS_DEPTH =
             new RenderStateShard.DepthTestStateShard("habitrain_explicit_always", ThroughWallDepthFunction.ALWAYS) {
@@ -85,21 +98,34 @@ public final class TaskOverlayDrawer {
 
     private TaskOverlayDrawer() {}
 
-    /** Registers the frame queue lifecycle and final direct render pass once. */
+    /** Registers the frame queue lifecycle and post-final direct render pass once. */
     public static void registerFinalPass() {
         if (finalPassRegistered) {
             return;
         }
         finalPassRegistered = true;
         WorldRenderEvents.START.register(context -> OVERLAY_QUEUE.beginFrame());
-        WorldRenderEvents.LAST.register(TaskOverlayDrawer::flushOverlayFrame);
+        WorldRenderEvents.END.register(TaskOverlayDrawer::flushOverlayFrame);
     }
 
     private static final int MAX_RENDER_TYPE_CACHE = 32;
 
-    /** Clears cached line-width RenderTypes on disconnect/reload. */
+    /** Clears cached line-width RenderTypes and off-heap scratch buffer on disconnect/reload. */
     public static void clearCache() {
         RENDER_TYPE_CACHE.clear();
+        if (overlayBufferBuilder != null) {
+            overlayBufferBuilder.close();
+            overlayBufferBuilder = null;
+        }
+        overlayBufferSource = null;
+    }
+
+    private static MultiBufferSource.BufferSource acquireBufferSource() {
+        if (overlayBufferSource == null) {
+            overlayBufferBuilder = new ByteBufferBuilder(16 * 1024);
+            overlayBufferSource = MultiBufferSource.immediate(overlayBufferBuilder);
+        }
+        return overlayBufferSource;
     }
 
     /**
@@ -232,14 +258,25 @@ public final class TaskOverlayDrawer {
         }
         Minecraft client = Minecraft.getInstance();
         Level world = context.world();
-        PoseStack matrices = context.matrixStack();
-        if (client == null || world == null || matrices == null) {
+        Matrix4f positionMatrix = context.positionMatrix();
+        Matrix4f projectionMatrix = context.projectionMatrix();
+        if (client == null || world == null || positionMatrix == null || projectionMatrix == null) {
             return;
         }
+        PoseStack matrices = new PoseStack();
         try (var stateGuard = com.habitrain.core.client.render.ClientRenderState.capture()) {
-            MultiBufferSource.BufferSource source = client.renderBuffers().bufferSource();
-            Vec3 cameraPos = context.camera().getPosition();
+            client.getMainRenderTarget().bindWrite(true);
+            RenderSystem.backupProjectionMatrix();
+            Matrix4fStack modelViewStack = RenderSystem.getModelViewStack();
+            modelViewStack.pushMatrix();
             try {
+                RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+                RenderSystem.setProjectionMatrix(new Matrix4f(projectionMatrix), VertexSorting.DISTANCE_TO_ORIGIN);
+                modelViewStack.set(positionMatrix);
+                RenderSystem.applyModelViewMatrix();
+
+                MultiBufferSource.BufferSource source = acquireBufferSource();
+                Vec3 cameraPos = context.camera().getPosition();
                 float firstWidth = overlays.get(0).lineWidth();
                 boolean singleWidth = true;
                 for (int i = 1, n = overlays.size(); i < n; i++) {
@@ -272,7 +309,10 @@ public final class TaskOverlayDrawer {
                     }
                 }
             } finally {
-                // RenderType normally restores this itself. Keep the final guard because LAST callbacks
+                modelViewStack.popMatrix();
+                RenderSystem.applyModelViewMatrix();
+                RenderSystem.restoreProjectionMatrix();
+                // RenderType normally restores this itself. Keep the final guard because END callbacks
                 // must not leak GL state into held-item or GUI rendering if a draw throws midway.
                 ThroughWallDepthFunction.restore(RenderSystem::depthFunc);
                 RenderSystem.lineWidth(1.0f);

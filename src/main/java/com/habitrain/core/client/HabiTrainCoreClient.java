@@ -87,7 +87,7 @@ public class HabiTrainCoreClient implements ClientModInitializer {
         EliminatedRestPromptState.registerLifecycle();
         SpectatorRoleFactionHud.register();
 
-        // 任务点统一在世界渲染 LAST 阶段直绘，避免深度状态和延迟 buffer 重新遮挡。
+        // 任务点统一在世界渲染 END 阶段（Iris finalizeLevelRendering 之后）直绘，避免被光影后处理或深度缓冲掩盖。
         TaskOverlayDrawer.registerFinalPass();
 
         // 移动场景系统：世界渲染与配置器 HUD
