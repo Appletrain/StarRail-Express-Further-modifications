@@ -659,7 +659,7 @@ public final class RoleEventDispatcher {
                 case PASS -> TrueFalseResult.PASS;
             };
         });
-        OnPlayerKilledPlayerIdentifier.EVENT.register((victim, killer, reason) -> {
+        OnPlayerKilledPlayerIdentifier.CONFIRMED.register((victim, killer, reason) -> {
             if (killer != null) dispatchKillAttributed(currentRole(killer), victim, killer, reason);
         });
 

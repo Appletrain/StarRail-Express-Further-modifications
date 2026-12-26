@@ -19,6 +19,7 @@ import com.habitrain.core.role.extension.RoleRuntimeOverlayApplier;
 import com.habitrain.core.role.snapshot.RoleSnapshotCompiler;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
 import io.wifi.starrailexpress.api.NormalRole;
+import io.wifi.starrailexpress.api.registry.RolePacks;
 import io.wifi.starrailexpress.api.RoleSkill;
 import io.wifi.starrailexpress.api.SRERole;
 import net.minecraft.resources.ResourceLocation;
@@ -97,6 +98,53 @@ class RoleSnapshotTest {
         manager.beginRound();
         assertEquals(newest, manager.round());
         assertFalse(manager.tickActivatePendingIfDue(), "old deferred activation must not run inside the new round");
+    }
+
+    @Test
+    void failedBoundaryRetainsLobbyButAllowsCorrectedReloadBeforeNextRound() throws Exception {
+        var manager = RoleSnapshotManager.INSTANCE;
+        var lobby = new RoleSnapshot(new RoleSnapshotId(904), Map.of(), Map.of(), Set.of());
+        var corrected = new RoleSnapshot(new RoleSnapshotId(905), Map.of(), Map.of(), Set.of());
+        manager.setLobby(lobby);
+        manager.beginRound();
+        manager.endRound();
+        manager.scheduleActivatePendingNextTick();
+        assertEquals(lobby, manager.lastEnded());
+
+        Map<Field, Object> saved = new LinkedHashMap<>();
+        try {
+            for (String key : List.of("host", "pending", "failed", "published", "rejected")) {
+                var field = RolePacks.class.getDeclaredField(key);
+                field.setAccessible(true);
+                saved.put(field, field.get(null));
+            }
+            setField(RolePacks.class, null, "host", new RolePacks.Host() {
+                private boolean reject = true;
+                public RolePacks.Session open(String provider) { throw new AssertionError(); }
+                public boolean locked() { return manager.round() != null || manager.lastEnded() != null; }
+                public boolean activate(long revision) {
+                    if (reject) {
+                        reject = false;
+                        throw new IllegalArgumentException("invalid override");
+                    }
+                    manager.setLobby(corrected);
+                    return true;
+                }
+                public void changed(net.minecraft.server.MinecraftServer server) {}
+                public boolean pairedSync() { return true; }
+            });
+            setField(RolePacks.class, null, "pending", Map.of());
+            assertFalse(manager.tickActivatePendingIfDue());
+            assertEquals(lobby, manager.current());
+            assertNull(manager.lastEnded());
+            assertFalse(manager.tickActivatePendingIfDue(), "no per-tick retry loop");
+            assertTrue(manager.retryCatalogIfPending());
+            assertEquals(corrected, manager.current());
+            assertNull(manager.round());
+            assertFalse(RolePacks.hasPending());
+        } finally {
+            for (var entry : saved.entrySet()) entry.getKey().set(null, entry.getValue());
+        }
     }
 
     @Test

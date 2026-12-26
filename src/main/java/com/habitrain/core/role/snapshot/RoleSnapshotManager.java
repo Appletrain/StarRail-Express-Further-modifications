@@ -68,10 +68,8 @@ public final class RoleSnapshotManager {
     public synchronized void beginRound() {
         if (round != null) return;
         activatePendingScheduled = false;
-        boolean promoted = promoteBoundary();
-        this.settlement = null;
+        promoteBoundary();
         this.round = lobby;
-        if (promoted) RoleManifestService.clearRoundManifest();
         RoleManifestService.freezeRoundManifestIfNeeded();
         LOGGER.info("Round snapshot fixed: {}", round == null ? "none" : round.id());
     }
@@ -92,25 +90,25 @@ public final class RoleSnapshotManager {
 
     private boolean promoteBoundary() {
         if (round != null) return false;
-        var previous = settlement;
+        // Settlement lasts through the end-of-round listeners only. Even if the
+        // candidate is rejected, a corrected lobby reload must no longer be locked.
         this.settlement = null;
         try {
             if (RolePacks.hasPending()) {
                 // The candidate rebuild includes the latest config. Never activate a
                 // pending snapshot compiled against the previous native catalog first.
                 if (!RolePacks.promoteForBoundary()) {
-                    settlement = previous;
                     return false;
                 }
             } else if (pending != null) {
                 setLobby(pending);
             }
-            RoleManifestService.clearRoundManifest();
             return true;
         } catch (RuntimeException failure) {
-            settlement = previous;
             LOGGER.error("Keeping the previous lobby after role activation failure", failure);
             return false;
+        } finally {
+            RoleManifestService.clearRoundManifest();
         }
     }
 
