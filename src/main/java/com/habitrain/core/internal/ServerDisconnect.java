@@ -18,6 +18,10 @@ public final class ServerDisconnect {
         register(Event.DEFAULT_PHASE, true, callback);
     }
 
+    public static void orderAfterDefault(ResourceLocation phase) {
+        ServerPlayConnectionEvents.DISCONNECT.addPhaseOrdering(Event.DEFAULT_PHASE, phase);
+    }
+
     public static void round(ResourceLocation phase, ServerPlayConnectionEvents.Disconnect callback) {
         register(phase == null ? Event.DEFAULT_PHASE : phase, true, callback);
     }

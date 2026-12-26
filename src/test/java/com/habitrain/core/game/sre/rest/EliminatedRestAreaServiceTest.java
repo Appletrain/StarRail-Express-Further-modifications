@@ -247,8 +247,21 @@ class EliminatedRestAreaServiceTest {
                 initCalls.add(call.owner.substring(call.owner.lastIndexOf('/') + 1) + "." + call.name + call.desc);
             }
         }
+        var wrapper = new org.objectweb.asm.tree.ClassNode();
+        try (var stream = com.habitrain.core.internal.ServerDisconnect.class.getResourceAsStream("ServerDisconnect.class")) {
+            assertTrue(stream != null);
+            new org.objectweb.asm.ClassReader(stream).accept(wrapper,
+                    org.objectweb.asm.ClassReader.SKIP_DEBUG | org.objectweb.asm.ClassReader.SKIP_FRAMES);
+        }
+        var ordering = wrapper.methods.stream().filter(m -> m.name.equals("orderAfterDefault")).findFirst().orElseThrow();
+        java.util.List<String> operations = new java.util.ArrayList<>();
+        for (var insn : ordering.instructions) {
+            if (insn instanceof org.objectweb.asm.tree.FieldInsnNode field) operations.add(field.name);
+            if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call) operations.add(call.name);
+        }
+        assertEquals(java.util.List.of("DISCONNECT", "DEFAULT_PHASE", "addPhaseOrdering"), operations);
         int phaseOrderIdx = initCalls.indexOf(
-                "Event.addPhaseOrdering(Lnet/minecraft/resources/ResourceLocation;Lnet/minecraft/resources/ResourceLocation;)V");
+                "ServerDisconnect.orderAfterDefault(Lnet/minecraft/resources/ResourceLocation;)V");
         int roundRegIdx = initCalls.indexOf(
                 "ServerDisconnect.round(Lnet/minecraft/resources/ResourceLocation;Lnet/fabricmc/fabric/api/networking/v1/ServerPlayConnectionEvents$Disconnect;)V");
         assertTrue(phaseOrderIdx >= 0, "init() must declare DISCONNECT phase ordering: " + initCalls);

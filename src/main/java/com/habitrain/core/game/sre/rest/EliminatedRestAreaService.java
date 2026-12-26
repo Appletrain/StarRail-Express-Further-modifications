@@ -16,7 +16,6 @@ import io.wifi.starrailexpress.event.OnGameStarted;
 import io.wifi.starrailexpress.event.OnPlayerDeath;
 import io.wifi.starrailexpress.game.GameUtils;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -128,7 +127,7 @@ public final class EliminatedRestAreaService {
         OnGameStarted.EVENT.register(EliminatedRestAreaService::clearRoundStateForLevel);
         OnGameEnd.EVENT.register((level, gameWorld) -> clearRoundStateForLevel(level));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> clearRoundState());
-        ServerPlayConnectionEvents.DISCONNECT.addPhaseOrdering(Event.DEFAULT_PHASE, DISCONNECT_CLEANUP_PHASE);
+        com.habitrain.core.internal.ServerDisconnect.orderAfterDefault(DISCONNECT_CLEANUP_PHASE);
         com.habitrain.core.internal.ServerDisconnect.round(DISCONNECT_CLEANUP_PHASE, (handler, server) -> {
             ServerPlayer player = handler.getPlayer();
             if (player != null) {
