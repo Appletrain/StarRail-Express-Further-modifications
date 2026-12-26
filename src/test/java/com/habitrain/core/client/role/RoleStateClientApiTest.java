@@ -9,6 +9,7 @@ import com.habitrain.core.role.state.RoleStateServiceImpl;
 import com.habitrain.core.role.state.RoleStateSyncService;
 import com.mojang.serialization.Codec;
 import io.netty.buffer.Unpooled;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.*;
@@ -117,5 +118,92 @@ class RoleStateClientApiTest {
         server.set(text, OWNER, WORLD, new StringBuilder("value"));
         client.read(text, StateScope.PLAYER, WORLD, OWNER).value().append(" changed");
         assertEquals("value", client.read(text, StateScope.PLAYER, WORLD, OWNER).value().toString());
+    }
+
+    private RoleStateKey<CompoundTag> registerRoundTag() {
+        return RoleTestBindings.register(server, RoleStateSpec.of("audit", "moon_duel_view", CompoundTag.class)
+                .role(ROLE).scope(StateScope.ROUND).sync(SyncPolicy.ALL).codec(CompoundTag.CODEC)
+                .maxSerializedBytes(1024).build());
+    }
+
+    @Test void cachedRoundSlotCannotAliasAnotherRoleIdOrDimension() {
+        var tag = registerRoundTag();
+        var payload = RoleStateSyncPayload.value(tag.id(), ROLE, StateScope.ROUND,
+                WORLD.toString(), 1, "{}".getBytes(StandardCharsets.UTF_8), null, 1);
+        RoleStateClientCache.accept(payload);
+        assertTrue(client.read(tag, StateScope.ROUND, WORLD, null).present());
+        assertSame(payload, RoleStateClientCache.forRoundSlot(tag.id(), ROLE, ResourceLocation.parse(WORLD.toString())));
+        assertNull(RoleStateClientCache.forRoundSlot(tag.id(), RoleKey.of("audit", "other"), WORLD));
+        assertNull(RoleStateClientCache.forRoundSlot(ResourceLocation.parse("audit:other"), ROLE, WORLD));
+        assertNull(RoleStateClientCache.forRoundSlot(tag.id(), ROLE, null));
+        assertNull(RoleStateClientCache.forRoundSlot(tag.id(), ROLE, OTHER_WORLD));
+        RoleStateClientCache.accept(RoleStateSyncPayload.removed(tag.id(), ROLE, StateScope.ROUND,
+                WORLD.toString(), 1, null, 2));
+        assertNull(RoleStateClientCache.forRoundSlot(tag.id(), ROLE, WORLD));
+    }
+
+    @Test void roundTagIsCopiedOnFirstAndRepeatedReadsAndScopedByWorld() {
+        var tag = registerRoundTag();
+        var source = new CompoundTag();
+        source.putBoolean("moonDuelActive", true);
+        source.putInt("duelTimeRemaining", 200);
+        var nested = new CompoundTag();
+        nested.putInt("n", 3);
+        source.put("nested", nested);
+        server.set(tag, null, WORLD, source);
+        var first = client.read(tag, StateScope.ROUND, WORLD, null);
+        assertTrue(first.present());
+        assertTrue(first.value().getBoolean("moonDuelActive"));
+        assertEquals(200, first.value().getInt("duelTimeRemaining"));
+        assertEquals(3, first.value().getCompound("nested").getInt("n"));
+        // JSON round-trips may narrow numeric NBT widths. Compare the decoded snapshot.
+        var expected = first.value().copy();
+        first.value().remove("moonDuelActive");
+        first.value().getCompound("nested").putInt("n", 999);
+        var again = client.read(tag, StateScope.ROUND, WORLD, null);
+        assertEquals(expected, again.value());
+        assertNotSame(first.value(), again.value());
+        again.value().getCompound("nested").remove("n");
+        assertEquals(expected, client.read(tag, StateScope.ROUND, WORLD, null).value());
+        assertEquals(MISSING, client.read(tag, StateScope.ROUND, OTHER_WORLD, null).status());
+        assertEquals(SCHEMA_MISMATCH, client.read(tag, StateScope.WORLD, WORLD, null).status());
+        server.set(tag, null, OTHER_WORLD, new CompoundTag());
+        assertFalse(client.read(tag, StateScope.ROUND, OTHER_WORLD, null).value().getBoolean("moonDuelActive"));
+        assertTrue(client.read(tag, StateScope.ROUND, WORLD, null).value().getBoolean("moonDuelActive"));
+        server.set(tag, null, WORLD, null);
+        var reset = client.read(tag, StateScope.ROUND, WORLD, null);
+        assertTrue(reset.present());
+        assertNull(reset.value());
+    }
+
+    @Test void roundTagFollowsCommittedPayloadNotRevisionNumberAlone() {
+        var tag = registerRoundTag();
+        var world = WORLD.toString();
+        var old = "{\"duelTimeRemaining\":200}".getBytes(StandardCharsets.UTF_8);
+        var next = "{\"duelTimeRemaining\":100}".getBytes(StandardCharsets.UTF_8);
+        var initial = RoleStateSyncPayload.value(tag.id(), ROLE, StateScope.ROUND, world, 1, old, null, 1);
+        RoleStateClientCache.accept(initial);
+        assertEquals(200, client.read(tag, StateScope.ROUND, WORLD, null).value().getInt("duelTimeRemaining"));
+        assertNotNull(RoleStateClientCache.copyRoundTag(initial, server.spec(tag)));
+        RoleStateClientCache.accept(RoleStateSyncPayload.snapshotBegin(1, 2));
+        RoleStateClientCache.accept(RoleStateSyncPayload.snapshotValue(tag.id(), ROLE, StateScope.ROUND,
+                world, 1, next, null, 3, 1));
+        assertEquals(200, client.read(tag, StateScope.ROUND, WORLD, null).value().getInt("duelTimeRemaining"));
+        RoleStateClientCache.accept(RoleStateSyncPayload.snapshotEnd(1, 4));
+        assertNull(RoleStateClientCache.copyRoundTag(initial, server.spec(tag)));
+        RoleStateClientCache.accept(initial);
+        assertEquals(100, client.read(tag, StateScope.ROUND, WORLD, null).value().getInt("duelTimeRemaining"));
+        RoleStateClientCache.accept(RoleStateSyncPayload.value(tag.id(), ROLE, StateScope.ROUND, world, 1,
+                new byte[]{'['}, null, 5));
+        assertEquals(DECODE_FAILED, client.read(tag, StateScope.ROUND, WORLD, null).status());
+        RoleStateClientCache.accept(RoleStateSyncPayload.value(tag.id(), ROLE, StateScope.ROUND, world, 1, old, null, 6));
+        assertEquals(200, client.read(tag, StateScope.ROUND, WORLD, null).value().getInt("duelTimeRemaining"));
+        RoleStateClientCache.accept(RoleStateSyncPayload.removed(tag.id(), ROLE, StateScope.ROUND, world, 1, null, 7));
+        assertEquals(MISSING, client.read(tag, StateScope.ROUND, WORLD, null).status());
+        RoleStateClientCache.clear();
+        RoleStateClientCache.accept(RoleStateSyncPayload.value(tag.id(), ROLE, StateScope.ROUND, world, 1, next, null, 1));
+        assertEquals(100, client.read(tag, StateScope.ROUND, WORLD, null).value().getInt("duelTimeRemaining"));
+        RoleStateClientCache.clear();
+        assertEquals(MISSING, client.read(tag, StateScope.ROUND, WORLD, null).status());
     }
 }

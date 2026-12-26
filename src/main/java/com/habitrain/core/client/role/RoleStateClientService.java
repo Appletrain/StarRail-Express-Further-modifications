@@ -5,6 +5,7 @@ import com.habitrain.core.api.role.v3.state.*;
 import com.mojang.serialization.JsonOps;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -36,12 +37,23 @@ public final class RoleStateClientService implements RoleStateClientApi {
         if (spec.scope() != scope || spec.codec() == null) {
             return new RoleStateClientValue<>(SCHEMA_MISMATCH, null, 0, 0);
         }
-        String world = scope == StateScope.PLAYER || worldKey == null ? null : worldKey.toString();
-        UUID player = scope == StateScope.PLAYER ? owner : null;
-        var payload = RoleStateClientCache.forSlot(key.id(), key.role(), scope, world, player);
+        // Only the built-in NBT codec has known copy semantics. Custom codecs still run per read.
+        boolean roundTag = scope == StateScope.ROUND && key.type() == CompoundTag.class
+                && spec.codec() == CompoundTag.CODEC;
+        var payload = roundTag
+                ? RoleStateClientCache.forRoundSlot(key.id(), key.role(), worldKey)
+                : RoleStateClientCache.forSlot(key.id(), key.role(), scope,
+                        scope == StateScope.PLAYER || worldKey == null ? null : worldKey.toString(),
+                        scope == StateScope.PLAYER ? owner : null);
         if (payload == null) return new RoleStateClientValue<>(MISSING, null, 0, 0);
         if (payload.dataVersion() != spec.dataVersion()) {
             return new RoleStateClientValue<>(SCHEMA_MISMATCH, null, payload.dataVersion(), payload.revision());
+        }
+        if (roundTag) {
+            CompoundTag cached = RoleStateClientCache.copyRoundTag(payload, spec);
+            if (cached != null) {
+                return new RoleStateClientValue<>(PRESENT, key.type().cast(cached), payload.dataVersion(), payload.revision());
+            }
         }
         byte[] bytes = payload.encoded();
         if (bytes == null) return new RoleStateClientValue<>(PRESENT, null, payload.dataVersion(), payload.revision());
@@ -50,6 +62,9 @@ public final class RoleStateClientService implements RoleStateClientApi {
             T value = spec.codec().parse(JsonOps.INSTANCE,
                     JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)))
                     .getOrThrow(message -> new IllegalArgumentException(message));
+            if (roundTag && value instanceof CompoundTag tag) {
+                RoleStateClientCache.rememberRoundTag(payload, spec, worldKey, tag);
+            }
             return new RoleStateClientValue<>(PRESENT, key.type().cast(value), payload.dataVersion(), payload.revision());
         } catch (RuntimeException failure) {
             return new RoleStateClientValue<>(DECODE_FAILED, null, payload.dataVersion(), payload.revision());
