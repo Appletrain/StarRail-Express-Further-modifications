@@ -54,4 +54,27 @@ class MatchLifecycleHooksTest {
         assertTrue(forcedIdx > blockCheckIdx,
                 "Disconnect guard must execute BEFORE forced-kill bypass so forceKillPlayer(..., DISCONNECT) is covered: " + calls);
     }
+
+    @Test
+    void registerWiresReturnFromRestForSkillContractEvent() throws Exception {
+        ClassNode owner = new ClassNode();
+        try (var stream = MatchLifecycleHooks.class.getResourceAsStream("MatchLifecycleHooks.class")) {
+            assertNotNull(stream);
+            new ClassReader(stream).accept(owner, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+        var registerMethod = owner.methods.stream()
+                .filter(m -> m.name.equals("register"))
+                .findFirst()
+                .orElseThrow();
+        boolean foundEvent = false;
+        for (var insn : registerMethod.instructions) {
+            if (insn instanceof org.objectweb.asm.tree.FieldInsnNode field
+                    && field.owner.endsWith("/PlayerEliminationEvents")
+                    && field.name.equals("RETURN_FROM_REST_FOR_SKILL")) {
+                foundEvent = true;
+                break;
+            }
+        }
+        assertTrue(foundEvent, "MatchLifecycleHooks.register must register RETURN_FROM_REST_FOR_SKILL");
+    }
 }

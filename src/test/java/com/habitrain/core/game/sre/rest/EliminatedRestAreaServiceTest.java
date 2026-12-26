@@ -273,4 +273,51 @@ class EliminatedRestAreaServiceTest {
         assertTrue(restoreIdx >= 0 && dropIdx > restoreIdx,
                 "Disconnect cleanup must restore SPECTATOR mode before dropping rest occupancy: " + disconnectLambdaCalls);
     }
+
+    @Test
+    void restAutoReturnRequiresRestingSpectatorCapableRoleWithoutExternalBlock() {
+        assertTrue(EliminatedRestAreaService.canTriggerRestAutoReturn(true, false, true, true, true, false));
+        assertFalse(EliminatedRestAreaService.canTriggerRestAutoReturn(false, false, true, true, true, false));
+        assertFalse(EliminatedRestAreaService.canTriggerRestAutoReturn(true, true, true, true, true, false));
+        assertFalse(EliminatedRestAreaService.canTriggerRestAutoReturn(true, false, false, true, true, false));
+        assertFalse(EliminatedRestAreaService.canTriggerRestAutoReturn(true, false, true, false, true, false));
+        assertFalse(EliminatedRestAreaService.canTriggerRestAutoReturn(true, false, true, true, false, false));
+        assertFalse(EliminatedRestAreaService.canTriggerRestAutoReturn(true, false, true, true, true, true));
+    }
+
+    @Test
+    void externalSkillBanDistinguishesRestSealFromExternalSilence() {
+        assertFalse(EliminatedRestAreaService.hasExternalSkillBan(java.util.Set.of(), false));
+        assertFalse(EliminatedRestAreaService.hasExternalSkillBan(java.util.Set.of("habitrain_core:rest_area"), true));
+        assertTrue(EliminatedRestAreaService.hasExternalSkillBan(java.util.Set.of(), true));
+        assertTrue(EliminatedRestAreaService.hasExternalSkillBan(
+                java.util.Set.of("habitrain_core:rest_area", "other:silence"), true));
+        assertTrue(EliminatedRestAreaService.hasExternalSkillBan(java.util.Set.of("other:silence"), true));
+    }
+
+    @Test
+    void tryReturnToSpectatorForSkillPrechecksFoolAssemblyBeforeReturningToSpectator() throws Exception {
+        var owner = new org.objectweb.asm.tree.ClassNode();
+        try (var stream = EliminatedRestAreaService.class.getResourceAsStream("EliminatedRestAreaService.class")) {
+            assertTrue(stream != null);
+            new org.objectweb.asm.ClassReader(stream).accept(owner,
+                    org.objectweb.asm.ClassReader.SKIP_DEBUG | org.objectweb.asm.ClassReader.SKIP_FRAMES);
+        }
+        var method = owner.methods.stream()
+                .filter(m -> m.name.equals("tryReturnToSpectatorForSkill"))
+                .findFirst()
+                .orElseThrow();
+        java.util.List<String> calls = new java.util.ArrayList<>();
+        for (var insn : method.instructions) {
+            if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call) {
+                calls.add(call.owner.substring(call.owner.lastIndexOf('/') + 1) + "." + call.name);
+            }
+        }
+        int guardIdx = calls.indexOf("EliminatedRestAreaService.canTriggerRestAutoReturn");
+        int precheckIdx = calls.indexOf("TarotAssemblyManager.canStartAssemblyInLevel");
+        int returnIdx = calls.indexOf("EliminatedRestAreaService.returnToSpectator");
+        assertTrue(guardIdx >= 0, "tryReturnToSpectatorForSkill must call canTriggerRestAutoReturn: " + calls);
+        assertTrue(precheckIdx > guardIdx, "Fool assembly precheck must run after eligibility check: " + calls);
+        assertTrue(returnIdx > precheckIdx, "returnToSpectator must run only after Fool precheck passes: " + calls);
+    }
 }

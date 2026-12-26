@@ -6,6 +6,7 @@ import com.habitrain.core.misc.EffectOwnershipTracker;
 import com.habitrain.core.network.EliminatedRestPromptPayload;
 import com.habitrain.core.network.RestingPlayersSyncPayload;
 import com.mojang.brigadier.context.CommandContext;
+import io.wifi.starrailexpress.api.SRERole;
 import io.wifi.starrailexpress.cca.AreasWorldComponent;
 import io.wifi.starrailexpress.cca.ExtraSlotComponent;
 import io.wifi.starrailexpress.cca.SREGameWorldComponent;
@@ -34,7 +35,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
+import org.agmas.noellesroles.content.effects.TimeStopEffect;
+import org.agmas.noellesroles.game.roles.innocence.fool.TarotAssemblyManager;
 import org.agmas.noellesroles.init.ModEffects;
+import org.agmas.noellesroles.role.ModRoles;
 import org.jetbrains.annotations.Nullable;
 import pro.fazeclan.river.stupid_express.modifier.refugee.cca.RefugeeComponent;
 
@@ -583,6 +587,68 @@ public final class EliminatedRestAreaService {
                             + "SRE out-of-area systems treat this as normal for the post-game area",
                     player.getGameProfile().getName(), spawn.pos.z, mapName, playArea.minZ, playArea.maxZ);
         }
+    }
+
+    /**
+     * Returns a resting player to spectator mode in their active match world when they press the
+     * skill key with a spectator-usable role (e.g. dead Fool summoning the Tarot assembly).
+     * Keeps the player in the rest area when blocked by external effects or when the Tarot
+     * assembly cannot yet start (cooldown / missing members / active meeting).
+     */
+    public static boolean tryReturnToSpectatorForSkill(ServerPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        UUID playerId = player.getUUID();
+        boolean resting = isResting(player);
+        boolean reviving = REVIVING_PLAYERS.contains(playerId);
+        ServerLevel matchLevel = resting ? getRestingMatchLevel(player) : null;
+        SREGameWorldComponent matchWorld = matchLevel == null ? null : SREGameWorldComponent.KEY.get(matchLevel);
+        boolean matchRunning = matchWorld != null && matchWorld.isRunning();
+        boolean skillAvailable = matchWorld != null && matchWorld.isSkillAvailable;
+        SRERole role = matchRunning ? matchWorld.getRole(player) : null;
+        boolean roleCanUseWhileSpectator = role != null && role.canUseSkillWhileSpectator();
+        boolean externallyBlocked = player.hasEffect(ModEffects.SKILL_FREEZED)
+                || (player.hasEffect(ModEffects.TIME_STOP) && !TimeStopEffect.canMovePlayers.contains(playerId))
+                || hasExternalSkillBan(playerId, player.hasEffect(ModEffects.SKILL_BANED));
+        if (!canTriggerRestAutoReturn(resting, reviving, matchRunning, skillAvailable,
+                roleCanUseWhileSpectator, externallyBlocked)) {
+            return false;
+        }
+        if (ModRoles.THE_FOOL_ID.equals(role.identifier())
+                && !TarotAssemblyManager.canStartAssemblyInLevel(player, matchLevel, true)) {
+            return false;
+        }
+        returnToSpectator(player, matchLevel);
+        return true;
+    }
+
+    static boolean hasExternalSkillBan(UUID playerId, boolean hasSkillBanEffect) {
+        if (!hasSkillBanEffect || playerId == null) {
+            return false;
+        }
+        return hasExternalSkillBan(EffectOwnershipTracker.getSources(playerId, ModEffects.SKILL_BANED), true);
+    }
+
+    static boolean hasExternalSkillBan(Set<String> sources, boolean hasSkillBanEffect) {
+        if (!hasSkillBanEffect) {
+            return false;
+        }
+        if (sources == null || sources.isEmpty()) {
+            return true;
+        }
+        for (String source : sources) {
+            if (!REST_SKILL_SEAL_OWNER.equals(source)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean canTriggerRestAutoReturn(boolean resting, boolean reviving, boolean matchRunning,
+            boolean skillAvailable, boolean roleCanUseWhileSpectator, boolean externallyBlocked) {
+        return resting && !reviving && matchRunning && skillAvailable
+                && roleCanUseWhileSpectator && !externallyBlocked;
     }
 
     private static void returnToSpectator(ServerPlayer player, ServerLevel matchLevel) {

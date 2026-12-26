@@ -56,6 +56,9 @@ public final class MatchLifecycleHooks {
         PlayerEliminationEvents.IS_RESTING.register(player -> player instanceof ServerPlayer serverPlayer
                 ? EliminatedRestAreaService.isResting(serverPlayer)
                 : player.level() != null && player.level().isClientSide() && ClientRestingPlayersState.isResting(player.getUUID()));
+        PlayerEliminationEvents.RETURN_FROM_REST_FOR_SKILL.register(player ->
+                player instanceof ServerPlayer serverPlayer
+                        && EliminatedRestAreaService.tryReturnToSpectatorForSkill(serverPlayer));
         PlayerEliminationEvents.BEFORE_KILL.register(MatchLifecycleHooks::guardWeapons);
         PlayerEliminationEvents.BEFORE_REVIVE.register(player -> {
             EliminatedRestAreaService.prepareUpstreamRevival(player);
