@@ -155,40 +155,21 @@ class LustRestrictionStateTest {
         assertFalse(LustRestrictionService.isExemptId(VICTIM));
     }
 
-    @Test void timedDeathRestrictionLasts15SecondsAndNeverRefreshesOnRepeatedCalls() {
+    @Test void currentOwnersControlExistingSpectatorsEvenAfterTheOldDeadline() {
         var round = new LustRestrictionState();
-        long deathTick = 1000L;
-        long expiryTick = deathTick + LustPolicy.DEATH_HIDE_TICKS;
-        assertEquals(300, LustPolicy.DEATH_HIDE_TICKS);
-
-        round.died(VICTIM, expiryTick);
-        assertTrue(round.hidden(VICTIM, true, deathTick));
-        assertTrue(round.hidden(VICTIM, true, expiryTick - 1L));
-        assertFalse(round.hidden(VICTIM, true, expiryTick));
-        assertFalse(round.hidden(VICTIM, false, deathTick + 20L));
-
-        // Repeated died() during the same death must never extend the 15s timer
-        round.died(VICTIM, expiryTick + 500L);
-        assertEquals(expiryTick, round.expiresAtTick(VICTIM));
-        assertFalse(round.hidden(VICTIM, true, expiryTick));
-
-        // Notification deduplication fires once per death cycle and resets only after genuine revival
+        round.died(VICTIM);
+        assertFalse(round.hidden(VICTIM, false));
+        for (int tick = 0; tick <= 1200; tick++) {
+            round.died(VICTIM);
+            assertTrue(round.hidden(VICTIM, true));
+        }
+        assertEquals(1, round.deathNumber(VICTIM));
         assertTrue(round.markNotifiedHidden(VICTIM));
         assertFalse(round.markNotifiedHidden(VICTIM));
-        assertTrue(round.hasNotifiedHidden(VICTIM));
-
+        assertFalse(round.hidden(VICTIM, false));
+        assertTrue(round.hidden(VICTIM, true));
         round.revived(VICTIM);
+        assertFalse(round.hidden(VICTIM, true));
         assertFalse(round.hasNotifiedHidden(VICTIM));
-        round.died(VICTIM, 2000L + LustPolicy.DEATH_HIDE_TICKS);
-        assertTrue(round.hidden(VICTIM, true, 2000L));
-        assertTrue(round.markNotifiedHidden(VICTIM));
-    }
-
-    @Test void dyingWithoutEffectiveLustNeverAppliesRestrictionLater() {
-        var round = new LustRestrictionState();
-        round.died(VICTIM, LustRestrictionState.NO_RESTRICTION);
-        assertTrue(round.isDead(VICTIM));
-        assertFalse(round.hidden(VICTIM, true, 500L));
-        assertFalse(round.hidden(VICTIM, true, 0L));
     }
 }

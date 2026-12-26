@@ -1,6 +1,13 @@
 package io.wifi.starrailexpress.game;
 
 import com.habitrain.core.game.sre.mode.RepairModeManager;
+import com.habitrain.core.game.sre.role.sins.SevenSins;
+import com.habitrain.core.game.sre.role.sins.component.LustRestrictionService;
+import io.wifi.starrailexpress.api.RoleVisibilityService;
+import io.wifi.starrailexpress.api.SREGameModes;
+import org.agmas.noellesroles.component.DeathPenaltyComponent;
+import org.agmas.noellesroles.init.events.ConspiratorRestriction;
+import org.agmas.noellesroles.role.ModRoles;
 import com.habitrain.core.game.sre.rest.EliminatedRestAreaService;
 import io.wifi.starrailexpress.PlayerJoinUtils;
 import io.wifi.starrailexpress.SRE;
@@ -18,6 +25,54 @@ import net.minecraft.world.level.GameType;
 
 public final class CoreRestAreaGameTest implements FabricGameTest {
     private static final String REPAIR_TAG = "habitrain_core:repair_active";
+
+    @GameTest(template = EMPTY_STRUCTURE, batch = "core_identity")
+    public void lustProtectsExistingAndJoiningSpectatorsUntilLastSourceLeaves(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var game = SREGameWorldComponent.KEY.get(level);
+        var previous = game.gameMode;
+        var visibility = RoleVisibilityService.get(level);
+        try (var lust = new LifecycleGameTest.TestPlayer(level, "lust_owner");
+             var conspirator = new LifecycleGameTest.TestPlayer(level, "lust_consp");
+             var observer = new LifecycleGameTest.TestPlayer(level, "lust_dead")) {
+            game.gameMode = SREGameModes.MURDER;
+            game.addRole(lust, SevenSins.LUST, false);
+            game.addRole(conspirator, ModRoles.CONSPIRATOR, false);
+            game.addRole(observer, TMMRoles.CIVILIAN, false);
+            lust.setGameMode(GameType.SPECTATOR);
+            conspirator.setGameMode(GameType.SPECTATOR);
+            observer.setGameMode(GameType.SPECTATOR);
+            game.setGameStatus(SREGameWorldComponent.GameStatus.ACTIVE);
+            LustRestrictionService.onDeath(observer);
+            helper.assertTrue(visibility.canInspectBodies(observer), "No live source should allow observation");
+            GameUtils.revivePlayer(lust, lust.getX(), lust.getY(), lust.getZ());
+            var penalty = DeathPenaltyComponent.KEY.get(observer);
+            helper.assertTrue(penalty.getDisplayPenaltyRemainingTicks() == -1L
+                    && penalty.identityRestrictions.hidden(false, level.getGameTime() + 1200L)
+                    && !visibility.snapshot(observer).roles().containsKey(lust.getUUID()),
+                    "Reviving Lust did not hide roles indefinitely for an existing observer");
+            try (var late = new LifecycleGameTest.TestPlayer(level, "lust_late")) {
+                helper.assertTrue(late.isSpectator(), "Late join was not placed in spectator mode");
+                helper.assertTrue(!visibility.canInspectBodies(late)
+                        && !visibility.snapshot(late).roles().containsKey(lust.getUUID()), "Lust leaked on join");
+                helper.assertTrue(DeathPenaltyComponent.hasPenalty(late), "Joining spectator missed the Lust flag");
+            }
+            GameUtils.revivePlayer(conspirator, conspirator.getX(), conspirator.getY(), conspirator.getZ());
+            lust.setGameMode(GameType.SPECTATOR);
+            LustRestrictionService.onDeath(lust);
+            helper.assertTrue(penalty.hasPenalty() && !visibility.canInspectBodies(observer),
+                    "Lust death cleared the Conspirator restriction");
+            conspirator.setGameMode(GameType.SPECTATOR);
+            ConspiratorRestriction.refresh(level);
+            helper.assertTrue(!penalty.hasPenalty() && visibility.canInspectBodies(observer),
+                    "Last source did not release the observer");
+        } finally {
+            game.clearRoleMap(false);
+            game.gameMode = previous;
+            game.setGameStatus(SREGameWorldComponent.GameStatus.INACTIVE);
+        }
+        helper.succeed();
+    }
 
     @GameTest(template = EMPTY_STRUCTURE, batch = "core_repair_orphan")
     public void onlyTaggedCreativeIsRevokedWithoutSnapshot(GameTestHelper helper) {

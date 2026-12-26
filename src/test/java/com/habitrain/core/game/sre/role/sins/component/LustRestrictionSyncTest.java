@@ -55,6 +55,7 @@ class LustRestrictionSyncTest {
         CompoundTag packet = new CompoundTag();
         packet.putLong("penaltyExpiry", 900);
         packet.putBoolean("chatEnabled", false);
+        server.flags.write(packet);
         CompoundTag before = packet.copy();
         server.flags.set(SOURCE, true);
         server.flags.write(packet);
@@ -65,7 +66,6 @@ class LustRestrictionSyncTest {
         client.flags.read(packet);
         assertFalse(client.flags.hidden(false));
         assertTrue(client.flags.hidden(true), "Conspirator/timer/camera penalties still control the same visibility gate");
-        packet.remove(SOURCE);
         assertEquals(before, packet);
     }
 
@@ -76,30 +76,28 @@ class LustRestrictionSyncTest {
         assertFalse(client.flags.hidden(false));
     }
 
-    @Test void timed15SecondSyncTransfersRelativeCountdownAcrossClockSkew() {
-        var round = new LustRestrictionState();
-        var player = java.util.UUID.randomUUID();
-        long serverNow = 2000L;
-        long expiry = serverNow + LustPolicy.DEATH_HIDE_TICKS;
-        round.died(player, expiry);
-
+    @Test void untimedLustAndConspiratorSurviveClockSkewAndReleaseIndependently() {
+        String conspirator = "noellesroles:conspirator_identity_hidden";
+        IdentityRestrictions.register(conspirator);
         var server = new Fixture();
-        server.flags.set(SOURCE, round.hidden(player, true, serverNow), round.deathNumber(player), round.expiresAtTick(player));
-        assertEquals(1, server.syncs);
-        // Reconciling with the same expiry must not resend packets
-        server.flags.set(SOURCE, round.hidden(player, true, serverNow + 20L), round.deathNumber(player), round.expiresAtTick(player));
-        assertEquals(1, server.syncs);
-
-        CompoundTag packet = new CompoundTag();
-        server.flags.write(packet, serverNow + 100L); // 200 ticks left (10s)
-
         var client = new Fixture();
-        long clientNow = 9000L;
-        client.flags.read(packet, clientNow);
-        assertTrue(client.flags.hidden(false, clientNow));
-        assertEquals(200L, client.flags.remainingTicks(clientNow));
-        assertTrue(client.flags.hidden(false, clientNow + 199L));
-        assertFalse(client.flags.hidden(false, clientNow + 200L));
+        server.flags.set(SOURCE, true, 1);
+        server.flags.set(conspirator, true);
+        var packet = new CompoundTag();
+        server.flags.write(packet, 2000L);
+        client.flags.read(packet, 9000L);
+        assertEquals(-1L, client.flags.remainingTicks(99000L));
+        for (String first : new String[] {conspirator, SOURCE}) {
+            server.flags.set(first, false);
+            server.flags.write(packet, 80000L);
+            client.flags.read(packet, 90000L);
+            assertTrue(client.flags.hidden(false, 99000L));
+            server.flags.set(first, true);
+        }
+        server.flags.set(conspirator, false);
+        server.flags.set(SOURCE, false);
+        server.flags.write(packet);
+        client.flags.read(packet);
+        assertFalse(client.flags.hidden(false));
     }
-
 }

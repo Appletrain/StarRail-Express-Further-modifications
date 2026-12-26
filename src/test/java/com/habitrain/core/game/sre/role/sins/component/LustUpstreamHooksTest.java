@@ -34,19 +34,14 @@ class LustUpstreamHooksTest {
         assertEquals(1, matches, "Upstream settlement iteration changed; update SETTLEMENT_ORDER");
     }
 
-    @Test void deathPenaltyStillChecksRolesAndDeathEventOverloadExists() throws IOException {
-        var node = read("org/agmas/noellesroles/component/DeathPenaltyComponent");
-        boolean found = false;
-        for (MethodNode method : node.methods) {
-            if (!method.name.equals("check")) continue;
-            for (var instruction : method.instructions) {
-                if (instruction instanceof MethodInsnNode call
-                        && call.owner.equals("io/wifi/starrailexpress/cca/SREGameWorldComponent")
-                        && call.name.equals("isRole")
-                        && call.desc.equals("(Lnet/minecraft/world/entity/player/Player;Lio/wifi/starrailexpress/api/SRERole;)Z")) found = true;
-            }
-        }
-        assertTrue(found, "Death penalty role check changed");
+    @Test void spectatorRoleRestrictionIsIndependentAndDeathEventOverloadExists() throws IOException {
+        var owner = read("org/agmas/noellesroles/init/events/ConspiratorRestriction");
+        var active = owner.methods.stream().filter(m -> m.name.equals("active")).findFirst().orElseThrow();
+        assertEquals(1, calls(active, "io/wifi/starrailexpress/cca/SREGameWorldComponent", "roleView",
+                "()Ljava/util/Map;"));
+        var apply = owner.methods.stream().filter(m -> m.name.equals("apply")).findFirst().orElseThrow();
+        assertEquals(1, calls(apply, "io/wifi/starrailexpress/contract/combat/IdentityRestrictions", "set",
+                "(Ljava/lang/String;Z)V"));
         var events = read("org/agmas/noellesroles/init/events/NRDeathEvents");
         assertTrue(events.methods.stream().anyMatch(m -> m.name.equals("handleDeathPenalty")
                 && m.desc.equals("(Lnet/minecraft/world/level/Level;Ljava/util/List;ZZ)V")));
@@ -73,8 +68,9 @@ class LustUpstreamHooksTest {
         }
     }
 
-    @Test void lustCodeNeverWritesAnUpstreamPenaltyTimerOrResetsOtherSources() throws IOException {
+    @Test void identitySourcesNeverWriteAnUpstreamPenaltyTimerOrResetOtherSources() throws IOException {
         for (String type : java.util.List.of("com/habitrain/core/game/sre/role/sins/component/LustRestrictionService",
+                "org/agmas/noellesroles/init/events/ConspiratorRestriction",
                 "io/wifi/starrailexpress/contract/combat/IdentityRestrictions")) {
             for (var method : read(type).methods) {
                 for (var instruction : method.instructions) {

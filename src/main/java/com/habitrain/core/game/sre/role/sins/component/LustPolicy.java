@@ -9,7 +9,6 @@ public final class LustPolicy {
     public static final int MAX_GIFT_PER_PLAYER = 150;
     public static final int SELECTION_COOLDOWN_TICKS = 120 * 20;
     public static final int REVIVAL_WINDOW_TICKS = 10 * 20;
-    public static final int DEATH_HIDE_TICKS = 15 * 20;
 
     private LustPolicy() {}
 
