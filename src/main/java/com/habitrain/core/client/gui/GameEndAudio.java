@@ -71,7 +71,7 @@ final class GameEndAudio {
         }
         this.phase = Phase.INTRO;
         this.playAtmosphere(INTRO_EVENT, MUSIC_VOLUME);
-        this.effect(Effect.BRAKE, 1.0f, 0.155f);
+        this.effect(Effect.BRAKE, 1.0f, 0.082f);
     }
 
     void reveal(boolean hasMvp) {
@@ -118,7 +118,7 @@ final class GameEndAudio {
         }
         this.phase = Phase.BURNING;
         this.stopOwnedSounds();
-        this.effect(Effect.EMBER, 1.0f, 0.338f);
+        this.effect(Effect.EMBER, 1.0f, 0.185f);
     }
 
     void close() {

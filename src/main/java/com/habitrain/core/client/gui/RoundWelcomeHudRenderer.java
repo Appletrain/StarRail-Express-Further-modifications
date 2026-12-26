@@ -30,21 +30,23 @@ import static io.wifi.starrailexpress.client.gui.TrainHudChrome.TEXT_PRIMARY;
 
 public final class RoundWelcomeHudRenderer {
     private static final int RISER_WELCOME_TIME = 200;
-    // 钢琴在第 4 秒自然结束，报幕继续停留，给双行职责和底栏留出阅读时间。
+    // 撕票后播放四秒配乐，报幕单独保留两秒供阅读。
     static final int DURATION = 6 * 20;
-    // 以 UI_RISER 的播放帧为零点，保留落键的亚 tick 偏移。
+    // 以配乐实际播放帧为零点，保留落键的亚 tick 偏移。
     private static final float CLASP_AT = 0.052f * 20;
     private static final float TITLE_AT = 0.700f * 20;
     private static final float GOAL_AT = 1.050f * 20;
     private static final float CHORD_AT = 1.818f * 20;
     private static final float RELEASE_AT = 2.720f * 20;
+    static final float MUSIC_END = 4f * 20;
+    private static final float TITLE_ZOOM = .055f;
     private static final String PREFIX = "hud.habitrain_core.boarding.";
     private static final Component WELCOME = Component.translatable(PREFIX + "welcome");
     private static final Component JUMP = Component.translatable(PREFIX + "jump");
     private static final Component NO_JUMP = Component.translatable(PREFIX + "no_jump");
     private static final Component SPRINT = Component.translatable(PREFIX + "sprint");
     private static final Component NO_SPRINT = Component.translatable(PREFIX + "no_sprint");
-    private static final int SHADE_CORE_MID = 0xD8070F20;
+    private static final int SHADE_CORE_MID = 0xEB070F20;
     private static final int SHADE_CORE_EDGE = 0xBE091328;
     private static final int JUMP_ALLOW_TEXT = 0xFF6EE3A2;
     private static final int JUMP_ALLOW_BG = 0xC80C241E;
@@ -269,8 +271,8 @@ public final class RoundWelcomeHudRenderer {
             h = ((rf - gf) / delta + 4.0f) / 6.0f;
         }
 
-        // 深蓝区间视觉明度偏低，适度提高目标亮度下限；红/紫/绿区间控制在 0.58 以保持浓郁饱和度
-        float minLightness = (h >= 0.55f && h <= 0.78f) ? 0.63f : 0.58f;
+        // 深蓝、蓝紫色在暖色灯光下较暗。抬高这一段的明度下限，保留职业色相。
+        float minLightness = (h >= 0.55f && h <= 0.78f) ? 0.72f : 0.58f;
         float targetL = Math.max(l, minLightness);
         float targetS = s >= 0.22f ? Mth.clamp(Math.max(s * 0.86f, 0.68f), 0.65f, 0.86f) : s;
         return hslToRgb(h, targetS, targetL);
@@ -303,7 +305,8 @@ public final class RoundWelcomeHudRenderer {
     }
 
     record Animation(float shade, float metal, float spread, float lift, float header, float title,
-                     float titleScale, float goal, float footer, float shine, float pulse) {}
+                     float titleScale, float goal, float footer, float shine, float pulse,
+                     float wings, float afterglow, float ruleSpread) {}
 
     static int elapsedTicks(int welcomeTime) {
         return RISER_WELCOME_TIME - welcomeTime;
@@ -316,25 +319,36 @@ public final class RoundWelcomeHudRenderer {
         return (RISER_WELCOME_TIME - 1 - welcomeTime) + Mth.clamp(partialTick, 0.0f, 1.0f);
     }
 
+    // 撕票时中央的扣饰还在票面下，沿票缝先映出同一束光。
+    static float seamLight(float tearAgeMillis) {
+        float tick = tearAgeMillis / RoundStartRelayController.MILLIS_PER_TICK;
+        return ease(tick, 0, CLASP_AT) * (1 - ease(tick, CLASP_AT, 7));
+    }
+
     static Animation computeState(float elapsed, boolean reduced) {
         float arrive = ease(elapsed, 0, 3);
         float spread = ease(elapsed, 3, 10) * (1 - ease(elapsed, DURATION - 9, 7));
         float lift = 1 - ease(elapsed, 5, 8) + ease(elapsed, DURATION - 6, 4);
-        float reveal = Math.clamp((elapsed - TITLE_AT) / 6f, 0f, 1f);
+        float reveal = ease(elapsed, TITLE_AT, 6);
         float zoom = (1 - reveal) * (1 - reveal) * (1 - reveal);
         int retract = DURATION - 12;
         float exit = 1 - ease(elapsed, retract, 6);
         float shine = elapsed < GOAL_AT ? (elapsed - CLASP_AT) / 7f : (elapsed - GOAL_AT) / 10f;
 
-        // 末次和弦一起点亮底栏，端钉的光晕随延音衰减，文字留到收扣前。
+        // 底栏随和弦点亮，端钉的光晕先消退，文字留到收扣前。
         float chord = ease(elapsed, CHORD_AT, 3);
         float pulse = chord * (1 - ease(elapsed, CHORD_AT + 3, RELEASE_AT - CHORD_AT - 3));
+        // 职业两侧的金线随旋律外展，最后一记和弦接到底边，余光随弦乐消散。
+        float wings = ease(elapsed, TITLE_AT, GOAL_AT + 7 - TITLE_AT);
+        float afterglow = reveal * (1 - ease(elapsed, RELEASE_AT, MUSIC_END - RELEASE_AT));
+        float ruleSpread = ease(elapsed, CHORD_AT, 14);
         return new Animation(arrive * (1 - ease(elapsed, retract, 12)),
                 arrive * (1 - ease(elapsed, DURATION - 6, 6)), reduced ? 1 : spread, reduced ? 0 : lift,
                 ease(elapsed, 13, 4) * (1 - ease(elapsed, retract, 3)),
-                (1 - zoom) * exit, reduced ? 1 : 1 + zoom * .14f,
+                reveal * exit, reduced ? 1 : 1 + zoom * TITLE_ZOOM,
                 ease(elapsed, GOAL_AT, 5) * exit, chord * exit,
-                reduced ? -1 : shine, reduced ? 0 : pulse);
+                reduced ? -1 : shine, reduced ? 0 : pulse,
+                reduced ? 0 : wings, reduced ? 0 : afterglow, reduced ? 1 : ruleSpread);
     }
 
     private record Layout(RoleAnnouncementText role, boolean looseEnds, int killers, int targets, int width,
@@ -568,7 +582,8 @@ public final class RoundWelcomeHudRenderer {
         WelcomeVerticalBounds vb = solveVerticalBounds(width, height, layout.lines.size());
         float scale = vb.scale();
 
-        float rawTitleScale = Math.min(2.85f * scale, (width - 36f) / (1.14f * Math.max(1, font.width(layout.title))));
+        float rawTitleScale = Math.min(2.85f * scale,
+                (width - 36f) / ((1 + TITLE_ZOOM) * Math.max(1, font.width(layout.title))));
         float titleScale = TicketArt.crisp(Math.max(1.0f, rawTitleScale));
         float headerScale = TicketArt.crisp(Math.max(0.75f, 0.96f * scale));
 
@@ -592,6 +607,7 @@ public final class RoundWelcomeHudRenderer {
                     scale, accent, anim);
             drawTopBrass(graphics, headerY + (titleY - headerY) * anim.lift, headerHalf, contentHalfW, accent, anim);
             drawCenteredText(graphics, font, WELCOME, 0.0f, headerY, headerScale, BRASS_HI, anim.header);
+            drawTitleWings(graphics, titleY, titleVisualHalf * anim.titleScale, contentHalfW, scale, anim);
             drawCenteredText(graphics, font, layout.title, 0.0f, titleY, titleScale * anim.titleScale, accent, anim.title);
 
             float goalY = goalStartY + (reduced ? 0.0f : 2.8f * (1.0f - anim.goal));
@@ -626,7 +642,7 @@ public final class RoundWelcomeHudRenderer {
         float outerHalf = Math.min(screenWidth * 0.495f, plateauHalf + Math.max(84.0f, 126.0f * scale) * breath);
         float coreSpanX = plateauHalf * 0.68f;
         float featherSpanX = Math.max(1.0f, outerHalf - coreSpanX);
-        float coreSpanY = halfCoreH * 0.52f;
+        float coreSpanY = halfCoreH * 0.67f;
         float featherSpanY = Math.max(1.0f, totalHalfH - coreSpanY);
 
         final int cols = 24;
@@ -763,6 +779,26 @@ public final class RoundWelcomeHudRenderer {
         }
     }
 
+    private static void drawTitleWings(GuiGraphics graphics, float y, float titleHalf, float contentHalf,
+                                       float scale, Animation anim) {
+        float inner = titleHalf + 9 * scale;
+        float space = contentHalf - inner;
+        if (anim.afterglow < .01f || space < 18 * scale) return;
+        float x = inner + space * (.08f + .66f * anim.wings);
+        float radius = scale * (1.65f + .65f * (1 - anim.wings));
+        int gold = RailArt.a(BRASS_HI, .64f * anim.afterglow);
+        int clear = RailArt.a(BRASS, 0);
+        GuiGeo wings = GuiGeo.glow(graphics);
+        for (int side = -1; side <= 1; side += 2) {
+            float tip = side * x;
+            wings.line(side * inner, y, tip, y, .68f * scale, clear, gold);
+            wings.line(tip, y, side * (x + space * .24f), y, .68f * scale, gold, clear);
+            wings.diamond(tip, y, radius, radius * 1.7f, gold);
+            wings.softGlow(tip, y, 8 * scale, 5 * scale, BRASS_HI, Math.round(65 * anim.afterglow));
+        }
+        wings.end();
+    }
+
     /**
      * 底部态势 + 地图跳跃与职业疾跑双权限微胶囊 + 细黄铜收口线。
      */
@@ -832,12 +868,12 @@ public final class RoundWelcomeHudRenderer {
         }
 
         // 4) 暗带底部细黄铜收口线与对称小菱形端饰
-        float ruleAlpha = anim.metal * (0.82f + 0.18f * anim.pulse);
+        float ruleAlpha = anim.metal * anim.footer * (0.82f + 0.18f * anim.pulse);
         if (ruleAlpha > 0.01f) {
-            float ruleHalf = Math.max(totalW * 0.5f + 14.0f * scale, contentHalfW * 0.86f) * (0.45f + 0.55f * anim.spread);
+            float ruleHalf = Math.max(totalW * 0.5f + 14.0f * scale, contentHalfW * 0.86f) * (0.12f + 0.88f * anim.ruleSpread);
             float finialX = ruleHalf * 0.80f;
             int centerCol = RailArt.a(GuiGeo.lerpColor(BRASS, BRASS_HI, anim.pulse), ruleAlpha);
-            int midCol = RailArt.a(BRASS_DIM, ruleAlpha * 0.78f);
+            int midCol = RailArt.a(GuiGeo.lerpColor(BRASS_DIM, BRASS_HI, anim.afterglow * .72f), ruleAlpha * 0.78f);
             int edgeCol = RailArt.a(BRASS_DIM, 0.0f);
 
             GuiGeo rule = GuiGeo.begin(graphics);
@@ -848,7 +884,7 @@ public final class RoundWelcomeHudRenderer {
                 float outer = side * ruleHalf;
                 rule.line(inner, bottomRuleY, mid, bottomRuleY, 0.7f, centerCol, midCol);
                 rule.line(mid, bottomRuleY, outer, bottomRuleY, 0.6f, midCol, edgeCol);
-                rule.diamond(mid, bottomRuleY, 1.35f * scale, 1.35f * scale, RailArt.a(BRASS, ruleAlpha * 0.9f));
+                rule.diamond(mid, bottomRuleY, 1.35f * scale, 1.35f * scale, centerCol);
             }
             rule.end();
         }

@@ -1,17 +1,13 @@
 Appletrain | Boarding and last stop
 
-The piano recordings in sounds/round_boarding.ogg and in sounds/last_stop/
-(intro.ogg, stamp.ogg, mvp.ogg and no_mvp.ogg) adapt excerpts from
-J. S. Bach, Toccata and Fugue in D minor, BWV 565, Toccata II.
-Bach-Gesellschaft Ausgabe, Band 15, ed. {{PERSON_9lk8s05v}}.
-Breitkopf & Haertel, Leipzig, 1867, pp. 267 and 275. Public domain.
-https://s9.imslp.org/files/imglnks/usimg/f/f4/IMSLP01335-BWV0565.pdf
-The excerpts were revoiced for piano, with changes to register, timing
-and dynamics. The shorter ending uses the outer harmonies of the cadence.
+Boarding | Platform Glow
+sounds/round_boarding.ogg is an original piano and strings cue generated
+with OpenAI Sound. The recording was edited and mixed to match the four
+boarding banner cues. It contains no samples from the reference video.
 
-Salamander Grand Piano (Yamaha C5) by Alexander Holm
-https://github.com/Tonejs/audio/tree/master/salamander
-Creative Commons Attribution 3.0 Unported (CC BY 3.0)
-https://creativecommons.org/licenses/by/3.0/
-Individual notes were trimmed, tuned, filtered, layered and mixed with
-reverb. Some resonances were reversed.
+Last stop | Platform Glow - Arrival
+The four music cues in sounds/last_stop/ (intro.ogg, stamp.ogg, mvp.ogg
+and no_mvp.ogg) use an original instrumental continuation of the boarding
+recording generated with OpenAI Sound. The production brings back notes
+from Platform Glow, layers piano with strings, and includes separate
+cadences for results with and without an MVP. Sound effects play separately.

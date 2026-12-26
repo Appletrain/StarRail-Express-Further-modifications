@@ -177,7 +177,7 @@ final class TicketFire {
             return;
         }
         float front = front(burn);
-        int tries = Math.min(500, Math.round(dt * 3200.0f));
+        int tries = Math.min(500, Math.round(dt * 2100.0f));
         for (int n = 0; n < tries; n++) {
             float u = this.random.nextFloat();
             float v = this.random.nextFloat();
@@ -294,7 +294,7 @@ final class TicketFire {
                 GuiGeo light = GuiGeo.glow(g);
                 for (int i = 0; i < this.lights; i++) {
                     float r = 18.0f + TicketArt.hash(i * 31 + this.sparks.size()) * 16.0f;
-                    light.softGlow(this.lightX[i], this.lightY[i], r, r * 0.78f, 0xFFE86A1A, lightAlpha);
+                    light.softGlow(this.lightX[i], this.lightY[i], r, r * 0.78f, 0xFFE9A147, lightAlpha);
                 }
                 light.end();
             }
@@ -319,21 +319,21 @@ final class TicketFire {
             float t = m.age / m.life;
             if (m.ember && t < 0.42f) {
                 float heat = 1.0f - t / 0.42f;
-                this.flakeStrip(glow, m, 0.58f, RailArt.a(0xFFE85C16, 0.68f * heat * fade));
+                this.flakeStrip(glow, m, 0.58f, RailArt.a(0xFFE69439, 0.68f * heat * fade));
             }
         }
         for (Mote m : this.sparks) {
             float t = m.age / m.life;
             int color = t < 0.25f
-                    ? GuiGeo.lerpColor(0xFFFFF0B8, 0xFFFF9E3D, t / 0.25f)
-                    : GuiGeo.lerpColor(0xFFFF9E3D, 0xFFD93214, (t - 0.25f) / 0.75f);
+                    ? GuiGeo.lerpColor(0xFFFFF0B8, 0xFFFFBE65, t / 0.25f)
+                    : GuiGeo.lerpColor(0xFFFFBE65, 0xFFD16F28, (t - 0.25f) / 0.75f);
             float alpha = (float) Math.pow(1.0f - t, 1.25f) * fade;
             int head = RailArt.a(color, alpha);
-            int mid = RailArt.a(0xFFE84A14, alpha * 0.52f);
+            int mid = RailArt.a(0xFFE38C32, alpha * 0.52f);
             float tailX = m.x - m.vx * 0.075f;
             float tailY = m.y - m.vy * 0.075f;
             glow.softGlow(m.x - m.vx * 0.014f, m.y - m.vy * 0.014f,
-                    m.size * 2.8f, m.size * 2.8f, 0xFFE84A14, Math.round(88.0f * alpha));
+                    m.size * 2.8f, m.size * 2.8f, 0xFFE38C32, Math.round(88.0f * alpha));
             glow.line(m.x, m.y, (m.x + tailX) * 0.5f, (m.y + tailY) * 0.5f, m.size * 1.02f, head, mid);
             glow.line((m.x + tailX) * 0.5f, (m.y + tailY) * 0.5f, tailX, tailY, m.size * 0.72f, mid, RailArt.a(color, 0));
             glow.diamond(m.x, m.y, m.size * 0.88f, m.size * 0.88f, head);

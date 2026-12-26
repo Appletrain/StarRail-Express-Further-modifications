@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *       and exact Act IV burn-through keyframes ({@code burn = 52%} at {@code 2272ms}, {@code burn = 42%} at {@code 2027ms});</li>
  *   <li>{@link TicketFire} strict zero-particle gate under {@code F6} reduced motion, including immediate purge of
  *       all live ember/ash/smoke particles and point lights when {@code F6} is toggled mid-burn;</li>
- *   <li>{@code F6} reduced-motion suppression of screen heartbeat shake &amp; {@code ticket_ghost.fsh} glitch scanlines;</li>
+ *   <li>{@code F6} reduced-motion suppression of the final glint on the portrait and station badge;</li>
  *   <li>Act II Passenger/Vigilante gilt-sheen vs. Killer viscous crimson ink-drip branch selection;</li>
  *   <li>Clean {@link GameEndTransitionScreen#createAuditEndScreen} / {@code lockForAudit} / {@code clearAuditLock} lifecycle.</li>
  * </ul>
@@ -84,22 +84,45 @@ class Round09SettlementChoreographyTest {
     }
 
     @Test
-    void f6ReducedMotionSuppressesHeartbeatShakeAndGhostGlitchScanlines() {
+    void finalChordLightsPortraitAndBadgeOnlyOnceAndRespectsF6() {
         assertTrue(GameEndTransitionScreen.resolveReducedMotion(true, false, 1.0));
         assertTrue(GameEndTransitionScreen.resolveReducedMotion(false, true, 1.0));
         assertTrue(GameEndTransitionScreen.resolveReducedMotion(false, false, 0.0));
         assertFalse(GameEndTransitionScreen.resolveReducedMotion(false, false, 1.0));
 
-        // Normal motion produces heartbeat shake at STAMP_AT (3750ms) and REVEALED_AT (4500ms) + glitch burst
-        assertTrue(GameEndTransitionScreen.evaluateHeartbeatShake(3765L, -1000L, false) > 2.5f);
-        assertTrue(GameEndTransitionScreen.evaluateHeartbeatShake(9200L, 4520L, false) > 2.5f);
-        assertTrue(GameEndTransitionScreen.evaluateGlitch(4530L, false) > 0.80f);
-
-        // Under F6 reducedMotion, shake and glitch are strictly 0.0f across all timestamps
-        for (long t : new long[]{0L, 3750L, 3765L, 4500L, 4530L, 4800L, 9800L}) {
-            assertEquals(0.0f, GameEndTransitionScreen.evaluateHeartbeatShake(t, t, true), 1.0e-6f);
-            assertEquals(0.0f, GameEndTransitionScreen.evaluateGlitch(t, true), 1.0e-6f);
+        long absent = GameEndTransitionScreen.NO_MVP;
+        // A late MVP moves the whole portrait cue, even if the original seal is long gone.
+        for (long offset : new long[]{0, 1200, 3150}) {
+            assertEquals(0, GameEndTransitionScreen.cadenceLight(9100 + offset, 4450, false));
+            assertEquals(1, GameEndTransitionScreen.cadenceLight(9295 + offset, 4645, false));
+            assertEquals(0, GameEndTransitionScreen.cadenceLight(10800 + offset, 6150, false));
+            assertEquals(0, GameEndTransitionScreen.cadenceLight(9295 + offset, 4645, true));
         }
+        assertEquals(0, GameEndTransitionScreen.cadenceLight(4649, absent, false));
+        assertEquals(1, GameEndTransitionScreen.cadenceLight(4795, absent, false));
+        assertEquals(0, GameEndTransitionScreen.cadenceLight(4795, absent, true));
+        assertEquals(0, GameEndTransitionScreen.cadenceLight(6300, absent, false));
+        assertEquals(0, GameEndTransitionScreen.cadenceLight(4795, 145, false));
+    }
+
+    @Test
+    void wingsCloseBeforeStampAndLightChangesSmoothlyWhileReading() {
+        assertEquals(1, GameEndTransitionScreen.arrivalSpread(2360));
+        float prev = 1;
+        for (long t = 2360; t <= 3750; t += 10) {
+            float next = GameEndTransitionScreen.arrivalSpread(t);
+            assertTrue(next <= prev && next >= 0);
+            prev = next;
+        }
+        assertEquals(0, prev);
+        float last = 1;
+        for (long t = 0; t <= 12350; t += 10) {
+            float level = GameEndTransitionScreen.exposure(t, t - 4650);
+            assertTrue(level >= .899f && level <= 1.046f);
+            assertTrue(Math.abs(level - last) < .01f);
+            last = level;
+        }
+        assertEquals(1, last);
     }
 
     @Test

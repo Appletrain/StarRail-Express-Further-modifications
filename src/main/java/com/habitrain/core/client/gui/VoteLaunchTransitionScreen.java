@@ -916,6 +916,19 @@ public final class VoteLaunchTransitionScreen extends Screen {
         float topY = centerY - s.h() * 0.5f + s.notch() + 3.0f;
         float spanH = Math.max(8.0f, s.h() - s.notch() * 2.0f - 6.0f);
 
+        float light = RoundWelcomeHudRenderer.seamLight(tearAge);
+        if (light > .01f) {
+            GuiGeo seam = GuiGeo.glow(g);
+            int gold = RailArt.a(0xFFFFE8AF, light * .86f);
+            int clear = RailArt.a(0xFFFFE8AF, 0);
+            seam.softGlow(seamX, centerY, 11, spanH * .62f, 0xFFFFCE78, Math.round(104 * light));
+            seam.line(seamX, topY, seamX, centerY, 1.15f, clear, gold);
+            seam.line(seamX, centerY, seamX, topY + spanH, 1.15f, gold, clear);
+            seam.diamond(seamX, centerY, 2.3f, 6, gold);
+            seam.diamond(seamX, centerY, 7, 1, gold);
+            seam.end();
+        }
+
         GuiGeo flecks = GuiGeo.begin(g);
         int count = 14;
         for (int i = 0; i < count; i++) {

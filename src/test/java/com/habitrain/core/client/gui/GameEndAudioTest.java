@@ -4,6 +4,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.ByteOrder;
+import java.nio.ShortBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -240,11 +242,42 @@ class GameEndAudioTest {
     }
 
     @Test
-    void pianoTailsOverlapTheStampAndEndAtIgnition() throws IOException {
+    void musicTailsOverlapTheStampAndEndAtIgnition() throws IOException {
         assertDuration("intro", 6.45);
         assertDuration("stamp", 3.30);
         assertDuration("mvp", 12.35 - 4.65);
         assertDuration("no_mvp", 7.15 - 3.75);
+    }
+
+    @Test
+    void arrivalAndBothEndingsHaveAudibleChordsAndQuietReleases() throws IOException {
+        assertCue("intro", 55, 2400);
+        assertCue("stamp", 55, 940);
+        assertCue("mvp", 0, 4500);
+        assertCue("no_mvp", 940, 1180);
+    }
+
+    private static void assertCue(String name, int attack, int answer) throws IOException {
+        try (var input = GameEndAudioTest.class.getResourceAsStream(ASSETS + "sounds/last_stop/" + name + ".ogg");
+             var vorbis = new JOrbisAudioStream(input)) {
+            var samples = vorbis.readAll().order(ByteOrder.nativeOrder()).asShortBuffer();
+            if ("no_mvp".equals(name)) {
+                assertTrue(rms(samples, 450) < .001, "Leave room for the shared stamp chord");
+            }
+            assertTrue(rms(samples, attack) > .025, name);
+            assertTrue(rms(samples, answer) > .012, name);
+            assertTrue(rms(samples, samples.remaining() / 96 - 100) < .001, name);
+        }
+    }
+
+    private static double rms(ShortBuffer samples, int ms) {
+        int size = 80 * 96;
+        double energy = 0;
+        for (int i = 0; i < size; i++) {
+            double v = samples.get(ms * 96 + i) / 32768.0;
+            energy += v * v;
+        }
+        return Math.sqrt(energy / size);
     }
 
     private static void assertDuration(String name, double seconds) throws IOException {

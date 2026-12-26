@@ -31,6 +31,13 @@ class RoundWelcomeHudRendererTest {
         assertEquals(resolveAccentRgb(true, 0x36E51B), resolveAccentRgb(true, 0xFFFFFF));
         assertTrue((resolveAccentRgb(false, 0x000088) & 255) > 136);
 
+        int detective = resolveAccentRgb(false, 0x483D8B);
+        int red = (detective >> 16) & 255;
+        int green = (detective >> 8) & 255;
+        int blue = detective & 255;
+        assertTrue(blue > red && red > green, "Keep the blue-violet role hue");
+        assertTrue((red * 3 + green * 6 + blue) / 10 >= 145, "Readable even over a carriage lamp");
+
         // 深红杀手色经 HSL 提亮后须保持浓郁绯红高饱和度，绝不发粉发白
         for (int killerDarkRed : new int[]{0x8B0000, 0x990F14, 0x7A0A10}) {
             int lifted = resolveAccentRgb(false, killerDarkRed);
@@ -88,7 +95,25 @@ class RoundWelcomeHudRendererTest {
     }
 
     @Test
-    void keepsAllTextFullyVisiblePastThePianoRelease() {
+    void catchesFirstNoteOnPerforationThenCarriesLightOutwardUntilTheMusicEnds() {
+        assertEquals(0, seamLight(0));
+        assertEquals(1, seamLight(52), .001f);
+        assertEquals(0, seamLight(420));
+        assertEquals(0, computeState(14, false).wings());
+        assertTrue(computeState(21, false).wings() > 0);
+        assertEquals(1, computeState(28, false).wings());
+        assertEquals(0, computeState(36.3f, false).ruleSpread());
+        assertTrue(computeState(43, false).ruleSpread() > 0);
+        assertEquals(1, computeState(51, false).ruleSpread());
+        assertEquals(1, computeState(54, false).afterglow());
+        float fading = computeState(68, false).afterglow();
+        assertTrue(fading > 0 && fading < 1);
+        assertEquals(0, computeState(80, false).afterglow());
+        assertEquals(1, computeState(80, false).title());
+    }
+
+    @Test
+    void keepsAllTextFullyVisibleUntilTheBannerRetracts() {
         for (int tick = 40; tick <= 108; tick++) {
             var state = computeState(tick, false);
             assertEquals(1, state.shade());
@@ -113,6 +138,9 @@ class RoundWelcomeHudRendererTest {
             assertEquals(1, reduced.titleScale());
             assertEquals(0, reduced.pulse());
             assertEquals(-1, reduced.shine());
+            assertEquals(0, reduced.wings());
+            assertEquals(0, reduced.afterglow());
+            assertEquals(1, reduced.ruleSpread());
             assertEquals(state.title(), reduced.title());
             assertEquals(state.goal(), reduced.goal());
             assertEquals(state.footer(), reduced.footer());
@@ -209,14 +237,14 @@ class RoundWelcomeHudRendererTest {
     }
 
     @Test
-    void pianoPlaysThroughTheFinalChordAndReleasesWithinFourSeconds() throws Exception {
+    void boardingMusicMatchesTheFourPianoAttacksAndLeavesTimeToRead() throws Exception {
         try (var raw = getClass().getResourceAsStream("/assets/habitrain_core/sounds/round_boarding.ogg");
              var vorbis = new JOrbisAudioStream(raw)) {
             var format = vorbis.getFormat();
             assertEquals(2, format.getChannels());
             assertEquals(48_000, format.getSampleRate());
             var samples = vorbis.readAll().order(ByteOrder.nativeOrder()).asShortBuffer();
-            assertEquals(4.0, samples.remaining() / 96_000.0, 0.03);
+            assertEquals(MUSIC_END / 20.0, samples.remaining() / 96_000.0, 0.03);
             for (int onset : new int[]{52, 700, 1050, 1818}) {
                 assertTrue(rms(samples, onset) > 0.06, "Missing piano attack at " + onset);
             }

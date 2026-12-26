@@ -145,10 +145,10 @@ void main() {
     vec3 glow = vec3(0.0);
     if (Burn > 0.0) {
         float d = burnField(q, aspect) - Front;
-        float flick = 0.72 + 0.28 * noise(q * 24.0 + vec2(Time * 1.5, -Time * 4.4));
+        float flick = 0.86 + 0.14 * noise(q * 24.0 + vec2(Time * 0.8, -Time * 2.2));
         if (d < 0.0) {
             // 已烧穿：紧贴边缘的深琥珀红余晖，指数衰减干脆利落，绝不泛白粉
-            glow = vec3(0.94, 0.28, 0.04) * exp(d * 88.0) * 0.34 * flick * paper * Smolder;
+            glow = vec3(0.96, 0.51, 0.14) * exp(d * 88.0) * 0.34 * flick * paper * Smolder;
             paper = 0.0;
         } else {
             // 4 层分明燃烧带：前缘暗褐热烤 -> 明显漆黑碳化带 -> 脉动深橙红裂纹 -> 极窄炽白黄火核
@@ -165,10 +165,10 @@ void main() {
             float cracks = smoothstep(0.55, 0.85, crackNoise)
                          * (1.0 - smoothstep(0.005, 0.048, d))
                          * smoothstep(0.001, 0.012, d);
-            float crackPulse = 0.65 + 0.35 * sin(Time * 7.6 + crackNoise * 9.0);
-            col += vec3(0.96, 0.22, 0.03) * cracks * 0.86 * crackPulse * flick * Smolder;
+            float crackPulse = 0.65 + 0.35 * sin(Time * 3.8 + crackNoise * 9.0);
+            col += vec3(0.94, 0.48, 0.13) * cracks * 0.50 * crackPulse * flick * Smolder;
 
-            vec3 fire = mix(vec3(0.96, 0.28, 0.04), vec3(1.0, 0.94, 0.68), core);
+            vec3 fire = mix(vec3(0.98, 0.60, 0.23), vec3(1.0, 0.94, 0.68), core);
             col = mix(col, fire * (0.88 + 0.24 * flick), ember * Smolder);
         }
     }

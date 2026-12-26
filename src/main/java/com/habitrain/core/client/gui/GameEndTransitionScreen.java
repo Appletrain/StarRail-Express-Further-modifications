@@ -60,10 +60,8 @@ import org.lwjgl.glfw.GLFW;
  * 残票各自掉出屏幕底边（其中一张从镜头前擦过，见 {@link TicketScraps}），只有纪念车票越飘越近，
  * 最后底边先贴上屏幕、上半张随之铺平。
  *
- * <p>节奏刻意压得很慢、很静：落定后先是一阵寂静；随后胜方印章伴着一声心跳重重盖下，
- * 印泥顺着章框往下淌。若有 MVP，数据像打字机一样一行行敲出来；停顿片刻后，票面左下角的黑暗慢慢漫开，
- * 一个只剩轮廓光的人影从黑暗里一点点浮上来（{@link MvpStillPose} 固定姿势，头歪着盯住镜头）——
- * 浮到头时人影伴着心跳清清楚楚地显形，并缓缓向镜头靠近一点。
+ * <p>《站台微光》的下行答句伴随落票，黄铜双翼在盖章前合拢。弦乐托住逐行出现的战绩，
+ * 末和弦照亮 MVP 侧影和票根星徽。无 MVP 时，短尾奏直接落在星徽上。
  * 交还时车票迅速做旧、泛黄起皱，随后从底边燃起，烧穿处露出大厅。退出时机见 {@link #tick()}。</p>
  *
  * <p>车票整张先画进离屏画布（{@link PaperCanvas}），再由 {@link PaperSheet} 以可弯曲的网格贴回屏幕；
@@ -91,7 +89,7 @@ public final class GameEndTransitionScreen extends Screen {
     private static final long SETTLE_MILLIS = 650L;
     /** 胜方印章盖下。 */
     private static final long STAMP_AT = FLIGHT_MILLIS + 1_150L;
-    private static final long STAMP_SLAM_MILLIS = 160L;
+    private static final long STAMP_SLAM_MILLIS = 220L;
     /** 印泥顺着章框往下淌。 */
     private static final long DRIP_AT = STAMP_AT + 260L;
     private static final long DRIP_MILLIS = 2_600L;
@@ -107,12 +105,12 @@ public final class GameEndTransitionScreen extends Screen {
     private static final long REVEALED_AT = FIGURE_AT + FIGURE_RISE_MILLIS;
     private static final long REVEAL_SECOND_BEAT_MILLIS = 300L;
     /** 显形时人影平滑地靠近镜头、显影到位。 */
-    private static final long REVEAL_EASE_MILLIS = 320L;
+    private static final long REVEAL_EASE_MILLIS = 520L;
     private static final long FIGURE_HOLD_MILLIS = 2_400L;
     /** 没有 MVP 时，印章盖下后停留多久。 */
     private static final long NO_MVP_HOLD_MILLIS = 2_600L;
     /** 尚无 MVP 阶段时 mvpElapsed 的取值（远小于任何时刻，且相减不会溢出）。 */
-    private static final long NO_MVP = Long.MIN_VALUE / 4L;
+    static final long NO_MVP = Long.MIN_VALUE / 4L;
     // ---- 退场：做旧 → 燃烧（相对退场开始） ----
     private static final long AGE_MILLIS = 1_000L;
     static final long BURN_AT = 800L;
@@ -129,8 +127,6 @@ public final class GameEndTransitionScreen extends Screen {
     private static final int GOLD = RailArt.BRASS;
     private static final int GOLD_BRIGHT = RailArt.BRASS_LIGHT;
     private static final int IVORY = RailArt.CHAMPAGNE;
-    /** 心跳时屏幕四周泛起的暗红。 */
-    private static final int BLOOD = 0xFF7A0A10;
 
     private long startedAtMillis = Util.getMillis();
     private final int serial = 100_000 + Math.floorMod((int) (Util.getMillis() / 1000L) * 7919, 900_000);
@@ -414,7 +410,7 @@ public final class GameEndTransitionScreen extends Screen {
         if (!this.auditLocked) {
             this.playSounds(now, elapsed, mvpElapsed, exitElapsed);
         }
-        float exposure = this.reducedMotion ? 1.0f : this.exposure(elapsed, mvpElapsed);
+        float exposure = this.reducedMotion ? 1.0f : exposure(elapsed, mvpElapsed);
 
         // 电影呼吸留白：将票面占比从 ~93% 收敛至约 85%x84%（紧凑档保留安全下限），为车票外置交互提示与光影留足画框
         boolean compact = this.width <= 500 || this.height <= 285;
@@ -479,7 +475,7 @@ public final class GameEndTransitionScreen extends Screen {
         float aspect = tw / th;
         PaperSheet.Pose pose = this.reducedMotion
                 ? PaperSheet.Pose.rest(this.ticketX + tw / 2.0f, this.ticketY + th / 2.0f)
-                : this.sheetPose(elapsed, mvpElapsed, age, this.ticketX + tw / 2.0f, this.ticketY + th / 2.0f);
+                : this.sheetPose(elapsed, age, this.ticketX + tw / 2.0f, this.ticketY + th / 2.0f);
         PaperSheet.Lift curl = (!this.reducedMotion && burn > 0.0f) ? (u, v) -> this.curl(u, v, aspect, burn) : null;
         this.sheet.layout(this.width, this.height, this.ticketX, this.ticketY, tw, th, pose, curl, this.serial);
         ShaderInstance shader = TicketShaders.paper();
@@ -513,7 +509,7 @@ public final class GameEndTransitionScreen extends Screen {
             // F6 低动效模式下关闭火线闪烁与炽白火核（Smolder=0），仅以沉稳哑光碳化边缘溶出底层实景
             shader.safeGetUniform("Smolder").set(this.reducedMotion ? 0.0f : 1.0f);
             // 一盏吊灯挂在票面上方，随车厢缓缓晃动
-            shader.safeGetUniform("Lamp").set(0.42f + 0.05f * Mth.sin(seconds * 0.8f), -0.15f, 1.05f, 0.64f * lampIn);
+            shader.safeGetUniform("Lamp").set(0.48f + (this.reducedMotion ? 0 : 0.025f * Mth.sin(elapsed * 0.0008f)), -0.15f, 1.05f, 0.46f * lampIn);
             shader.safeGetUniform("Exposure").set(exposure);
         }
         // 着色器不可用时退化为整体淡出
@@ -524,9 +520,9 @@ public final class GameEndTransitionScreen extends Screen {
                     this.width, this.height, this.ticketX, this.ticketY, tw, th);
         }
 
-        // 4) 心跳时屏幕四周泛起零重叠斜接暗红框环
+        // 4) 盖章与尾奏只在画面边缘留下一层暖光
         if (!this.reducedMotion) {
-            this.renderPulse(g, this.pulse(elapsed, mvpElapsed) * (1.0f - age));
+            this.renderPulse(g, pulse(elapsed, mvpElapsed) * (1.0f - age));
         }
 
         // 5) 火光、微卷炭灰与火星（严格受 !reducedMotion 与 !ClientVisualPreferences.isLowMotionEnabled() 双重门控）
@@ -596,20 +592,13 @@ public final class GameEndTransitionScreen extends Screen {
      * 纸面姿态：像落叶一样左右摆荡着下落、由远及近；滑翔时整张纸沿运动方向弯折，迎风边被压回、
      * 后缘甩起，摆到两端失速时拱起最明显，自由边上一直有细小的波纹。最后底边先贴上屏幕，
      * 上半张像被气垫托着一样一点点铺平，再轻颤两下压实。此后完全静止（与画布逐像素对齐），
-     * 只在盖章与人影显形时随心跳震一下。做旧时整张起皱。
+     * 盖章的动效只作用于章框，保证票面文字稳定。做旧时整张起皱。
      */
-    private PaperSheet.Pose sheetPose(long elapsed, long mvpElapsed, float age, float restX, float restY) {
+    private PaperSheet.Pose sheetPose(long elapsed, float age, float restX, float restY) {
         // 仅施加平滑低频宏观受热微拱（<= 0.0045 * h），细节褶皱交由片元微法线完成
         float crumple = 0.0045f * age;
         if (elapsed >= FLIGHT_MILLIS + SETTLE_MILLIS) {
-            PaperSheet.Pose rest = PaperSheet.Pose.rest(restX, restY).withCrumple(crumple);
-            float shake = evaluateHeartbeatShake(elapsed, mvpElapsed, this.reducedMotion);
-            if (shake <= 0.0f) {
-                return rest;
-            }
-            int frame = (int) (elapsed / 30L);
-            return rest.shifted(TicketArt.snap((TicketArt.hash(frame * 2 + 1) - 0.5f) * 2.0f * shake),
-                    TicketArt.snap((TicketArt.hash(frame * 2 + 2) - 0.5f) * 2.0f * shake));
+            return PaperSheet.Pose.rest(restX, restY).withCrumple(crumple);
         }
         float w = this.width;
         float h = this.height;
@@ -619,12 +608,12 @@ public final class GameEndTransitionScreen extends Screen {
         float phase = -Mth.HALF_PI + Mth.PI * 2.3f * s;
         float sway = Mth.sin(phase);
         float swing = Mth.cos(phase);
-        float cx = restX + w * 0.26f * (float) Math.pow(rest, 1.3f) * sway;
+        float cx = restX + w * 0.18f * (float) Math.pow(rest, 1.3f) * sway;
         float fall = 1.0f - rest * rest;
         float cy = Mth.lerp(fall, -h * 0.25f, restY) - h * 0.07f * rest * sway * sway;
         float depth = 1.0f + 2.4f * (float) Math.pow(rest, 1.5f);
-        float roll = 0.38f * (float) Math.pow(rest, 1.2f) * swing;
-        float yaw = -0.5f * (float) Math.pow(rest, 1.2f) * swing;
+        float roll = 0.24f * (float) Math.pow(rest, 1.2f) * swing;
+        float yaw = -0.36f * (float) Math.pow(rest, 1.2f) * swing;
         // 远处时明显后仰（像从斜上方看一张往下飘的纸），弯折才看得出来
         float pitch = -(0.85f * (float) Math.pow(rest, 1.1f) + 0.25f * rest * Mth.sin(phase * 2.0f + 0.8f));
         float amp = (float) Math.pow(rest, 0.7f);
@@ -648,21 +637,6 @@ public final class GameEndTransitionScreen extends Screen {
                 elapsed * 0.011f, twist, hinge, hingeAt, crumple);
     }
 
-    /** 心跳的一震：瞬间顶到 3.5 像素，随即衰减；F6 低动效下严格归零。 */
-    static float evaluateHeartbeatShake(long elapsed, long mvpElapsed, boolean reducedMotion) {
-        if (reducedMotion) {
-            return 0.0f;
-        }
-        return Math.max(shake(elapsed - STAMP_AT), shake(mvpElapsed - REVEALED_AT));
-    }
-
-    private static float shake(long since) {
-        if (since < 0L || since > 320L) {
-            return 0.0f;
-        }
-        return 3.5f * (float) Math.exp(-since / 80.0f);
-    }
-
     /** 燃烧前沿附近的纸受热卷起，越靠近火线翘得越高。 */
     private float curl(float u, float v, float aspect, float burn) {
         float d = this.fire.field(u, v, aspect) - TicketFire.front(burn);
@@ -684,47 +658,41 @@ public final class GameEndTransitionScreen extends Screen {
         return t * t * (3.0f - 2.0f * t);
     }
 
-    // ==================== 灯光 / 心跳 ====================
+    // ==================== 到站灯光 ====================
 
-    /**
-     * 车厢灯的亮度：落定后一直有电压不稳的细微抖动；人影浮现时一点点暗下去，显形后略回亮一些。
-     */
-    private float exposure(long elapsed, long mvpElapsed) {
-        if (elapsed < FLIGHT_MILLIS) {
-            return 1.0f;
-        }
-        float e = 0.95f + 0.05f * TicketArt.hash((int) (elapsed / 70L) * 31 + 7);
-        if (mvpElapsed >= FIGURE_AT) {
-            if (mvpElapsed < REVEALED_AT) {
-                e *= 1.0f - 0.3f * TransitionFx.clamp01((mvpElapsed - FIGURE_AT) / (float) FIGURE_RISE_MILLIS);
-            } else {
-                e *= Mth.lerp(TransitionFx.easeOutCubic((mvpElapsed - REVEALED_AT) / 220.0f), 0.7f, 0.9f);
-            }
-        }
-        return e;
+    /** 盖章前收拢，开场时向外展开的金线在终点回到中间。 */
+    static float arrivalSpread(long elapsed) {
+        return 1.0f - smoothstep(FLIGHT_MILLIS - 240L, STAMP_AT, elapsed);
     }
 
-    /** 心跳的暗红：盖章一下；人影显形时「咚—咚」两下。 */
-    private float pulse(long elapsed, long mvpElapsed) {
-        float p = beat(elapsed - STAMP_AT);
-        p = Math.max(p, beat(mvpElapsed - REVEALED_AT));
-        return Math.max(p, 0.7f * beat(mvpElapsed - REVEALED_AT - REVEAL_SECOND_BEAT_MILLIS));
+    /** 末和弦由实际打字时间触发。无 MVP 的短尾奏在盖章后 0.9 秒落下。 */
+    static float cadenceLight(long elapsed, long mvpElapsed, boolean reduced) {
+        if (reduced) return 0.0f;
+        return mvpElapsed == NO_MVP ? chordGlow(elapsed - MVP_DATA_AT) : chordGlow(mvpElapsed - REVEALED_AT);
     }
 
-    private static float beat(long since) {
-        if (since < 0L || since > 1200L) {
-            return 0.0f;
-        }
-        return Math.min(1.0f, since / 40.0f) * (float) Math.exp(-since / 220.0f);
+    private static float chordGlow(long since) {
+        return smoothstep(0, 145, since) * (1.0f - smoothstep(145, 1650, since));
     }
 
-    /** 屏幕四周的暗红心跳晕边：8 顶点斜接 4 梯形外框环，四角零重叠，彻底消除双倍叠色亮红方块。 */
+    static float exposure(long elapsed, long mvpElapsed) {
+        float shade = smoothstep(FIGURE_AT, REVEALED_AT, mvpElapsed)
+                * (1.0f - smoothstep(REVEALED_AT, REVEALED_AT + REVEAL_EASE_MILLIS, mvpElapsed));
+        return 1.0f - 0.10f * shade + 0.045f * cadenceLight(elapsed, mvpElapsed, false);
+    }
+
+    private static float pulse(long elapsed, long mvpElapsed) {
+        long stamp = elapsed - STAMP_AT;
+        float strike = smoothstep(0, 105, stamp) * (1 - smoothstep(105, 880, stamp));
+        return Math.max(strike, cadenceLight(elapsed, mvpElapsed, false));
+    }
+
     private void renderPulse(GuiGraphics g, float pulse) {
         if (pulse <= 0.01f) {
             return;
         }
-        int color = TransitionFx.mixRgb(BLOOD, this.winColor(), 0.2f);
-        int strong = RailArt.a(color, 0.5f * pulse);
+        int color = TransitionFx.mixRgb(GOLD, this.winColor(), 0.26f);
+        int strong = RailArt.a(color, 0.15f * pulse);
         int clear = RailArt.a(color, 0.0f);
         float ew = this.width * 0.20f;
         float eh = this.height * 0.24f;
@@ -765,30 +733,30 @@ public final class GameEndTransitionScreen extends Screen {
         }
         if (!this.exitStarted) {
             if (this.cue("flutter0", elapsed >= FLIGHT_MILLIS * 0.04f)) {
-                this.audio.effect(GameEndAudio.Effect.PAPER, 0.88f, 0.204f);
+                this.audio.effect(GameEndAudio.Effect.PAPER, 0.88f, 0.108f);
             }
             if (this.cue("flutter1", elapsed >= FLIGHT_MILLIS * 0.30f)) {
-                this.audio.effect(GameEndAudio.Effect.PAPER, 0.95f, 0.180f);
+                this.audio.effect(GameEndAudio.Effect.PAPER, 0.95f, 0.093f);
             }
             if (this.cue("flutter2", elapsed >= FLIGHT_MILLIS * 0.62f)) {
-                this.audio.effect(GameEndAudio.Effect.PAPER, 1.0f, 0.190f);
+                this.audio.effect(GameEndAudio.Effect.PAPER, 1.0f, 0.102f);
             }
             if (this.cue("scrap", elapsed >= 650L)) {
-                this.audio.effect(GameEndAudio.Effect.PAPER, 0.72f, 0.132f);
+                this.audio.effect(GameEndAudio.Effect.PAPER, 0.72f, 0.072f);
             }
             if (this.cue("land", elapsed >= FLIGHT_MILLIS - 40L)) {
-                this.audio.effect(GameEndAudio.Effect.LAND, 1.0f, 0.316f);
+                this.audio.effect(GameEndAudio.Effect.LAND, 1.0f, 0.17f);
             }
             if (this.cue("stamp", elapsed >= STAMP_AT)) {
                 this.audio.reveal(!this.mvpPlayers.isEmpty());
-                this.audio.effect(GameEndAudio.Effect.STAMP, 1.0f, 0.316f);
+                this.audio.effect(GameEndAudio.Effect.STAMP, 1.0f, 0.17f);
             }
             if (usesBloodDrips(this.winStatusName, this.customWinnerId, this.customWinnerColor)) {
                 if (this.cue("drip0", elapsed >= DRIP_AT + 700L)) {
-                    this.audio.effect(SoundEvents.POINTED_DRIPSTONE_DRIP_WATER, 0.55f, 0.29f);
+                    this.audio.effect(SoundEvents.POINTED_DRIPSTONE_DRIP_WATER, 0.55f, 0.13f);
                 }
                 if (this.cue("drip1", elapsed >= DRIP_AT + 1_700L)) {
-                    this.audio.effect(SoundEvents.POINTED_DRIPSTONE_DRIP_WATER, 0.45f, 0.29f);
+                    this.audio.effect(SoundEvents.POINTED_DRIPSTONE_DRIP_WATER, 0.45f, 0.13f);
                 }
             }
             if (this.cue("mvpPiano", mvpElapsed >= 0L)) {
@@ -796,16 +764,16 @@ public final class GameEndTransitionScreen extends Screen {
             }
             long sinceReveal = mvpElapsed - REVEALED_AT;
             if (this.cue("revealed", sinceReveal >= 0L && sinceReveal < REVEAL_SECOND_BEAT_MILLIS)) {
-                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.402f);
+                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.118f);
             }
             if (this.cue("revealed2", sinceReveal >= REVEAL_SECOND_BEAT_MILLIS
                     && sinceReveal < 2L * REVEAL_SECOND_BEAT_MILLIS)) {
-                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.278f);
+                this.audio.effect(GameEndAudio.Effect.HEARTBEAT, 1.0f, 0.072f);
             }
             return;
         }
         if (this.cue("crumple", exitElapsed < BURN_AT)) {
-            this.audio.effect(GameEndAudio.Effect.PAPER, 0.67f, 0.278f);
+            this.audio.effect(GameEndAudio.Effect.PAPER, 0.67f, 0.124f);
         }
         if (this.cue("ignite", exitElapsed >= BURN_AT && exitElapsed < BURN_AT + BURN_MILLIS)) {
             this.audio.ignite();
@@ -817,11 +785,11 @@ public final class GameEndTransitionScreen extends Screen {
         if (!this.audio.isClaiming() || this.typedChars <= this.typedHeard || this.exitStarted) {
             return;
         }
-        if (now - this.lastTypeSoundMillis >= 45L) {
+        if (now - this.lastTypeSoundMillis >= 80L) {
             this.lastTypeSoundMillis = now;
             this.typedHeard = this.typedChars;
             this.audio.effect(SoundEvents.UI_BUTTON_CLICK.value(),
-                    1.7f + 0.4f * TicketArt.hash(this.typedChars * 13 + 5), 0.07f);
+                    1.7f + 0.4f * TicketArt.hash(this.typedChars * 13 + 5), 0.034f);
         }
     }
 
@@ -965,6 +933,10 @@ public final class GameEndTransitionScreen extends Screen {
         accent.rectH(in, b, s.bodyRight(), b + 1.2f, RailArt.a(win, 0.95f), RailArt.a(win, 0.15f));
         accent.end();
 
+        if (!this.reducedMotion) {
+            this.renderArrivalSeal(g, s, elapsed, unit, left, right);
+        }
+
         if (!noMvp) {
             this.renderFigureLayer(g, s, mvpElapsed);
             this.renderMvpLayout(g, s, p, left, right, unit, elapsed, mvpElapsed);
@@ -994,6 +966,44 @@ public final class GameEndTransitionScreen extends Screen {
         }
 
         this.renderStub(g, s, p, unit, elapsed, mvpElapsed);
+    }
+
+    /** 从票头下的双轨到章心的倒影，只在空白票面上绘制，印章揭晓前完全隐去。 */
+    private void renderArrivalSeal(GuiGraphics g, TicketArt.Shape s, long elapsed, float unit, float left, float right) {
+        float strength = smoothstep(340, 1280, elapsed) * (1 - smoothstep(STAMP_AT - 480, STAMP_AT, elapsed));
+        if (strength <= .005f || right - left < 104 * unit) return;
+        float spread = arrivalSpread(elapsed);
+        float x = (left + right) * .5f;
+        float y = (s.band() + s.h() - s.inset()) * .5f;
+        float radius = Math.min((right - left) * .112f, (s.h() - s.band() - s.inset()) * .19f)
+                * (.81f + .19f * spread);
+        if (radius < 8) return;
+        float half = (right - left) * .46f;
+        float reach = Mth.lerp(spread, radius * 1.15f, half * .90f);
+        int gold = RailArt.a(GOLD_BRIGHT, .84f * strength);
+        int dim = RailArt.a(GOLD, .42f * strength);
+        int clear = RailArt.a(GOLD, 0);
+        GuiGeo seal = GuiGeo.begin(g);
+        seal.ring(x, y, radius - .7f, radius, dim);
+        seal.ring(x, y, radius * .85f, radius * .87f, dim);
+        for (int i = 0; i < 12; i++) {
+            float a = Mth.TWO_PI * i / 12;
+            float size = i % 3 == 0 ? 1.65f : .75f;
+            seal.diamond(x + radius * Mth.cos(a), y + radius * Mth.sin(a), size * unit, size * unit, gold);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            float tip = x + side * reach;
+            seal.line(x + side * (radius + 3), y, tip, y, .75f * unit, dim, gold);
+            seal.line(tip, y, x + side * half, y, .75f * unit, gold, clear);
+            seal.diamond(tip, y, 1.85f * unit, 3.1f * unit, gold);
+        }
+        seal.end();
+        RailArt.drawWingedWheel(g, x, y, radius * .24f, 0, 1, strength);
+        GuiGeo glow = GuiGeo.glow(g);
+        for (int side = -1; side <= 1; side += 2) {
+            glow.softGlow(x + side * reach, y, 12 * unit, 6 * unit, GOLD_BRIGHT, Math.round(105 * strength));
+        }
+        glow.end();
     }
 
     // ==================== 胜方印章 ====================
@@ -1294,9 +1304,9 @@ public final class GameEndTransitionScreen extends Screen {
         if (slam <= 0.0f) {
             return;
         }
-        float sc = this.reducedMotion ? 1.0f : TicketArt.stampSpringScale(slam, 2.05f);
+        float sc = this.reducedMotion ? 1.0f : TicketArt.stampSpringScale(slam, 1.24f);
         int ink = TransitionFx.mixRgb(this.winColor(), IVORY, 0.08f);
-        float stampAlpha = Math.min(1.0f, slam * 1.55f);
+        float stampAlpha = smoothstep(0, .63f, slam);
         boolean bloodyVerdict = usesBloodDrips(this.winStatusName, this.customWinnerId, this.customWinnerColor);
         int underGilt = bloodyVerdict ? 0xFFD49B42 : 0xFF8C621E;
         TicketArt.stamp(g, this.font, cx + 0.85f, cy + 0.95f, winText, sub, textScale, sc, -4.0f, underGilt,
@@ -1518,60 +1528,28 @@ public final class GameEndTransitionScreen extends Screen {
         float u1 = PaperCanvas.u(this.ticketX + f.x1());
         float v1 = PaperCanvas.v(this.ticketY + f.y1());
         float rise = TransitionFx.clamp01((mvpElapsed - FIGURE_AT) / (float) FIGURE_RISE_MILLIS);
-        float reveal = TransitionFx.easeInOutCubic(rise);
+        float reveal = smoothstep(0, 1, rise);
         float settle = TransitionFx.easeOutCubic((mvpElapsed - REVEALED_AT) / (float) REVEAL_EASE_MILLIS);
         ShaderInstance shader = TicketShaders.ghost();
         float alpha = 1.0f;
         if (shader != null) {
             Window window = Minecraft.getInstance().getWindow();
-            int rim = TransitionFx.mixRgb(this.winColor(), BLOOD, 0.25f);
+            int rim = TransitionFx.mixRgb(GOLD_BRIGHT, this.winColor(), 0.28f);
             shader.safeGetUniform("GhostRect").set(u0, v0, u1, v1);
             shader.safeGetUniform("TexelSize").set(1.0f / Math.max(1, window.getWidth()), 1.0f / Math.max(1, window.getHeight()));
-            shader.safeGetUniform("Reveal").set(reveal);
-            float baseDevelop = this.reducedMotion ? (0.30f + 0.50f * rise) : (0.1f + 0.12f * rise);
+            shader.safeGetUniform("Reveal").set(this.reducedMotion ? 1.0f : reveal);
+            if (this.reducedMotion) alpha = reveal;
+            float baseDevelop = 0.32f + 0.42f * rise;
             shader.safeGetUniform("Develop").set(Mth.lerp(settle, baseDevelop, 1.0f));
-            shader.safeGetUniform("Glitch").set(this.glitch(mvpElapsed));
+            shader.safeGetUniform("Gleam").set(this.reducedMotion ? 0.0f : chordGlow(mvpElapsed - REVEALED_AT));
             shader.safeGetUniform("Time").set(this.reducedMotion ? 0.0f : (mvpElapsed / 1000.0f));
-            shader.safeGetUniform("Tint").set(0.8f, 0.86f, 1.0f, 0.7f);
+            shader.safeGetUniform("Tint").set(1.0f, 0.94f, 0.82f, 0.32f);
             shader.safeGetUniform("Rim").set(((rim >> 16) & 0xFF) / 255.0f, ((rim >> 8) & 0xFF) / 255.0f,
-                    (rim & 0xFF) / 255.0f, Mth.lerp(settle, 1.4f, 0.7f));
+                    (rim & 0xFF) / 255.0f, Mth.lerp(settle, 1.1f, 0.55f));
         } else {
             alpha = 0.7f * reveal;
         }
         PaperCanvas.blit(g, this.ghostCanvas.textureId(), shader, f.x0(), f.y0(), f.x1(), f.y1(), u0, v0, u1, v1, alpha);
-    }
-
-    /** 人影的横向撕裂：REVEALED_AT 后 0..220ms 爆发满幅错切、色散与亮闪，第二声心跳（300ms）二次余震。 */
-    private float glitch(long mvpElapsed) {
-        return evaluateGlitch(mvpElapsed, this.reducedMotion);
-    }
-
-    static float evaluateGlitch(long mvpElapsed, boolean reducedMotion) {
-        if (reducedMotion) {
-            return 0.0f;
-        }
-        long since = mvpElapsed - REVEALED_AT;
-        float strength = 0.0f;
-        if (since >= 0L && since < 220L) {
-            float t = since / 220.0f;
-            strength = 1.0f - t * t * 0.85f;
-        } else if (since >= 220L && since < 520L) {
-            long beat2 = since - REVEAL_SECOND_BEAT_MILLIS;
-            if (beat2 >= -25L && beat2 < 165L) {
-                float bt = Math.max(0.0f, beat2) / 165.0f;
-                strength = 0.72f * (1.0f - bt);
-            } else {
-                strength = 0.14f * (1.0f - (since - 220L) / 300.0f);
-            }
-        }
-        long rising = mvpElapsed - FIGURE_AT;
-        if (rising > 0L && since < 0L && TicketArt.hash((int) (rising / 80L) * 13 + 5) > 0.88f) {
-            strength = Math.max(strength, 0.48f);
-        }
-        if (since >= 600L && TicketArt.hash((int) (since / 90L) * 7 + 1) > 0.965f) {
-            strength = Math.max(strength, 0.34f);
-        }
-        return Mth.clamp(strength, 0.0f, 1.0f);
     }
 
     /**
@@ -1593,8 +1571,10 @@ public final class GameEndTransitionScreen extends Screen {
         }
         GhostFrame frame = GhostFrame.of(s);
         float area = s.h() - s.inset() - s.band();
-        float rise = TransitionFx.easeOutCubic((mvpElapsed - FIGURE_AT) / (float) FIGURE_RISE_MILLIS);
-        float closer = TransitionFx.easeOutCubic((mvpElapsed - REVEALED_AT) / (float) REVEAL_EASE_MILLIS);
+        float rise = this.reducedMotion ? 1.0f
+                : TransitionFx.easeOutCubic((mvpElapsed - FIGURE_AT) / (float) FIGURE_RISE_MILLIS);
+        float closer = this.reducedMotion ? 1.0f
+                : TransitionFx.easeOutCubic((mvpElapsed - REVEALED_AT) / (float) REVEAL_EASE_MILLIS);
         Window window = Minecraft.getInstance().getWindow();
         int fbW = window.getWidth();
         int fbH = window.getHeight();
@@ -1610,8 +1590,8 @@ public final class GameEndTransitionScreen extends Screen {
                 && java.util.Objects.equals(this.lastGhostPlayerId, entry.playerId())) {
             return;
         }
-        float scale = frame.modelScale() * (1.0f + 0.07f * closer);
-        float feetY = frame.feetY() + (1.0f - rise) * area * 0.3f + closer * area * 0.04f;
+        float scale = frame.modelScale() * (1.0f + 0.035f * closer);
+        float feetY = frame.feetY() + (1.0f - rise) * area * 0.3f + closer * area * 0.021f;
         this.ghostReady = false;
         this.ghostCanvas.begin(g);
         try {
@@ -1781,11 +1761,19 @@ public final class GameEndTransitionScreen extends Screen {
         float my = b + area * 0.34f;
         boolean hasMvp = !this.mvpPlayers.isEmpty();
         if (medalIn > 0.01f && r > 4.0f) {
-            float mr = r * (0.82f + 0.18f * medalIn);
+            float mr = this.reducedMotion ? r : r * (0.90f + 0.10f * medalIn);
             int winCol = this.winColor();
             if (!this.reducedMotion) {
                 GuiGeo halo = GuiGeo.glow(g);
-                halo.softGlow(cx, my, mr * 1.9f, mr * 1.9f, GOLD_DARK, Math.round(40 * medalIn));
+                float light = cadenceLight(elapsed, mvpElapsed, false);
+                halo.softGlow(cx, my, mr * 1.9f, mr * 1.9f, GOLD_BRIGHT, Math.round((18 + 70 * light) * medalIn));
+                if (light > .01f) {
+                    float ringR = mr * (1.10f + .12f * light);
+                    halo.ring(cx, my, ringR - .85f, ringR, RailArt.a(GOLD_BRIGHT, .8f * light));
+                    for (int side = -1; side <= 1; side += 2) {
+                        halo.diamond(cx + side * ringR, my, 1.6f * unit, 3 * unit, RailArt.a(IVORY, light));
+                    }
+                }
                 halo.end();
             }
             GuiGeo medal = GuiGeo.begin(g);

@@ -12,7 +12,7 @@
         { "name": "TexelSize", "type": "float", "count": 2, "values": [ 0.001, 0.001 ] },
         { "name": "Reveal", "type": "float", "count": 1, "values": [ 1.0 ] },
         { "name": "Develop", "type": "float", "count": 1, "values": [ 1.0 ] },
-        { "name": "Glitch", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Gleam", "type": "float", "count": 1, "values": [ 0.0 ] },
         { "name": "Time", "type": "float", "count": 1, "values": [ 0.0 ] },
         { "name": "Tint", "type": "float", "count": 4, "values": [ 1.0, 0.9, 0.7, 0.5 ] },
         { "name": "Rim", "type": "float", "count": 4, "values": [ 1.0, 0.8, 0.45, 0.6 ] }
