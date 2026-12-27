@@ -446,18 +446,15 @@ public final class GameEndTransitionScreen extends Screen {
         }
         float exposure = this.reducedMotion ? 1.0f : exposure(elapsed, mvpElapsed);
 
-        // 电影呼吸留白：将票面占比从 ~93% 收敛至约 85%x84%（紧凑档保留安全下限），为车票外置交互提示与光影留足画框
-        boolean compact = this.width <= 500 || this.height <= 285;
-        float marginX = Mth.clamp(this.width * (compact ? 0.072f : 0.075f), 18.0f, 72.0f);
-        float marginY = Mth.clamp(this.height * (compact ? 0.078f : 0.080f), 16.0f, 52.0f);
-        float tw = Math.max(1.0f, this.width - marginX * 2.0f);
-        float th = Math.max(1.0f, this.height - marginY * 2.0f);
-        TicketArt.Shape shape = TicketArt.Shape.of(tw, th, 0.8f);
-        float unit = Mth.clamp(shape.h() / 228.0f, 1.0f, 2.2f);
-        this.ticketX = TicketArt.snap(marginX);
-        this.ticketY = TicketArt.snap(marginY);
+        TicketGeometry geo = computeTicketGeometry(this.width, this.height);
+        float tw = geo.tw();
+        float th = geo.th();
+        TicketArt.Shape shape = geo.shape();
+        float unit = geo.unit();
+        this.ticketX = TicketArt.snap(geo.x());
+        this.ticketY = TicketArt.snap(geo.y());
 
-        // 1) 离屏：先画 MVP 人像，再画整张车票（人像合成进票面左下角，sealPaper 后对打孔位做真实透明挖孔）
+        // 1) 离屏：先画 MVP 人像，再画整张车票（人像合成进票面左下角肖像龛，sealPaper 后对打孔位做真实透明挖孔）
         this.renderGhostCanvas(g, shape, mvpElapsed);
         this.typedChars = 0;
         this.ticketCanvas.begin(g);
@@ -583,14 +580,73 @@ public final class GameEndTransitionScreen extends Screen {
             this.fire.clear();
         }
 
-        // 6) Diegetic 外置跳过提示：置于车票外部屏幕右下角暗幕中，保持实物车票纯粹感
+        // 6) Diegetic 外置跳过提示与 F6 阅读进度条：紧贴车票底边下方居中/右下留白区，避免与收敛后的车票脱节
         if (lightTransition) {
-            renderReadingRail(g, presentationNow, marginY, paperAlpha);
+            renderReadingRail(g, presentationNow, geo, paperAlpha);
         }
-        this.renderExternalSkipHint(g, elapsed, exitElapsed, marginX, marginY, unit);
+        this.renderExternalSkipHint(g, elapsed, exitElapsed, geo);
         } finally {
             g.pose().popPose();
         }
+    }
+
+    static final float REGULAR_TICKET_ASPECT = 2.02f;
+    static final float COMPACT_TICKET_ASPECT = 1.96f;
+    static final float REGULAR_MAX_TICKET_WIDTH = 504.0f;
+    static final float TICKET_STUB_FRACTION = 0.78f;
+
+    /** 单一几何源：统一驱动结算车票的渲染尺寸、外置控件锚点与纯 JVM 预算测试。 */
+    record TicketGeometry(
+            float x,
+            float y,
+            float tw,
+            float th,
+            float marginX,
+            float marginY,
+            TicketArt.Shape shape,
+            float unit
+    ) {
+    }
+
+    static boolean isCompactViewport(int screenW, int screenH) {
+        return screenW <= 500 || screenH <= 285;
+    }
+
+    /**
+     * 计算居中结算纪念票的逻辑几何：
+     * <ul>
+     *   <li>常规分辨率（{@code screenW > 500 && screenH > 285}）：锁定约 {@code 2.02:1} 修长比例、最大逻辑宽 {@code 504}，
+     *       宽不超 {@code 71%}、高不超 {@code 66%}，在 {@code 640x360} 呈现约 {@code 71%×62.5%} 舞台画框感；</li>
+     *   <li>紧凑分辨率兜底（如 {@code 480x270}）：保留约 {@code 83%×75%} 较高占屏比与 {@code 1.96:1} 比例，确保长标题与三栏战绩零溢出。</li>
+     * </ul>
+     */
+    static TicketGeometry computeTicketGeometry(int screenW, int screenH) {
+        float safeW = Math.max(1.0f, screenW);
+        float safeH = Math.max(1.0f, screenH);
+        boolean compact = isCompactViewport(screenW, screenH);
+        float tw;
+        float th;
+        if (compact) {
+            float targetW = safeW * 0.83f;
+            float targetH = safeH * 0.76f;
+            tw = Math.max(1.0f, Math.min(targetW, targetH * COMPACT_TICKET_ASPECT));
+            th = Math.max(1.0f, tw / COMPACT_TICKET_ASPECT);
+        } else {
+            float targetW = Math.min(safeW * 0.71f, REGULAR_MAX_TICKET_WIDTH);
+            float targetH = safeH * 0.66f;
+            tw = Math.max(1.0f, Math.min(targetW, targetH * REGULAR_TICKET_ASPECT));
+            th = Math.max(1.0f, tw / REGULAR_TICKET_ASPECT);
+        }
+        float marginX = Math.max(0.0f, (safeW - tw) * 0.5f);
+        float marginY = Math.max(0.0f, (safeH - th) * 0.5f);
+        TicketArt.Shape shape = TicketArt.Shape.of(tw, th, TICKET_STUB_FRACTION);
+        float unit = Mth.clamp(shape.h() / 228.0f, 1.0f, 2.2f);
+        return new TicketGeometry(marginX, marginY, tw, th, marginX, marginY, shape, unit);
+    }
+
+    /** 底部外置控件（F6 阅读条与按 ESC 跳过提示）共享的垂直基线，紧随车票底边下方并夹在屏幕安全区内。 */
+    static float computeExternalControlsBandCenterY(int screenH, TicketGeometry geo) {
+        return Math.min(screenH - 10.0f, geo.y() + geo.th() + Math.min(geo.marginY() * 0.45f, 16.0f));
     }
 
     /**
@@ -616,15 +672,17 @@ public final class GameEndTransitionScreen extends Screen {
 
     // Keep the scores steady while a single brass marker crosses the lower margin.
     // After the reading interval it shuttles until the server releases the screen.
-    private void renderReadingRail(GuiGraphics g, long now, float marginY, float alpha) {
+    private void renderReadingRail(GuiGraphics g, long now, TicketGeometry geo, float alpha) {
         long remaining = earliestExit(LIGHT_TIMING) - now;
         long hold = FIGURE_HOLD_MILLIS / LIGHT_TIMING.mvpRate();
         if (remaining >= hold || alpha < 0.01f) return;
         float opacity = alpha * LightMotion.enter(hold - remaining, 180);
         float progress = Math.abs(Math.floorMod(remaining + hold, 2 * hold) - hold) / (float) hold;
-        float half = Math.min(92.0f, this.width * 0.17f);
+        float half = Math.min(86.0f, geo.tw() * 0.21f);
         float x = this.width * 0.5f;
-        float y = Math.round(this.height - marginY * 0.48f);
+        float bandCenterY = Math.min(this.height - 6.0f,
+                this.ticketY + geo.th() + Math.min(geo.marginY() * 0.45f, 16.0f));
+        float y = Math.round(bandCenterY);
         float marker = Mth.lerp(1 - progress, x - half, x + half);
         GuiGeo rail = GuiGeo.begin(g);
         rail.rect(x - half, y, x + half, y + 1, RailArt.a(GOLD, 0.32f * opacity));
@@ -633,8 +691,7 @@ public final class GameEndTransitionScreen extends Screen {
         rail.end();
     }
 
-    private void renderExternalSkipHint(GuiGraphics g, long elapsed, long exitElapsed,
-                                        float marginX, float marginY, float unit) {
+    private void renderExternalSkipHint(GuiGraphics g, long elapsed, long exitElapsed, TicketGeometry geo) {
         float appearFrom = lightTransition ? 340.0f : (this.reducedMotion ? 120.0f : (float) FLIGHT_MILLIS);
         float hintIn = TransitionFx.clamp01((elapsed - appearFrom) / 420.0f);
         if (this.exitStarted) {
@@ -644,10 +701,11 @@ public final class GameEndTransitionScreen extends Screen {
             return;
         }
         Component skip = Component.translatable("gameend.habitrain_core.skip_hint");
-        float skipScale = TicketArt.crisp(Math.max(0.62f, 0.56f * unit));
+        float skipScale = TicketArt.crisp(Math.max(0.62f, 0.56f * geo.unit()));
         float textH = 8.0f * skipScale;
-        float rightX = TicketArt.snap(this.width - Math.max(8.0f, marginX * 0.32f));
-        float bottomBandCenterY = this.ticketY + (this.height - marginY * 2.0f) + marginY * 0.52f;
+        float rightX = TicketArt.snap(Math.min(this.width - 8.0f, this.ticketX + geo.tw() - 2.0f));
+        float bottomBandCenterY = Math.min(this.height - textH * 0.5f - 4.0f,
+                this.ticketY + geo.th() + Math.min(geo.marginY() * 0.45f, 16.0f));
         float y = TicketArt.snap(Math.min(this.height - textH - 4.0f, bottomBandCenterY - textH * 0.5f));
         TicketArt.drawRight(g, this.font, skip, rightX, y, skipScale, TicketArt.fade(0xFFD8CEB8, 0.82f * hintIn));
     }
@@ -887,11 +945,19 @@ public final class GameEndTransitionScreen extends Screen {
         if (cutR <= 0.4f) {
             return;
         }
+        float cx = stubPunchCenterX(s);
+        float cy = stubPunchY(s, unit);
+        punchAlphaCutout(g, cx, cy, cutR);
+    }
+
+    static float stubPunchCenterX(TicketArt.Shape s) {
         float left = s.stubLeft() + 2.5f;
         float right = s.w() - s.inset() - 3.0f;
-        float cx = (left + right) * 0.5f;
-        float cy = s.band() + 7.5f * unit;
-        punchAlphaCutout(g, cx, cy, cutR);
+        return (left + right) * 0.5f;
+    }
+
+    static float stubPunchY(TicketArt.Shape s, float unit) {
+        return s.band() + 7.5f * unit;
     }
 
     private static void punchAlphaCutout(GuiGraphics g, float cx, float cy, float r) {
@@ -948,7 +1014,7 @@ public final class GameEndTransitionScreen extends Screen {
         }
     }
 
-    /** 纪念车票：票纸 → 防伪底纹 → 票头 → 左下角的黑暗与人影 → 胜方印章与 MVP 数据 → 票根。 */
+    /** 纪念车票：票纸 → 防伪底纹 → 票头 → 左侧肖像龛与人影 → 胜方印章与 MVP 数据 → 票根。 */
     private void renderTicket(GuiGraphics g, TicketArt.Shape s, long elapsed, long mvpElapsed) {
         TicketArt.Palette p = TicketArt.MIDNIGHT;
         boolean noMvp = this.mvpPlayers.isEmpty();
@@ -974,8 +1040,6 @@ public final class GameEndTransitionScreen extends Screen {
         float in = s.inset();
         float left = in + 10.0f;
         float right = s.bodyRight() - 8.0f;
-        float span = right - left;
-        float small = TicketArt.crisp(0.5f * unit);
         float bandText = TicketArt.crisp(0.75f * unit);
         int win = this.winColor();
 
@@ -1017,7 +1081,9 @@ public final class GameEndTransitionScreen extends Screen {
         }
 
         if (!noMvp) {
+            this.renderPortraitNicheBackdrop(g, s, unit, elapsed, mvpElapsed);
             this.renderFigureLayer(g, s, mvpElapsed);
+            this.renderPortraitNicheFrame(g, s, unit, elapsed, mvpElapsed);
             this.renderMvpLayout(g, s, p, left, right, unit, elapsed, mvpElapsed);
         } else {
             NoMvpVerdictLayout verdictLayout = solveNoMvpVerdictLayoutForBody(
@@ -1150,9 +1216,9 @@ public final class GameEndTransitionScreen extends Screen {
         float cx = inset + mainBodyW * 0.5f;
         String[] parts = splitCustomVerdictText(rawWinLine);
         boolean hasDetail = !parts[1].isBlank();
-        float stampCy = bandBottom + area * (hasDetail ? 0.39f : 0.43f);
-        float detailTopY = hasDetail ? (bandBottom + area * 0.61f) : -1.0f;
-        float thanksY = bandBottom + area * (hasDetail ? 0.855f : 0.80f);
+        float stampCy = bandBottom + area * (hasDetail ? 0.375f : 0.43f);
+        float detailTopY = hasDetail ? (bandBottom + area * 0.605f) : -1.0f;
+        float thanksY = bandBottom + area * (hasDetail ? 0.865f : 0.82f);
         return new NoMvpVerdictLayout(parts[0], parts[1], cx, stampCy, detailTopY, thanksY, maxStampW, maxStampW);
     }
 
@@ -1171,9 +1237,9 @@ public final class GameEndTransitionScreen extends Screen {
         float cx = left + span * 0.5f;
         String[] parts = splitCustomVerdictText(rawWinLine);
         boolean hasDetail = !parts[1].isBlank();
-        float stampCy = bandBottom + area * (hasDetail ? 0.39f : 0.43f);
-        float detailTopY = hasDetail ? (bandBottom + area * 0.61f) : -1.0f;
-        float thanksY = bandBottom + area * (hasDetail ? 0.855f : 0.80f);
+        float stampCy = bandBottom + area * (hasDetail ? 0.375f : 0.43f);
+        float detailTopY = hasDetail ? (bandBottom + area * 0.605f) : -1.0f;
+        float thanksY = bandBottom + area * (hasDetail ? 0.865f : 0.82f);
         return new NoMvpVerdictLayout(parts[0], parts[1], cx, stampCy, detailTopY, thanksY, span, maxStampW);
     }
 
@@ -1270,8 +1336,9 @@ public final class GameEndTransitionScreen extends Screen {
 
     /**
      * Pure-JVM testable stamp width &amp; subtitle solver for No-MVP custom verdicts:
-     * evaluates the exact {@code maxStampW = mainBodyW - 28} budget across {@code 640x360} ({@code guiScale=3})
-     * and {@code 480x270} ({@code guiScale=4}) so custom subtitles like {@code "本局胜方 · DAWN SPECIAL OPERATIONS"}
+     * evaluates the exact {@code maxStampW = mainBodyW - 28} budget across {@code 960x540} ({@code guiScale=2}),
+     * {@code 640x360} ({@code guiScale=3}) and {@code 480x270} ({@code guiScale=4}) using the shared
+     * {@link #computeTicketGeometry} solver so custom subtitles like {@code "本局胜方 · DAWN SPECIAL OPERATIONS"}
      * fit 100% untruncated alongside the bold headline.
      */
     public static boolean fitsFullNoMvpStampBudget(
@@ -1281,13 +1348,9 @@ public final class GameEndTransitionScreen extends Screen {
             int boldHeadlineLogicalPx,
             float trackedSubtitleLogicalPx
     ) {
-        boolean compact = screenW <= 500 || screenH <= 285;
-        float marginX = Mth.clamp(screenW * (compact ? 0.072f : 0.075f), 18.0f, 72.0f);
-        float marginY = Mth.clamp(screenH * (compact ? 0.078f : 0.080f), 16.0f, 52.0f);
-        float tw = Math.max(1.0f, screenW - marginX * 2.0f);
-        float th = Math.max(1.0f, screenH - marginY * 2.0f);
-        TicketArt.Shape shape = TicketArt.Shape.of(tw, th, 0.8f);
-        float unit = Mth.clamp(shape.h() / 228.0f, 1.0f, 2.2f);
+        TicketGeometry geo = computeTicketGeometry(screenW, screenH);
+        TicketArt.Shape shape = geo.shape();
+        float unit = geo.unit();
         float mainBodyW = shape.bodyRight() - shape.inset();
         float maxStampW = computeNoMvpMaxStampWidth(mainBodyW);
 
@@ -1396,7 +1459,7 @@ public final class GameEndTransitionScreen extends Screen {
             long impactAt = STAMP_AT + (long) (STAMP_SLAM_MILLIS * 0.58f);
             TicketArt.inkSplash(g, cx, cy, box[0], box[1], -4.0f, ink, (elapsed - impactAt) / 460.0f, 57);
             if (usesBloodDrips(this.winStatusName, this.customWinnerId, this.customWinnerColor)) {
-                TicketArt.stampDrips(g, cx, cy, box[0], box[1], -4.0f, (large ? 24.0f : 18.0f) * unit, ink,
+                TicketArt.stampDrips(g, cx, cy, box[0], box[1], -4.0f, (large ? 24.0f : 13.5f) * unit, ink,
                         (elapsed - DRIP_AT) / (float) DRIP_MILLIS, 31);
             } else {
                 TicketArt.stampGiltSheen(g, cx, cy, box[0], box[1], -4.0f,
@@ -1434,36 +1497,183 @@ public final class GameEndTransitionScreen extends Screen {
 
     // ==================== MVP ====================
 
-    /**
-     * 人影区域（票面局部坐标）：票身左下角、票头之下直到底框。
-     * 右边界适度放宽至 span * 0.45f 配合着色器 0.84..1.0 宽幅羽化，左偏中心留足持械右臂外展净空。
-     */
-    private record GhostFrame(float x0, float y0, float x1, float y1, float figureX, float feetY, float modelScale) {
-        static GhostFrame of(TicketArt.Shape s) {
+    /** 有 MVP 时左侧 Art Deco 切角肖像龛几何（票面局部坐标），与右侧 60% 信息区组成 4:6 黄金分栏。 */
+    record PortraitNiche(float x, float y, float w, float h, float cut) {
+        static PortraitNiche of(TicketArt.Shape s) {
             float b = s.band();
             float in = s.inset();
             float left = in + 10.0f;
-            float span = s.bodyRight() - 8.0f - left;
-            float area = s.h() - in - b;
-            return new GhostFrame(in + 1.5f, b + 1.5f, left + span * 0.45f, s.h() - in - 1.5f,
-                    left + span * 0.19f, s.h() - in + area * 0.30f, area * 0.50f);
+            float span = Math.max(60.0f, s.bodyRight() - 8.0f - left);
+            float x0 = in + 6.0f;
+            float x1 = left + span * 0.405f;
+            float y0 = b + 6.0f;
+            float y1 = s.h() - in - 6.0f;
+            float w = Math.max(24.0f, x1 - x0);
+            float h = Math.max(32.0f, y1 - y0);
+            float cut = Mth.clamp(Math.min(w, h) * 0.045f, 3.0f, 5.5f);
+            return new PortraitNiche(x0, y0, w, h, cut);
+        }
+
+        float centerX() {
+            return x + w * 0.5f;
         }
     }
 
-    /** 右上是胜方印章，右下是逐行打出的 MVP 数据；人影在左下角，见 {@link #renderFigureLayer}。 */
+    /**
+     * 人影裁剪与模型定位（票面局部坐标）：严丝合缝贴合 {@link PortraitNiche} 内框，
+     * 模型居中于肖像龛并按龛体宽高自适应缩放，避免头顶或外展持械手臂被裁切。
+     */
+    record GhostFrame(float x0, float y0, float x1, float y1, float figureX, float feetY, float modelScale) {
+        static GhostFrame of(TicketArt.Shape s) {
+            PortraitNiche niche = PortraitNiche.of(s);
+            float pad = 1.5f;
+            float x0 = niche.x() + pad;
+            float y0 = niche.y() + pad;
+            float x1 = niche.x() + niche.w() - pad;
+            float y1 = niche.y() + niche.h() - pad;
+            // 右微移 1.5% 抵消左侧外展持械手臂，使整个人像外包络在肖像龛内左右视觉居中且不触及右侧羽化带
+            float figureX = niche.x() + niche.w() * 0.515f;
+            float modelScale = Math.min(niche.h() * 0.49f, niche.w() * 0.64f);
+            float feetY = niche.y() + niche.h() * 1.14f;
+            return new GhostFrame(x0, y0, x1, y1, figureX, feetY, modelScale);
+        }
+    }
+
+    private float portraitNicheAlpha(long elapsed) {
+        if (this.lightTransition) {
+            return LightMotion.enter(elapsed - (STAMP_AT + 120L), 340.0f);
+        }
+        return TransitionFx.easeOutCubic((elapsed - (STAMP_AT + 200L)) / 480.0f);
+    }
+
+    /** 左侧切角肖像龛底衬：人像浮现前提供深海暗蓝舞台背底与极淡档案暗纹，消除空白死角。 */
+    private void renderPortraitNicheBackdrop(GuiGraphics g, TicketArt.Shape s, float unit, long elapsed, long mvpElapsed) {
+        float nicheIn = this.portraitNicheAlpha(elapsed);
+        if (nicheIn <= 0.01f) {
+            return;
+        }
+        PortraitNiche n = PortraitNiche.of(s);
+        float pool = TransitionFx.easeInOutCubic((mvpElapsed - FIGURE_AT + 500L) / 1_600.0f);
+        GuiGeo geo = GuiGeo.begin(g);
+        NocturnalMotion.drawMiteredChamferFill(geo, n.x(), n.y(), n.w(), n.h(), n.cut(),
+                RailArt.a(0xFF0A1226, 0.44f * nicheIn),
+                RailArt.a(0xFF050916, 0.64f * nicheIn));
+        // 人像墨晕未漫开前的极淡暗金几何中轴与菱形底纹，随墨晕自然淡出退入后景
+        float crestAlpha = nicheIn * (1.0f - pool * 0.85f);
+        if (crestAlpha > 0.02f) {
+            float cx = n.centerX();
+            float cy = n.y() + n.h() * 0.44f;
+            float rad = Math.min(n.w(), n.h()) * 0.17f;
+            int lineCol = RailArt.a(GOLD, 0.14f * crestAlpha);
+            int clearCol = RailArt.a(GOLD, 0.0f);
+            geo.line(cx, n.y() + 14.0f, cx, cy - rad - 4.0f, 0.45f, clearCol, lineCol);
+            geo.line(cx, cy + rad + 4.0f, cx, n.y() + n.h() - 20.0f, 0.45f, lineCol, clearCol);
+            // 空心细菱形轮廓
+            geo.line(cx, cy - rad, cx + rad * 0.72f, cy, 0.5f, lineCol);
+            geo.line(cx + rad * 0.72f, cy, cx, cy + rad, 0.5f, lineCol);
+            geo.line(cx, cy + rad, cx - rad * 0.72f, cy, 0.5f, lineCol);
+            geo.line(cx - rad * 0.72f, cy, cx, cy - rad, 0.5f, lineCol);
+            geo.diamond(cx, cy, 2.0f * unit, 2.0f * unit, RailArt.a(GOLD_BRIGHT, 0.22f * crestAlpha));
+        }
+        geo.end();
+    }
+
+    /** 左侧切角肖像龛前景画框：古董黄铜斜接细框 + 四角短角标与小菱形 + 底部宽字距水印底座。 */
+    private void renderPortraitNicheFrame(GuiGraphics g, TicketArt.Shape s, float unit, long elapsed, long mvpElapsed) {
+        float nicheIn = this.portraitNicheAlpha(elapsed);
+        if (nicheIn <= 0.01f) {
+            return;
+        }
+        PortraitNiche n = PortraitNiche.of(s);
+        float light = this.reducedMotion ? 0.0f : cadenceLight(elapsed, mvpElapsed, false);
+        float frameAlpha = (0.38f + 0.14f * light) * nicheIn;
+        GuiGeo geo = GuiGeo.begin(g);
+        NocturnalMotion.drawMiteredChamferRing(geo, n.x(), n.y(), n.w(), n.h(), n.cut(), 0.55f,
+                RailArt.a(GOLD_BRIGHT, frameAlpha),
+                RailArt.a(GOLD_DARK, frameAlpha * 0.85f));
+        // 四角短角标与小菱形
+        float cornerInset = n.cut() + 2.4f;
+        float tickLen = Math.min(6.5f * unit, Math.min(n.w(), n.h()) * 0.11f);
+        int cornerCol = RailArt.a(GOLD, (0.42f + 0.14f * light) * nicheIn);
+        int gemCol = RailArt.a(GOLD_BRIGHT, (0.56f + 0.18f * light) * nicheIn);
+        float x0 = n.x();
+        float y0 = n.y();
+        float x1 = n.x() + n.w();
+        float y1 = n.y() + n.h();
+        // 左上 / 右上 / 左下 / 右下短角标
+        geo.line(x0 + cornerInset, y0 + 2.0f, x0 + cornerInset + tickLen, y0 + 2.0f, 0.5f, cornerCol);
+        geo.line(x0 + 2.0f, y0 + cornerInset, x0 + 2.0f, y0 + cornerInset + tickLen, 0.5f, cornerCol);
+        geo.line(x1 - cornerInset - tickLen, y0 + 2.0f, x1 - cornerInset, y0 + 2.0f, 0.5f, cornerCol);
+        geo.line(x1 - 2.0f, y0 + cornerInset, x1 - 2.0f, y0 + cornerInset + tickLen, 0.5f, cornerCol);
+        geo.line(x0 + cornerInset, y1 - 2.0f, x0 + cornerInset + tickLen, y1 - 2.0f, 0.5f, cornerCol);
+        geo.line(x0 + 2.0f, y1 - cornerInset - tickLen, x0 + 2.0f, y1 - cornerInset, 0.5f, cornerCol);
+        geo.line(x1 - cornerInset - tickLen, y1 - 2.0f, x1 - cornerInset, y1 - 2.0f, 0.5f, cornerCol);
+        geo.line(x1 - 2.0f, y1 - cornerInset - tickLen, x1 - 2.0f, y1 - cornerInset, 0.5f, cornerCol);
+        float midCut = n.cut() * 0.5f;
+        float gemR = 1.15f;
+        geo.diamond(x0 + midCut, y0 + midCut, gemR, gemR, gemCol);
+        geo.diamond(x1 - midCut, y0 + midCut, gemR, gemR, gemCol);
+        geo.diamond(x0 + midCut, y1 - midCut, gemR, gemR, gemCol);
+        geo.diamond(x1 - midCut, y1 - midCut, gemR, gemR, gemCol);
+
+        // 底部前景水印底座两侧极细横线
+        String tag = "MVP ARCHIVE";
+        float tagScale = TicketArt.crispAscii(Math.max(0.38f, 0.38f * unit));
+        float tagW = TransitionFx.trackedWidth(this.font, tag, 1.3f) * tagScale;
+        float tagY = TicketArt.snap(y1 - 5.0f - 8.0f * tagScale);
+        float tagMidY = tagY + 4.0f * tagScale;
+        float wingMinX = x0 + n.cut() + 5.0f;
+        float wingMaxX = x1 - n.cut() - 5.0f;
+        float leftWingEnd = n.centerX() - tagW * 0.5f - 4.0f;
+        float rightWingStart = n.centerX() + tagW * 0.5f + 4.0f;
+        int wingInner = RailArt.a(GOLD, 0.28f * nicheIn);
+        int wingOuter = RailArt.a(GOLD, 0.04f * nicheIn);
+        if (leftWingEnd - wingMinX >= 4.0f) {
+            geo.line(Math.max(wingMinX, leftWingEnd - 14.0f * unit), tagMidY, leftWingEnd, tagMidY, 0.45f, wingOuter, wingInner);
+        }
+        if (wingMaxX - rightWingStart >= 4.0f) {
+            geo.line(rightWingStart, tagMidY, Math.min(wingMaxX, rightWingStart + 14.0f * unit), tagMidY, 0.45f, wingInner, wingOuter);
+        }
+        geo.end();
+
+        if (tagW <= n.w() - 12.0f) {
+            TransitionFx.drawTracked(g, this.font, tag, n.centerX(), tagY, tagScale, 1.3f,
+                    TicketArt.fade(GOLD, 0.42f * nicheIn), 1.0f, 0.0f);
+        }
+    }
+
+    /** 右上是胜方印章，中段是细黄铜分隔横线，右下是逐行打出的 MVP 数据；左侧是切角肖像龛与人影。 */
     private void renderMvpLayout(GuiGraphics g, TicketArt.Shape s, TicketArt.Palette p, float left, float right,
                                  float unit, long elapsed, long mvpElapsed) {
         float b = s.band();
         float in = s.inset();
         float span = right - left;
         float area = s.h() - in - b;
-        this.renderWinBlock(g, p, b, left + span * 0.64f, b + area * 0.30f, span * 0.6f, unit, elapsed, false);
+        float colX = TicketArt.snap(left + span * 0.44f);
+        float colW = Math.max(72.0f, right - colX);
+        float colCx = colX + colW * 0.5f;
+
+        this.renderWinBlock(g, p, b, colCx, b + area * 0.285f, colW, unit, elapsed, false);
+
+        // 胜负裁决与 MVP 战绩之间的细黄铜分隔横线（两端渐变透明 + 中央小菱形）
+        float divIn = this.lightTransition
+                ? LightMotion.enter(elapsed - DETAILS_AT, 340.0f)
+                : TransitionFx.easeOutCubic((elapsed - DETAILS_AT) / 420.0f);
+        float dividerY = TicketArt.snap(b + area * 0.495f);
+        if (divIn > 0.02f) {
+            GuiGeo div = GuiGeo.begin(g);
+            int midCol = RailArt.a(GOLD, 0.56f * divIn);
+            int endCol = RailArt.a(GOLD_DARK, 0.06f * divIn);
+            div.line(colX, dividerY, colCx - 5.0f, dividerY, 0.55f, endCol, midCol);
+            div.line(colCx + 5.0f, dividerY, right, dividerY, 0.55f, midCol, endCol);
+            div.diamond(colCx, dividerY, 1.8f, 1.3f, RailArt.a(GOLD_BRIGHT, 0.76f * divIn));
+            div.end();
+        }
+
         if (mvpElapsed < 0L) {
             return;
         }
         GameEndTransitionPayload.MvpPlayer entry = this.mvpPlayers.get(0);
-        float x = TicketArt.snap(left + span * 0.47f);
-        float colW = right - x;
         String key = "gameend.habitrain_core.mvp.solo";
         float labelScale = TicketArt.crisp(0.75f * unit);
         float nameScale = TicketArt.crisp(1.5f * unit);
@@ -1472,28 +1682,174 @@ public final class GameEndTransitionScreen extends Screen {
         Component label = Component.translatable(key).withStyle(ChatFormatting.BOLD);
         String name = entry.playerName().isBlank() ? "Player" : entry.playerName();
         Component nameText = TicketArt.fit(this.font, Component.literal(name).withStyle(ChatFormatting.BOLD), colW / nameScale);
-        Component stats = TicketArt.fit(this.font, Component.translatable("gameend.habitrain_core.mvp.stats",
-                entry.kills(), entry.survivalSeconds(), entry.itemUses()), (colW - 4.0f) / statScale);
+        Component statsRaw = Component.translatable("gameend.habitrain_core.mvp.stats",
+                entry.kills(), entry.survivalSeconds(), entry.itemUses());
         Component score = TicketArt.fit(this.font,
                 Component.translatable("gameend.habitrain_core.mvp.score", entry.score()).withStyle(ChatFormatting.BOLD),
                 (colW - 4.0f) / scoreScale);
 
-        float y = TicketArt.snap(b + area * 0.56f);
-        float nameY = TicketArt.snap(y + 8.0f * labelScale + 5.0f);
-        float statsY = TicketArt.snap(nameY + 8.0f * nameScale + 6.0f);
-        float scoreY = TicketArt.snap(statsY + 8.0f * statScale + 7.0f);
-        long labelDone = this.typeLine(g, label, x, y, labelScale, GOLD_BRIGHT, mvpElapsed, 0L, 45L, 260L, false);
+        float y = TicketArt.snap(b + area * 0.545f);
+        float nameY = TicketArt.snap(y + 8.0f * labelScale + 4.5f);
+        float statsBarY = TicketArt.snap(nameY + 8.0f * nameScale + 5.5f);
+        float statsBarH = 8.0f * statScale + 6.0f;
+        float scoreY = TicketArt.snap(statsBarY + statsBarH + 6.5f);
+
+        long labelDone = this.typeLine(g, label, colX, y, labelScale, GOLD_BRIGHT, mvpElapsed, 0L, 45L, 260L, false);
         float subIn = TransitionFx.clamp01((mvpElapsed - labelDone) / 300.0f);
         String mvpSub = OptionVoteTexts.subtitle(key);
-        float mvpSubX = x + this.font.width(label) * labelScale + 5.0f;
+        float mvpSubX = colX + this.font.width(label) * labelScale + 5.0f;
         if (subIn > 0.0f && !mvpSub.isBlank()
                 && mvpSubX + TicketArt.subWidth(this.font, mvpSub, 0.5f * unit) <= right) {
             TicketArt.drawSub(g, this.font, mvpSub, mvpSubX,
                     y, labelScale, 0.5f * unit, TicketArt.fade(GOLD, subIn * 0.8f));
         }
-        long nameDone = this.typeLine(g, nameText, x, nameY, nameScale, IVORY, mvpElapsed, labelDone + 140L, 60L, 720L, false);
-        long statsDone = this.typeLine(g, stats, x, statsY, statScale, p.inkSoft(), mvpElapsed, nameDone + 140L, 22L, 700L, true);
-        this.typeLine(g, score, x, scoreY, scoreScale, GOLD, mvpElapsed, statsDone + 140L, 45L, 420L, true);
+        long nameDone = this.typeLine(g, nameText, colX, nameY, nameScale, IVORY, mvpElapsed, labelDone + 140L, 60L, 720L, false);
+        long statsDone = this.typeStatsTriColumn(g, statsRaw, colX, statsBarY, colW, statsBarH, statScale,
+                p.inkSoft(), mvpElapsed, nameDone + 140L, 22L, 700L);
+        this.typeLine(g, score, colX, scoreY, scoreScale, GOLD, mvpElapsed, statsDone + 140L, 45L, 420L, true);
+    }
+
+    /** 将 {@code "击杀 X · 存活 Y秒 · 道具 Z"} 类三段战绩拆分为 3 个独立栏位文本；不符合三段格式则返回 {@code null}。 */
+    static String[] splitMvpStatsSegments(@org.jetbrains.annotations.Nullable String formattedStats) {
+        if (formattedStats == null || formattedStats.isBlank()) {
+            return null;
+        }
+        String[] raw = formattedStats.split("\\s*·\\s*");
+        if (raw.length != 3) {
+            return null;
+        }
+        String[] cleaned = new String[3];
+        for (int i = 0; i < 3; i++) {
+            cleaned[i] = raw[i].trim();
+            if (cleaned[i].isEmpty()) {
+                return null;
+            }
+        }
+        return cleaned;
+    }
+
+    /**
+     * 票据三栏战绩渲染：底条 + 两条细黄铜竖向分隔线 + 等宽数字三栏居中排版；
+     * 保留正常模式逐字打字机 + 光标，F6 模式整行柔和淡入，窄屏或非常规文案自动回退到单行 {@link #typeLine}。
+     */
+    private long typeStatsTriColumn(GuiGraphics g, Component statsRaw, float x, float barY, float colW, float barH,
+                                    float scale, int textColor, long now, long start, long perChar, long maxMillis) {
+        String[] segments = splitMvpStatsSegments(statsRaw.getString());
+        net.minecraft.network.chat.Style style = statsRaw.getStyle();
+        if (segments == null) {
+            Component fitted = TicketArt.fit(this.font, statsRaw, (colW - 4.0f) / scale);
+            return this.typeLine(g, fitted, x, TicketArt.snap(barY + 3.0f), scale, textColor,
+                    now, start, perChar, maxMillis, true);
+        }
+        float[] segW = new float[3];
+        int[] segCp = new int[3];
+        int totalCp = 0;
+        float minTotal = 0.0f;
+        float cellPad = 3.5f;
+        for (int i = 0; i < 3; i++) {
+            segW[i] = measureTabularScaledWidth(this.font, segments[i], style, scale);
+            segCp[i] = segments[i].codePointCount(0, segments[i].length());
+            totalCp += segCp[i];
+            minTotal += segW[i] + cellPad * 2.0f;
+        }
+        if (minTotal > colW || totalCp == 0) {
+            Component fitted = TicketArt.fit(this.font, statsRaw, (colW - 4.0f) / scale);
+            return this.typeLine(g, fitted, x, TicketArt.snap(barY + 3.0f), scale, textColor,
+                    now, start, perChar, maxMillis, true);
+        }
+        long duration = lightTransition ? 340L : Math.min(maxMillis, perChar * totalCp);
+        long end = start + duration;
+        if (now < start) {
+            return end;
+        }
+        int shown = (this.reducedMotion || now >= end)
+                ? totalCp
+                : (int) Math.min(totalCp, totalCp * (now - start) / Math.max(1L, duration) + 1);
+        this.typedChars += shown;
+
+        float barIn = lightTransition
+                ? LightMotion.enter(now - start, duration)
+                : TransitionFx.easeOutCubic((now - start) / 260.0f);
+        float extraPerCell = (colW - minTotal) / 3.0f;
+        float[] cellW = new float[3];
+        for (int i = 0; i < 3; i++) {
+            cellW[i] = segW[i] + cellPad * 2.0f + extraPerCell;
+        }
+
+        // 票据三栏底条 + 顶底极细暗金线 + 两道细黄铜竖向分隔线
+        GuiGeo bar = GuiGeo.begin(g);
+        bar.rectV(x, barY, x + colW, barY + barH,
+                RailArt.a(0xFF0A1124, 0.44f * barIn),
+                RailArt.a(0xFF070C1B, 0.56f * barIn));
+        int borderCol = RailArt.a(GOLD_DARK, 0.34f * barIn);
+        bar.line(x, barY, x + colW, barY, 0.45f, borderCol);
+        bar.line(x, barY + barH, x + colW, barY + barH, 0.45f, borderCol);
+        int sepCol = RailArt.a(GOLD, 0.38f * barIn);
+        float div1 = TicketArt.snap(x + cellW[0]);
+        float div2 = TicketArt.snap(x + cellW[0] + cellW[1]);
+        bar.line(div1, barY + 2.2f, div1, barY + barH - 2.2f, 0.5f, sepCol);
+        bar.line(div2, barY + 2.2f, div2, barY + barH - 2.2f, 0.5f, sepCol);
+        bar.end();
+
+        int drawColor = textColor;
+        if (lightTransition) {
+            drawColor = TicketArt.fade(textColor, barIn);
+            if (!NocturnalMotion.isSafeTextAlpha(drawColor)) {
+                return end;
+            }
+        }
+        float textY = TicketArt.snap(barY + 3.0f);
+        int remaining = shown;
+        float cellX = x;
+        float caretX = x;
+        for (int i = 0; i < 3; i++) {
+            int take = Math.min(remaining, segCp[i]);
+            float textX = TicketArt.snap(cellX + (cellW[i] - segW[i]) * 0.5f);
+            if (take > 0) {
+                String sub = segments[i].substring(0, segments[i].offsetByCodePoints(0, take));
+                float renderedW = drawTabularScaledText(g, this.font, sub, style, textX, textY, scale, drawColor);
+                caretX = textX + renderedW + scale;
+            }
+            remaining -= take;
+            cellX += cellW[i];
+        }
+        boolean cursor = !this.reducedMotion
+                && (now < end || (now < end + 520L && ((now - end) / 130L & 1L) == 1L));
+        if (cursor) {
+            GuiGeo caret = GuiGeo.begin(g);
+            caret.rect(caretX, textY, caretX + Math.max(1.0f, 0.9f * scale), textY + 8.0f * scale, RailArt.a(drawColor, 0.85f));
+            caret.end();
+        }
+        return end;
+    }
+
+    static float measureTabularScaledWidth(Font font, String plain, net.minecraft.network.chat.Style style, float scale) {
+        if (plain == null || plain.isEmpty()) {
+            return 0.0f;
+        }
+        int digitCell = Math.max(6, font.width(Component.literal("8").withStyle(style)));
+        float cursorX = 0.0f;
+        int idx = 0;
+        int len = plain.length();
+        while (idx < len) {
+            char ch = plain.charAt(idx);
+            if (ch >= '0' && ch <= '9') {
+                cursorX += digitCell;
+                idx++;
+            } else {
+                int runStart = idx;
+                while (idx < len) {
+                    char c2 = plain.charAt(idx);
+                    if (c2 >= '0' && c2 <= '9') {
+                        break;
+                    }
+                    idx++;
+                }
+                Component chunk = Component.literal(plain.substring(runStart, idx)).withStyle(style);
+                cursorX += font.width(chunk);
+            }
+        }
+        return cursorX * scale;
     }
 
     /**
@@ -1581,7 +1937,7 @@ public final class GameEndTransitionScreen extends Screen {
     }
 
     /**
-     * 左下角：黑暗先像墨一样从角落漫开，人影从黑暗里浮上来，以半透明底纹合成进票面。
+     * 左侧肖像龛内部：黑暗先像墨一样从底部漫开，人影从黑暗里浮上来，以半透明底纹合成进龛内。
      * 人像本身在 {@link #renderGhostCanvas} 里画进人像画布。
      */
     private void renderFigureLayer(GuiGraphics g, TicketArt.Shape s, long mvpElapsed) {
@@ -1589,16 +1945,14 @@ public final class GameEndTransitionScreen extends Screen {
         if (pool <= 0.0f) {
             return;
         }
-        float b = s.band();
-        float in = s.inset();
-        float area = s.h() - in - b;
-        float span = s.bodyRight() - in;
-        g.enableScissor(Math.round(this.ticketX + in), Math.round(this.ticketY + b + 1.2f),
-                Math.round(this.ticketX + s.bodyRight()), Math.round(this.ticketY + s.h() - in));
+        PortraitNiche n = PortraitNiche.of(s);
+        g.enableScissor(Math.round(this.ticketX + n.x() + 1.0f), Math.round(this.ticketY + n.y() + 1.0f),
+                Math.round(this.ticketX + n.x() + n.w() - 1.0f), Math.round(this.ticketY + n.y() + n.h() - 1.0f));
         try {
             GuiGeo dark = GuiGeo.begin(g);
-            dark.disc(in, s.h() - in, span * 0.7f * (0.4f + 0.6f * pool), area * 1.25f * (0.4f + 0.6f * pool),
-                    RailArt.a(VOID, 0.97f * pool), RailArt.a(VOID, 0.0f));
+            dark.disc(n.centerX(), n.y() + n.h(), n.w() * 1.15f * (0.4f + 0.6f * pool),
+                    n.h() * 1.18f * (0.4f + 0.6f * pool),
+                    RailArt.a(VOID, 0.94f * pool), RailArt.a(VOID, 0.0f));
             dark.end();
         } finally {
             g.disableScissor();
@@ -1815,16 +2169,80 @@ public final class GameEndTransitionScreen extends Screen {
 
     // ==================== 票根 ====================
 
-    /** 票根：纪念票双语字样、多层高光黄铜纪念章 + 角色/终点标牌（去重不照抄 MVP 分数）、唯一编号、留静区条码与下移真实打孔。 */
+    /** 票根纵向与居中几何（纯 JVM 可测），确保打孔、纪念章、标牌、暗金分隔线、编号与条码在各缩放下零重叠。 */
+    record StubLayout(
+            float left,
+            float right,
+            float stubSpan,
+            float cx,
+            float punchY,
+            float punchR,
+            float medalY,
+            float medalR,
+            float capY,
+            float capScale,
+            float honorY,
+            float smallScale,
+            float badgeBottomY,
+            float dividerY,
+            float serialY,
+            float serialScale,
+            float serialBottomY,
+            float barcodeTopY,
+            float barcodeH,
+            float quiet
+    ) {
+        static StubLayout compute(TicketArt.Shape s, float unit, boolean hasMvp, double guiScale) {
+            float b = s.band();
+            float in = s.inset();
+            float left = s.stubLeft() + 2.5f;
+            float right = s.w() - in - 3.0f;
+            float stubSpan = Math.max(12.0f, right - left);
+            float cx = (left + right) * 0.5f;
+            float area = Math.max(40.0f, s.h() - in - b);
+
+            float punchY = stubPunchY(s, unit);
+            float punchR = 3.2f * unit;
+            float medalR = Math.min(stubSpan * 0.30f, area * 0.145f);
+            float medalY = Math.max(b + area * 0.315f, punchY + punchR + medalR * 1.06f + 4.0f);
+
+            float capScale = quantizeCrispForScale(0.68f * unit, guiScale);
+            float smallScale = quantizeCrispForScale(0.5f * unit, guiScale);
+            float serialScale = quantizeCrispForScale(0.75f * unit, guiScale);
+
+            float capY = medalY + medalR * 1.06f + 3.5f;
+            float honorY = capY + 8.0f * capScale + 2.5f;
+            float badgeBottomY = hasMvp ? (honorY + 8.0f * smallScale) : (capY + 8.0f * capScale);
+
+            float quiet = Math.max(3.5f, 3.5f * unit);
+            float barcodeH = Math.max(7.5f, area * 0.105f);
+            float barcodeTopY = s.h() - in - quiet - barcodeH;
+
+            float serialBlockH = 8.0f * smallScale + 2.0f + 8.0f * serialScale;
+            float maxSerialY = barcodeTopY - serialBlockH - Math.max(4.0f, 3.5f * unit);
+            float minSerialY = badgeBottomY + Math.max(8.0f, 7.0f * unit);
+            float serialY = Math.min(maxSerialY, Math.max(minSerialY, b + area * 0.70f));
+            float serialBottomY = serialY + serialBlockH;
+            float dividerY = (badgeBottomY + serialY) * 0.5f;
+            return new StubLayout(
+                    left, right, stubSpan, cx,
+                    punchY, punchR, medalY, medalR,
+                    capY, capScale, honorY, smallScale, badgeBottomY,
+                    dividerY, serialY, serialScale, serialBottomY,
+                    barcodeTopY, barcodeH, quiet);
+        }
+    }
+
+    /** 票根：纪念票双语字样、多层高光黄铜纪念章 + 角色/终点标牌 + 暗金分隔线 + 唯一编号 + 留静区条码与下移真实打孔。 */
     private void renderStub(GuiGraphics g, TicketArt.Shape s, TicketArt.Palette p, float unit, long elapsed,
                             long mvpElapsed) {
+        boolean hasMvp = !this.mvpPlayers.isEmpty();
+        StubLayout st = StubLayout.compute(s, unit, hasMvp, TicketArt.safeGuiScale());
         float b = s.band();
         float in = s.inset();
-        float left = s.stubLeft() + 2.5f;
-        float right = s.w() - in - 3.0f;
-        float stubSpan = Math.max(12.0f, right - left);
-        float cx = (left + right) / 2.0f;
-        float small = TicketArt.crisp(0.5f * unit);
+        float stubSpan = st.stubSpan();
+        float cx = st.cx();
+        float small = st.smallScale();
         float bandText = TicketArt.crisp(0.75f * unit);
         String souvenirSub = OptionVoteTexts.subtitle("gameend.habitrain_core.ticket.souvenir");
         boolean showSouvenirSub = !souvenirSub.isBlank() && b >= 24.0f;
@@ -1837,13 +2255,13 @@ public final class GameEndTransitionScreen extends Screen {
             TransitionFx.drawTracked(g, this.font, souvenirSub, cx, headerTop + 8.0f * bandText + 2.0f,
                     subScale, 1.0f, TicketArt.fade(p.bandInk(), 0.68f), 1.0f, 0.0f);
         }
-        float area = s.h() - in - b;
 
         // 多层高光黄铜纪念章：下移避开打孔位，外圈珠边刻度 + 双层拉丝黄铜外圈 + 深海珐琅底 + 8 芒立体星徽
-        float medalIn = TransitionFx.easeOutCubic((elapsed - DETAILS_AT) / 500.0f);
-        float r = Math.min(stubSpan * 0.33f, area * 0.16f);
-        float my = b + area * 0.34f;
-        boolean hasMvp = !this.mvpPlayers.isEmpty();
+        float medalIn = this.lightTransition
+                ? LightMotion.enter(elapsed - DETAILS_AT, 340.0f)
+                : TransitionFx.easeOutCubic((elapsed - DETAILS_AT) / 500.0f);
+        float r = st.medalR();
+        float my = st.medalY();
         if (medalIn > 0.01f && r > 4.0f) {
             float mr = this.reducedMotion ? r : r * (0.90f + 0.10f * medalIn);
             int winCol = this.winColor();
@@ -1897,8 +2315,8 @@ public final class GameEndTransitionScreen extends Screen {
             star.end();
 
             // 票根标牌去重：MVP 模式下不再重复抄写主票面的 MVP + 分数，改为角色档案类型徽标 + 荣誉纪念章字样
-            float capScale = TicketArt.crisp(0.68f * unit);
-            float capY = TicketArt.snap(my + mr + 4.5f);
+            float capScale = st.capScale();
+            float capY = TicketArt.snap(st.capY());
             if (hasMvp) {
                 int roleType = this.mvpPlayers.get(0).roleType();
                 Component roleBadge = roleBadgeLabel(roleType).copy().withStyle(ChatFormatting.BOLD);
@@ -1907,32 +2325,44 @@ public final class GameEndTransitionScreen extends Screen {
                         cx, capY, capScale, TicketArt.fade(badgeInk, medalIn));
                 Component honor = Component.translatable("gameend.habitrain_core.ticket.honor_seal");
                 TicketArt.drawCentered(g, this.font, TicketArt.fit(this.font, honor, stubSpan / small),
-                        cx, TicketArt.snap(capY + 8.0f * capScale + 2.5f), small, TicketArt.fade(p.inkSoft(), medalIn * 0.88f));
+                        cx, TicketArt.snap(st.honorY()), small, TicketArt.fade(p.inkSoft(), medalIn * 0.88f));
             } else {
                 Component terminus = Component.translatable("gameend.habitrain_core.ticket.terminus").withStyle(ChatFormatting.BOLD);
                 TicketArt.drawCentered(g, this.font, TicketArt.fit(this.font, terminus, stubSpan / capScale),
                         cx, capY, capScale, TicketArt.fade(GOLD_BRIGHT, medalIn));
             }
+
+            // 角色标牌/荣誉章与 No. 编号之间的极细暗金分隔横线
+            if (st.serialY() - st.badgeBottomY() >= 6.0f) {
+                float divY = TicketArt.snap(st.dividerY());
+                float halfW = Math.min(stubSpan * 0.38f, 24.0f * unit);
+                GuiGeo stubDiv = GuiGeo.begin(g);
+                int midCol = RailArt.a(GOLD, 0.44f * medalIn);
+                int endCol = RailArt.a(GOLD_DARK, 0.05f * medalIn);
+                stubDiv.line(cx - halfW, divY, cx - 3.5f, divY, 0.5f, endCol, midCol);
+                stubDiv.line(cx + 3.5f, divY, cx + halfW, divY, 0.5f, midCol, endCol);
+                stubDiv.diamond(cx, divY, 1.2f, 0.9f, RailArt.a(GOLD_BRIGHT, 0.62f * medalIn));
+                stubDiv.end();
+            }
         }
 
-        float serialY = TicketArt.snap(b + area * 0.67f);
+        float serialY = TicketArt.snap(st.serialY());
         TicketArt.drawCentered(g, this.font, Component.literal("No."), cx, serialY, small, p.inkSoft());
         TicketArt.drawCentered(g, this.font, Component.literal(String.format(Locale.ROOT, "%06d", this.serial))
                         .withStyle(ChatFormatting.BOLD), cx, TicketArt.snap(serialY + 8.0f * small + 2.0f),
-                TicketArt.crisp(0.75f * unit), p.serial());
+                st.serialScale(), p.serial());
 
         // 条码四周确保 >= 3.5px 静区；打孔中心下移至 b + 7.5 * unit 彻底避开票头色缝，盖章前预印淡金虚线圈
         GuiGeo code = GuiGeo.begin(g);
-        float quiet = Math.max(3.5f, 3.5f * unit);
+        float quiet = st.quiet();
         float barLeft = s.stubLeft() + quiet;
         float barRight = s.w() - in - quiet;
-        float codeH = Math.max(7.5f, area * 0.11f);
         if (barRight - barLeft >= 10.0f) {
-            TicketArt.barcode(code, barLeft, s.h() - in - quiet - codeH, barRight - barLeft, codeH,
+            TicketArt.barcode(code, barLeft, st.barcodeTopY(), barRight - barLeft, st.barcodeH(),
                     this.serial, TicketArt.fade(p.ink(), 0.88f));
         }
-        float punchY = b + 7.5f * unit;
-        float punchR = 3.2f * unit;
+        float punchY = st.punchY();
+        float punchR = st.punchR();
         boolean punched = !hasMvp ? elapsed >= DETAILS_AT + 300L : mvpElapsed >= REVEALED_AT;
         long punchSince = !hasMvp ? elapsed - DETAILS_AT - 300L : mvpElapsed - REVEALED_AT;
         if (!punched) {

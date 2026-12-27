@@ -6,8 +6,10 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -206,5 +208,140 @@ class Round09SettlementChoreographyTest {
         GameEndOverlayState.setAuditEndRosterPreviewActive(false);
         assertFalse(GameEndTransitionScreen.shouldYieldLobbyTopHud(
                 GameEndOverlayState.isActive(), false, GameEndOverlayState.isAuditEndRosterPreviewActive()));
+    }
+
+    @Test
+    void ticketGeometryConvergesAspectAndOccupancyWithCenteredSymmetryAcrossGuiScales() {
+        // 1920x1080 @ guiScale=2 (960x540) — capped at max logical width, locked at ~2.02:1
+        GameEndTransitionScreen.TicketGeometry g960 = GameEndTransitionScreen.computeTicketGeometry(960, 540);
+        assertFalse(GameEndTransitionScreen.isCompactViewport(960, 540));
+        assertEquals(2.02f, g960.tw() / g960.th(), 0.01f);
+        assertTrue(g960.tw() <= 520.0f && g960.tw() >= 480.0f, "960x540 tw=" + g960.tw());
+        assertTrue(g960.tw() / 960.0f <= 0.72f + 1e-4f);
+        assertTrue(g960.th() / 540.0f <= 0.66f + 1e-4f);
+        assertEquals(g960.x(), 960.0f - (g960.x() + g960.tw()), 1e-3f);
+        assertEquals(g960.y(), 540.0f - (g960.y() + g960.th()), 1e-3f);
+        assertEquals(Math.round(g960.tw() * 0.78f), g960.shape().stubX(), 1e-3f);
+
+        // 1920x1080 @ guiScale=3 (640x360) — converges to ~71% x 62.5% with generous theatrical frame
+        GameEndTransitionScreen.TicketGeometry g640 = GameEndTransitionScreen.computeTicketGeometry(640, 360);
+        assertFalse(GameEndTransitionScreen.isCompactViewport(640, 360));
+        assertEquals(2.02f, g640.tw() / g640.th(), 0.01f);
+        float wRatio640 = g640.tw() / 640.0f;
+        float hRatio640 = g640.th() / 360.0f;
+        assertTrue(wRatio640 >= 0.66f && wRatio640 <= 0.72f + 1e-4f, "640x360 wRatio=" + wRatio640);
+        assertTrue(hRatio640 >= 0.58f && hRatio640 <= 0.66f + 1e-4f, "640x360 hRatio=" + hRatio640);
+        assertEquals(g640.x(), 640.0f - (g640.x() + g640.tw()), 1e-3f);
+        assertEquals(g640.y(), 360.0f - (g640.y() + g640.th()), 1e-3f);
+        assertEquals(Math.round(g640.tw() * 0.78f), g640.shape().stubX(), 1e-3f);
+
+        // 1920x1080 @ guiScale=4 (480x270) — compact fallback retains higher occupancy (~83% x 75%)
+        GameEndTransitionScreen.TicketGeometry g480 = GameEndTransitionScreen.computeTicketGeometry(480, 270);
+        assertTrue(GameEndTransitionScreen.isCompactViewport(480, 270));
+        float wRatio480 = g480.tw() / 480.0f;
+        float hRatio480 = g480.th() / 270.0f;
+        assertTrue(wRatio480 >= 0.80f && wRatio480 <= 0.84f + 1e-4f, "480x270 wRatio=" + wRatio480);
+        assertTrue(hRatio480 >= 0.74f && hRatio480 <= 0.78f + 1e-4f, "480x270 hRatio=" + hRatio480);
+        assertEquals(1.96f, g480.tw() / g480.th(), 0.01f);
+        assertEquals(g480.x(), 480.0f - (g480.x() + g480.tw()), 1e-3f);
+        assertEquals(g480.y(), 270.0f - (g480.y() + g480.th()), 1e-3f);
+        assertEquals(Math.round(g480.tw() * 0.78f), g480.shape().stubX(), 1e-3f);
+
+        // External bottom controls remain anchored below the ticket without drifting to screen bottom
+        int[][] viewports = {{960, 540}, {640, 360}, {480, 270}};
+        for (int[] vp : viewports) {
+            GameEndTransitionScreen.TicketGeometry geo = GameEndTransitionScreen.computeTicketGeometry(vp[0], vp[1]);
+            float controlsY = GameEndTransitionScreen.computeExternalControlsBandCenterY(vp[1], geo);
+            assertTrue(controlsY > geo.y() + geo.th() + 4.0f, "Controls must sit clearly below ticket bottom");
+            assertTrue(controlsY <= geo.y() + geo.th() + 16.01f, "Controls must stay attached near ticket bottom");
+            assertTrue(controlsY <= vp[1] - 10.0f + 1e-4f, "Controls must never clip off screen bottom");
+        }
+    }
+
+    @Test
+    void noMvpStampBudgetAndLayoutRemainUntruncatedAndBalancedAcrossViewports() {
+        // Representative Chinese bold verdict (~60-84px) + long tracked custom subtitle (~225px, e.g. "本局胜方 · DAWN SPECIAL OPERATIONS")
+        int[][] cases = {
+                {960, 540, 2},
+                {640, 360, 3},
+                {480, 270, 4}
+        };
+        for (int[] c : cases) {
+            int w = c[0], h = c[1], scale = c[2];
+            assertTrue(GameEndTransitionScreen.fitsFullNoMvpStampBudget(w, h, scale, 64, 225.0f),
+                    "Standard verdict + long custom subtitle must fit at " + w + "x" + h + " scale=" + scale);
+            assertTrue(GameEndTransitionScreen.fitsFullNoMvpStampBudget(w, h, scale, 84, 240.0f),
+                    "Longer verdict + custom subtitle must fit at " + w + "x" + h + " scale=" + scale);
+
+            GameEndTransitionScreen.TicketGeometry geo = GameEndTransitionScreen.computeTicketGeometry(w, h);
+            TicketArt.Shape s = geo.shape();
+            GameEndTransitionScreen.NoMvpVerdictLayout plain = GameEndTransitionScreen.solveNoMvpVerdictLayoutForBody(
+                    s.band(), s.inset(), s.bodyRight(), s.h(), "乘客阵营获胜");
+            assertFalse(plain.hasDetailClause());
+            assertTrue(plain.stampCenterY() > s.band() + 30.0f);
+            assertTrue(plain.thanksY() > plain.stampCenterY() + 35.0f);
+            assertTrue(plain.thanksY() < s.h() - s.inset() - 10.0f);
+
+            GameEndTransitionScreen.NoMvpVerdictLayout detailed = GameEndTransitionScreen.solveNoMvpVerdictLayoutForBody(
+                    s.band(), s.inset(), s.bodyRight(), s.h(), "黎明特别行动组获胜\n全员安全抵达终点站并完成全部机密回收任务");
+            assertTrue(detailed.hasDetailClause());
+            assertTrue(detailed.stampCenterY() < detailed.detailPlaqueTopY() - 20.0f);
+            assertTrue(detailed.detailPlaqueTopY() < detailed.thanksY() - 25.0f);
+            assertTrue(detailed.thanksY() < s.h() - s.inset() - 10.0f);
+        }
+    }
+
+    @Test
+    void portraitNicheGhostFrameStubAndStatsSplitMaintainZeroOverlapInvariants() {
+        int[][] cases = {
+                {960, 540, 2},
+                {640, 360, 3},
+                {480, 270, 4}
+        };
+        for (int[] c : cases) {
+            GameEndTransitionScreen.TicketGeometry geo = GameEndTransitionScreen.computeTicketGeometry(c[0], c[1]);
+            TicketArt.Shape s = geo.shape();
+            float left = s.inset() + 10.0f;
+            float right = s.bodyRight() - 8.0f;
+            float span = right - left;
+
+            // Portrait niche & GhostFrame sit strictly inside left ~40% with clean gutter before right column (44%)
+            GameEndTransitionScreen.PortraitNiche niche = GameEndTransitionScreen.PortraitNiche.of(s);
+            GameEndTransitionScreen.GhostFrame ghost = GameEndTransitionScreen.GhostFrame.of(s);
+            float rightColX = left + span * 0.44f;
+            assertTrue(niche.x() >= s.inset() + 5.0f);
+            assertTrue(niche.y() >= s.band() + 5.0f);
+            assertTrue(niche.x() + niche.w() < rightColX - 6.0f, "Niche must keep clean gutter before right column");
+            assertTrue(niche.y() + niche.h() <= s.h() - s.inset() - 5.0f);
+            assertTrue(ghost.x0() > niche.x() && ghost.x1() < niche.x() + niche.w());
+            assertTrue(ghost.y0() > niche.y() && ghost.y1() < niche.y() + niche.h());
+            assertEquals(niche.centerX(), ghost.figureX(), niche.w() * 0.03f);
+            assertTrue(ghost.modelScale() > 30.0f && ghost.modelScale() < niche.h() * 0.55f);
+
+            // Stub vertical stack: punch < medal < badge < gold divider < serial < barcode <= inner bottom quiet zone
+            for (boolean hasMvp : new boolean[]{true, false}) {
+                GameEndTransitionScreen.StubLayout st = GameEndTransitionScreen.StubLayout.compute(
+                        s, geo.unit(), hasMvp, c[2]);
+                assertTrue(st.punchY() + st.punchR() < st.medalY() - st.medalR() * 1.06f,
+                        "Punch hole must not collide with brass medal at " + c[0] + "x" + c[1]);
+                assertTrue(st.medalY() + st.medalR() * 1.06f < st.capY(),
+                        "Medal rim must clear role/terminus badge at " + c[0] + "x" + c[1]);
+                assertTrue(st.badgeBottomY() < st.dividerY() && st.dividerY() < st.serialY(),
+                        "Stub gold divider must sit cleanly between badge and serial at " + c[0] + "x" + c[1]);
+                assertTrue(st.serialBottomY() < st.barcodeTopY(),
+                        "Serial number must not collide with barcode at " + c[0] + "x" + c[1]);
+                assertTrue(st.barcodeTopY() + st.barcodeH() <= s.h() - s.inset() - st.quiet() + 0.01f);
+            }
+        }
+
+        // Tri-column MVP stats splitter handles both Chinese and English formats and safely falls back on non-3-part text
+        assertArrayEquals(new String[]{"击杀 5", "存活 312秒", "道具 4"},
+                GameEndTransitionScreen.splitMvpStatsSegments("击杀 5 · 存活 312秒 · 道具 4"));
+        assertArrayEquals(new String[]{"KILLS 5", "ALIVE 312s", "ITEMS 4"},
+                GameEndTransitionScreen.splitMvpStatsSegments("KILLS 5 · ALIVE 312s · ITEMS 4"));
+        assertNull(GameEndTransitionScreen.splitMvpStatsSegments("single value without bullets"));
+        assertNull(GameEndTransitionScreen.splitMvpStatsSegments("A · B"));
+        assertNull(GameEndTransitionScreen.splitMvpStatsSegments(""));
+        assertNull(GameEndTransitionScreen.splitMvpStatsSegments(null));
     }
 }
