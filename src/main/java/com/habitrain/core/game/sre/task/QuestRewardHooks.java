@@ -148,13 +148,14 @@ public final class QuestRewardHooks {
                 LOGGER.info("[Reward] 自定义金币奖励 (替换SRE基础): {} (并列={}, 连击加成={}) 给 {}",
                         actualReward, isParallelTask, streakBonus, player.getName().getString());
             });
-        } else if (role.isKiller() && !role.isNeutrals() && !role.isInnocent()) {
-            // 对齐上游：杀手自身做伪装任务不拿基础任务金币，保持上游 killerTaskIncome 分支
+        } else if (role.isKiller()) {
+            // 对齐上游：杀手做任务仅给所有存活杀手发放 killerTaskIncome 金币
             int killerGain = (int) (io.wifi.starrailexpress.SREConfig.instance().killerTaskIncome * rewardMultiplier);
             if (killerGain > 0) {
                 player.level().players().forEach(a -> {
                     SRERole aRole = RoleMethodDispatcher.getCurrentRole(a);
-                    if (aRole != null && aRole.canUseKiller() && !aRole.isNeutrals() && !aRole.isInnocent()) {
+                    if (io.wifi.starrailexpress.game.GameUtils.isPlayerAliveAndSurvival(a)
+                            && aRole != null && aRole.isKiller()) {
                         SREPlayerShopComponent.KEY.maybeGet(a).ifPresent(shop -> {
                             shop.award(killerGain, LedgerCategory.QUEST_REWARD);
                         });

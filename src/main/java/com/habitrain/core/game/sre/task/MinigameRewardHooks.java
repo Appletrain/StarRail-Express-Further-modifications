@@ -36,7 +36,10 @@ final class MinigameRewardHooks {
             MinigameConfigEntry entry = ConfigManager.getInstance().getMinigameConfig(minigameId);
             if (entry == null) return;
 
-            if (entry.hasGoldReward && !HabiRoles.isHabiRole(player, HabiRoles.MIME_KILLER)) {
+            io.wifi.starrailexpress.api.SRERole completerRole =
+                    io.wifi.starrailexpress.api.RoleMethodDispatcher.getCurrentRole(player);
+            boolean killerCompleter = completerRole != null && completerRole.isKiller();
+            if (entry.hasGoldReward && !killerCompleter && !HabiRoles.isHabiRole(player, HabiRoles.MIME_KILLER)) {
                 SREPlayerShopComponent.KEY.maybeGet(player).ifPresent(shop -> {
                     shop.award(entry.goldReward, LedgerCategory.MINIGAME_REWARD);
                     LOGGER.info("[MinigameReward] 自定义金币奖励: {} 给 {} (小游戏={})",

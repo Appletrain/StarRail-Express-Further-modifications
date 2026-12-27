@@ -502,7 +502,7 @@ public final class BlackoutChoreographyController {
             SREGameWorldComponent gameComp = RoleClient.game();
             if (gameComp != null && gameComp.isRunning()) {
                 SRERole role = gameComp.getRole(player);
-                if (role != null && (role.canUseKiller() || role.isNeutralForKiller() || role.canIgnoreBlackout(player))) {
+                if (SREWorldBlackoutComponent.isBlackoutExemptRole(role, player)) {
                     return true;
                 }
             }
