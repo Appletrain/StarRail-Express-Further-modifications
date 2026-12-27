@@ -651,6 +651,14 @@ final class MatchVisualRecorder {
             appendRecipient(player.getUUID(), tick, LEVEL_EVENT, event, () -> scratchBytes.encode(out -> {
                 out.writeLong(event.getPos().asLong()); out.writeInt(event.getType()); out.writeInt(event.getData());
             }), player, player.serverLevel());
+        } else if (packet instanceof net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket custom
+                && custom.payload() instanceof org.agmas.noellesroles.packet.HurricaneS2CPacket storm
+                && contributors.contains(player.getUUID())) {
+            // Preserve the recipient mask and the same in-scene filter as ordinary dust packets.
+            appendRecipient(player.getUUID(), tick, HURRICANE, packet, () -> {
+                var visible = storm.burst().clipped((x, y, z) -> bounds.contains(BlockPos.containing(x, y, z)));
+                return visible == null ? null : scratchBytes.encode(visible::write);
+            }, player, player.serverLevel());
         } else if (packet instanceof ClientboundLevelParticlesPacket particles && contributors.contains(player.getUUID()) && bounds.contains(BlockPos.containing(particles.getX(), particles.getY(), particles.getZ()))) {
             appendRecipient(player.getUUID(), tick, PARTICLES, particles, () -> {
                 var buf = acquireFriendlyBuf(player.registryAccess());

@@ -57,7 +57,9 @@ public abstract class RestAreaPlayerInfoPacketMixin {
             at = @At("HEAD"))
     private void habitrain$captureDirectSoundPacket(Packet<?> packet, @Nullable PacketSendListener listener, CallbackInfo ci) {
         if (com.habitrain.core.game.sre.replay.MatchReplayRecorder.isRecordingVisuals()
-                && (packet instanceof net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundBlockEventPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket)
+                && (packet instanceof net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundSetEquipmentPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundBlockEventPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundLevelEventPacket || packet instanceof net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket
+                    || packet instanceof net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket custom
+                        && custom.payload() instanceof org.agmas.noellesroles.packet.HurricaneS2CPacket)
                 && (Object) this instanceof ServerGamePacketListenerImpl game) {
             com.habitrain.core.game.sre.replay.MatchReplayRecorder.visualPacket(game.player, packet);
         }

@@ -25,7 +25,7 @@ abstract class ReplayServerSoundMixin {
                                                Operation<Void> original) {
         GlobalMatchSoundRecorder.enterLevelOrNotifySound();
         try {
-            GlobalMatchSoundRecorder.onPlaySeededSound((ServerLevel) (Object) this, except, x, y, z, sound, source, volume, pitch);
+            GlobalMatchSoundRecorder.onPlaySeededSound((ServerLevel) (Object) this, except, x, y, z, sound, source, volume, pitch, seed);
             original.call(except, x, y, z, sound, source, volume, pitch, seed);
         } finally {
             GlobalMatchSoundRecorder.exitLevelOrNotifySound();

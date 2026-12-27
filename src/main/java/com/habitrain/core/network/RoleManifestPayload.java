@@ -180,7 +180,7 @@ public record RoleManifestPayload(
     }
 
     public static void sendTo(ServerPlayer player) {
-        RoleManifest manifest = com.habitrain.core.role.config.RoleManifestService.build();
+        RoleManifest manifest = com.habitrain.core.role.config.RoleJoinCache.manifest(player);
         com.habitrain.core.role.config.RoleHandshakeGate.INSTANCE.publishServerManifest(manifest);
         ServerPlayNetworking.send(player, fromManifest(manifest));
     }

@@ -52,7 +52,7 @@ final class RecordedView {
             case VisualTape.HUD, VisualTape.HUD_DIFF -> { displays.put(event.tick(),event); if (event.kind() == VisualTape.HUD) hudKeys.add(event.tick()); }
             case VisualTape.END_VIEW -> { cameras.put(event.tick(),null); displays.put(event.tick(),event); colors.put(event.tick(),event); hudKeys.add(event.tick()); }
             case VisualTape.OUTLINES -> colors.put(event.tick(),event);
-            case VisualTape.PARTICLES, VisualTape.LEVEL_EVENT -> particles.computeIfAbsent(event.tick(), ignored -> new ArrayList<>()).add(event);
+            case VisualTape.PARTICLES, VisualTape.HURRICANE, VisualTape.LEVEL_EVENT -> particles.computeIfAbsent(event.tick(), ignored -> new ArrayList<>()).add(event);
             case VisualTape.BODY -> bodies.put(event.tick(),event);
             case VisualTape.ITEMS -> items.put(event.tick(),event);
         }
@@ -164,6 +164,12 @@ final class RecordedView {
         while (particleTick < tick) {
             particleTick++; engine.tick();
             for (var event : particles.getOrDefault(particleTick,List.of())) {
+                if (event.kind() == VisualTape.HURRICANE) {
+                    var burst = org.agmas.noellesroles.packet.HurricaneBurst.read(event.input());
+                    burst.dust((x, y, z) -> engine.createParticle(
+                            org.agmas.noellesroles.content.entity.HurricaneEntity.PARTICLE, x, y, z, 0, 0, 0));
+                    continue;
+                }
                 if (event.kind() == VisualTape.LEVEL_EVENT) {
                     var in = event.input(); var pos = net.minecraft.core.BlockPos.of(in.readLong()); int type = in.readInt(), data = in.readInt();
                     if (type >= 2000 && type < 4000) level.levelEvent(null,type,pos,data);

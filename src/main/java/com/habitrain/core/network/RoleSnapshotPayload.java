@@ -185,7 +185,7 @@ public record RoleSnapshotPayload(
 
     public static void sendTo(ServerPlayer player) {
         com.habitrain.core.role.snapshot.RoleSnapshotManager.INSTANCE.sendSnapshot(player,
-                com.habitrain.core.role.config.RoleSnapshotService.build());
+                com.habitrain.core.role.config.RoleJoinCache.snapshot(player));
     }
 
     public static void broadcastToAll(net.minecraft.server.MinecraftServer server) {

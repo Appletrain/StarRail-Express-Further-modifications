@@ -2,6 +2,7 @@ package com.habitrain.core.role.config;
 
 import com.habitrain.core.api.role.v3.RoleExtensionApi;
 import com.habitrain.core.api.role.v3.RoleSnapshot;
+import com.habitrain.core.network.RoleSnapshotPayload;
 import com.habitrain.core.role.extension.RoleExtensionRegistry;
 import com.habitrain.core.role.snapshot.RoleSnapshotManager;
 import net.fabricmc.loader.api.FabricLoader;
@@ -53,7 +54,7 @@ public final class RoleManifestService {
     public static void freezeRoundManifestIfNeeded() {
         if ((RoleSnapshotManager.INSTANCE.round() != null || RoleSnapshotManager.INSTANCE.lastEnded() != null)
                 && roundManifest == null) {
-            roundManifest = buildLive();
+            roundManifest = buildLive(null);
         }
     }
 
@@ -62,25 +63,31 @@ public final class RoleManifestService {
     }
 
     public static RoleManifest build() {
+        return build(null);
+    }
+
+    // The JOIN projection already contains the full declaration hash and the live config JSON.
+    // A frozen round (including settlement) always overrides those live values.
+    static RoleManifest build(RoleSnapshotPayload projection) {
         if (RoleSnapshotManager.INSTANCE.round() != null || RoleSnapshotManager.INSTANCE.lastEnded() != null) {
             RoleManifest frozen = roundManifest;
             if (frozen != null) {
                 return frozen;
             }
         }
-        return buildLive();
+        return buildLive(projection);
     }
 
-    private static RoleManifest buildLive() {
+    private static RoleManifest buildLive(RoleSnapshotPayload projection) {
         String coreApi = RoleExtensionApi.instance().apiVersion();
         List<RoleProviderManifest> providers = providers();
         RoleSnapshot lobbySnap = RoleSnapshotManager.INSTANCE.lobby();
         String lobby = lobbySnap == null ? "none" : lobbySnap.id().toString();
         RoleSnapshot round = RoleSnapshotManager.INSTANCE.round();
         String roundId = round == null ? null : round.id().toString();
-        String definitionHash = RoleManifestHashes.definitionHash();
+        String definitionHash = projection == null ? RoleManifestHashes.definitionHash() : projection.definitionHash();
         String presentationHash = RoleManifestHashes.presentationHash(RoleSnapshotManager.INSTANCE.current());
-        String configJson = RoleExtensionConfigService.INSTANCE.toJsonString();
+        String configJson = projection == null ? RoleExtensionConfigService.INSTANCE.toJsonString() : projection.configJson();
         return new RoleManifest(coreApi, providers, CAPABILITIES,
                 definitionHash, lobby, roundId, presentationHash, configJson,
                 EXPERIMENTAL_CAPABILITIES);
