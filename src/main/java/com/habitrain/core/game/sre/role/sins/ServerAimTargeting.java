@@ -17,6 +17,9 @@ public final class ServerAimTargeting {
     public static final double DEFAULT_RANGE = 12.0D;
     private static final double MIN_AIM_COSINE = 0.85D;
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(ServerAimTargeting.class);
+    private static long lastGuardWarning;
+
     private ServerAimTargeting() {}
 
     public static @Nullable ServerPlayer resolve(
@@ -69,7 +72,12 @@ public final class ServerAimTargeting {
             }
             return AllowPlayerMarked.EVENT.invoker().allowMarked(self, target);
         } catch (RuntimeException | LinkageError failure) {
-            return true;
+            long now = System.nanoTime();
+            if (lastGuardWarning == 0 || now - lastGuardWarning >= 30_000_000_000L) {
+                lastGuardWarning = now;
+                LOG.warn("Target guard failed, denying this selection", failure);
+            }
+            return false;
         }
     }
 

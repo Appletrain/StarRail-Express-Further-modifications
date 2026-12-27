@@ -45,6 +45,7 @@ public class ConfigSync {
             Map<String, GameModeConfigScope> newModes = new HashMap<>();
             Map<String, MinigameConfigEntry> newMinigames = new HashMap<>();
             List<String> newShaderWhitelist = new ArrayList<>();
+            var blockedNamespaces = repo.blockedRoleNamespaces();
             float newDlcTarget = 0.5f;
             boolean newShaderEnabled = false;
             int newSheriffDivisor = 6;
@@ -58,6 +59,16 @@ public class ConfigSync {
 
             if (root.has("global")) {
                 JsonObject global = root.getAsJsonObject("global");
+                if (global.has("blockedRoleNamespaces")) {
+                    var names = new java.util.HashSet<String>();
+                    for (var entry : global.getAsJsonArray("blockedRoleNamespaces")) {
+                        if (!entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isString()) {
+                            throw new IllegalArgumentException("Invalid blocked role namespace");
+                        }
+                        names.add(entry.getAsString());
+                    }
+                    blockedNamespaces = names;
+                }
                 if (global.has("dlcProbabilityTarget")) {
                     double rawTarget = global.get("dlcProbabilityTarget").getAsDouble();
                     if (rawTarget < 0.1 || rawTarget > 0.8) {
@@ -186,6 +197,7 @@ public class ConfigSync {
             repo.getMutableGameModeConfigs().putAll(newModes);
             repo.getMutableMinigameConfigs().clear();
             repo.getMutableMinigameConfigs().putAll(newMinigames);
+            repo.setBlockedRoleNamespaces(blockedNamespaces);
             repo.setDlcProbabilityTarget(newDlcTarget);
             repo.setShaderWhitelistEnabled(newShaderEnabled);
             repo.setShaderWhitelist(newShaderWhitelist);

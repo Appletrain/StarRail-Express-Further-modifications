@@ -5,6 +5,8 @@ import com.habitrain.core.api.match.MatchWinKind;
 import com.habitrain.core.api.match.replay.LastMatchReplay;
 import com.habitrain.core.api.match.replay.ReplayMapManifest;
 import com.habitrain.core.api.scene.model.SceneBounds;
+import com.habitrain.core.network.replay.VisualPackets;
+import com.habitrain.core.network.replay.VisualTape;
 import com.habitrain.core.network.replay.ReplayArchiveData;
 import com.habitrain.core.network.replay.ReplayPackets;
 import com.habitrain.core.scene.replay.ReplayMapCapture;
@@ -45,6 +47,17 @@ class ReplayArchiveFallbackTest {
         Iterator<CustomPacketPayload> it = resolved.stream().packets();
         while (it.hasNext()) out.add(it.next());
         return out;
+    }
+
+    @Test void publicVisualsRequireThePublishedRoundAndAnIncludedTrack() {
+        UUID round = UUID.randomUUID(), player = UUID.randomUUID();
+        var replay = summaryPacket(round, player, manifest("f".repeat(64), 1), 80).replay();
+        var query = new VisualPackets.Request(round, player, 0);
+        assertTrue(ReplayArchiveService.canViewVisual(replay, query));
+        assertTrue(ReplayArchiveService.canViewVisual(replay, new VisualPackets.Request(round, VisualTape.WORLD, 0)));
+        assertFalse(ReplayArchiveService.canViewVisual(null, query));
+        assertFalse(ReplayArchiveService.canViewVisual(replay, new VisualPackets.Request(UUID.randomUUID(), player, 0)));
+        assertFalse(ReplayArchiveService.canViewVisual(replay, new VisualPackets.Request(round, UUID.randomUUID(), 0)));
     }
 
     @Test void emptyDigestAlwaysReturnsFullSummaryFromArchiveAndOnlyMatchesNonEmptyDigest() throws Exception {

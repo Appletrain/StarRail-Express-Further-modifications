@@ -9,6 +9,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ConfigSyncReloadTest {
 
     @Test
+    void unrelatedEditsPreserveCustomAndEmptyNamespaceSets(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) {
+        var store = new ConfigStore(dir.resolve("test.json").toFile());
+        var sync = new ConfigSync(store);
+        for (var names : java.util.List.of(java.util.Set.of("addon", "example"), java.util.Set.<String>of())) {
+            var before = new ConfigRepository();
+            before.setBlockedRoleNamespaces(names);
+            var json = com.google.gson.JsonParser.parseString(store.toJsonString(before)).getAsJsonObject();
+            json.getAsJsonObject("global").addProperty("knifeDurabilityEnabled", true);
+            var candidate = new ConfigRepository();
+            assertTrue(sync.loadFromJsonObject(candidate, json));
+            var after = new ConfigRepository();
+            assertTrue(sync.loadFromJsonString(after, store.toJsonString(candidate)));
+            assertEquals(names, after.blockedRoleNamespaces());
+            assertTrue(after.isKnifeDurabilityEnabled());
+        }
+    }
+
+    @Test
     void applyingServerSyncThenReloadingLocalJsonRestoresDiskValues() {
         ConfigRepository repo = new ConfigRepository();
         ConfigSync sync = new ConfigSync(null);
