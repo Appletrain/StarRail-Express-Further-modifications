@@ -833,7 +833,7 @@ public final class AppleInventoryPlayerStrip {
         if (userEdited) {
             long now = Util.getMillis();
             targetScrollX = 0.0f;
-            if (ClientVisualPreferences.isLightweightInventory()) {
+            if (ClientVisualPreferences.isLowMotionEnabled()) {
                 scrollX = 0.0f;
             }
             lastScrollInputMs = -1L;
@@ -863,7 +863,7 @@ public final class AppleInventoryPlayerStrip {
         long now = Util.getMillis();
         this.lastDt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.001f, 0.08f);
         this.lastFrameMs = now;
-        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
+        boolean lightweight = ClientVisualPreferences.isLowMotionEnabled();
 
         geometry = layout(screen, hotbarY, trayScale, 0);
         if (geometry.visible() && docket != null) {
@@ -1041,7 +1041,7 @@ public final class AppleInventoryPlayerStrip {
         }
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
-        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
+        boolean lightweight = ClientVisualPreferences.isLowMotionEnabled();
 
         float stripAlpha = choreography != null ? choreography.playerStripAlpha() : 1.0f;
         if (stripAlpha <= 0.04f) {
@@ -1942,7 +1942,7 @@ public final class AppleInventoryPlayerStrip {
         }
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
-        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
+        boolean lightweight = ClientVisualPreferences.isLowMotionEnabled();
         int roundedScroll = Math.round(scrollX);
         Button hoveredWidget = filteredWidgets.get(hoveredIndex);
         int cardX = Math.round(geometry.viewportLeft()
@@ -2294,7 +2294,7 @@ public final class AppleInventoryPlayerStrip {
     private void nudgeScroll(float deltaPx) {
         targetScrollX = Mth.clamp(targetScrollX + deltaPx, 0.0f, geometry.maxScrollPx());
         lastScrollInputMs = Util.getMillis();
-        if (ClientVisualPreferences.isLightweightInventory()) {
+        if (ClientVisualPreferences.isLowMotionEnabled()) {
             scrollX = computeSnapTarget(targetScrollX, geometry.maxScrollPx());
             targetScrollX = scrollX;
             lastScrollInputMs = -1L;
@@ -2316,7 +2316,7 @@ public final class AppleInventoryPlayerStrip {
                     0.0f, geometry.maxScrollPx());
             lastScrollInputMs = Util.getMillis();
         }
-        if (ClientVisualPreferences.isLightweightInventory()) {
+        if (ClientVisualPreferences.isLowMotionEnabled()) {
             scrollX = targetScrollX;
         }
     }

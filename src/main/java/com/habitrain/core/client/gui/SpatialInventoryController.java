@@ -225,7 +225,7 @@ public final class SpatialInventoryController {
     }
 
     private static boolean canRunSpatial() {
-        return !ClientVisualPreferences.isLightweightInventory()
+        return !ClientVisualPreferences.isLowMotionEnabled()
                 && (EliminatedRestPromptState.isResting() || RoleClient.game() == null
                 || !RoleClient.game().isRunning());
     }

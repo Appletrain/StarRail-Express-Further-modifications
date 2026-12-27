@@ -66,6 +66,8 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
     private float k = 1.0f;
     private boolean open;
     private long changedAt = -1L;
+    private float lightFrom;
+    private float lightProgress;
     private long lastFrameAt = -1L;
     private long lastSoundAt;
     private int hovered = -1;
@@ -135,6 +137,7 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         open = openState != null && openState.getAsBoolean();
         // A newly closed album is already at rest, not the start of a closing animation.
         changedAt = open ? Util.getMillis() : -1L;
+        lightFrom = lightProgress = 0;
         lastFrameAt = -1L;
         lastStripFrameAt = -1L;
         hotbarFocusInitialized = false;
@@ -404,6 +407,7 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         previousMouseY = mouseY;
         boolean nowOpen = openState != null && openState.getAsBoolean();
         if (nowOpen != open) {
+            lightFrom = lightProgress;
             open = nowOpen;
             changedAt = now;
             pending = null;
@@ -419,14 +423,20 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         int end = Math.min(entries.size(), start + perPage);
 
         // 位置与动画量
-        boolean settledClosed = !open && (changedAt < 0L || lightweight || now - changedAt >= CLOSE_MS);
+        boolean fadeOnly = lightweight && !LightMotion.disabled();
+        float targetProgress = open ? 1 : 0;
+        lightProgress = fadeOnly && changedAt >= 0L
+                ? Mth.lerp(LightMotion.enter(now - changedAt, open ? 155 : 115), lightFrom, targetProgress)
+                : targetProgress;
+        boolean settledClosed = !open && (changedAt < 0L || (lightweight && !fadeOnly)
+                || now - changedAt >= (fadeOnly ? 115L : CLOSE_MS));
         float motion = lightweight ? 0 : mc.options.screenEffectScale().get().floatValue();
         for (int i = start; !settledClosed && i < end; i++) {
             Entry e = entries.get(i);
             int order = i - start;
             float p;
             if (lightweight) {
-                p = open ? 1 : 0;
+                p = lightProgress;
             } else if (open) {
                 p = easeOutBack(TransitionFx.clamp01((now - changedAt - order * STAGGER_MS) / (float) OPEN_MS));
             } else {
@@ -453,7 +463,7 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
                 flipSlideX = pageFlipDir * (1.0f - TransitionFx.easeOutCubic(flipT)) * 16.0f * k;
             }
             e.gx = right - STAMP_W * k - column * (STAMP_W + 5.0f) * k - (lightweight ? 0 : e.hover * 7.0f - shake) * k + flipSlideX;
-            e.gy = Mth.lerp(p, startY, restY) + trayOffsetY;
+            e.gy = (lightweight ? restY + Math.round(5 * (1 - p)) : Mth.lerp(p, startY, restY)) + trayOffsetY;
         }
         int previous = hovered;
         hovered = active && open ? entryAt(mouseX, mouseY) : -1;
@@ -465,7 +475,7 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         bookHover += ((bookHovered ? 1.0f : 0.0f) - bookHover) * (dt <= 0.0f ? 1.0f : 1.0f - (float) Math.exp(-dt * 14.0f));
 
         float flipAlpha = 1.0f;
-        if (!lightweight && pageFlipAt >= 0L && now - pageFlipAt < PAGE_SLIDE_MS) {
+        if ((!lightweight || fadeOnly) && pageFlipAt >= 0L && now - pageFlipAt < PAGE_SLIDE_MS) {
             float flipT = TransitionFx.clamp01((now - pageFlipAt) / (float) PAGE_SLIDE_MS);
             flipAlpha = 0.35f + 0.65f * TransitionFx.easeOutCubic(flipT);
         }
@@ -507,7 +517,7 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         releaseResources();
         page = next;
         long now = Util.getMillis();
-        pageFlipAt = lightweight ? -1L : now;
+        pageFlipAt = lightweight && LightMotion.disabled() ? -1L : now;
         pageFlipDir = delta > 0 ? 1 : -1;
         changedAt = Math.max(0L, now - OPEN_MS - entries.size() * STAGGER_MS - 50L);
         hovered = -1;
@@ -532,7 +542,7 @@ public final class TicketMenuTray implements GuiEventListener, NarratableEntry {
         boolean locked = isEntryLocked(e);
         if (locked != e.face.locked()) e.face = e.face.withLocked(locked);
         StampArt.Face face = e.face;
-        float alpha = TransitionFx.clamp01(e.progress * 3.0f) * Mth.clamp(alphaMul, 0.0f, 1.0f);
+        float alpha = TransitionFx.clamp01(e.progress * (lightweight ? 1 : 3.0f)) * Mth.clamp(alphaMul, 0.0f, 1.0f);
         if (alpha <= 0.02f) return;
         float tilt = lightweight ? 0 : ((e.number & 1) == 0 ? 1.2f : -1.2f) * (1.0f - e.hover);
         float scale = lightweight ? 1 : 1.0f + 0.04f * e.hover;

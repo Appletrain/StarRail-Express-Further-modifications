@@ -1,5 +1,6 @@
 package com.habitrain.core.scene.client.replay;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.config.ReplayAudioSettings;
 import net.minecraft.client.Minecraft;
@@ -57,7 +58,7 @@ final class ReplayAudioSettingsOverlay {
     void open() {
         open = true;
         activeSlider = SLIDER_NONE;
-        drawerSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+        drawerSpring.snap(LightMotion.disabled() ? 1.0f : 0.0f);
         lastEaseMs = net.minecraft.Util.getMillis();
     }
 

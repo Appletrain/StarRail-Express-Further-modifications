@@ -1,5 +1,6 @@
 package com.habitrain.core.client.gui.menu.ui;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.GuiGeo;
 import com.habitrain.core.client.gui.NocturnalMotion;
@@ -74,8 +75,13 @@ public class SubTabBar {
             indicatorW.snap(targetW);
         } else {
             float dt = Mth.clamp((now - lastFrameMs) / 1000.0f, 0.0f, 0.1f);
-            indicatorX.step(targetX, dt, INDICATOR_OMEGA, INDICATOR_ZETA, lowMotion);
-            indicatorW.step(targetW, dt, INDICATOR_OMEGA, INDICATOR_ZETA, lowMotion);
+            if (LightMotion.enabled()) {
+                LightMotion.approach(indicatorX, targetX, dt);
+                LightMotion.approach(indicatorW, targetW, dt);
+            } else {
+                indicatorX.step(targetX, dt, INDICATOR_OMEGA, INDICATOR_ZETA, lowMotion);
+                indicatorW.step(targetW, dt, INDICATOR_OMEGA, INDICATOR_ZETA, lowMotion);
+            }
         }
         lastFrameMs = now;
 

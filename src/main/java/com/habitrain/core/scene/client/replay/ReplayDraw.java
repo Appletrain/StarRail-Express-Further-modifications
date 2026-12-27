@@ -1,5 +1,6 @@
 package com.habitrain.core.scene.client.replay;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -659,7 +660,8 @@ final class ReplayDraw {
     static final int GUI_TUNGSTEN = 0xFFE6A945;
 
     static float stepDrawerSpring(NocturnalMotion.Spring1D spring, float target, float dtSec, boolean lowMotion) {
-        return Mth.clamp(spring.step(target, dtSec, 28.0f, 0.88f, lowMotion), 0.0f, 1.0f);
+        if (lowMotion && LightMotion.enabled()) return LightMotion.approach(spring, target, dtSec);
+        return Mth.clamp(spring.step(target, dtSec, 28.0f, 0.88f, lowMotion || LightMotion.disabled()), 0.0f, 1.0f);
     }
 
     static void guiModalFrame(GuiGraphics g, int x, int y, int w, int h, float cut, float alpha, boolean lowMotion) {

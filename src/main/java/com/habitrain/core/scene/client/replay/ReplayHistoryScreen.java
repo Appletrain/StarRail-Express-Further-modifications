@@ -1,5 +1,6 @@
 package com.habitrain.core.scene.client.replay;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.api.client.session.ClientSessionLifecycle;
 import com.habitrain.core.api.client.session.ClientSessionLifecycle.ResetTrigger;
 import com.habitrain.core.api.client.replay.MatchReplayClientApi;
@@ -190,7 +191,7 @@ public final class ReplayHistoryScreen extends Screen {
         }
         if (!screenSpringInit) {
             screenSpringInit = true;
-            screenSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+            screenSpring.snap(LightMotion.disabled() ? 1.0f : 0.0f);
             lastEaseMs = Util.getMillis();
         }
         deckWidgets.clear();
@@ -276,7 +277,7 @@ public final class ReplayHistoryScreen extends Screen {
                 rosterOpen = !rosterOpen;
                 if (rosterOpen) {
                     volumeOverlay.close();
-                    rosterSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+                    rosterSpring.snap(LightMotion.disabled() ? 1.0f : 0.0f);
                 }
                 rosterScroll = 0;
             }
@@ -1040,6 +1041,9 @@ public final class ReplayHistoryScreen extends Screen {
         int hintColor = sharing == SHARED ? ReplayDraw.GUI_EMERALD_WAX : (sharing == ERROR || sharing == SHARE_ERROR ? ReplayPalette.RUBY : 0xFFB8B09E);
         g.drawCenteredString(font, font.plainSubstrByWidth(hint.getString(), right - left), width / 2, height - 13, hintColor);
 
+        if (lowMotion && screenSpring.pos() < 0.99f) {
+            g.fill(0, 0, width, height, (Math.round(176 * (1 - screenSpring.pos())) << 24) | 0x070C18);
+        }
         // Modal overlays (drawn on top of viewport)
         if (volumeOverlay.isOpen()) {
             volumeOverlay.render(g, font, mx, my, left, top, right - left, bottom - top, width, height);

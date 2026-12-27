@@ -141,8 +141,9 @@ public final class MapResetProgressHud {
 
     /** 进度牌正在显示或收起中（供大厅顶部文字让位）。 */
     public static boolean isOccupyingTop() {
+        if (LightMotion.disabled()) return shown;
         if (ClientVisualPreferences.isLowMotionEnabled()) {
-            return shown;
+            return shown || Util.getMillis() - hiddenAtMillis < 160L;
         }
         return shown || Util.getMillis() - hiddenAtMillis < PANEL_RETRACT_MILLIS;
     }
@@ -209,13 +210,14 @@ public final class MapResetProgressHud {
         if (wanted && !shown) {
             shown = true;
             shownAtMillis = now;
-            // 投票面板正在收回时稍等一下再落下；F6 简洁模式直接原位就绪
-            dropDelayMillis = (!lowMotion && mc.screen instanceof OptionVoteScreen) ? AFTER_VOTE_DELAY_MILLIS : 0L;
+            // 投票面板正在收回时稍等一下再落下；F6 与投票面板错开，避免重叠
+            dropDelayMillis = !LightMotion.disabled() && mc.screen instanceof OptionVoteScreen
+                    ? (lowMotion ? 160L : AFTER_VOTE_DELAY_MILLIS) : 0L;
         } else if (!wanted && shown) {
             shown = false;
             hiddenAtMillis = now;
         }
-        if (!shown && (lowMotion || now - hiddenAtMillis >= PANEL_RETRACT_MILLIS)) {
+        if (!shown && (LightMotion.disabled() || now - hiddenAtMillis >= (lowMotion ? 160L : PANEL_RETRACT_MILLIS))) {
             displayedProgress = -1.0f;
             return;
         }
@@ -234,7 +236,10 @@ public final class MapResetProgressHud {
         int w = Math.min(MAX_PANEL_WIDTH, Math.max(Math.min(screenW - 8, 200), screenW - 24));
         w = Math.max(120, Math.min(w, screenW));
         int x = (screenW - w) / 2;
-        float top = computePanelTop(shown, now, shownAtMillis, dropDelayMillis, hiddenAtMillis, lowMotion);
+        float top = LightMotion.enabled()
+                ? LightMotion.hangingPanelY(-(PANEL_HEIGHT + 14.0f), now - shownAtMillis - dropDelayMillis,
+                        shown ? -1 : now - hiddenAtMillis)
+                : computePanelTop(shown, now, shownAtMillis, dropDelayMillis, hiddenAtMillis, LightMotion.disabled());
         if (top + PANEL_HEIGHT <= 0.0f) {
             return;
         }
@@ -257,7 +262,7 @@ public final class MapResetProgressHud {
     }
 
     /**
-     * 面板上缘的 y：普通模式下落下带一次轻微回弹、收起向上滑出；{@code F6} 低动效模式下零回弹瞬时到位/收起。
+     * 面板上缘的 y：普通模式下落下带一次轻微回弹、收起向上滑出；原版效果关闭时瞬时到位/收起。
      */
     public static float computePanelTop(
             boolean isShown,

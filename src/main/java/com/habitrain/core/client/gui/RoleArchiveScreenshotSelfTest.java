@@ -33,9 +33,12 @@ public final class RoleArchiveScreenshotSelfTest {
 
     private static final String PROP = "habitrain.archiveScreenshotDir";
     private static final String ENV = "HABITRAIN_ARCHIVE_SCREENSHOT_DIR";
+    private static final boolean LIGHT_AUDIT = Boolean.getBoolean("habitrain.lightMotionAudit");
 
     private enum Stage {
         WAIT_BOOT,
+        BEFORE_F6,
+        AFTER_F6,
         COMPACT_LEFT_FILTER,
         COMPACT_DETAIL_HEADER_AND_CARDS,
         COMPACT_DETAIL_CARDS_AND_COUPONS,
@@ -69,6 +72,7 @@ public final class RoleArchiveScreenshotSelfTest {
     private static boolean restoredDisableState;
     private static boolean originalDisabled;
     private static boolean originalLightweightArchive;
+    private static boolean originalLightweightInventory;
 
     private RoleArchiveScreenshotSelfTest() {
     }
@@ -144,7 +148,8 @@ public final class RoleArchiveScreenshotSelfTest {
                 }
                 applyViewport(mc, 4);
                 originalLightweightArchive = ClientVisualPreferences.isLightweightRoleArchive();
-                ClientVisualPreferences.setLightweightRoleArchive(false);
+                originalLightweightInventory = ClientVisualPreferences.isLightweightInventory();
+                ClientVisualPreferences.setLowMotionEnabled(false);
 
                 if (!RoleShopHandler.haveRegistered) {
                     RoleShopHandler.shopRegister();
@@ -162,9 +167,9 @@ public final class RoleArchiveScreenshotSelfTest {
                         new RoleIntroScreenRegistry.Request(mc.screen, null, richRole, null, false));
                 archive.setSuppressHoverForShowcase(true);
                 mc.setScreen(archive);
-                archive.setFilterDrawerExpandedForShowcase(true);
+                archive.setFilterDrawerExpandedForShowcase(!LIGHT_AUDIT);
                 framesOnStage = 0;
-                stage = Stage.COMPACT_LEFT_FILTER;
+                stage = LIGHT_AUDIT ? Stage.BEFORE_F6 : Stage.COMPACT_LEFT_FILTER;
             }
         } catch (Throwable t) {
             HabiTrainCore.LOGGER.error("[RoleArchiveScreenshotSelfTest] Tick failure", t);
@@ -182,6 +187,25 @@ public final class RoleArchiveScreenshotSelfTest {
         try {
             Files.createDirectories(outDir);
             switch (stage) {
+                case BEFORE_F6, AFTER_F6 -> {
+                    boolean light = stage == Stage.AFTER_F6;
+                    if (ClientVisualPreferences.isLightweightInventory() != light
+                            || ClientVisualPreferences.isLightweightRoleArchive() != light
+                            || LightMotion.enabled() != light) {
+                        throw new IllegalStateException("Unexpected F6 state at " + stage);
+                    }
+                    saveFramebuffer(mc, outDir.resolve(light ? "archive-light.png" : "archive-full.png"));
+                    archive.keyPressed(GLFW.GLFW_KEY_F6, 0, 0);
+                    if (light) {
+                        if (ClientVisualPreferences.isLowMotionEnabled()) {
+                            throw new IllegalStateException("F6 did not restore full mode");
+                        }
+                        restoreAndStop(mc);
+                    } else {
+                        framesOnStage = 0;
+                        stage = Stage.AFTER_F6;
+                    }
+                }
                 case COMPACT_LEFT_FILTER -> {
                     saveFramebuffer(mc, outDir.resolve("01_compact_480x270_left_filter_lamp_clamp.png"));
                     if (richRole != null) {
@@ -355,6 +379,7 @@ public final class RoleArchiveScreenshotSelfTest {
     private static void restoreAndStop(Minecraft mc) {
         restoreDisabledFlag();
         ClientVisualPreferences.setLightweightRoleArchive(originalLightweightArchive);
+        ClientVisualPreferences.setLightweightInventory(originalLightweightInventory);
         stage = Stage.DONE;
         mc.stop();
     }

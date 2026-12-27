@@ -719,6 +719,10 @@ public final class NocturnalMotion {
         }
 
         public float update(float dtSec, boolean lowMotion) {
+            return update(dtSec, lowMotion, false);
+        }
+
+        public float update(float dtSec, boolean lowMotion, boolean lightweight) {
             if (this.frozenForSelfTest) {
                 return this.progress;
             }
@@ -740,7 +744,12 @@ public final class NocturnalMotion {
                 this.spring.snap(this.progress);
             } else {
                 this.elapsedEnterMs += safeDt * 1000.0f;
-                this.progress = this.spring.step(1.0f, safeDt, this.enterOmega, this.enterZeta, false);
+                if (lightweight) {
+                    this.progress = Math.min(1, Math.max(this.progress, LightMotion.enter(this.elapsedEnterMs, 160)));
+                    this.spring.snap(this.progress);
+                } else {
+                    this.progress = this.spring.step(1.0f, safeDt, this.enterOmega, this.enterZeta, false);
+                }
             }
             return this.progress;
         }

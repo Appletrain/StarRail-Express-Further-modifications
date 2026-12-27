@@ -867,7 +867,11 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         if (searchBox == null) return;
         searchBox.setX(searchX + 14);
         searchBox.setY(searchY + (searchH - 8) / 2);
-        searchBox.setWidth(Math.max(20, searchW - 26));
+        int fieldWidth = Math.max(20, searchW - 26);
+        if (searchBox.getWidth() != fieldWidth) {
+            searchBox.setWidth(fieldWidth);
+            fitSearchHint();
+        }
         boolean enabled = closingAtMs < 0L;
         searchBox.visible = true;
         searchBox.active = enabled;
@@ -885,6 +889,12 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         backX = perfX - backW - (compact ? 4 : 5);
     }
 
+    private void fitSearchHint() {
+        // EditBox clips input but draws the translated hint at its full width.
+        Component hint = Component.translatable("screen.noellesroles.search.placeholder").withStyle(ChatFormatting.GRAY);
+        searchBox.setHint(TicketArt.fit(this.font, hint, searchBox.getWidth()));
+    }
+
     private void initSearchBoxes() {
         String existing = searchBox != null ? searchBox.getValue() : catalog.searchQuery();
         if (searchBox != null) removeWidget(searchBox);
@@ -892,7 +902,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
                 Math.max(20, searchW - 26), 10, Component.translatable("screen.noellesroles.search.placeholder"));
         searchBox.setBordered(false);
         searchBox.setMaxLength(256);
-        searchBox.setHint(Component.translatable("screen.noellesroles.search.placeholder").withStyle(ChatFormatting.GRAY));
+        fitSearchHint();
         searchBox.setTextColor(DecoArt.INK_BRIGHT);
         searchBox.setValue(existing);
         searchBox.setResponder(this::onSearchChanged);
@@ -933,7 +943,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
     }
 
     private void beginClose() {
-        if (closingAtMs >= 0L || !animated()) {
+        if (closingAtMs >= 0L || (!animated() && !LightMotion.enabled())) {
             finishClose();
             return;
         }
@@ -1178,7 +1188,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
         List<Object> entries = catalog.filteredEntries();
         int nextSelIdx = normalized != null ? entries.indexOf(normalized) : -1;
-        if (normalized != null && animated() && openedAtMs >= 0L) {
+        if (normalized != null && (animated() || LightMotion.enabled()) && openedAtMs >= 0L) {
             snapshotPreviousDossier();
             roleSwitchAtMs = now;
         } else {
@@ -1358,11 +1368,12 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
         long t = now - openedAtMs;
         float timeSec = t / 1000.0f;
 
-        float openProgress = anim ? DecoArt.easeOutCubic(DecoArt.window(t, 0L, OPEN_MS)) : 1.0f;
+        boolean light = lightweight && !LightMotion.disabled();
+        float openProgress = light ? LightMotion.enter(t, 190) : anim ? DecoArt.easeOutCubic(DecoArt.window(t, 0L, OPEN_MS)) : 1.0f;
         float closeProgress = 0.0f;
         if (closingAtMs >= 0L) {
             long ct = now - closingAtMs;
-            closeProgress = anim ? DecoArt.easeInCubic(DecoArt.window(ct, 0L, CLOSE_MS)) : 1.0f;
+            closeProgress = light ? LightMotion.enter(ct, CLOSE_MS) : anim ? DecoArt.easeInCubic(DecoArt.window(ct, 0L, CLOSE_MS)) : 1.0f;
             if (ct >= CLOSE_MS && !closeDispatched && this.minecraft != null) {
                 this.minecraft.tell(this::finishClose);
             }
@@ -1399,7 +1410,7 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
             // ---- 2) 中景：虚拟桌面镜头平移台账层 + 做旧锈蚀金属五金 + 纯颜色淡入淡出车票堆 + 内廓真裁切连续长卷 ----
             if (overlay > 0.01f) {
-                int liftY = Math.round((1.0f - overlay) * 6.0f);
+                int liftY = light ? 0 : Math.round((1.0f - overlay) * 6.0f);
                 int adjMy = hmy - liftY;
 
                 int worldMx = live ? Math.round(mouseX + cameraPanX) : -10000;
@@ -1408,13 +1419,14 @@ public final class AppleRoleArchiveScreen extends Screen implements RoleIntroduc
 
                 boolean frozenSwitch = frozenUnfoldProgressForShowcase >= 0.0f && selectedEntry != null;
                 long sinceSwitch = roleSwitchAtMs < 0L ? 10_000L : Math.max(0L, now - roleSwitchAtMs);
-                boolean switching = frozenSwitch || (anim && sinceSwitch < ROLE_SWITCH_MS && selectedEntry != null);
+                long switchDuration = light ? 180L : ROLE_SWITCH_MS;
+                boolean switching = frozenSwitch || ((anim || light) && sinceSwitch < switchDuration && selectedEntry != null);
                 if (!switching && hadPreviousDossier) {
                     clearPreviousDossierSnapshot();
                 }
                 float rawSwitch01 = frozenSwitch
                         ? frozenUnfoldProgressForShowcase
-                        : (switching ? (sinceSwitch / (float) ROLE_SWITCH_MS) : 1.0f);
+                        : (switching ? (sinceSwitch / (float) switchDuration) : 1.0f);
 
                 long sinceClampClick = clampClickAtMs < 0L ? 10_000L : Math.max(0L, now - clampClickAtMs);
                 float clampCycle01 = switching

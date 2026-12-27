@@ -486,7 +486,7 @@ public final class TicketShopRenderer {
             return;
         }
         float clampedTarget = Mth.clamp(targetAvoidProgress, 0.0f, 1.0f);
-        boolean anim = !snap && !ClientVisualPreferences.isLightweightInventory()
+        boolean anim = !snap && !ClientVisualPreferences.isLowMotionEnabled()
                 && mc.options != null && mc.options.screenEffectScale().get() > 0.01;
         if (docketActive) {
             this.avoidedLayout = nextAvoidedLayout != null ? nextAvoidedLayout : baseLayout;
@@ -643,7 +643,7 @@ public final class TicketShopRenderer {
         }
         float step = (baseLayout.cardHeight() + baseLayout.gap()) * 0.85f;
         targetScrollY = Mth.clamp(targetScrollY - (float) scrollYDelta * step, 0.0f, frame.maxScrollPx());
-        if (ClientVisualPreferences.isLightweightInventory()) {
+        if (ClientVisualPreferences.isLowMotionEnabled()) {
             scrollY = targetScrollY;
             applyWidgetPositions();
         }
@@ -698,7 +698,7 @@ public final class TicketShopRenderer {
                 scrollY = targetScrollY;
             } else {
                 targetScrollY = Mth.clamp(targetScrollY, 0.0f, maxScroll);
-                if (ClientVisualPreferences.isLightweightInventory() || Math.abs(targetScrollY - scrollY) < 0.2f) {
+                if (ClientVisualPreferences.isLowMotionEnabled() || Math.abs(targetScrollY - scrollY) < 0.2f) {
                     scrollY = targetScrollY;
                 } else {
                     float alpha = 1.0f - (float) Math.exp(-SCROLL_DAMP_RATE * lastDt);
@@ -718,7 +718,7 @@ public final class TicketShopRenderer {
         if (cabAlpha <= 0.015f) {
             return;
         }
-        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
+        boolean lightweight = ClientVisualPreferences.isLowMotionEnabled();
         boolean morphing = frame.isMorphing();
         float motionPulse = morphing && !lightweight ? Mth.sin(frame.progress() * Mth.PI) : 0.0f;
         float x = frame.left();
@@ -1062,7 +1062,7 @@ public final class TicketShopRenderer {
             hoveredPrice = price;
         }
 
-        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
+        boolean lightweight = ClientVisualPreferences.isLowMotionEnabled();
         long nowMs = Util.getMillis();
         PunchTearState punch = resolvePunchState(slotIdx, nowMs, lightweight);
         DenyShakeState deny = resolveDenyState(slotIdx, nowMs, lightweight);
@@ -1070,7 +1070,7 @@ public final class TicketShopRenderer {
         float prevHover = hoverProgress.getOrDefault(widget, 0.0f);
         float targetHover = selected ? 1.0f : 0.0f;
         float hoverT;
-        if (lightweight || Math.abs(targetHover - prevHover) < 0.01f) {
+        if (LightMotion.disabled() || Math.abs(targetHover - prevHover) < 0.01f) {
             hoverT = targetHover;
         } else {
             hoverT = Mth.lerp(1.0f - (float) Math.exp(-HOVER_DAMP_RATE * lastDt), prevHover, targetHover);
@@ -1924,7 +1924,7 @@ public final class TicketShopRenderer {
         int screenW = Math.max(120, g.guiWidth());
         int screenH = Math.max(90, g.guiHeight());
         boolean compact = screenW < 540 || screenH < 310;
-        boolean lowMotion = ClientVisualPreferences.isLightweightInventory();
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
 
         boolean masked = hoveredEntry.currency() == ShopEntry.Currency.MONEY
                 && mc.player != null && CoinDisplayApi.isMasked(mc.player);

@@ -1,7 +1,7 @@
 package com.habitrain.core.client;
 
 import com.habitrain.core.api.role.v3.RoleFactionDisplay;
-import com.habitrain.core.client.config.ClientVisualPreferences;
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.client.gui.NocturnalMotion;
 import com.habitrain.core.game.sre.role.SreRoleResolver;
 import io.wifi.starrailexpress.api.SRERole;
@@ -89,8 +89,7 @@ public final class SpectatorRoleFactionHud {
             lastTargetUuid = targetId;
             targetSwitchedAtMs = nowMs;
         }
-        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
-        float fade = evaluateTargetSwitchAlpha(Math.max(0L, nowMs - targetSwitchedAtMs), lowMotion);
+        float fade = evaluateTargetSwitchAlpha(Math.max(0L, nowMs - targetSwitchedAtMs), LightMotion.disabled());
         if (fade < 0.995f) {
             OptimizedTextRenderer.INSTANCE.markTickDirty();
         }

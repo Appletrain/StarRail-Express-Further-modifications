@@ -10,7 +10,7 @@ import net.minecraft.util.Mth;
 /**
  * Coordinates the 4-segment staggered entrance and crisp {@code 130ms} reverse exit choreography
  * for the in-game {@code LimitedInventoryScreen}, with deterministic keyframe seeking for
- * real-client screenshot audits and {@code 0ms} instant snap under unified {@code F6} low-motion.
+ * real-client screenshot audits. F6 fades panels together and keeps interactive hit targets fixed.
  */
 @Environment(EnvType.CLIENT)
 public final class InGameInventoryChoreography {
@@ -56,6 +56,8 @@ public final class InGameInventoryChoreography {
     private float exitElapsedMs;
     private boolean exiting;
     private boolean frozenForAudit;
+    private boolean lightweight;
+    private static final float LIGHT_ENTER_MS = 155.0f;
 
     public InGameInventoryChoreography() {
         reset(false);
@@ -77,6 +79,7 @@ public final class InGameInventoryChoreography {
 
     public void reset(boolean lowMotion) {
         this.frozenForAudit = false;
+        this.lightweight = false;
         this.exiting = false;
         this.exitElapsedMs = 0.0f;
         this.elapsedEnterMs = lowMotion ? ENTER_TIMELINE_MS * 4.0f : 0.0f;
@@ -87,6 +90,15 @@ public final class InGameInventoryChoreography {
     }
 
     public void step(float dtSec, boolean lowMotion) {
+        step(dtSec, lowMotion, false);
+    }
+
+    public void step(float dtSec, boolean lowMotion, boolean lightweight) {
+        if (this.lightweight && !lightweight && !exiting && !frozenForAudit) {
+            // Turning F6 off must not hide visible items behind the rich-mode stagger.
+            elapsedEnterMs = Math.max(elapsedEnterMs, ENTER_TIMELINE_MS * 4);
+        }
+        this.lightweight = lightweight && !lowMotion;
         Float globalPhase = pendingGlobalAuditPhase;
         if (globalPhase != null && !lowMotion) {
             seekForAudit(globalPhase, pendingGlobalAuditExiting);
@@ -117,7 +129,7 @@ public final class InGameInventoryChoreography {
      * Initiates the {@code 130ms} reverse exit retraction when closing via {@code E} / {@code ESC}.
      *
      * @return {@code true} if the screen should stay mounted briefly to play the exit animation,
-     *         or {@code false} if it should close immediately ({@code F6} low-motion or second press).
+     *         or {@code false} if it should close immediately (effects disabled or second press).
      */
     public boolean beginExit(boolean lowMotion) {
         if (lowMotion || this.frozenForAudit) {
@@ -184,7 +196,9 @@ public final class InGameInventoryChoreography {
     }
 
     public float exitRemainingFactor() {
-        return exiting ? Mth.clamp(1.0f - exitProgress(), 0.0f, 1.0f) : 1.0f;
+        if (!exiting) return 1;
+        float start = lightweight ? LightMotion.enter(elapsedEnterMs, LIGHT_ENTER_MS) : 1;
+        return start * (1.0f - exitProgress());
     }
 
     public long effectiveBackdropElapsedMs() {
@@ -205,6 +219,7 @@ public final class InGameInventoryChoreography {
     }
 
     public float coinPlaqueOffsetY() {
+        if (lightweight) return 0.0f;
         if (exiting) {
             return COIN_EXIT_OFFSET_Y * exitProgress();
         }
@@ -221,6 +236,7 @@ public final class InGameInventoryChoreography {
     }
 
     public float hotbarOffsetY() {
+        if (lightweight) return 0.0f;
         if (exiting) {
             return HOTBAR_EXIT_OFFSET_Y * exitProgress();
         }
@@ -241,6 +257,7 @@ public final class InGameInventoryChoreography {
     }
 
     public float shopCabinetOffsetY() {
+        if (lightweight) return 0.0f;
         if (exiting) {
             return SHOP_EXIT_OFFSET_Y * exitProgress();
         }
@@ -260,10 +277,12 @@ public final class InGameInventoryChoreography {
         if (exiting) {
             return exitRemainingFactor();
         }
+        if (lightweight) return shopCabinetAlpha();
         return Mth.clamp(shopCabinetAlpha() * shopTicketProgress(visibleOrder), 0.0f, 1.0f);
     }
 
     public float shopTicketExtraOffsetY(int visibleOrder) {
+        if (lightweight) return 0.0f;
         if (exiting) {
             return 0.0f;
         }
@@ -280,6 +299,7 @@ public final class InGameInventoryChoreography {
     }
 
     public float playerStripOffsetY() {
+        if (lightweight) return 0.0f;
         if (exiting) {
             return STRIP_EXIT_OFFSET_Y * exitProgress();
         }
@@ -293,6 +313,7 @@ public final class InGameInventoryChoreography {
     }
 
     public float docketAlphaMultiplier() {
+        if (lightweight && !exiting) return hotbarAlpha();
         return exitRemainingFactor();
     }
 
@@ -304,6 +325,7 @@ public final class InGameInventoryChoreography {
     }
 
     public float trayBookOffsetY() {
+        if (lightweight) return 0.0f;
         if (exiting) {
             return TRAY_BOOK_EXIT_OFFSET_Y * exitProgress();
         }
@@ -311,6 +333,7 @@ public final class InGameInventoryChoreography {
     }
 
     private float easeWindow(float delayMs, float durMs) {
+        if (lightweight) return LightMotion.enter(elapsedEnterMs, LIGHT_ENTER_MS);
         float raw = Mth.clamp((elapsedEnterMs - delayMs) / Math.max(1.0f, durMs), 0.0f, 1.0f);
         float inv = 1.0f - raw;
         return 1.0f - inv * inv * inv;

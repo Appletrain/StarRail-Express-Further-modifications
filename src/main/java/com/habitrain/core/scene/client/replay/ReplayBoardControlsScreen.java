@@ -1,5 +1,6 @@
 package com.habitrain.core.scene.client.replay;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.api.match.MatchWinFaction;
 import com.habitrain.core.api.match.replay.LastMatchReplay;
 import com.habitrain.core.client.config.ClientVisualPreferences;
@@ -102,7 +103,7 @@ final class ReplayBoardControlsScreen extends Screen {
     @Override protected void init() {
         if (!drawerInitialized) {
             drawerInitialized = true;
-            drawerSpring.snap(ClientVisualPreferences.isLowMotionEnabled() ? 1.0f : 0.0f);
+            drawerSpring.snap(LightMotion.disabled() ? 1.0f : 0.0f);
             lastEaseMs = net.minecraft.Util.getMillis();
         }
         panelWidth = Math.min(404, width - 16);

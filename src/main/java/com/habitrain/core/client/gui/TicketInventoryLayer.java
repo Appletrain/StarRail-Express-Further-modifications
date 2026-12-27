@@ -171,6 +171,8 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     private int ticketY;
     private float ticketRot;
     private float ticketAlpha = 1.0f;
+    private float closeProgress;
+    private long lightweightSince = -1L;
     private float motionScale = 1.0f;
 
     // 邮票分页与交互
@@ -353,6 +355,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     public void setLightweight(boolean lightweight) {
         if (this.lightweight == lightweight) return;
         this.lightweight = lightweight;
+        lightweightSince = lightweight && openedAt >= 0L ? Util.getMillis() : -1L;
         if (lightweight) {
             facingHovered = false;
             viewModeHover = 0.0f;
@@ -432,8 +435,10 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         slotVisible[i] = false;
         long now = lastFrameAt;
         if (openedAt < 0L || ticketRot != 0.0f) return;
-        int x = slotFrameX(ticketX, i, k);
-        int y = slotFrameY(ticketY, k);
+        // Vanilla items ignore the paper's opacity. Retract them about each slot's centre.
+        int inset = Math.round(8 * (k - slotScale()));
+        int x = slotFrameX(ticketX, i, k) + inset;
+        int y = slotFrameY(ticketY, k) + inset;
         if (reentryAt < 0L && openedAt >= 0L && motionScale > 0.01f) {
             long t = now - openedAt - ITEM_START_MS - i * ITEM_STAGGER_MS;
             if (t < 0L) {
@@ -450,14 +455,20 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
     }
 
     public float slotScale() {
-        return k;
+        return k * (1 - closeProgress * closeProgress);
     }
 
     // ==================== 渲染 ====================
 
     /** 背景层：背景、衬纸、邮票、车票与槽位框。物品由上游随后画在 {@link #slotPosition} 处。 */
     public void render(GuiGraphics g, int mouseX, int mouseY) {
-        long now = Util.getMillis();
+        render(g, mouseX, mouseY, -1);
+    }
+
+    void render(GuiGraphics g, int mouseX, int mouseY, float exitProgress) {
+        // Freeze the entrance at its last rendered pose, including an interrupted open.
+        closeProgress = Math.max(0, exitProgress);
+        long now = exitProgress >= 0 && lastFrameAt >= 0 ? lastFrameAt : Util.getMillis();
         if (openedAt < 0L) {
             openedAt = now;
             stampIntroAt = now + STAMP_START_MS;
@@ -577,6 +588,13 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         animY *= motionScale;
         rot *= motionScale;
         if (motionScale <= 0.01f) alpha = 1.0f;
+        if (lightweight && !spatial && !LightMotion.disabled()) {
+            long since = now - Math.max(openedAt, Math.max(reentryAt, lightweightSince));
+            float in = LightMotion.enter(since, 190);
+            // Inventory items use vanilla draw calls. Keep their slots legible even on the first frame.
+            alpha = LightMotion.waitingAlpha(in, closeProgress);
+            animY = 7 * (1 - in) + 7 * closeProgress * closeProgress;
+        }
         ticketX = Math.round(centerX - TICKET_W * k / 2.0f);
         ticketY = Math.round(centerY - TICKET_H * k / 2.0f + animY * k);
         ticketRot = Math.abs(rot) < 0.02f ? 0.0f : rot;
@@ -636,7 +654,9 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
 
     private void drawBackdrop(GuiGraphics g, long now) {
         if (lightweight) {
-            g.fill(0, 0, width, height, 0xC2060B18);
+            float fade = LightMotion.disabled() ? 1 : LightMotion.enter(now - openedAt, 170) * (1 - closeProgress);
+            g.fillGradient(0, 0, width, height, RailArt.a(0xFF192A42, 0.65f * fade),
+                    RailArt.a(0xFF050B17, 0.84f * fade));
             return;
         }
         float fade = TransitionFx.clamp01((now - openedAt) / 260.0f);
@@ -728,7 +748,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         if (player == null || player.level() == null || EliminatedRestPromptState.isResting()) {
             return;
         }
-        float capsuleAlpha = waitingStatusAlpha(now, openedAt, reentryAt, motionScale);
+        float capsuleAlpha = lightweight ? ticketAlpha : waitingStatusAlpha(now, openedAt, reentryAt, motionScale);
         if (spatial && spatialBlend < 0.999f) {
             capsuleAlpha *= SpatialInventoryMath.smooth((spatialBlend - 0.55f) / 0.45f);
         } else if (!spatial && photoRevealAt >= 0L && motionScale > 0.01f) {
@@ -946,6 +966,7 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
             s.yaw += dt * 3.0f * s.hover * motionScale;
             float resting = Mth.lerp(spatialBlend, PEEK, 52.0f);
             float out = resting * easeOutBack(intro) + (PEEK_HOVER - resting) * s.hover * motionScale;
+            if (lightweight && !LightMotion.disabled()) out += s.hover * 3.0f;
             if (s.clickedAt >= 0L) {
                 float c = (now - s.clickedAt) / 260.0f;
                 if (c >= 0.0f && c < 1.0f) {
@@ -1297,11 +1318,18 @@ public final class TicketInventoryLayer implements GuiEventListener, NarratableE
         }
         if (!paperMesh.ready()) {
             GuiGeo paper = GuiGeo.record();
+            if (lightweight) {
+                // Bake the contact shadow, brass bevel and fore-edge into the existing ticket mesh.
+                paper.rectV(3, TICKET_H, TICKET_W - 1, TICKET_H + 6, 0x8802050C, 0x0002050C);
+                paper.rectH(TICKET_W, 4, TICKET_W + 5, TICKET_H, 0x7702050C, 0x0002050C);
+                drawTicketEdge(paper, 0.82f, 1);
+            }
             TicketArt.paper(paper, shape, PALETTE, TicketArt.Part.WHOLE, 1);
             if (!lightweight) {
                 TicketArt.details(paper, shape, PALETTE, TicketArt.Part.WHOLE, 0.30f, 7, true);
                 TicketRelief.surface(paper, shape, TicketArt.Part.WHOLE, false);
             } else {
+                TicketRelief.brassCorners(paper, shape, TicketArt.Part.WHOLE, 0, 0.82f);
                 float in = shape.inset();
                 float px = shape.stubX();
                 float r = shape.notch();

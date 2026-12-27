@@ -43,7 +43,7 @@ HabiTrain Core 是面向 Minecraft 1.21.1 / Fabric 的《星穹列车》（StarR
 <details>
 <summary>查看更多：简洁模式、邮票册与配置中心</summary>
 
-**简洁模式**：点击对应邮票或按 `F6` 切换，使用静态头像与简化票面；选择保存在本机。
+点击邮票或按 `F6` 切换[简洁模式](docs/light-motion.md)。静态头像、纸边阴影与短暂淡入滑动兼顾低配设备，选择保存在本机。
 
 ![简洁模式背包](docs/images/readme/inventory-lightweight-20261022.png)
 

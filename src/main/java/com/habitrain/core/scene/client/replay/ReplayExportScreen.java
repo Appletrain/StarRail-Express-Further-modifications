@@ -1,5 +1,6 @@
 package com.habitrain.core.scene.client.replay;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.api.match.replay.LastMatchReplay;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.GuiGeo;
@@ -222,7 +223,7 @@ final class ReplayExportScreen extends Screen {
         lastEaseMs = nowMs;
         if (!drawerSpringInit) {
             drawerSpringInit = true;
-            drawerSpring.snap(lowMotion ? 1.0f : 0.0f);
+            drawerSpring.snap(LightMotion.disabled() ? 1.0f : 0.0f);
         }
         return ReplayDraw.stepDrawerSpring(drawerSpring, 1.0f, dtSec, lowMotion);
     }

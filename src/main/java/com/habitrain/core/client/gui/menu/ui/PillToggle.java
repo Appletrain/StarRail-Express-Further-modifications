@@ -1,5 +1,6 @@
 package com.habitrain.core.client.gui.menu.ui;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.GuiGeo;
 import com.habitrain.core.client.gui.NocturnalMotion;
@@ -14,7 +15,7 @@ import java.util.Map;
 
 /**
  * Nocturnal Sleeper console toggle: recessed velvet/wax track + damped {@link NocturnalMotion.Spring1D}
- * Antique Brushed Brass thumb paddle ({@code 0ms} instant snap under {@code F6} low-motion).
+ * Antique Brushed Brass thumb paddle (short interpolation under F6).
  */
 public final class PillToggle {
     public static final float SPRING_OMEGA = 28.0f;
@@ -43,7 +44,7 @@ public final class PillToggle {
 
     /**
      * Pure deterministic spring step exposed for JUnit verification of {@code <= 2ms} sub-stepped
-     * thumb convergence and {@code F6} {@code 0ms} instant snap.
+     * thumb convergence and instant snap.
      */
     public static float stepThumbSpring(NocturnalMotion.Spring1D spring, boolean on, float dtSec, boolean lowMotion) {
         return Mth.clamp(spring.step(on ? 1.0f : 0.0f, dtSec, SPRING_OMEGA, SPRING_ZETA, lowMotion), 0.0f, 1.0f);
@@ -62,7 +63,8 @@ public final class PillToggle {
             float dt = Mth.clamp((now - state.lastMs) / 1000.0f, 0.0f, 0.1f);
             state.lastMs = now;
             state.lastTarget = on;
-            stepThumbSpring(state.spring, on, dt, lowMotion);
+            if (LightMotion.enabled()) LightMotion.approach(state.spring, on ? 1 : 0, dt);
+            else stepThumbSpring(state.spring, on, dt, lowMotion);
         }
 
         float t = Mth.clamp(state.spring.pos(), 0.0f, 1.0f);

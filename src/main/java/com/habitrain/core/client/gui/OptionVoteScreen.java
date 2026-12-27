@@ -268,10 +268,14 @@ public class OptionVoteScreen extends Screen {
         // 本界面没有原版控件；不调用 super.render，避免 Screen.render 再画一层模糊背景。
     }
 
-    /** 面板上缘的 y：落下时带一次轻微回弹；收回时向上滑出；F6 下瞬时就位。 */
+    /** 面板上缘的 y：落下时带一次轻微回弹；收回时向上滑出；F6 仅平滑滑入滑出。 */
     private float panelTop(OptionVoteLayout.Panel layout, long now, boolean lowMotion) {
         float hidden = -(layout.height() + 14.0f);
-        if (lowMotion) {
+        if (lowMotion && !LightMotion.disabled()) {
+            return LightMotion.hangingPanelY(hidden, handoff ? 200L : now - openedAtMillis,
+                    closingAtMillis > 0L ? now - closingAtMillis : -1);
+        }
+        if (lowMotion || LightMotion.disabled()) {
             return closingAtMillis > 0L ? hidden : 0.0f;
         }
         if (closingAtMillis > 0L) {
@@ -430,8 +434,8 @@ public class OptionVoteScreen extends Screen {
                 boolean selected = entry != null && OptionVoteState.isSelected(id);
                 float emphasisTarget = focused ? 1.0f : (hovered ? 0.55f : 0.0f);
                 float selectedTarget = selected ? 1.0f : 0.0f;
-                float emphasis = lowMotion ? emphasisTarget : approach(cardEmphasis, id, emphasisTarget, dt, 12.0f);
-                float selectedT = lowMotion ? selectedTarget : approach(cardSelected, id, selectedTarget, dt, 11.0f);
+                float emphasis = LightMotion.disabled() ? emphasisTarget : approach(cardEmphasis, id, emphasisTarget, dt, 12.0f);
+                float selectedT = LightMotion.disabled() ? selectedTarget : approach(cardSelected, id, selectedTarget, dt, 11.0f);
                 float shareTarget = entry == null || frameTotalVotes <= 0 ? 0.0f : entry.votes() / (float) frameTotalVotes;
                 TallySpringState tallyState = tallySprings.computeIfAbsent(id, k -> new TallySpringState());
                 float share = tallyState.stepShare(shareTarget, dt, lowMotion);

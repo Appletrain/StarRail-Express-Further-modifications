@@ -915,7 +915,7 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         if (closingAtMs < 0L) {
             return false;
         }
-        if (!isAnimated()) {
+        if (!isAnimated() && !LightMotion.enabled()) {
             return true;
         }
         return (nowMs - closingAtMs) >= CLOSE_MS;
@@ -1593,10 +1593,12 @@ public final class ApplePassengerManifestView implements AutoCloseable {
         long elapsedOpen = Math.max(0L, now - openedAtMs);
         float timeSec = elapsedOpen / 1000.0f;
 
-        float openProgress = anim ? DecoArt.easeOutCubic(DecoArt.window(elapsedOpen, 0L, OPEN_MS)) : 1.0f;
+        boolean light = lightweight && !LightMotion.disabled();
+        float openProgress = light ? LightMotion.enter(elapsedOpen, 185) : anim ? DecoArt.easeOutCubic(DecoArt.window(elapsedOpen, 0L, OPEN_MS)) : 1.0f;
         float closeProgress = 0.0f;
         if (closingAtMs >= 0L) {
-            closeProgress = anim ? DecoArt.easeInCubic(DecoArt.window(now - closingAtMs, 0L, CLOSE_MS)) : 1.0f;
+            closeProgress = light ? LightMotion.enter(now - closingAtMs, CLOSE_MS)
+                    : anim ? DecoArt.easeInCubic(DecoArt.window(now - closingAtMs, 0L, CLOSE_MS)) : 1.0f;
         }
         float overlay = Mth.clamp(openProgress * (1.0f - closeProgress), 0.0f, 1.0f);
         lastOverlayAlpha = overlay;

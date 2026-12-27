@@ -1,5 +1,6 @@
 package com.habitrain.core.client.idiot;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.GuiGeo;
 import com.habitrain.core.client.gui.NocturnalMotion;
@@ -122,10 +123,9 @@ public final class IdiotVisualScreen extends Screen {
     @Override
     protected void init() {
         super.init();
-        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
         if (!transitionInitialized) {
             transitionInitialized = true;
-            transition.reset(lowMotion);
+            transition.reset(LightMotion.disabled());
         }
         optionButtons.clear();
         layout = ConsoleLayout.compute(width, height);
@@ -196,8 +196,7 @@ public final class IdiotVisualScreen extends Screen {
 
     @Override
     public void onClose() {
-        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
-        if (lowMotion || minecraft == null) {
+        if (LightMotion.disabled() || minecraft == null) {
             completeCloseNow();
             return;
         }
@@ -210,7 +209,7 @@ public final class IdiotVisualScreen extends Screen {
     @Override
     public void tick() {
         if (transition.isExiting()) {
-            if (ClientVisualPreferences.isLowMotionEnabled()
+            if (LightMotion.disabled()
                     || (exitStartedAtMs > 0L && Util.getMillis() - exitStartedAtMs >= (long) CLOSE_CONVERGENCE_MS)) {
                 completeCloseNow();
             }
@@ -245,7 +244,7 @@ public final class IdiotVisualScreen extends Screen {
         float dt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.0f, 0.1f);
         lastFrameMs = now;
 
-        transition.update(dt, lowMotion);
+        transition.update(dt, LightMotion.disabled(), lowMotion);
         if (transition.isExitComplete()) {
             completeCloseNow();
             return;

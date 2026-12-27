@@ -149,6 +149,9 @@ public final class GameEndTransitionScreen extends Screen {
     private final PaperCanvas ticketCanvas = new PaperCanvas(false);
     private final PaperCanvas ghostCanvas = new PaperCanvas();
     private final PaperSheet sheet = new PaperSheet();
+    private final GuiGeo.CachedMesh lightPaper = new GuiGeo.CachedMesh();
+    private TicketArt.Shape lightPaperShape;
+    private boolean lightPaperNoMvp;
     private final TicketFire fire = new TicketFire(this.fireSeed);
     private final TicketScraps scraps = new TicketScraps(this.fireSeed, this.serial);
     /** 车票在画布上的左上角（静止贴屏时即屏幕位置）。 */
@@ -166,6 +169,31 @@ public final class GameEndTransitionScreen extends Screen {
     private int lastGhostRoleType = Integer.MIN_VALUE;
     private long lastFrameMillis;
     private boolean reducedMotion;
+    private boolean lightTransition;
+    // Anchor the existing stamp, text, portrait and sound cues to the actual landing.
+    // Only the MVP reveal clock runs faster. Network readiness and fade use real time.
+    record Timing(long stampAt, int mvpRate, long exitMillis) {
+        long ticketTime(long elapsed) {
+            return elapsed + (STAMP_AT - stampAt);
+        }
+
+        long mvpStart(long openedAt, long availableAt) {
+            return Math.max(openedAt + stampAt + (MVP_DATA_AT - STAMP_AT), availableAt);
+        }
+
+        long earliestExit(long openedAt, boolean hasMvp, long availableAt) {
+            return hasMvp
+                    ? mvpStart(openedAt, availableAt) + (REVEALED_AT + FIGURE_HOLD_MILLIS) / mvpRate
+                    : openedAt + stampAt + NO_MVP_HOLD_MILLIS;
+        }
+    }
+
+    static final Timing FULL_TIMING = new Timing(STAMP_AT, 1, EXIT_MILLIS);
+    static final Timing LIGHT_TIMING = new Timing(400L, 2, 650L);
+
+    private Timing timing() {
+        return lightTransition ? LIGHT_TIMING : FULL_TIMING;
+    }
 
     /** 已经响过的音效节点。 */
     private final Set<String> cues = new HashSet<>();
@@ -224,6 +252,7 @@ public final class GameEndTransitionScreen extends Screen {
     protected void init() {
         super.init();
         this.reducedMotion = this.currentReducedMotion();
+        this.lightTransition = LightMotion.enabled();
         if (this.reducedMotion) {
             this.fire.clear();
         }
@@ -334,7 +363,7 @@ public final class GameEndTransitionScreen extends Screen {
     private void applyAuditSeekTimestamps(long now) {
         this.startedAtMillis = now - this.auditElapsedMs;
         if (this.auditMvpElapsedMs >= 0L) {
-            // Ensure mvpStageStartMillis() == max(startedAt + MVP_DATA_AT, mvpAvailableAt) == now - auditMvpElapsedMs
+            // Late MVP data starts its own reveal, including when seeking for an audit.
             this.mvpAvailableAtMillis = now - this.auditMvpElapsedMs;
         } else {
             this.mvpAvailableAtMillis = 0L;
@@ -362,11 +391,10 @@ public final class GameEndTransitionScreen extends Screen {
         }
         long now = Util.getMillis();
         if (!this.exitStarted) {
-            long minExitAt = this.mvpPlayers.isEmpty()
-                    ? this.startedAtMillis + STAMP_AT + NO_MVP_HOLD_MILLIS
-                    : this.mvpStageStartMillis() + REVEALED_AT + FIGURE_HOLD_MILLIS;
+            long minExitAt = this.earliestExit(timing());
             boolean normalRelease = this.environmentReady && this.gameFinished;
-            boolean environmentFallback = this.gameFinished && now >= minExitAt + 3000L;
+            // A shorter animation must not shorten the timeout for a delayed server packet.
+            boolean environmentFallback = this.gameFinished && now >= earliestExit(FULL_TIMING) + 3000L;
             boolean hardRelease = !this.environmentReady && now >= this.startedAtMillis + 30000L;
             if (now >= minExitAt && (normalRelease || environmentFallback) || hardRelease) {
                 this.startExit(now);
@@ -382,7 +410,7 @@ public final class GameEndTransitionScreen extends Screen {
         }
         this.exitStarted = true;
         this.exitStartAtMillis = now;
-        this.audio.beginExit(now, BURN_AT);
+        this.audio.beginExit(now, lightTransition ? 580L : BURN_AT);
     }
 
     // ==================== 绘制 ====================
@@ -393,6 +421,7 @@ public final class GameEndTransitionScreen extends Screen {
             return;
         }
         this.reducedMotion = this.currentReducedMotion();
+        this.lightTransition = LightMotion.enabled();
         if (this.reducedMotion) {
             this.fire.clear();
         }
@@ -400,8 +429,13 @@ public final class GameEndTransitionScreen extends Screen {
         if (this.auditLocked) {
             this.applyAuditSeekTimestamps(now);
         }
-        long elapsed = now - this.startedAtMillis;
-        long mvpElapsed = this.mvpPlayers.isEmpty() ? NO_MVP : now - this.mvpStageStartMillis();
+        // An early ESC fades the currently visible contents, without revealing more rows.
+        long presentationNow = lightTransition && exitStarted ? exitStartAtMillis : now;
+        long elapsed = presentationNow - this.startedAtMillis;
+        Timing timing = timing();
+        long ticketElapsed = timing.ticketTime(elapsed);
+        long mvpElapsed = this.mvpPlayers.isEmpty() ? NO_MVP
+                : (presentationNow - timing.mvpStart(startedAtMillis, mvpAvailableAtMillis)) * timing.mvpRate();
         float dt = this.lastFrameMillis == 0L ? 0.016f : Mth.clamp((now - this.lastFrameMillis) / 1000.0f, 0.0f, 0.05f);
         this.lastFrameMillis = now;
         long exitElapsed = this.exitStarted ? now - this.exitStartAtMillis : 0L;
@@ -431,9 +465,9 @@ public final class GameEndTransitionScreen extends Screen {
             g.pose().pushPose();
             try {
                 g.pose().translate(this.ticketX, this.ticketY, 0.0f);
-                this.renderTicket(g, shape, elapsed, mvpElapsed);
+                this.renderTicket(g, shape, ticketElapsed, mvpElapsed);
                 this.sealPaper(g, shape);
-                this.cutStubPunchHole(g, shape, unit, elapsed, mvpElapsed);
+                this.cutStubPunchHole(g, shape, unit, ticketElapsed, mvpElapsed);
             } finally {
                 g.pose().popPose();
             }
@@ -444,7 +478,11 @@ public final class GameEndTransitionScreen extends Screen {
 
         // 2) 背景：随车票飘近逐渐压暗；推迟燃烧暗幕退场（burn ∈ [0, 0.62] 维持 0.94 -> 0.52 含暗角），防止正午亮天顶穿火焰
         float flight = this.reducedMotion ? 1.0f : TransitionFx.clamp01(elapsed / (float) FLIGHT_MILLIS);
-        float cover = computeBackdropCover(flight, this.exitStarted, burn);
+        long fadeElapsed = lightTransition ? exitElapsed : exitElapsed - BURN_AT;
+        float paperAlpha = lightTransition ? LightMotion.settlementAlpha(elapsed, fadeElapsed) : 1.0f;
+        float cover = lightTransition
+                ? LightMotion.enter(elapsed, 240) * (1 - LightMotion.enter(fadeElapsed, 650))
+                : computeBackdropCover(flight, this.exitStarted, burn);
         g.pose().pushPose();
         try {
         g.pose().translate(0.0f, 0.0f, LAYER_Z);
@@ -473,12 +511,16 @@ public final class GameEndTransitionScreen extends Screen {
 
         // 3) 纸面：飘落时摇摆、弯折、起波纹；做旧时平滑微拱；燃烧处卷起。残票按远近夹在纪念车票前后
         float aspect = tw / th;
+        // Only translate the flat quad. The canvas UVs and punch-hole coordinates stay fixed.
+        int lightY = lightTransition
+                ? Math.round(12 * (1 - LightMotion.enter(elapsed - 60, 340)) - 4 * age
+                        - 8 * LightMotion.enter(fadeElapsed, 580)) : 0;
         PaperSheet.Pose pose = this.reducedMotion
-                ? PaperSheet.Pose.rest(this.ticketX + tw / 2.0f, this.ticketY + th / 2.0f)
+                ? PaperSheet.Pose.rest(this.ticketX + tw / 2.0f, this.ticketY + th / 2.0f + lightY)
                 : this.sheetPose(elapsed, age, this.ticketX + tw / 2.0f, this.ticketY + th / 2.0f);
         PaperSheet.Lift curl = (!this.reducedMotion && burn > 0.0f) ? (u, v) -> this.curl(u, v, aspect, burn) : null;
         this.sheet.layout(this.width, this.height, this.ticketX, this.ticketY, tw, th, pose, curl, this.serial);
-        ShaderInstance shader = TicketShaders.paper();
+        ShaderInstance shader = lightTransition ? null : TicketShaders.paper();
         float seconds = this.reducedMotion ? 0.0f : (now % 600_000L) / 1000.0f;
         if (shader != null) {
             shader.safeGetUniform("TicketRect").set(PaperCanvas.u(this.ticketX), PaperCanvas.v(this.ticketY),
@@ -492,10 +534,10 @@ public final class GameEndTransitionScreen extends Screen {
                     this.width, this.height, this.ticketX, this.ticketY, tw, th);
         }
         float lift = (float) Math.pow(1.0f - flight, 0.8f);
-        float shadowOffset = 4.0f + 30.0f * lift;
+        float shadowOffset = lightTransition ? 4.0f + 5.0f * (1 - paperAlpha) : 4.0f + 30.0f * lift;
         // 投影只在背景压暗后才明显，退场做旧与燃烧时迅速收敛，免得在明亮天空上拖出灰影
         float shadowAlpha = (0.55f * lift + 0.3f * (1.0f - lift)) * (0.15f + 0.85f * cover) * (1.0f - age);
-        this.sheet.shadow(g, shadowOffset * 0.7f, shadowOffset, 0.01f + 0.05f * lift, shadowAlpha);
+        this.sheet.shadow(g, shadowOffset * 0.7f, shadowOffset, 0.01f + 0.05f * lift, shadowAlpha * paperAlpha);
         if (shader != null) {
             // 落地末段提前平滑点亮车厢吊灯，避免 18->19 落定瞬间明暗突变变平
             float lampIn = (this.reducedMotion ? 0.5f : TransitionFx.easeInOutCubic((elapsed - (FLIGHT_MILLIS - 520L)) / 980.0f))
@@ -513,7 +555,7 @@ public final class GameEndTransitionScreen extends Screen {
             shader.safeGetUniform("Exposure").set(exposure);
         }
         // 着色器不可用时退化为整体淡出
-        float sheetAlpha = shader != null ? 1.0f : 1.0f - TransitionFx.easeInCubic(burn);
+        float sheetAlpha = lightTransition ? paperAlpha : (shader != null ? 1.0f : 1.0f - TransitionFx.easeInCubic(burn));
         this.sheet.draw(g, this.ticketCanvas.textureId(), shader, sheetAlpha);
         if (!this.reducedMotion) {
             this.scraps.draw(g, this.ticketCanvas.textureId(), shader, false, pose.depth(), cover,
@@ -542,6 +584,9 @@ public final class GameEndTransitionScreen extends Screen {
         }
 
         // 6) Diegetic 外置跳过提示：置于车票外部屏幕右下角暗幕中，保持实物车票纯粹感
+        if (lightTransition) {
+            renderReadingRail(g, presentationNow, marginY, paperAlpha);
+        }
         this.renderExternalSkipHint(g, elapsed, exitElapsed, marginX, marginY, unit);
         } finally {
             g.pose().popPose();
@@ -569,12 +614,31 @@ public final class GameEndTransitionScreen extends Screen {
         return base * retention;
     }
 
+    // Keep the scores steady while a single brass marker crosses the lower margin.
+    // After the reading interval it shuttles until the server releases the screen.
+    private void renderReadingRail(GuiGraphics g, long now, float marginY, float alpha) {
+        long remaining = earliestExit(LIGHT_TIMING) - now;
+        long hold = FIGURE_HOLD_MILLIS / LIGHT_TIMING.mvpRate();
+        if (remaining >= hold || alpha < 0.01f) return;
+        float opacity = alpha * LightMotion.enter(hold - remaining, 180);
+        float progress = Math.abs(Math.floorMod(remaining + hold, 2 * hold) - hold) / (float) hold;
+        float half = Math.min(92.0f, this.width * 0.17f);
+        float x = this.width * 0.5f;
+        float y = Math.round(this.height - marginY * 0.48f);
+        float marker = Mth.lerp(1 - progress, x - half, x + half);
+        GuiGeo rail = GuiGeo.begin(g);
+        rail.rect(x - half, y, x + half, y + 1, RailArt.a(GOLD, 0.32f * opacity));
+        rail.rect(x - half, y, marker, y + 1, RailArt.a(GOLD, 0.80f * opacity));
+        rail.diamond(marker, y + 0.5f, 2.6f, 2.6f, RailArt.a(GOLD_BRIGHT, opacity));
+        rail.end();
+    }
+
     private void renderExternalSkipHint(GuiGraphics g, long elapsed, long exitElapsed,
                                         float marginX, float marginY, float unit) {
-        float appearFrom = this.reducedMotion ? 120.0f : (float) FLIGHT_MILLIS;
+        float appearFrom = lightTransition ? 340.0f : (this.reducedMotion ? 120.0f : (float) FLIGHT_MILLIS);
         float hintIn = TransitionFx.clamp01((elapsed - appearFrom) / 420.0f);
         if (this.exitStarted) {
-            hintIn *= 1.0f - TransitionFx.clamp01((exitElapsed - (EXIT_MILLIS - 480L)) / 360.0f);
+            hintIn *= 1.0f - TransitionFx.clamp01((exitElapsed - (exitDuration() - 480L)) / 360.0f);
         }
         if (hintIn <= 0.02f) {
             return;
@@ -735,23 +799,23 @@ public final class GameEndTransitionScreen extends Screen {
             if (this.cue("flutter0", elapsed >= FLIGHT_MILLIS * 0.04f)) {
                 this.audio.effect(GameEndAudio.Effect.PAPER, 0.88f, 0.108f);
             }
-            if (this.cue("flutter1", elapsed >= FLIGHT_MILLIS * 0.30f)) {
+            if (!lightTransition && this.cue("flutter1", elapsed >= FLIGHT_MILLIS * 0.30f)) {
                 this.audio.effect(GameEndAudio.Effect.PAPER, 0.95f, 0.093f);
             }
-            if (this.cue("flutter2", elapsed >= FLIGHT_MILLIS * 0.62f)) {
+            if (!lightTransition && this.cue("flutter2", elapsed >= FLIGHT_MILLIS * 0.62f)) {
                 this.audio.effect(GameEndAudio.Effect.PAPER, 1.0f, 0.102f);
             }
-            if (this.cue("scrap", elapsed >= 650L)) {
+            if (!lightTransition && this.cue("scrap", elapsed >= 650L)) {
                 this.audio.effect(GameEndAudio.Effect.PAPER, 0.72f, 0.072f);
             }
-            if (this.cue("land", elapsed >= FLIGHT_MILLIS - 40L)) {
+            if (this.cue("land", elapsed >= (lightTransition ? 280L : FLIGHT_MILLIS - 40L))) {
                 this.audio.effect(GameEndAudio.Effect.LAND, 1.0f, 0.17f);
             }
-            if (this.cue("stamp", elapsed >= STAMP_AT)) {
+            if (this.cue("stamp", elapsed >= timing().stampAt())) {
                 this.audio.reveal(!this.mvpPlayers.isEmpty());
                 this.audio.effect(GameEndAudio.Effect.STAMP, 1.0f, 0.17f);
             }
-            if (usesBloodDrips(this.winStatusName, this.customWinnerId, this.customWinnerColor)) {
+            if (!lightTransition && usesBloodDrips(this.winStatusName, this.customWinnerId, this.customWinnerColor)) {
                 if (this.cue("drip0", elapsed >= DRIP_AT + 700L)) {
                     this.audio.effect(SoundEvents.POINTED_DRIPSTONE_DRIP_WATER, 0.55f, 0.13f);
                 }
@@ -775,7 +839,7 @@ public final class GameEndTransitionScreen extends Screen {
         if (this.cue("crumple", exitElapsed < BURN_AT)) {
             this.audio.effect(GameEndAudio.Effect.PAPER, 0.67f, 0.124f);
         }
-        if (this.cue("ignite", exitElapsed >= BURN_AT && exitElapsed < BURN_AT + BURN_MILLIS)) {
+        if (!lightTransition && this.cue("ignite", exitElapsed >= BURN_AT && exitElapsed < BURN_AT + BURN_MILLIS)) {
             this.audio.ignite();
         }
     }
@@ -888,8 +952,23 @@ public final class GameEndTransitionScreen extends Screen {
     private void renderTicket(GuiGraphics g, TicketArt.Shape s, long elapsed, long mvpElapsed) {
         TicketArt.Palette p = TicketArt.MIDNIGHT;
         boolean noMvp = this.mvpPlayers.isEmpty();
-        TicketArt.paper(g, s, p, TicketArt.Part.WHOLE, 1.0f);
-        TicketArt.details(g, s, p, TicketArt.Part.WHOLE, 1.0f, 2024, !this.reducedMotion, noMvp);
+        if (lightTransition) {
+            // Reuse the static stock, engraving and bevel. Keep results, punch holes and ink live.
+            if (!lightPaper.ready() || !s.equals(lightPaperShape) || noMvp != lightPaperNoMvp) {
+                GuiGeo paper = GuiGeo.record();
+                TicketArt.paper(paper, s, p, TicketArt.Part.WHOLE, 1);
+                TicketArt.details(paper, s, p, TicketArt.Part.WHOLE, 1, 2024, false, noMvp);
+                TicketRelief.surface(paper, s, TicketArt.Part.WHOLE, false);
+                TicketRelief.brassCorners(paper, s, TicketArt.Part.WHOLE, 0, 0.88f);
+                lightPaper.upload(paper);
+                lightPaperShape = s;
+                lightPaperNoMvp = noMvp;
+            }
+            lightPaper.draw(g, 1, false);
+        } else {
+            TicketArt.paper(g, s, p, TicketArt.Part.WHOLE, 1.0f);
+            TicketArt.details(g, s, p, TicketArt.Part.WHOLE, 1.0f, 2024, !this.reducedMotion, noMvp);
+        }
         float unit = Mth.clamp(s.h() / 228.0f, 1.0f, 2.2f);
         float b = s.band();
         float in = s.inset();
@@ -1425,7 +1504,8 @@ public final class GameEndTransitionScreen extends Screen {
                           long start, long perChar, long maxMillis, boolean tabularDigits) {
         String plain = text.getString();
         int total = plain.codePointCount(0, plain.length());
-        long duration = Math.min(maxMillis, perChar * total);
+        // F6 reveals whole lines. Long names should not add a silent typewriter delay.
+        long duration = lightTransition ? 340L : Math.min(maxMillis, perChar * total);
         long end = start + duration;
         if (now < start || total == 0) {
             return end;
@@ -1434,6 +1514,10 @@ public final class GameEndTransitionScreen extends Screen {
                 ? total
                 : (int) Math.min(total, total * (now - start) / Math.max(1L, duration) + 1);
         this.typedChars += shown;
+        if (lightTransition) {
+            color = TicketArt.fade(color, LightMotion.enter(now - start, duration));
+            if (!NocturnalMotion.isSafeTextAlpha(color)) return end;
+        }
         String shownStr = plain.substring(0, plain.offsetByCodePoints(0, shown));
         float renderedW;
         if (tabularDigits) {
@@ -2062,9 +2146,8 @@ public final class GameEndTransitionScreen extends Screen {
         return ItemStack.EMPTY;
     }
 
-    private long mvpStageStartMillis() {
-        long planned = this.startedAtMillis + MVP_DATA_AT;
-        return this.mvpAvailableAtMillis > 0L ? Math.max(planned, this.mvpAvailableAtMillis) : planned;
+    private long earliestExit(Timing timing) {
+        return timing.earliestExit(startedAtMillis, !mvpPlayers.isEmpty(), mvpAvailableAtMillis);
     }
 
     // ==================== 生命周期 / 输入 ====================
@@ -2088,6 +2171,7 @@ public final class GameEndTransitionScreen extends Screen {
         this.previewPlayers.clear();
         this.previewLevel = null;
         this.ticketCanvas.close();
+        this.lightPaper.close();
         this.ghostCanvas.close();
     }
 
@@ -2127,11 +2211,15 @@ public final class GameEndTransitionScreen extends Screen {
         return false;
     }
 
+    private long exitDuration() {
+        return timing().exitMillis();
+    }
+
     private float exitProgress() {
         if (!this.exitStarted) {
             return 0.0f;
         }
-        return Mth.clamp((Util.getMillis() - this.exitStartAtMillis) / (float) EXIT_MILLIS, 0.0f, 1.0f);
+        return Mth.clamp((Util.getMillis() - this.exitStartAtMillis) / (float) exitDuration(), 0.0f, 1.0f);
     }
 
 }

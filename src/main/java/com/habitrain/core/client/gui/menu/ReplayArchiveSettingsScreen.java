@@ -1,5 +1,6 @@
 package com.habitrain.core.client.gui.menu;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.GuiGeo;
 import com.habitrain.core.client.gui.NocturnalMotion;
@@ -749,10 +750,11 @@ final class ReplayArchiveSettingsScreen extends Screen {
         float targetTabX = activeTabBtn != null ? activeTabBtn.getX() : (left + 12);
         if (!springsInitialized) {
             springsInitialized = true;
-            drawerSpring.snap(lowMotion ? 1.0f : 0.0f);
+            drawerSpring.snap(LightMotion.disabled() ? 1.0f : 0.0f);
             tabIndicatorX.snap(targetTabX);
         }
-        float env = Mth.clamp(drawerSpring.step(1.0f, dtSec, 28.0f, 0.88f, lowMotion), 0.0f, 1.0f);
+        float env = LightMotion.enabled() ? LightMotion.approach(drawerSpring, 1, dtSec)
+                : Mth.clamp(drawerSpring.step(1.0f, dtSec, 28.0f, 0.88f, LightMotion.disabled()), 0.0f, 1.0f);
         float indX = tabIndicatorX.step(targetTabX, dtSec, 32.0f, 0.88f, lowMotion);
 
         NocturnalMotion.drawDitheredVignette(g, width, height, 0.94f * env);

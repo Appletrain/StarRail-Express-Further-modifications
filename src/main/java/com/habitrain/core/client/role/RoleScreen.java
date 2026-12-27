@@ -1,5 +1,6 @@
 package com.habitrain.core.client.role;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.api.role.v3.client.RoleScreenKind;
 import com.habitrain.core.api.role.v3.client.RoleScreenOption;
 import com.habitrain.core.api.role.v3.client.RoleScreenResult;
@@ -167,7 +168,7 @@ public final class RoleScreen extends Screen {
         }
         if (!transitionInitialized) {
             transitionInitialized = true;
-            transition.reset(isLowMotionNow());
+            transition.reset(LightMotion.disabled());
         }
         clearWidgets();
         searchWidget = null;
@@ -449,7 +450,7 @@ public final class RoleScreen extends Screen {
         if (pendingResult == null && resultDelivered) {
             return;
         }
-        boolean lowMotion = isLowMotionNow();
+        boolean lowMotion = LightMotion.disabled();
         if (transition.isExiting()) {
             if (lowMotion || minecraft == null) {
                 completeCloseNow();
@@ -511,7 +512,7 @@ public final class RoleScreen extends Screen {
     @Override
     public void tick() {
         if (transition.isExiting() && !transition.isFrozenForSelfTest()) {
-            if (isLowMotionNow()
+            if (LightMotion.disabled()
                     || (exitStartedAtMs > 0L && Util.getMillis() - exitStartedAtMs >= (long) CLOSE_CONVERGENCE_MS)) {
                 completeCloseNow();
                 return;
@@ -536,7 +537,7 @@ public final class RoleScreen extends Screen {
         float dt = lastHoverFrameMs < 0L ? 0.016f : Mth.clamp((now - lastHoverFrameMs) / 1000.0f, 0.0f, 0.1f);
         lastHoverFrameMs = now;
 
-        transition.update(dt, lowMotion);
+        transition.update(dt, LightMotion.disabled(), lowMotion);
         if (transition.isExitComplete()) {
             completeCloseNow();
             return;
@@ -1209,7 +1210,7 @@ public final class RoleScreen extends Screen {
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (SleeperModalChrome.handleGlobalHotkeys(keyCode)) {
-            if (isLowMotionNow() && transition.isExiting()) {
+            if (LightMotion.disabled() && transition.isExiting()) {
                 completeCloseNow();
             }
             return true;

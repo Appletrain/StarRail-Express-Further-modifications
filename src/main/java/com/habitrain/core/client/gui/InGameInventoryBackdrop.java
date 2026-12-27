@@ -31,8 +31,8 @@ public final class InGameInventoryBackdrop {
     /**
      * Computes the 8-bit alpha {@code [0..51]} for the in-game inventory backdrop.
      *
-     * <p>Reaches exact {@code 51} ({@code 0x33}, {@code 20.0%}) immediately in lightweight /
-     * reduced-motion mode or once {@code elapsedMs >= FADE_IN_MS}.</p>
+     * <p>Reaches exact {@code 51} ({@code 0x33}, {@code 20.0%}) immediately with effects
+     * disabled or once {@code elapsedMs >= FADE_IN_MS} in both animated modes.</p>
      */
     public static int computeDimAlpha(long elapsedMs, boolean animated) {
         if (!animated || elapsedMs >= FADE_IN_MS) {

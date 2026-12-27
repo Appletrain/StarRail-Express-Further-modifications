@@ -2,6 +2,7 @@ package com.habitrain.core.scene.client;
 
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.GuiGeo;
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.client.gui.NocturnalMotion;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -67,12 +68,13 @@ public final class SceneViewDistanceWarningHud {
 
         boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
         float fade;
-        if (lowMotion) {
+        if (LightMotion.disabled()) {
             fade = 1.0f;
         } else {
             int elapsed = SHOW_TICKS - remainingTicks;
-            float fadeIn = Math.min(1.0f, elapsed / (float) FADE_TICKS);
-            float fadeOut = Math.min(1.0f, remainingTicks / (float) FADE_TICKS);
+            float duration = lowMotion ? 4.0f : FADE_TICKS;
+            float fadeIn = Math.min(1.0f, elapsed / duration);
+            float fadeOut = Math.min(1.0f, remainingTicks / duration);
             fade = Math.clamp(Math.min(fadeIn, fadeOut), 0.0f, 1.0f);
         }
         int alpha = Math.round(255.0f * fade);

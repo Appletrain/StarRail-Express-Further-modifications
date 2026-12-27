@@ -121,6 +121,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
     private final List<FlyTicket> pile = new ArrayList<>();
     private final List<GuiGeo.CachedMesh> pileMeshes = new ArrayList<>();
     private boolean reducedMotion;
+    private final GuiGeo.CachedMesh lightPaper = new GuiGeo.CachedMesh();
     /** 音效只播一次；首帧把开屏前就已发生的节点标记为已播，避免保险开屏时补放一串。 */
     private boolean[] pileSounded = new boolean[0];
     private boolean soundsPrimed;
@@ -185,6 +186,7 @@ public final class VoteLaunchTransitionScreen extends Screen {
     private void releasePile() {
         pileMeshes.forEach(GuiGeo.CachedMesh::close);
         pileMeshes.clear();
+        lightPaper.close();
     }
 
     /** 服务端加载进度更新（MapVoteProgressPayload / Session）。 */
@@ -351,10 +353,18 @@ public final class VoteLaunchTransitionScreen extends Screen {
         releasePile();
         pile.clear();
         reducedMotion = ClientVisualPreferences.isLowMotionEnabled()
-                || ClientVisualPreferences.isLightweightInventory()
                 || minecraft.options.screenEffectScale().get() <= 0.01;
         int safeW = Math.max(1, width);
         int safeH = Math.max(1, height);
+        float heroW = Math.max(60.0f, Math.min(Math.min(safeW * 0.86f, 470.0f), safeH * 0.8f * 2.05f));
+        float heroH = Math.max(30.0f, heroW / 2.05f);
+        heroShape = TicketArt.Shape.of(heroW, heroH, 0.78f);
+        float diag = Math.max(1.0f, Mth.sqrt(safeW * safeW + safeH * safeH));
+        hero = new FlyTicket(safeW / 2.0f, safeH / 2.0f + 2.0f, 0.0f, heroW, heroH, TicketArt.IVORY,
+                -safeW * 0.25f, safeH + heroH, -24.0f, safeW * 0.18f, safeH * 0.62f,
+                1.1f, 0.6f, 7, "", HERO_DELAY, HERO_FLIGHT, 0.0f, -1.0f, 0.0f, 0L);
+        hero = hero.withStartDistance(diag);
+        if (reducedMotion) return; // No pile, mesh handles or lost-map labels for one visible ticket.
         Rng rng = new Rng(0x5EED_1234L + safeW * 31L + safeH * 17L);
         int cols = safeW > safeH * 2.1f ? 4 : 3;
         int rows = 4;
@@ -406,15 +416,6 @@ public final class VoteLaunchTransitionScreen extends Screen {
                     + Math.min(1.0f, dist / maxDist) * 105.0f + rng.range(0.0f, 28.0f));
             pile.set(i, t.withExitDelay(exitDelay));
         }
-
-        float heroW = Math.max(60.0f, Math.min(Math.min(safeW * 0.86f, 470.0f), safeH * 0.8f * 2.05f));
-        float heroH = Math.max(30.0f, heroW / 2.05f);
-        heroShape = TicketArt.Shape.of(heroW, heroH, 0.78f);
-        float diag = Math.max(1.0f, Mth.sqrt(safeW * safeW + safeH * safeH));
-        hero = new FlyTicket(safeW / 2.0f, safeH / 2.0f + 2.0f, 0.0f, heroW, heroH, TicketArt.IVORY,
-                -safeW * 0.25f, safeH + heroH, -24.0f, safeW * 0.18f, safeH * 0.62f,
-                1.1f, 0.6f, 7, "", HERO_DELAY, HERO_FLIGHT, 0.0f, -1.0f, 0.0f, 0L);
-        hero = hero.withStartDistance(diag);
     }
 
     private FlyTicket flyTicket(Rng rng, float tx, float ty, float rot, float w, float h, List<String> names, int index) {
@@ -475,12 +476,10 @@ public final class VoteLaunchTransitionScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        if (hero == null) {
-            layoutTickets();
-        }
+        boolean wasReduced = reducedMotion;
         reducedMotion = ClientVisualPreferences.isLowMotionEnabled()
-                || ClientVisualPreferences.isLightweightInventory()
                 || (minecraft != null && minecraft.options.screenEffectScale().get() <= 0.01);
+        if (hero == null || wasReduced != reducedMotion) layoutTickets();
         if (auditLocked) {
             seekForSelfTest(auditElapsedMs, auditConfirmed, auditConfirmedElapsedMs,
                     auditActive, auditExitElapsedMs, auditDispProg);
@@ -494,7 +493,11 @@ public final class VoteLaunchTransitionScreen extends Screen {
         playSounds(clock, now, exitClock);
 
         // 背景压暗：随车票铺开由透明变为不透明；320ms 撕裂瞬间迅速退散露出实机车厢与登车报幕横幅
-        float cover = TransitionFx.easeInOutCubic(clock / 1300.0f);
+        boolean light = reducedMotion && LightMotion.enabled();
+        long elapsed = now - startedAtMillis;
+        // Keep the previous screen behind the fade. A recovery cover must hide the world immediately.
+        float cover = light && !skipEnterAnimation ? LightMotion.enter(elapsed, 140)
+                : TransitionFx.easeInOutCubic(clock / 1300.0f);
         if (exitClock >= TEAR_AT_MILLIS) {
             cover *= 1.0f - TransitionFx.easeOutCubic((exitClock - TEAR_AT_MILLIS) / 520.0f);
         }
@@ -511,7 +514,9 @@ public final class VoteLaunchTransitionScreen extends Screen {
         try {
             g.pose().translate(0, 0, LAYER_Z);
             if (reducedMotion) {
-                float veil = 1.0f - TransitionFx.easeInOutCubic((exitClock - 400.0f) / 650.0f);
+                float relayAt = RoundStartRelayController.REDUCED_MOTION_REVEAL_AT_MILLIS;
+                float veil = 1.0f - TransitionFx.easeInOutCubic((exitClock - relayAt) / 650.0f);
+                if (light && !exitStarted) veil *= cover;
                 renderBackdrop(g, veil);
                 if (relaySnap.renderThroughTearNow()) {
                     g.pose().pushPose();
@@ -522,10 +527,21 @@ public final class VoteLaunchTransitionScreen extends Screen {
                         g.pose().popPose();
                     }
                 }
-                if (exitClock < 400.0f) {
-                    renderHero(g, clock, -1, now, 1.0f);
-                    if (exitClock >= 0.0f) {
-                        renderBackdrop(g, TransitionFx.easeInOutCubic(exitClock / 400.0f));
+                if (exitClock < relayAt) {
+                    float opacity = light ? LightMotion.boardingAlpha(elapsed, exitClock, skipEnterAnimation)
+                            : 1.0f - TransitionFx.easeInOutCubic(exitClock / relayAt);
+                    if (opacity > 0.001f) {
+                        int offset = light ? Math.round((exitStarted ? -9 : 12) * (1 - opacity)) : 0;
+                        g.pose().pushPose();
+                        try {
+                            g.pose().translate(0, offset, 0);
+                            renderHero(g, clock, -1, now, opacity);
+                        } finally {
+                            g.pose().popPose();
+                        }
+                        // Composite all ink, text, and graphics against the same matte without another FBO.
+                        g.flush();
+                        renderBackdrop(g, 1 - opacity);
                     }
                 }
                 return;
@@ -626,6 +642,11 @@ public final class VoteLaunchTransitionScreen extends Screen {
             return;
         }
         GuiGeo geo = GuiGeo.begin(g);
+        if (reducedMotion) {
+            geo.rectV(0, 0, width, height, RailArt.a(0xFF14223D, cover), RailArt.a(VOID, cover));
+            geo.end();
+            return;
+        }
         geo.rect(0, 0, width, height, RailArt.a(VOID, cover));
         geo.end();
         GuiGeo warm = GuiGeo.glow(g);
@@ -965,18 +986,30 @@ public final class VoteLaunchTransitionScreen extends Screen {
     private void renderHeroPart(GuiGraphics g, TicketArt.Shape s, TicketArt.Part part, long now, float clock,
                                 float exitClock) {
         TicketArt.Palette p = TicketArt.IVORY;
-        GuiGeo paper = GuiGeo.begin(g);
-        TicketArt.paper(paper, s, p, part, 1);
-        TicketArt.details(paper, s, p, part, 0.85f, 4242, !reducedMotion);
-        TicketRelief.surface(paper, s, part, true);
-        TicketRelief.light(g, paper, s, part);
-        float tilt = g.pose().last().pose().m20();
-        TicketRelief.brassCorners(paper, s, part, tilt, 1);
-        paper.end();
+        if (reducedMotion) {
+            if (!lightPaper.ready()) {
+                GuiGeo mesh = GuiGeo.record();
+                TicketArt.paper(mesh, s, p, part, 1);
+                TicketArt.details(mesh, s, p, part, 0.85f, 4242, false);
+                TicketRelief.surface(mesh, s, part, true);
+                TicketRelief.brassCorners(mesh, s, part, 0, 1);
+                lightPaper.upload(mesh);
+            }
+            lightPaper.draw(g, 1, false);
+        } else {
+            GuiGeo paper = GuiGeo.begin(g);
+            TicketArt.paper(paper, s, p, part, 1);
+            TicketArt.details(paper, s, p, part, 0.85f, 4242, true);
+            TicketRelief.surface(paper, s, part, true);
+            TicketRelief.light(g, paper, s, part);
+            float tilt = g.pose().last().pose().m20();
+            TicketRelief.brassCorners(paper, s, part, tilt, 1);
+            paper.end();
+        }
         if (part != TicketArt.Part.STUB) {
             // 落定后一道金色光泽扫过票面
             float sheen = (clock - HERO_DELAY - HERO_FLIGHT - 60.0f) / 760.0f;
-            if (part == TicketArt.Part.WHOLE) TicketArt.sheen(g, s, sheen, 0.68f);
+            if (!reducedMotion && part == TicketArt.Part.WHOLE) TicketArt.sheen(g, s, sheen, 0.68f);
             renderHeroBody(g, s, p, now, exitClock);
         }
         if (part != TicketArt.Part.BODY) {

@@ -17,8 +17,8 @@ public final class TicketPerformanceButton extends Button {
     }
 
     public void toggleMode() {
-        boolean enabled = ClientVisualPreferences.isLightweightInventory();
-        if (!ClientVisualPreferences.setLightweightInventory(!enabled)) {
+        boolean enabled = ClientVisualPreferences.isLowMotionEnabled();
+        if (!ClientVisualPreferences.setLowMotionEnabled(!enabled)) {
             var player = Minecraft.getInstance().player;
             if (player != null) player.displayClientMessage(
                     Component.translatable("inventory.habitrain_core.ticket.mode.save_failed").withStyle(ChatFormatting.RED), true);
@@ -27,7 +27,7 @@ public final class TicketPerformanceButton extends Button {
     }
 
     public void refreshLabel() {
-        boolean light = ClientVisualPreferences.isLightweightInventory();
+        boolean light = ClientVisualPreferences.isLowMotionEnabled();
         setMessage(Component.translatable("inventory.habitrain_core.ticket.mode." + (light ? "light" : "full")));
     }
 

@@ -284,7 +284,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         habitrain$tray.layout(this.width, this.height);
         this.addWidget(habitrain$tray);
         if (habitrain$choreography == null) habitrain$choreography = new InGameInventoryChoreography();
-        habitrain$choreography.reset(ClientVisualPreferences.isLightweightInventory());
+        habitrain$choreography.reset(LightMotion.disabled());
         habitrain$choreographyLastNs = System.nanoTime();
         habitrain$allowingFinalClose = false;
         if (habitrain$shop == null) habitrain$shop = new TicketShopRenderer();
@@ -334,7 +334,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         if (habitrain$ticket == null || habitrain$tray == null) return;
         habitrain$ticket.sync(waitingMenuButtons, participationButton);
         habitrain$tray.sync(menuSelections);
-        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
+        boolean lightweight = ClientVisualPreferences.isLowMotionEnabled();
         boolean lightweightChanged = (lightweight != habitrain$lastLightweightMode);
         habitrain$lastLightweightMode = lightweight;
         habitrain$ticket.setLightweight(lightweight);
@@ -354,26 +354,24 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
      * before role-pagination labels or inventory foreground widgets draw.
      */
     @Override public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-        if (habitrain$gameRunning()) {
-            long now = Util.getMillis();
-            long nowNs = System.nanoTime();
+        boolean running = habitrain$gameRunning();
+        long nowNs = System.nanoTime();
+        boolean lowMotion = LightMotion.disabled();
+        if ((running || habitrain$isClosingAnimated()) && habitrain$choreography != null) {
             float dtSec = habitrain$choreographyLastNs < 0L
                     ? 0.0f
                     : Math.max(0.0f, (nowNs - habitrain$choreographyLastNs) * 1.0e-9f);
-            habitrain$choreographyLastNs = nowNs;
+            habitrain$choreography.step(dtSec, lowMotion, ClientVisualPreferences.isLowMotionEnabled());
+            if (habitrain$choreography.isExitComplete()) {
+                habitrain$finishDeferredClose();
+                return;
+            }
+        }
+        habitrain$choreographyLastNs = nowNs;
+        if (running) {
+            long now = Util.getMillis();
             if (habitrain$inGameBackdropOpenedAtMs < 0L) {
                 habitrain$inGameBackdropOpenedAtMs = now;
-            }
-            boolean lowMotion = ClientVisualPreferences.isLightweightInventory()
-                    || this.minecraft == null
-                    || this.minecraft.options == null
-                    || this.minecraft.options.screenEffectScale().get() <= 0.01;
-            if (habitrain$choreography != null) {
-                habitrain$choreography.step(dtSec, lowMotion);
-                if (habitrain$choreography.isExitComplete()) {
-                    habitrain$finishDeferredClose();
-                    return;
-                }
             }
             boolean animated = !lowMotion;
             long backdropElapsed = habitrain$choreography != null
@@ -390,7 +388,6 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
             }
         } else {
             habitrain$inGameBackdropOpenedAtMs = -1L;
-            habitrain$choreographyLastNs = -1L;
         }
         try {
             renderTicketFrame(graphics, mouseX, mouseY, delta);
@@ -695,7 +692,8 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         }
         return habitrain$renderSafely(graphics, () -> {
             if (show) {
-                habitrain$ticket.render(graphics, mouseX, mouseY);
+                habitrain$ticket.render(graphics, mouseX, mouseY,
+                        habitrain$isClosingAnimated() ? habitrain$choreography.exitProgress() : -1);
             } else {
                 habitrain$hideUpstreamGameMenu();
                 habitrain$shop.renderPanel(graphics);
@@ -743,6 +741,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
 
     private void habitrain$drawTicketOverlay(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         if (habitrain$ticketView()) {
+            if (habitrain$isClosingAnimated()) return;
             habitrain$renderSafely(graphics, () -> {
                 habitrain$prepareTooltipRenderState(graphics);
                 habitrain$ticket.renderOverlay(graphics, mouseX, mouseY, habitrain$spatial);
@@ -791,7 +790,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         }
         habitrain$syncTicketState();
         if (habitrain$ticketView()) {
-            habitrain$ticket.tick();
+            if (!habitrain$isClosingAnimated()) habitrain$ticket.tick();
         } else if (habitrain$gameView()) {
             if (habitrain$choreography != null && habitrain$choreography.isExitComplete()) {
                 habitrain$finishDeferredClose();
@@ -816,6 +815,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (habitrain$isClosingAnimated()) return true;
         habitrain$syncTicketState();
         if (habitrain$ticketDrag >= 0 && (habitrain$pressedInSpace || habitrain$spatial.displayed())) return true;
         if (habitrain$spatial.displayed()) {
@@ -873,6 +873,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+        if (habitrain$isClosingAnimated()) return true;
         if (habitrain$ticketDrag >= 0 && habitrain$pressedInSpace != habitrain$spatial.displayed()) return true;
         if (habitrain$spatial.displayed()) {
             var hit = habitrain$spatial.map(mouseX, mouseY);
@@ -900,6 +901,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (habitrain$isClosingAnimated()) return true;
         if (habitrain$spatial.displayed() || habitrain$ticketDrag == button) {
             if (button != habitrain$ticketDrag) return true;
             try {
@@ -956,6 +958,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (habitrain$isClosingAnimated()) return true;
         if (habitrain$spatial.displayed()) {
             var hit = habitrain$spatial.map(mouseX, mouseY);
             if (!hit.inside()) return true;
@@ -988,11 +991,12 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
         if (habitrain$allowingFinalClose
                 || this.minecraft == null
                 || this.minecraft.screen != (Object) this
-                || ClientVisualPreferences.isLightweightInventory()) {
+                || LightMotion.disabled()) {
             super.onClose();
             return;
         }
-        if (habitrain$gameView() && habitrain$choreography != null) {
+        boolean waitingExit = habitrain$ticketView() && LightMotion.enabled() && !habitrain$spatial.displayed();
+        if ((habitrain$gameView() || waitingExit) && habitrain$choreography != null) {
             if (habitrain$choreography.beginExit(false)) {
                 return;
             }
@@ -1130,6 +1134,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
 
     @Override
     protected void renderSlotHighlightOverlay(GuiGraphics context, Slot slot, int slotX, int slotY, int slotSize) {
+        if (habitrain$isClosingAnimated()) return;
         if (!habitrain$ticketView() && !habitrain$gameView()) {
             super.renderSlotHighlightOverlay(context, slot, slotX, slotY, slotSize);
             return;
@@ -1152,7 +1157,7 @@ public final class TicketInventoryScreen extends LimitedInventoryScreen
                 ? habitrain$choreography.coinPlaqueOffsetY()
                 : 0.0f;
         var coinDeny = (habitrain$gameView() && habitrain$shop != null)
-                ? habitrain$shop.currentCoinDenyState(ClientVisualPreferences.isLightweightInventory())
+                ? habitrain$shop.currentCoinDenyState(ClientVisualPreferences.isLowMotionEnabled())
                 : com.habitrain.core.client.gui.TicketShopMotion.DenyShakeState.INACTIVE;
         float coinOffsetX = coinDeny.coinPlaqueDx();
         graphics.pose().pushPose();

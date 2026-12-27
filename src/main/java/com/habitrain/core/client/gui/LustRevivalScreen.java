@@ -322,10 +322,9 @@ public final class LustRevivalScreen extends Screen {
     @Override
     protected void init() {
         super.init();
-        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
         if (!transitionInitialized) {
             transitionInitialized = true;
-            transition.reset(lowMotion);
+            transition.reset(LightMotion.disabled());
         }
         if (auditPreviewActive) {
             transition.seekForSelfTest(1.0f, false);
@@ -346,8 +345,7 @@ public final class LustRevivalScreen extends Screen {
             pendingDecision = accept;
             sendAnswerIfNeeded(accept);
         }
-        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
-        if (lowMotion || minecraft == null) {
+        if (LightMotion.disabled() || minecraft == null) {
             completeCloseNow();
             return;
         }
@@ -396,7 +394,7 @@ public final class LustRevivalScreen extends Screen {
     @Override
     public void tick() {
         if (transition.isExiting()) {
-            if (ClientVisualPreferences.isLowMotionEnabled()
+            if (LightMotion.disabled()
                     || (exitStartedAtMs > 0L && Util.getMillis() - exitStartedAtMs >= (long) CLOSE_CONVERGENCE_MS)) {
                 completeCloseNow();
                 return;
@@ -483,7 +481,7 @@ public final class LustRevivalScreen extends Screen {
         float dt = lastFrameMs < 0L ? 0.016f : Mth.clamp((now - lastFrameMs) / 1000.0f, 0.0f, 0.1f);
         lastFrameMs = now;
 
-        transition.update(dt, lowMotion);
+        transition.update(dt, LightMotion.disabled(), lowMotion);
         if (transition.isExitComplete()) {
             completeCloseNow();
             return;

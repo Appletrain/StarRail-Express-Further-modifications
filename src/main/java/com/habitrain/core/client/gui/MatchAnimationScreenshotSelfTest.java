@@ -36,12 +36,15 @@ import java.util.UUID;
  * visual verification harness covering all 10 match start/end animation fixes and related pages.
  *
  * <p>Completely inert unless {@code -Dhabitrain.matchAnimScreenshotDir=<dir>} or
- * {@code HABITRAIN_MATCH_ANIM_SCREENSHOT_DIR=<dir>} is explicitly provided.</p>
+ * {@code HABITRAIN_MATCH_ANIM_SCREENSHOT_DIR=<dir>} is explicitly provided. Add
+ * {@code -Dhabitrain.lightMotionAudit=true} in an isolated F6 client for a world-free ticket check.</p>
  */
 @Environment(EnvType.CLIENT)
 public final class MatchAnimationScreenshotSelfTest {
     private static final String PROP = "habitrain.matchAnimScreenshotDir";
     private static final String ENV = "HABITRAIN_MATCH_ANIM_SCREENSHOT_DIR";
+
+    private static final boolean LIGHT_AUDIT = Boolean.getBoolean("habitrain.lightMotionAudit");
 
     private enum Stage {
         WAIT_WORLD,
@@ -90,6 +93,9 @@ public final class MatchAnimationScreenshotSelfTest {
             if (stage != Stage.DONE && scr == activeScreen) {
                 ScreenEvents.beforeRender(scr).register((renderedScr, g, mx, my, dt) -> {
                     if (stage != Stage.DONE && renderedScr == activeScreen) {
+                        if (LIGHT_AUDIT) {
+                            g.fillGradient(0, 0, renderedScr.width, renderedScr.height, 0xFF889AB2, 0xFF303A50);
+                        }
                         syncStageClockBeforeRender();
                     }
                 });
@@ -145,6 +151,12 @@ public final class MatchAnimationScreenshotSelfTest {
         mc.noRender = false;
         mc.options.pauseOnLostFocus = false;
         try {
+            if (stage == Stage.WAIT_WORLD && LIGHT_AUDIT) {
+                if (mc.getOverlay() != null || mc.screen == null || ++readyTicks < 20) return;
+                if (!LightMotion.enabled()) throw new IllegalStateException("Enable F6 and nonzero Screen Effects for this audit");
+                enterStage(mc, Stage.S05_LAUNCH_ASSIGNING_640);
+                return;
+            }
             if (stage == Stage.WAIT_WORLD) {
                 if (mc.level == null) {
                     if (mc.getOverlay() != null) {
@@ -344,6 +356,26 @@ public final class MatchAnimationScreenshotSelfTest {
     }
 
     private static void syncStageClockBeforeRender() {
+        if (LIGHT_AUDIT) {
+            if (activeScreen instanceof VoteLaunchTransitionScreen launch) {
+                switch (stage) {
+                    case S05_LAUNCH_ASSIGNING_640 -> launch.lockForAudit(220L, false, 0, false, -1, 78);
+                    case S06_LAUNCH_COMPACT_480 -> launch.lockForAudit(3200L, true, 1200, false, -1, 100);
+                    case S07_LAUNCH_PRE_TEAR_640 -> launch.lockForAudit(6000L, true, 4200, true, 120, 100);
+                    default -> { }
+                }
+            } else if (activeScreen instanceof GameEndTransitionScreen end) {
+                switch (stage) {
+                    case S09_END_SCRAPS_FLIGHT_640 -> end.lockForAudit(180L, -1, -1);
+                    case S10_END_PASSENGERS_GILT_640 -> end.lockForAudit(2200L, -1, -1);
+                    case S11_END_KILLERS_PULSE_GLITCH_640 -> end.lockForAudit(2000L, 700L, -1);
+                    case S12_END_MVP_COMPACT_480 -> end.lockForAudit(4000L, 2700L, -1);
+                    case S13_END_AGING_WRINKLE_640 -> end.lockForAudit(4900L, 3600L, 150);
+                    default -> { }
+                }
+            }
+            return;
+        }
         if (activeScreen instanceof VoteLaunchTransitionScreen launch) {
             switch (stage) {
                 case S05_LAUNCH_ASSIGNING_640 -> launch.seekForSelfTest(5_200L, true, 3_400L, false, -1L, 100.0f);
@@ -385,6 +417,20 @@ public final class MatchAnimationScreenshotSelfTest {
         Minecraft mc = Minecraft.getInstance();
         try {
             Files.createDirectories(outDir);
+            if (LIGHT_AUDIT) {
+                if (activeScreen instanceof GameEndTransitionScreen end && end.liveFireParticleCountForTest() != 0) {
+                    throw new IllegalStateException("F6 spawned fire particles");
+                }
+                saveFramebuffer(mc, "light-" + stage.name().substring(1, 3) + ".png");
+                if (stage == Stage.S13_END_AGING_WRINKLE_640) {
+                    stage = Stage.DONE;
+                    mc.stop();
+                } else {
+                    enterStage(mc, stage == Stage.S07_LAUNCH_PRE_TEAR_640
+                            ? Stage.S09_END_SCRAPS_FLIGHT_640 : Stage.values()[stage.ordinal() + 1]);
+                }
+                return;
+            }
             switch (stage) {
                 case S01_BOARDING_KILLER_640 -> {
                     saveFramebuffer(mc, "01_boarding_killer_640x360.png");

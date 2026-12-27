@@ -1037,7 +1037,7 @@ public final class AppleInventoryCrewDocket {
      * {@code F6} 低动效模式下固定态立即到位（{@code 1.0f}），常规动效模式下从 {@code 0.35f} 顺滑滑出并在落定瞬间点亮暖光。
      */
     void syncInitialPinState(boolean pinned) {
-        boolean lowMotion = ClientVisualPreferences.isLightweightInventory();
+        boolean lowMotion = ClientVisualPreferences.isLowMotionEnabled();
         this.drawerPinned = pinned;
         this.pinAnim = pinned ? 1.0f : 0.0f;
         this.drawerSlide = pinned
@@ -1379,9 +1379,14 @@ public final class AppleInventoryCrewDocket {
             }
         }
 
-        float[] nextSpring = stepSlideSpring(drawerSlide, drawerSlideVel, wantOpen, dt, anim);
-        drawerSlide = nextSpring[0];
-        drawerSlideVel = nextSpring[1];
+        if (LightMotion.enabled()) {
+            drawerSlide = Mth.clamp(drawerSlide + dt * (wantOpen ? 6.25f : -8.0f), 0, 1);
+            drawerSlideVel = 0;
+        } else {
+            float[] nextSpring = stepSlideSpring(drawerSlide, drawerSlideVel, wantOpen, dt, anim);
+            drawerSlide = nextSpring[0];
+            drawerSlideVel = nextSpring[1];
+        }
         readingLight = stepReadingLight(readingLight, drawerSlide, drawerSlideVel, wantOpen, dt, anim);
 
         boolean activePress = pressingRole || pressingTagIndex >= 0 || pendingLaunchActive;
@@ -1402,7 +1407,7 @@ public final class AppleInventoryCrewDocket {
 
     private boolean isAnimatedMode() {
         Minecraft mc = Minecraft.getInstance();
-        return !ClientVisualPreferences.isLightweightInventory()
+        return !ClientVisualPreferences.isLowMotionEnabled()
                 && mc != null && mc.options != null
                 && mc.options.screenEffectScale().get() > 0.01;
     }
@@ -1474,7 +1479,7 @@ public final class AppleInventoryCrewDocket {
         Minecraft mc = Minecraft.getInstance();
         Font font = mc.font;
         float sc = geometry.uiScale();
-        boolean lightweight = ClientVisualPreferences.isLightweightInventory();
+        boolean lightweight = ClientVisualPreferences.isLowMotionEnabled();
         boolean anim = !lightweight && mc.options.screenEffectScale().get() > 0.01;
 
         if (!animationSteppedThisFrame) {

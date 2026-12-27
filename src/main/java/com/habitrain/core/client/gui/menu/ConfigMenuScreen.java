@@ -1,5 +1,6 @@
 package com.habitrain.core.client.gui.menu;
 
+import com.habitrain.core.client.gui.LightMotion;
 import com.habitrain.core.client.config.ClientVisualPreferences;
 import com.habitrain.core.client.gui.GuiGeo;
 import com.habitrain.core.client.gui.NocturnalMotion;
@@ -517,7 +518,8 @@ public class ConfigMenuScreen extends Screen {
             navIndicatorY.snap(targetNavY);
         } else {
             float dt = Mth.clamp((now - lastNavFrameMs) / 1000.0f, 0.0f, 0.1f);
-            navIndicatorY.step(targetNavY, dt, 28.0f, 0.88f, lowMotion);
+            if (LightMotion.enabled()) LightMotion.approach(navIndicatorY, targetNavY, dt);
+            else navIndicatorY.step(targetNavY, dt, 28.0f, 0.88f, lowMotion);
         }
         lastNavFrameMs = now;
 
