@@ -221,6 +221,7 @@ public final class LifecycleEventsRegistrar {
         cleanup.run("mode registry lifecycle", () -> CoreLifecycleScope.run(GameModeRegistry::resetLifecycle));
         // CORE-02：清理 RoleSnapshotManager（含 round/lobby/pending/settlement）与 RoleSnapshotArchive，
         // 避免单机切档或异常停服后 round 非空导致新存档重建角色配置时误入 NEXT_ROUND 队列！
+        cleanup.run("join projection", com.habitrain.core.role.config.RoleJoinCache::clear);
         cleanup.run("role snapshots", RoleSnapshotManager.INSTANCE::clear);
         cleanup.run("role snapshot archive", RoleSnapshotArchive.INSTANCE::clear);
         cleanup.run("role runtime overlays", com.habitrain.core.role.extension.RoleRuntimeOverlayApplier::serverStop);
@@ -396,6 +397,7 @@ public final class LifecycleEventsRegistrar {
         // 维度变化已由 AFTER_PLAYER_CHANGE_WORLD 处理。PENDING_ROLE_STATE +
         // EntityTrackingEvents 负责旁观者 tracking 边沿。
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            com.habitrain.core.role.config.RoleJoinCache.clear();
             if (!PENDING_ROLE_STATE.isEmpty()) {
                 for (var entry : java.util.Map.copyOf(PENDING_ROLE_STATE).entrySet()) {
                     var id = entry.getKey();

@@ -146,12 +146,17 @@ public final class GlobalMatchSoundRecorder {
     public static void onPlaySeededSound(ServerLevel level, @Nullable Player except,
                                          double x, double y, double z,
                                          Holder<SoundEvent> sound, SoundSource source,
-                                         float volume, float pitch) {
+                                         float volume, float pitch, long seed) {
         ActiveSession s = active;
         if (s == null || s.level != level || !level.getServer().isSameThread()) return;
         if (sound == null || volume <= 0.005f) return;
         ResourceLocation id = sound.value().getLocation();
         if (id == null) return;
+        // A server-confirmed impact can send the excluded shooter the very same sound.
+        // Retain only its identity, never a Player or its connection.
+        s.excludedImpact = except != null && sound.value() == net.minecraft.sounds.SoundEvents.CHAIN_HIT
+                ? new ExcludedImpact(except.getUUID(), level.getGameTime(), seed, id, source, volume, pitch,
+                        (int) (x * 8), (int) (y * 8), (int) (z * 8)) : null;
         s.recordWorldSound(s.currentMatchMs(), id.toString(), categoryByte(source),
                 x, y, z, volume, pitch, except == null ? null : except.getUUID(),
                 ReplayGameSoundData.AudibilityScope.WORLD_3D);
@@ -206,6 +211,10 @@ public final class GlobalMatchSoundRecorder {
             if (sp.getSound() == null || sp.getVolume() <= 0.005f) return;
             ResourceLocation id = sp.getSound().value().getLocation();
             if (id == null) return;
+            if (s.excludedImpact != null && s.excludedImpact.matches(receiver.getUUID(), level.getGameTime(), id, sp)) {
+                s.excludedImpact = null;
+                return;
+            }
             s.recordDirectPacket(s.currentMatchMs(), receiver, id.toString(), categoryByte(sp.getSource()),
                     sp.getX(), sp.getY(), sp.getZ(), sp.getVolume(), sp.getPitch(), null);
         } else if (packet instanceof ClientboundSoundEntityPacket sep) {
@@ -287,7 +296,18 @@ public final class GlobalMatchSoundRecorder {
         @Nullable UUID actor;
     }
 
+    // Positional sound packets use signed coordinates in eighths of a block.
+    private record ExcludedImpact(UUID actor, long tick, long seed, ResourceLocation sound, SoundSource source,
+                                  float volume, float pitch, int x, int y, int z) {
+        boolean matches(UUID receiver, long now, ResourceLocation id, ClientboundSoundPacket packet) {
+            return tick == now && seed == packet.getSeed() && actor.equals(receiver) && sound.equals(id)
+                    && source == packet.getSource() && volume == packet.getVolume() && pitch == packet.getPitch()
+                    && x == packet.getX() * 8 && y == packet.getY() * 8 && z == packet.getZ() * 8;
+        }
+    }
+
     private static final class ActiveSession {
+        @Nullable ExcludedImpact excludedImpact;
         final UUID roundId;
         final @Nullable ServerLevel level;
         final SceneBounds bounds;
