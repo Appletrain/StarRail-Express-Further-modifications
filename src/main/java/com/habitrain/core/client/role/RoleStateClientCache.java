@@ -1,14 +1,17 @@
 package com.habitrain.core.client.role;
 
 import com.habitrain.core.api.role.v3.RoleKey;
+import com.habitrain.core.api.role.v3.state.RoleStateSpec;
 import com.habitrain.core.api.role.v3.state.StateScope;
 import com.habitrain.core.network.RoleStateSyncPayload;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -36,6 +39,37 @@ public final class RoleStateClientCache {
     private static volatile long lastCompletedSnapshotId;
     private static volatile long snapshotId;
     private static volatile boolean snapshotInProgress;
+
+    // One hot round view (moon duel). The immutable payload identity includes the committed
+    // slot and its revision. A revision number alone can repeat after a reconnect.
+    private record RoundTag(RoleStateSyncPayload source, RoleStateSpec<?> schema,
+                            @Nullable ResourceLocation dimension, SlotRef slot, CompoundTag value) {}
+    private static volatile @Nullable RoundTag roundTag;
+
+    /** Avoid formatting the same dimension and constructing a key for every highlighted target. */
+    static @Nullable RoleStateSyncPayload forRoundSlot(ResourceLocation id, RoleKey role,
+                                                       @Nullable ResourceLocation dimension) {
+        RoundTag cached = roundTag;
+        if (cached != null && Objects.equals(cached.dimension, dimension)
+                && cached.slot.id().equals(id) && cached.slot.role().equals(role)) {
+            // Still consult the committed mirror. Never select a value by revision alone.
+            return latest.get(cached.slot);
+        }
+        return forSlot(id, role, StateScope.ROUND, dimension == null ? null : dimension.toString(), null);
+    }
+
+    static @Nullable CompoundTag copyRoundTag(RoleStateSyncPayload source, RoleStateSpec<?> schema) {
+        RoundTag cached = roundTag;
+        return cached != null && cached.source == source && cached.schema == schema
+                ? cached.value.copy() : null;
+    }
+
+    static void rememberRoundTag(RoleStateSyncPayload source, RoleStateSpec<?> schema,
+                                 @Nullable ResourceLocation dimension, CompoundTag value) {
+        // Neither the first reader nor subsequent readers may mutate the stored NBT.
+        var slot = new SlotRef(source.id(), source.role(), StateScope.ROUND, source.worldKey(), null);
+        roundTag = new RoundTag(source, schema, dimension, slot, value.copy());
+    }
 
     private RoleStateClientCache() {}
 
@@ -70,6 +104,7 @@ public final class RoleStateClientCache {
         if (payload.snapshotEnd()) {
             if (snapshotInProgress && payload.snapshotId() == snapshotId
                     && payload.revision() >= snapshotBeginRevision) {
+                roundTag = null;
                 latest.entrySet().removeIf(entry -> !staging.containsKey(entry.getKey())
                         && entry.getValue().revision() <= snapshotBeginRevision);
                 for (Map.Entry<SlotRef, RoleStateSyncPayload> entry : staging.entrySet()) {
@@ -110,8 +145,9 @@ public final class RoleStateClientCache {
             return false;
         }
         revisions.put(ref, payload.revision());
-        if (payload.removed()) latest.remove(ref);
-        else latest.put(ref, payload);
+        var previous = payload.removed() ? latest.remove(ref) : latest.put(ref, payload);
+        RoundTag cached = roundTag;
+        if (cached != null && cached.source == previous) roundTag = null;
         return true;
     }
 
@@ -156,6 +192,7 @@ public final class RoleStateClientCache {
     }
 
     public static void clear() {
+        roundTag = null;
         latest.clear();
         staging.clear();
         revisions.clear();
