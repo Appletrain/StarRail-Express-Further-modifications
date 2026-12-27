@@ -115,9 +115,9 @@ public final class MatchReplayRecorder {
     static boolean isPendingRound(@Nullable UUID roundId) {
         if (roundId == null) return false;
         PendingFinish pending = pendingFinish;
-        if (pending != null && roundId.equals(pending.round().id)) return true;
+        if (pending != null && ReplayOriginAlias.matchesLegacyAlias(roundId, pending.round().id)) return true;
         Round active = current;
-        return active != null && active.start >= 0 && roundId.equals(active.id);
+        return active != null && active.start >= 0 && ReplayOriginAlias.matchesLegacyAlias(roundId, active.id);
     }
 
     public static boolean isRecordingVisuals() {
@@ -1017,7 +1017,7 @@ public final class MatchReplayRecorder {
     }
 
     private static final class Round {
-        final UUID id = UUID.randomUUID();
+        final UUID id;
         final MatchVisualRecorder visual;
         final ServerLevel level;
         final long started;
@@ -1051,6 +1051,7 @@ public final class MatchReplayRecorder {
         java.util.concurrent.CompletableFuture<ReplayMapCapture.Result> map;
 
         Round(ServerLevel level, SceneBounds bounds, String key, String label) {
+            this.id = io.wifi.starrailexpress.contract.record.MatchRecordStorageSpi.allocateMatchId(level);
             this.level = level; this.started = level.getGameTime(); this.bounds = bounds; this.label = label;
             visual = new MatchVisualRecorder(id, bounds);
             this.capture = new ReplayMapCapture(level, bounds, key, (chunk, section) -> visual.initial(chunk, section, start < 0 ? 0 : now()));

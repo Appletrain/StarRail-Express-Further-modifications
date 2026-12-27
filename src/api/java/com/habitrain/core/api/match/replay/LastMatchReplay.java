@@ -75,6 +75,13 @@ public record LastMatchReplay(UUID roundId, long playbackAnchorTick, int duratio
                 mvp, killCount, limited, List.of(), List.of(), List.of(), List.of(), List.of(), ReplayGameSoundData.EMPTY);
     }
 
+    public LastMatchReplay withRoundId(UUID id) {
+        if (id == null || id.equals(roundId)) return this;
+        return new LastMatchReplay(id, playbackAnchorTick, durationTicks, mapName, modeId, winStatus, winKind,
+                customWinId, customTitleJson, customSubtitleJson, customColor, origin, manifest, participants, events,
+                spans, mvp, killCount, limited, drones, killSounds, blockDeltas, entityTracks, skillEvents, gameSounds);
+    }
+
     public LastMatchReplay withKillSounds(List<ReplayKillSounds.Window> sounds) {
         return new LastMatchReplay(roundId, playbackAnchorTick, durationTicks, mapName, modeId, winStatus, winKind,
                 customWinId, customTitleJson, customSubtitleJson, customColor, origin, manifest, participants, events,

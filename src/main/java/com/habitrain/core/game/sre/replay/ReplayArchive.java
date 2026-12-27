@@ -58,12 +58,14 @@ final class ReplayArchive {
     private final Path root, rounds, maps, voice, quarantine, config, voiceConfig, unsupportedModesConfig;
     private final Path coldRoot, coldRounds, coldMaps, coldVoice, coldStaging;
     private final Map<UUID, Entry> entries = new HashMap<>();
+    private final Map<ReplayOriginAlias.SuffixKey, Set<UUID>> legacyRoundAliases = new HashMap<>();
     private final Map<String, Long> mapSizes = new HashMap<>();
     private final Map<UUID, Entry> coldEntries = new HashMap<>();
     private final Map<String, Long> coldMapSizes = new HashMap<>();
     private final Set<UUID> pinnedColdRounds = new HashSet<>();
     private final Set<UUID> quarantined = new HashSet<>();
     private final LinkedHashSet<UUID> unsupportedModes = new LinkedHashSet<>();
+    private final Map<ReplayOriginAlias.SuffixKey, Set<UUID>> legacyUnsupportedAliases = new HashMap<>();
     private ReplayColdPolicy coldPolicy = ReplayColdPolicy.defaults();
     private long limit = DEFAULT_LIMIT, bytes, quarantinedBytes;
     private long coldLimit = DEFAULT_COLD_LIMIT, coldBytes;
@@ -78,6 +80,9 @@ final class ReplayArchive {
                               Map<String, Path> mapFiles, long rawBytes) {}
     private Entry cachedEntry;
     private BoardSummary cachedSummary;
+    private UUID cachedAliasRequest;
+    private Entry cachedAliasEntry;
+    private BoardSummary cachedAliasSummary;
 
     ReplayArchive(Path root) throws IOException {
         this.root = root.toAbsolutePath().normalize();
@@ -188,10 +193,15 @@ final class ReplayArchive {
                     }
                 }
                 entries.put(id, new Entry(id, p, time, map, n, voiceSize));
+                ReplayOriginAlias.indexLegacy(legacyRoundAliases, id);
                 bytes += n + voiceSize;
             }
         }
-        unsupportedModes.removeAll(entries.keySet());
+        for (UUID recorded : entries.keySet()) {
+            if (unsupportedModes.remove(recorded)) {
+                ReplayOriginAlias.unindexLegacy(legacyUnsupportedAliases, recorded);
+            }
+        }
         maintainQuota(true);
     }
 
@@ -271,14 +281,23 @@ final class ReplayArchive {
         recordVoice = enabled;
     }
 
+    UUID resolveEntryId(UUID requested) {
+        if (requested == null) return null;
+        if (entries.containsKey(requested)) return requested;
+        return ReplayOriginAlias.resolveLegacy(legacyRoundAliases, requested);
+    }
+
     boolean isUnsupportedMode(UUID id) {
-        return id != null && !entries.containsKey(id) && unsupportedModes.contains(id);
+        if (id == null || resolveEntryId(id) != null) return false;
+        if (unsupportedModes.contains(id)) return true;
+        return ReplayOriginAlias.resolveLegacy(legacyUnsupportedAliases, id) != null;
     }
 
     boolean markUnsupportedMode(UUID id) throws IOException {
-        if (id == null || entries.containsKey(id)) return false;
+        if (id == null || resolveEntryId(id) != null) return false;
         unsupportedModes.remove(id);
         unsupportedModes.add(id);
+        ReplayOriginAlias.indexLegacy(legacyUnsupportedAliases, id);
         trimUnsupportedModes();
         persistUnsupportedModes();
         return true;
@@ -288,9 +307,10 @@ final class ReplayArchive {
         if (ids == null || ids.isEmpty()) return false;
         boolean changed = false;
         for (UUID id : ids) {
-            if (id == null || entries.containsKey(id)) continue;
+            if (id == null || resolveEntryId(id) != null) continue;
             unsupportedModes.remove(id);
             unsupportedModes.add(id);
+            ReplayOriginAlias.indexLegacy(legacyUnsupportedAliases, id);
             changed = true;
         }
         if (!changed) return false;
@@ -312,6 +332,7 @@ final class ReplayArchive {
                     UUID id = UUID.fromString(trimmed);
                     unsupportedModes.remove(id);
                     unsupportedModes.add(id);
+                    ReplayOriginAlias.indexLegacy(legacyUnsupportedAliases, id);
                 } catch (IllegalArgumentException ignored) {}
             }
             trimUnsupportedModes();
@@ -323,7 +344,8 @@ final class ReplayArchive {
 
     private void trimUnsupportedModes() {
         while (unsupportedModes.size() > MAX_UNSUPPORTED_MODE_IDS) {
-            unsupportedModes.removeFirst();
+            UUID removed = unsupportedModes.removeFirst();
+            ReplayOriginAlias.unindexLegacy(legacyUnsupportedAliases, removed);
         }
     }
 
@@ -486,7 +508,9 @@ final class ReplayArchive {
         }
         if (!visuals.isEmpty()) visualSummaries.put(id, summary.length);
         entries.put(id, new Entry(id, file, when, map, roundBytes, voiceBytes));
+        ReplayOriginAlias.indexLegacy(legacyRoundAliases, id);
         if (unsupportedModes.remove(id)) {
+            ReplayOriginAlias.unindexLegacy(legacyUnsupportedAliases, id);
             try { persistUnsupportedModes(); }
             catch (IOException ignored) {}
         }
@@ -496,10 +520,11 @@ final class ReplayArchive {
     }
 
     byte[] summary(UUID id) throws IOException {
-        Entry e = entries.get(id);
+        UUID stored = resolveEntryId(id);
+        Entry e = stored == null ? null : entries.get(stored);
         if (e == null) return null;
         try (var in = Files.newInputStream(e.file, NOFOLLOW_LINKS)) {
-            Integer length = visualSummaries.get(id);
+            Integer length = visualSummaries.get(stored);
             if (length != null) {
                 in.skipNBytes(HEADER_BYTES + 4L);
                 byte[] result = in.readNBytes(length);
@@ -514,16 +539,31 @@ final class ReplayArchive {
     }
 
     BoardSummary boardSummary(UUID id) throws IOException {
-        Entry entry = entries.get(id);
+        UUID stored = resolveEntryId(id);
+        Entry entry = stored == null ? null : entries.get(stored);
         if (entry == null) return null;
         if (entry != cachedEntry) {
-            byte[] bytes = summary(id);
+            byte[] bytes = summary(stored);
             var packet = ReplayArchiveData.decode(bytes);
             packet.prepareBroadcast();
             cachedSummary = new BoardSummary(packet, ReplayArchiveData.digest(bytes));
             cachedEntry = entry;
+            cachedAliasRequest = null;
+            cachedAliasEntry = null;
+            cachedAliasSummary = null;
         }
-        return cachedSummary;
+        if (stored.equals(id)) {
+            return cachedSummary;
+        }
+        if (entry != cachedAliasEntry || !id.equals(cachedAliasRequest)) {
+            var aliasedPacket = cachedSummary.packet().withRoundId(id);
+            aliasedPacket.prepareBroadcast();
+            String aliasedDigest = ReplayArchiveData.digest(ReplayArchiveData.encode(aliasedPacket));
+            cachedAliasRequest = id;
+            cachedAliasEntry = entry;
+            cachedAliasSummary = new BoardSummary(aliasedPacket, aliasedDigest);
+        }
+        return cachedAliasSummary;
     }
 
     /**
@@ -594,11 +634,12 @@ final class ReplayArchive {
     }
 
     com.habitrain.core.network.replay.VisualPackets.Page visualPage(com.habitrain.core.network.replay.VisualPackets.Request request) throws IOException {
-        var id = request.round(); var subject = request.subject(); int offset = request.offset();
-        var entry = entries.get(id);
+        var requested = request.round(); var subject = request.subject(); int offset = request.offset();
+        var id = resolveEntryId(requested);
+        var entry = id == null ? null : entries.get(id);
         int page = com.habitrain.core.network.replay.VisualTape.PAGE;
         if (offset < 0 || offset % page != 0) throw new IOException("Invalid visual page");
-        var length = visualSummaries.get(id);
+        var length = id == null ? null : visualSummaries.get(id);
         if (entry != null && length != null) try (var file = new RandomAccessFile(entry.file.toFile(), "r")) {
             var ranges = visualIndex.get(id);
             if (ranges == null) {
@@ -618,17 +659,18 @@ final class ReplayArchive {
             if (range != null) {
                 if (offset >= range.length) throw new IOException("Invalid visual offset");
                 byte[] data = new byte[Math.min(page, range.length - offset)]; file.seek(range.offset + offset); file.readFully(data);
-                return new com.habitrain.core.network.replay.VisualPackets.Page(id, subject, offset, range.length, data);
+                return new com.habitrain.core.network.replay.VisualPackets.Page(requested, subject, offset, range.length, data);
             }
         }
-        return new com.habitrain.core.network.replay.VisualPackets.Page(id, subject, offset, entry == null ? -1 : 0, new byte[0]);
+        return new com.habitrain.core.network.replay.VisualPackets.Page(requested, subject, offset, entry == null ? -1 : 0, new byte[0]);
     }
 
     byte[] voice(UUID id) throws IOException {
-        Entry e = entries.get(id);
+        UUID stored = resolveEntryId(id);
+        Entry e = stored == null ? null : entries.get(stored);
         if (e == null) return null;
         if (e.voiceBytes == 0) return new byte[0];
-        Path p = voicePath(id);
+        Path p = voicePath(stored);
         if (!Files.isRegularFile(p, NOFOLLOW_LINKS)) return new byte[0];
         try (var in = Files.newInputStream(p, NOFOLLOW_LINKS)) {
             byte[] contents = in.readNBytes(ReplayVoiceData.MAX_VOICE_BYTES + 1);
@@ -638,7 +680,8 @@ final class ReplayArchive {
     }
 
     Map<Integer, byte[]> sections(UUID id, BitSet requested) throws IOException {
-        Entry e = entries.get(id);
+        UUID stored = resolveEntryId(id);
+        Entry e = stored == null ? null : entries.get(stored);
         if (e == null) return null;
         Path p = mapPath(e.map);
         if (!Files.isRegularFile(p, NOFOLLOW_LINKS)) throw new IOException("Missing replay map");
@@ -707,9 +750,15 @@ final class ReplayArchive {
                 Files.deleteIfExists(entry.file);
             }
             entries.remove(entry.id);
+            ReplayOriginAlias.unindexLegacy(legacyRoundAliases, entry.id);
             if (cachedEntry != null && entry.id.equals(cachedEntry.id)) {
                 cachedEntry = null;
                 cachedSummary = null;
+            }
+            if (cachedAliasEntry != null && entry.id.equals(cachedAliasEntry.id)) {
+                cachedAliasRequest = null;
+                cachedAliasEntry = null;
+                cachedAliasSummary = null;
             }
             visualSummaries.remove(entry.id); visualIndex.remove(entry.id);
             bytes -= entry.bytes + (demoted ? entry.voiceBytes : 0L);

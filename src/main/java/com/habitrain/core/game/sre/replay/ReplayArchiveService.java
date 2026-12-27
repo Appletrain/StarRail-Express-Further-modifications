@@ -797,7 +797,7 @@ public final class ReplayArchiveService {
             boolean pendingUnsupportedMode) throws Exception {
         UUID round = r.round();
         ReplayBoardService.LatestFallback matchingLatest = latest != null
-                && round.equals(latest.packet().replay().roundId()) ? latest : null;
+                && ReplayOriginAlias.matchesLegacyAlias(round, latest.packet().replay().roundId()) ? latest : null;
         boolean unsupportedMode = pendingUnsupportedMode || (archive != null && archive.isUnsupportedMode(round));
 
         if (r.action() == VOICE) {
@@ -888,10 +888,14 @@ public final class ReplayArchiveService {
             }
         }
         if (matchingLatest != null) {
-            var data = matchingLatest.packet();
-            if (matchingLatest.map() != null && data.replay().manifest() != null) {
+            var rawData = matchingLatest.packet();
+            if (matchingLatest.map() != null && rawData.replay().manifest() != null) {
+                var data = round.equals(rawData.replay().roundId()) ? rawData : rawData.withRoundId(round);
+                String latestDigest = round.equals(rawData.replay().roundId())
+                        ? matchingLatest.digest()
+                        : ReplayArchiveData.digest(ReplayArchiveData.encode(data));
                 if (onDuration != null) onDuration.accept(round, data.replay().durationTicks());
-                if (r.action() == LOOKUP && !r.digest().isEmpty() && r.digest().equals(matchingLatest.digest())) {
+                if (r.action() == LOOKUP && !r.digest().isEmpty() && r.digest().equals(latestDigest)) {
                     return new ResolvedStream(FetchedStream.ofSingle(new Reply(round, CACHED)), false);
                 }
                 return new ResolvedStream(FetchedStream.ofSingle(new Summary(data)), false);
@@ -1076,8 +1080,14 @@ public final class ReplayArchiveService {
         }
 
         boolean isPendingUnsupportedMode(UUID roundId) {
+            if (roundId == null) return false;
             synchronized (pendingUnsupportedModes) {
-                return pendingUnsupportedModes.contains(roundId);
+                if (pendingUnsupportedModes.contains(roundId)) return true;
+                if (!ReplayOriginAlias.isOriginTagged(roundId)) return false;
+                for (UUID pending : pendingUnsupportedModes) {
+                    if (ReplayOriginAlias.matchesLegacyAlias(roundId, pending)) return true;
+                }
+                return false;
             }
         }
 
@@ -1126,9 +1136,17 @@ public final class ReplayArchiveService {
         }
 
         boolean isRoundInFlight(UUID roundId) {
-            return roundId != null && (archivingRounds.contains(roundId)
+            if (roundId == null) return false;
+            if (archivingRounds.contains(roundId)
                     || ReplayBoardService.isPublishing(roundId)
-                    || MatchReplayRecorder.isPendingRound(roundId));
+                    || MatchReplayRecorder.isPendingRound(roundId)) {
+                return true;
+            }
+            if (!ReplayOriginAlias.isOriginTagged(roundId)) return false;
+            for (UUID inFlight : archivingRounds) {
+                if (ReplayOriginAlias.matchesLegacyAlias(roundId, inFlight)) return true;
+            }
+            return false;
         }
 
         void registerWaitingLookup(UUID roundId, UUID playerId) {
@@ -1157,17 +1175,26 @@ public final class ReplayArchiveService {
 
         void notifyWaitingForRound(UUID roundId) {
             if (roundId == null || state != this) return;
-            Set<UUID> waiters = waitingLookup.remove(roundId);
-            if (waiters == null || waiters.isEmpty()) return;
-            Request lookup = Request.lookup(roundId, "");
-            for (UUID id : waiters) {
-                ServerPlayer player = server.getPlayerList().getPlayer(id);
-                if (player == null || !online(player) || !ServerPlayNetworking.canSend(player, Summary.TYPE)) continue;
-                if (summaryLane.isLookupFor(id, roundId)) {
-                    summaryLane.remove(id);
+            List<UUID> matchedKeys = new ArrayList<>();
+            if (waitingLookup.containsKey(roundId)) matchedKeys.add(roundId);
+            for (UUID key : waitingLookup.keySet()) {
+                if (!key.equals(roundId) && ReplayOriginAlias.matchesLegacyAlias(key, roundId)) {
+                    matchedKeys.add(key);
                 }
-                if (summaryLane.hasActive(id)) continue;
-                summaryLane.startOrQueue(id, lookup, epoch -> startRead(player, lookup, summaryLane, epoch, true));
+            }
+            for (UUID key : matchedKeys) {
+                Set<UUID> waiters = waitingLookup.remove(key);
+                if (waiters == null || waiters.isEmpty()) continue;
+                Request lookup = Request.lookup(key, "");
+                for (UUID id : waiters) {
+                    ServerPlayer player = server.getPlayerList().getPlayer(id);
+                    if (player == null || !online(player) || !ServerPlayNetworking.canSend(player, Summary.TYPE)) continue;
+                    if (summaryLane.isLookupFor(id, key)) {
+                        summaryLane.remove(id);
+                    }
+                    if (summaryLane.hasActive(id)) continue;
+                    summaryLane.startOrQueue(id, lookup, epoch -> startRead(player, lookup, summaryLane, epoch, true));
+                }
             }
         }
 

@@ -214,6 +214,11 @@ public final class ReplayPackets {
             }
         }
 
+        public LastMatchSummaryS2C withRoundId(UUID roundId) {
+            if (roundId == null || roundId.equals(replay.roundId())) return this;
+            return new LastMatchSummaryS2C(replay.withRoundId(roundId), tracks, encodedTrailer);
+        }
+
         public LastMatchSummaryS2C withoutKillSounds() {
             return replay.killSounds().isEmpty() ? this : new LastMatchSummaryS2C(replay.withKillSounds(List.of()), tracks);
         }

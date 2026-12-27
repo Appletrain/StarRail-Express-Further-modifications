@@ -540,18 +540,25 @@ public final class ReplayBoardService {
 
     static LastMatchReplay latestReplay(UUID roundId) {
         Published source = latest;
-        return source != null && source.packet.replay().roundId().equals(roundId) ? source.packet.replay() : null;
+        return source != null && ReplayOriginAlias.matchesLegacyAlias(roundId, source.packet.replay().roundId())
+                ? source.packet.replay() : null;
     }
 
     static @Nullable LatestFallback latestFallback(@Nullable UUID roundId) {
         if (roundId == null) return null;
         Published source = latest;
-        if (source == null || !roundId.equals(source.packet.replay().roundId())) return null;
+        if (source == null || !ReplayOriginAlias.matchesLegacyAlias(roundId, source.packet.replay().roundId())) return null;
         return new LatestFallback(source.packet, source.digest, source.map, source.voice.bytes);
     }
 
     static boolean isPublishing(@Nullable UUID roundId) {
-        return roundId != null && PUBLISHING_ROUNDS.contains(roundId);
+        if (roundId == null) return false;
+        if (PUBLISHING_ROUNDS.contains(roundId)) return true;
+        if (!ReplayOriginAlias.isOriginTagged(roundId)) return false;
+        for (UUID active : PUBLISHING_ROUNDS) {
+            if (ReplayOriginAlias.matchesLegacyAlias(roundId, active)) return true;
+        }
+        return false;
     }
 
     static void restoreLatestFromArchive(MinecraftServer owner, LastMatchSummaryS2C packet,
