@@ -927,6 +927,12 @@ public final class ReplayArchiveService {
     private record Preparing(ServerLevel level, SettlementSummaryBoard.Marker marker, UUID round,
                              int durationTicks, ShareParams params, long deadline, Set<UUID> waiting) {}
 
+    static boolean canViewVisual(LastMatchReplay replay, VisualPackets.Request request) {
+        return replay != null && replay.manifest() != null && request.round().equals(replay.roundId())
+                && (VisualTape.WORLD.equals(request.subject())
+                || replay.participants().stream().anyMatch(p -> p.id().equals(request.subject())));
+    }
+
     private static final class State {
         final ExportMatchSessions exports = new ExportMatchSessions();
         final MinecraftServer server;
@@ -951,8 +957,17 @@ public final class ReplayArchiveService {
             lastVisual.put(id, now);
             submit(() -> {
                 VisualPackets.Page page;
-                try { page = archive == null ? null : archive.visualPage(request); }
-                catch (IOException failure) { LOG.warn("Unreadable replay visual stream {}", request.round(), failure); page = null; }
+                try {
+                    // Visual tracks follow public summary access. Voice export has its own stricter policy.
+                    var summary = archive == null ? null : archive.boardSummary(request.round());
+                    var replay = summary == null ? null : summary.packet().replay();
+                    // Keep the existing retry signal while a summary is being archived. A missing
+                    // track falls back to the normal board camera without aborting a video export.
+                    page = canViewVisual(replay, request) ? archive.visualPage(request)
+                            : new VisualPackets.Page(request.round(), request.subject(), request.offset(),
+                                    replay == null ? -1 : 0, new byte[0]);
+                }
+                catch (IOException | RuntimeException failure) { LOG.warn("Unreadable replay visual stream {}", request.round(), failure); page = null; }
                 var result = page == null ? new VisualPackets.Page(request.round(), request.subject(), request.offset(), -2, new byte[0]) : page;
                 server.execute(() -> { if (online(player)) visualLane.installIfCurrent(id,epoch,List.<CustomPacketPayload>of(result).iterator()); else visualLane.cancelIfCurrent(id,epoch); });
             }, () -> server.execute(() -> visualLane.cancelIfCurrent(id,epoch)));
@@ -1609,14 +1624,14 @@ public final class ReplayArchiveService {
                 Settings info = new Settings(
                         archive == null ? 0 : archive.used(),
                         archive == null ? ReplayArchive.DEFAULT_LIMIT : archive.limit(),
-                        root.toAbsolutePath().normalize().toString(),
+                        editable ? root.toAbsolutePath().normalize().toString() : "",
                         editable, ok,
                         archive == null ? 0 : archive.roundCount(),
                         archive == null ? 0 : archive.quarantinedCount(),
                         archive == null ? 0L : archive.quarantinedBytes());
                 ColdArchiveStatusS2C coldInfo = buildColdStatusPacket(editable, ok);
                 server.execute(() -> {
-                    if (!online(p)) return;
+                    if (!online(p) || (editable && !editable(p))) return;
                     ServerPlayNetworking.send(p, info);
                     if (r.action() == STATS) sendRecordingSettings(p, editable, info.ok());
                     sendColdStatus(p, coldInfo);
@@ -1636,11 +1651,11 @@ public final class ReplayArchiveService {
                     cachedColdLimit,
                     cachedColdRoundCount,
                     p.transferEnabled(),
-                    p.hasPassword(),
-                    p.multiplexMinecraftPort(),
-                    p.standalonePort(),
-                    t.effectivePort(),
-                    t.standaloneListening(),
+                    editable && p.hasPassword(),
+                    editable && p.multiplexMinecraftPort(),
+                    editable ? p.standalonePort() : 0,
+                    editable ? t.effectivePort() : 0,
+                    editable && t.standaloneListening(),
                     p.scheduleEnabled(),
                     p.windowStartMinute(),
                     p.windowEndMinute(),
@@ -1657,14 +1672,14 @@ public final class ReplayArchiveService {
                     t.lastTransferEpochMs(),
                     t.totalTransferredRounds(),
                     t.totalTransferredBytes(),
-                    t.lastError(),
+                    editable ? t.lastError() : "",
                     editable,
                     ok
             );
         }
 
         void sendColdStatus(ServerPlayer p, ColdArchiveStatusS2C packet) {
-            if (ServerPlayNetworking.canSend(p, ColdArchiveStatusS2C.TYPE)) {
+            if ((!packet.editable() || editable(p)) && ServerPlayNetworking.canSend(p, ColdArchiveStatusS2C.TYPE)) {
                 ServerPlayNetworking.send(p, packet);
             }
         }
