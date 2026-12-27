@@ -175,13 +175,10 @@ public final class HabiRoleShops {
 
             @Override
             public boolean onBuy(@NotNull Player player) {
-                // tryBuy 在 onBuy 成功后按 DynamicShop.effectivePrice 扣款；这里不要重复扣/退款
+                // tryBuy 在 onBuy 成功后按 DynamicShop.effectivePrice 扣款；这里不要重复扣/退款，
+                // 且默剧杀手任务累计的狂暴折扣在本局内持续生效，购买后不重置。
                 if (player.getCooldowns().isOnCooldown(TMMItems.PSYCHO_MODE)) return false;
-                boolean ok = SREPlayerShopComponent.usePsychoMode(player);
-                if (ok) {
-                    MimeKillerComponent.KEY.maybeGet(player).ifPresent(MimeKillerComponent::resetPsychoDiscount);
-                }
-                return ok;
+                return SREPlayerShopComponent.usePsychoMode(player);
             }
         });
         shop.add(new ShopEntry(TMMItems.LOCKPICK.getDefaultInstance(), MIME_KILLER_LOCKPICK_PRICE, ShopEntry.Type.TOOL));

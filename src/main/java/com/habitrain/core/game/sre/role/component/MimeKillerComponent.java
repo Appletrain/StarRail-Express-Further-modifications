@@ -38,8 +38,8 @@ public final class MimeKillerComponent implements RoleComponent, ServerTickingCo
             HabiTrainCore.id("mime_killer"), MimeKillerComponent.class);
 
     public static final int MIME_DURATION_SECONDS = 10;
-    public static final int BASE_PSYCHO_PRICE = 500;
-    public static final int PSYCHO_DISCOUNT_PER_TASK = 50;
+    public static final int BASE_PSYCHO_PRICE = MimeKillerPsychoPolicy.BASE_PSYCHO_PRICE;
+    public static final int PSYCHO_DISCOUNT_PER_TASK = MimeKillerPsychoPolicy.PSYCHO_DISCOUNT_PER_TASK;
     public static final int MAX_PLOT_THINK_BUYS = 2;
     public static final int BODY_HIDE_SECONDS = 5;
 
@@ -71,7 +71,7 @@ public final class MimeKillerComponent implements RoleComponent, ServerTickingCo
     }
 
     public int getPsychoPrice() {
-        return Math.max(0, BASE_PSYCHO_PRICE - psychoDiscount);
+        return MimeKillerPsychoPolicy.effectivePrice(psychoDiscount);
     }
 
     public static ResourceLocation psychoItemId() {
@@ -83,17 +83,11 @@ public final class MimeKillerComponent implements RoleComponent, ServerTickingCo
      * 商店 UI / tryBuy 都走 DynamicShop.effectivePrice，只改 MimeKillerComponent 不会显示也不会扣折扣价。
      */
     public void onTaskComplete() {
-        psychoDiscount = Math.min(BASE_PSYCHO_PRICE, psychoDiscount + PSYCHO_DISCOUNT_PER_TASK);
+        psychoDiscount = MimeKillerPsychoPolicy.discountAfterTask(psychoDiscount);
         applyPsychoDynamicPrice();
         sync();
         HabiTrainCore.LOGGER.info("[MimeKiller] {} 任务完成，狂暴折扣={}，实际价={}",
                 player.getName().getString(), psychoDiscount, getPsychoPrice());
-    }
-
-    public void resetPsychoDiscount() {
-        psychoDiscount = 0;
-        clearPsychoDynamicPrice();
-        sync();
     }
 
     private void applyPsychoDynamicPrice() {
