@@ -2,7 +2,6 @@ package com.habitrain.core.client.mixin;
 
 import com.habitrain.core.client.gui.SpatialInventoryController;
 import com.habitrain.core.client.gui.SpatialInventoryMath;
-import io.wifi.starrailexpress.contract.client.PlayerPoseRenderRegistry;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -20,24 +19,7 @@ public abstract class CorePlayerModelAdapterMixin <T extends LivingEntity> exten
         super(root);
     }
 
-    @Inject(method = "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V", at = @At("HEAD"))
-    private void habitrain$beginPlayerPoses(
-            T entity,
-            float walk,
-            float speed,
-            float age,
-            float yaw,
-            float pitch,
-            CallbackInfo ci
-    ) {
-        PlayerPoseRenderRegistry.BEFORE_SETUP.invoker().apply((PlayerModel<?>) (Object) this, entity, walk, speed, age, yaw, pitch);
-    }
-
-    @Inject(method = "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V", at = @At("TAIL"))
-    private void habitrain$applyPlayerPoses(T entity, float walk, float speed, float age, float yaw, float pitch,
-                                             CallbackInfo ci) {
-        PlayerPoseRenderRegistry.AFTER_SETUP.invoker().apply((PlayerModel<?>) (Object) this, entity, walk, speed, age, yaw, pitch);
-    }
+    // PlayerPoseRenderRegistry.BEFORE_SETUP / AFTER_SETUP are invoked directly by SRE's PlayerModelPoseMixin.
 
 
     @Inject(method = "setupAnim(Lnet/minecraft/world/entity/LivingEntity;FFFFF)V", at = @At("TAIL"))
