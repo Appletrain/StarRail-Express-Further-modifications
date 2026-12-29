@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class KillerTeamTaskRewardContractTest {
 
     @Test
-    void questRewardHooksRegisterMimeKillerMinigameGateAndUseKillerTeam() throws Exception {
+    void onlyKillersTriggerRewardsForTheAliveKillerTeamAndMimeGateIsRegistered() throws Exception {
         ClassNode node = readClass("com/habitrain/core/game/sre/task/QuestRewardHooks");
 
         MethodNode register = findMethod(node, "register");
@@ -41,26 +41,25 @@ class KillerTeamTaskRewardContractTest {
 
         MethodNode apply = findMethod(node, "applyCustomGoldReward");
         List<String> roleChecks = new ArrayList<>();
-        boolean killerTeamGuardsIncome = false;
+        boolean killerGuardsIncome = false;
         for (AbstractInsnNode insn : apply.instructions) {
             if (insn instanceof MethodInsnNode call && call.owner.equals("io/wifi/starrailexpress/api/SRERole")) {
                 roleChecks.add(call.name);
-                if (call.name.equals("isKillerTeam") && insn.getNext() instanceof JumpInsnNode guard
+                if (call.name.equals("isKiller") && insn.getNext() instanceof JumpInsnNode guard
                         && guard.getOpcode() == Opcodes.IFEQ) {
                     for (AbstractInsnNode step = guard.getNext(); step != null && step != guard.label; step = step.getNext()) {
                         if (step instanceof FieldInsnNode f && f.name.equals("killerTaskIncome")) {
-                            killerTeamGuardsIncome = true;
+                            killerGuardsIncome = true;
                             break;
                         }
                     }
                 }
             }
         }
-        assertFalse(roleChecks.isEmpty(), "applyCustomGoldReward must inspect SRERole faction");
-        assertEquals("isKillerTeam", roleChecks.getFirst(),
-                "applyCustomGoldReward must check isKillerTeam() BEFORE isInnocent()/isNeutrals() so killer neutrals share +5");
-        assertTrue(killerTeamGuardsIncome,
-                "killerTaskIncome must be guarded by role.isKillerTeam()");
+        assertEquals(List.of("isKiller", "isInnocent", "isNeutrals"), roleChecks,
+                "Killer neutrals must reach the personal reward branch on their own tasks");
+        assertTrue(killerGuardsIncome,
+                "killerTaskIncome must be guarded by role.isKiller()");
 
         boolean recipientChecksAliveAndKillerTeam = false;
         for (MethodNode m : node.methods) {
@@ -84,7 +83,7 @@ class KillerTeamTaskRewardContractTest {
     }
 
     @Test
-    void minigameRewardHooksSkipAllKillerTeamMembers() throws Exception {
+    void minigameRewardHooksKeepPersonalGoldForKillerNeutrals() throws Exception {
         ClassNode node = readClass("com/habitrain/core/game/sre/task/MinigameRewardHooks");
         MethodNode apply = findMethod(node, "apply");
         boolean callsIsKillerTeam = false;
@@ -95,10 +94,8 @@ class KillerTeamTaskRewardContractTest {
                 if (call.name.equals("isKiller")) callsIsKiller = true;
             }
         }
-        assertTrue(callsIsKillerTeam,
-                "MinigameRewardHooks.apply must skip personal gold reward for all killer-team members (including killer neutrals)");
-        assertFalse(callsIsKiller,
-                "MinigameRewardHooks.apply must not restrict skip check to isKiller()");
+        assertTrue(callsIsKiller, "Killers must skip personal gold when triggering the team reward");
+        assertFalse(callsIsKillerTeam, "Killer neutrals must remain eligible for personal minigame gold");
     }
 
     private static ClassNode readClass(String internalName) throws Exception {

@@ -142,8 +142,8 @@ public final class QuestRewardHooks {
         float rewardMultiplier = isParallelTask
                 ? io.wifi.starrailexpress.game.GameConstants.PARALLEL_TASK_REWARD_MULTIPLIER
                 : 1f;
-        if (role.isKillerTeam()) {
-            // 对齐上游：杀手阵营（含杀手中立）做任务仅给所有存活杀手阵营成员发放 killerTaskIncome 金币
+        // 仅纯杀手触发共享发币。杀手中立可领取共享奖励，自己做任务走个人奖励。
+        if (role.isKiller()) {
             int killerGain = (int) (io.wifi.starrailexpress.SREConfig.instance().killerTaskIncome * rewardMultiplier);
             if (killerGain > 0) {
                 player.level().players().forEach(a -> {
