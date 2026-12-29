@@ -25,6 +25,7 @@ public final class QuestRewardHooks {
 
     public static void register() {
         QuestEvents.TAKE_OVER_QUEST.register(QuestRewardHooks::takeOver);
+        QuestEvents.ALLOW_KILLER_MINIGAME_REWARD.register(player -> !isMimeKiller(player));
         QuestEvents.AFTER_QUEST.register((player, quest, streak, parallel) -> {
             if (player != null && !player.level().isClientSide) postQuestEffects(player, quest, streak, parallel, false);
         });
@@ -141,27 +142,27 @@ public final class QuestRewardHooks {
         float rewardMultiplier = isParallelTask
                 ? io.wifi.starrailexpress.game.GameConstants.PARALLEL_TASK_REWARD_MULTIPLIER
                 : 1f;
-        if (role.isInnocent() || role.isNeutrals()) {
-            int actualReward = (int) ((config.goldReward + streakBonus) * rewardMultiplier);
-            SREPlayerShopComponent.KEY.maybeGet(player).ifPresent(shop -> {
-                shop.award(actualReward, LedgerCategory.QUEST_REWARD);
-                LOGGER.info("[Reward] 自定义金币奖励 (替换SRE基础): {} (并列={}, 连击加成={}) 给 {}",
-                        actualReward, isParallelTask, streakBonus, player.getName().getString());
-            });
-        } else if (role.isKiller()) {
-            // 对齐上游：杀手做任务仅给所有存活杀手发放 killerTaskIncome 金币
+        if (role.isKillerTeam()) {
+            // 对齐上游：杀手阵营（含杀手中立）做任务仅给所有存活杀手阵营成员发放 killerTaskIncome 金币
             int killerGain = (int) (io.wifi.starrailexpress.SREConfig.instance().killerTaskIncome * rewardMultiplier);
             if (killerGain > 0) {
                 player.level().players().forEach(a -> {
                     SRERole aRole = RoleMethodDispatcher.getCurrentRole(a);
                     if (io.wifi.starrailexpress.game.GameUtils.isPlayerAliveAndSurvival(a)
-                            && aRole != null && aRole.isKiller()) {
+                            && aRole != null && aRole.isKillerTeam()) {
                         SREPlayerShopComponent.KEY.maybeGet(a).ifPresent(shop -> {
                             shop.award(killerGain, LedgerCategory.QUEST_REWARD);
                         });
                     }
                 });
             }
+        } else if (role.isInnocent() || role.isNeutrals()) {
+            int actualReward = (int) ((config.goldReward + streakBonus) * rewardMultiplier);
+            SREPlayerShopComponent.KEY.maybeGet(player).ifPresent(shop -> {
+                shop.award(actualReward, LedgerCategory.QUEST_REWARD);
+                LOGGER.info("[Reward] 自定义金币奖励 (替换SRE基础): {} (并列={}, 连击加成={}) 给 {}",
+                        actualReward, isParallelTask, streakBonus, player.getName().getString());
+            });
         }
     }
 
