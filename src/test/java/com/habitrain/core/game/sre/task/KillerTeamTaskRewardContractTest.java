@@ -19,12 +19,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Contract tests ensuring HabiTrain Core quest & minigame reward hooks align with
- * alive killer-team (+5 incl. killer neutrals, excluding dead) and Mime Killer full-block rules.
+ * alive pure-killer (+5 only for alive pure killers, excluding dead and killer neutrals)
+ * and Mime Killer full-block rules.
  */
 class KillerTeamTaskRewardContractTest {
 
     @Test
-    void onlyKillersTriggerRewardsForTheAliveKillerTeamAndMimeGateIsRegistered() throws Exception {
+    void onlyKillersTriggerAndReceiveSharedRewardsAndMimeGateIsRegistered() throws Exception {
         ClassNode node = readClass("com/habitrain/core/game/sre/task/QuestRewardHooks");
 
         MethodNode register = findMethod(node, "register");
@@ -61,25 +62,29 @@ class KillerTeamTaskRewardContractTest {
         assertTrue(killerGuardsIncome,
                 "killerTaskIncome must be guarded by role.isKiller()");
 
-        boolean recipientChecksAliveAndKillerTeam = false;
+        boolean recipientChecksAliveAndKiller = false;
+        boolean recipientCallsKillerTeam = false;
         for (MethodNode m : node.methods) {
             if (!m.name.startsWith("lambda$applyCustomGoldReward")) continue;
             boolean checksAlive = false;
-            boolean checksKillerTeam = false;
+            boolean checksKiller = false;
             for (AbstractInsnNode insn : m.instructions) {
                 if (insn instanceof MethodInsnNode call) {
                     if (call.name.equals("isPlayerAliveAndSurvival")) checksAlive = true;
-                    if (call.owner.equals("io/wifi/starrailexpress/api/SRERole") && call.name.equals("isKillerTeam")) {
-                        checksKillerTeam = true;
+                    if (call.owner.equals("io/wifi/starrailexpress/api/SRERole")) {
+                        if (call.name.equals("isKiller")) checksKiller = true;
+                        if (call.name.equals("isKillerTeam")) recipientCallsKillerTeam = true;
                     }
                 }
             }
-            if (checksAlive && checksKillerTeam) {
-                recipientChecksAliveAndKillerTeam = true;
+            if (checksAlive && checksKiller) {
+                recipientChecksAliveAndKiller = true;
             }
         }
-        assertTrue(recipientChecksAliveAndKillerTeam,
-                "QuestRewardHooks recipient loop must require isPlayerAliveAndSurvival && isKillerTeam");
+        assertTrue(recipientChecksAliveAndKiller,
+                "QuestRewardHooks recipient loop must require isPlayerAliveAndSurvival && isKiller");
+        assertFalse(recipientCallsKillerTeam,
+                "QuestRewardHooks recipient loop must not pay killer neutrals via isKillerTeam");
     }
 
     @Test

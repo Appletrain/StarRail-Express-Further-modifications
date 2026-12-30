@@ -142,14 +142,14 @@ public final class QuestRewardHooks {
         float rewardMultiplier = isParallelTask
                 ? io.wifi.starrailexpress.game.GameConstants.PARALLEL_TASK_REWARD_MULTIPLIER
                 : 1f;
-        // 仅纯杀手触发共享发币。杀手中立可领取共享奖励，自己做任务走个人奖励。
+        // 仅纯杀手触发，并仅给存活纯杀手发放共享金币；杀手中立保持历史定位走个人奖励且不共享 +5。
         if (role.isKiller()) {
             int killerGain = (int) (io.wifi.starrailexpress.SREConfig.instance().killerTaskIncome * rewardMultiplier);
             if (killerGain > 0) {
                 player.level().players().forEach(a -> {
                     SRERole aRole = RoleMethodDispatcher.getCurrentRole(a);
                     if (io.wifi.starrailexpress.game.GameUtils.isPlayerAliveAndSurvival(a)
-                            && aRole != null && aRole.isKillerTeam()) {
+                            && aRole != null && aRole.isKiller()) {
                         SREPlayerShopComponent.KEY.maybeGet(a).ifPresent(shop -> {
                             shop.award(killerGain, LedgerCategory.QUEST_REWARD);
                         });
